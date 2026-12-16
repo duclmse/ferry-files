@@ -192,11 +192,9 @@ pub async fn run_with_options(
     let extension_problems = loaded_extensions.problems.clone();
     let extensions = Arc::new(loaded_extensions.extensions);
 
-    // ── 3. Instance guard: PID file (Unix) / named mutex (Windows) ────────
+    // ── 3. Instance guard: lock file (Unix) / named mutex (Windows) ────────
     #[cfg(unix)]
-    let pid_path = cfg.data_dir.join("fs.pid");
-    #[cfg(unix)]
-    write_pid_file(&pid_path)?;
+    let _instance_guard = crate::stop::acquire(&cfg.data_dir)?;
     #[cfg(windows)]
     let _instance_guard = win_guard::acquire(&cfg.data_dir)?;
     #[cfg(windows)]
@@ -642,11 +640,6 @@ pub async fn run_with_options(
         tracing::warn!("extensions did not stop within {EXTENSION_DRAIN:?}");
     }
 
-    #[cfg(unix)]
-    {
-        let _ = std::fs::remove_file(&pid_path);
-    }
-
     tracing::info!("fs daemon stopped");
     Ok(())
 }
@@ -707,20 +700,6 @@ async fn wait_for_shutdown_signal() {
         tokio::signal::ctrl_c().await.ok();
         tracing::info!("ctrl-c received, shutting down");
     }
-}
-
-// ---------------------------------------------------------------------------
-// PID file helpers (Unix only)
-// ---------------------------------------------------------------------------
-
-#[cfg(unix)]
-fn write_pid_file(path: &std::path::Path) -> Result<(), AppError> {
-    use std::io::Write;
-    let pid = std::process::id();
-    let mut f = std::fs::File::create(path).map_err(AppError::Io)?;
-    writeln!(f, "{pid}").map_err(AppError::Io)?;
-    tracing::debug!("PID file written: {}", path.display());
-    Ok(())
 }
 
 #[cfg(test)]

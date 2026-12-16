@@ -554,10 +554,7 @@ mod launchd {
             &["bootout", &format!("{domain}/{SERVICE_NAME}")],
         );
         write_file(&path, &plist(exe, config, scope, &log))?;
-        run(
-            "launchctl",
-            &["bootstrap", &domain, &path.to_string_lossy()],
-        )?;
+        bootstrap(&domain, &path)?;
         Ok(Installed {
             file: Some(path),
             notes: vec![
@@ -665,12 +662,16 @@ mod launchd {
             "launchctl",
             &["bootout", &format!("{domain}/{SERVICE_NAME}")],
         );
+        bootstrap(&domain, &path)
+    }
+
+    /// Loads the job. The old one may still be flushing its index (ExitTimeOut
+    /// is 60 s), and launchd refuses the label until it is gone.
+    fn bootstrap(domain: &str, path: &Path) -> Result<()> {
         let path = path.to_string_lossy();
-        // The old job may still be flushing its index (ExitTimeOut is 60 s),
-        // and launchd refuses the label until it is gone.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(65);
         loop {
-            match run("launchctl", &["bootstrap", &domain, &path]) {
+            match run("launchctl", &["bootstrap", domain, &path]) {
                 Ok(()) => return Ok(()),
                 Err(e) if std::time::Instant::now() >= deadline => return Err(e),
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(500)),

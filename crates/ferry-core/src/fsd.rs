@@ -878,7 +878,7 @@ mod tests {
             .stderr(Stdio::from(log))
             .spawn()
             .expect("fsd");
-        let _fsd = Running(child, exe.clone(), config.clone());
+        let mut fsd = Running(child, exe.clone(), config.clone());
 
         // Until it has crawled: `find` says it isn't running, then that it's still indexing.
         let wait = |what: &str, done: &dyn Fn() -> bool| {
@@ -970,5 +970,33 @@ mod tests {
         wait("index the new file", &|| {
             names("ferry-real-fsd-new").len() == 1
         });
+
+        // Another on the same index says why it doesn't start, and leaves the first running.
+        let second = Command::new(&exe)
+            .arg("-c")
+            .arg(&config)
+            .arg("daemon")
+            .output()
+            .unwrap();
+        assert!(!second.status.success());
+        let said = String::from_utf8_lossy(&second.stderr);
+        assert!(said.contains("already running"), "{said}");
+        assert_eq!(names("ferry-real-fsd-new").len(), 1);
+
+        // Ferry stops it before its service starts, even when its PID file doesn't name it.
+        #[cfg(unix)]
+        std::fs::write(scratch.path().join("index/fs.pid"), "").unwrap();
+        let stopping = {
+            let (exe, config) = (exe.clone(), config.clone());
+            std::thread::spawn(move || crate::fsd_service::stop_running(&exe, &config))
+        };
+        // Reaped as it ends: it's this test's child, and would count as running until then.
+        wait("stop", &|| {
+            stopping.is_finished() || about().is_ok_and(|i| i.is_none())
+        });
+        assert!(fsd.0.wait().unwrap().success());
+        stopping.join().unwrap().unwrap();
+        // With none running there's nothing to stop.
+        crate::fsd_service::stop_running(&exe, &config).unwrap();
     }
 }

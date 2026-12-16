@@ -2,7 +2,9 @@
 //! as Ctrl-C gives one running in a console. It saves the memory store and
 //! commits the full-text index on the way out, which killing it does not.
 //!
-//! Unix sends SIGTERM to the PID in `data_dir/fs.pid`. Windows has no such
+//! Unix sends SIGTERM to the PID in `data_dir/fs.pid`, and only while a lock
+//! shows that a daemon runs: a crash leaves the file behind, and its number
+//! may since have gone to another program. Windows has no such
 //! signal for a process without a console window of its own, so the daemon
 //! waits on a named event beside its instance mutex and `stop` sets it. The
 //! event gets the creator's default security: a service's can be set only by
@@ -44,6 +46,9 @@ pub fn is_running(data_dir: &Path) -> bool {
 
 #[cfg(windows)]
 pub(crate) use imp::listen;
+
+#[cfg(unix)]
+pub(crate) use imp::acquire;
 
 #[cfg(windows)]
 mod imp {
@@ -138,7 +143,9 @@ mod imp {
 
 #[cfg(unix)]
 mod imp {
-    use std::path::Path;
+    use std::fs::{File, OpenOptions, TryLockError};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
 
     use nix::errno::Errno;
     use nix::sys::signal::{kill, Signal};
@@ -148,17 +155,96 @@ mod imp {
 
     fn pid(data_dir: &Path) -> Option<Pid> {
         let text = std::fs::read_to_string(data_dir.join("fs.pid")).ok()?;
-        text.trim().parse().ok().map(Pid::from_raw)
+        // 0 and negative numbers would signal whole groups of processes.
+        text.trim()
+            .parse()
+            .ok()
+            .filter(|p| *p > 0)
+            .map(Pid::from_raw)
     }
 
-    /// Sends SIGTERM; false when the PID file names no live process.
-    pub fn request(data_dir: &Path) -> Result<bool, AppError> {
-        let Some(pid) = pid(data_dir) else {
-            return Ok(false);
+    fn lock_path(data_dir: &Path) -> PathBuf {
+        data_dir.join("fs.lock")
+    }
+
+    /// Tantivy's writer lock. An fsd from before `fs.lock` holds only this.
+    fn index_lock_path(data_dir: &Path) -> PathBuf {
+        data_dir.join("tantivy").join(".tantivy-writer.lock")
+    }
+
+    /// Whether another open file holds the lock on `path`. Never creates it.
+    fn held(path: &Path) -> bool {
+        OpenOptions::new()
+            .write(true)
+            .open(path)
+            .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+    }
+
+    /// Daemon side: the one daemon on a data folder, until this is dropped.
+    /// The system lets go of the lock when the process ends, however it ends.
+    pub struct InstanceGuard {
+        _lock: File,
+        pid_path: PathBuf,
+    }
+
+    impl Drop for InstanceGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.pid_path);
+        }
+    }
+
+    pub fn acquire(data_dir: &Path) -> Result<InstanceGuard, AppError> {
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path(data_dir))
+            .map_err(AppError::Io)?;
+        let taken = match lock.try_lock() {
+            Ok(()) => held(&index_lock_path(data_dir)),
+            Err(TryLockError::WouldBlock) => true,
+            // Some network file systems have no locks; Tantivy's own check is left there.
+            Err(TryLockError::Error(e)) => {
+                tracing::warn!("cannot tell whether another fsd uses this data folder: {e}");
+                false
+            }
         };
+        if taken {
+            let who = pid(data_dir)
+                .filter(|p| kill(*p, None).is_ok())
+                .map(|p| format!(" (PID {p})"))
+                .unwrap_or_default();
+            return Err(AppError::Config(format!(
+                "fs daemon is already running for {}{who}; `fsd stop` with the same config stops it",
+                data_dir.display()
+            )));
+        }
+        let pid_path = data_dir.join("fs.pid");
+        let mut f = File::create(&pid_path).map_err(AppError::Io)?;
+        writeln!(f, "{}", std::process::id()).map_err(AppError::Io)?;
+        Ok(InstanceGuard {
+            _lock: lock,
+            pid_path,
+        })
+    }
+
+    /// Sends SIGTERM; false when no daemon runs.
+    pub fn request(data_dir: &Path) -> Result<bool, AppError> {
+        if !running(data_dir) {
+            return Ok(false);
+        }
+        let unnamed = || {
+            AppError::Config(format!(
+                "an fsd is using {}, but its fs.pid doesn't say which: stop it by its process id",
+                data_dir.display()
+            ))
+        };
+        let pid = pid(data_dir).ok_or_else(unnamed)?;
         match kill(pid, Signal::SIGTERM) {
             Ok(()) => Ok(true),
-            Err(Errno::ESRCH) => Ok(false),
+            // It may have finished stopping since `running` looked.
+            Err(Errno::ESRCH) if !running(data_dir) => Ok(false),
+            Err(Errno::ESRCH) => Err(unnamed()),
             Err(Errno::EPERM) => Err(AppError::Config(format!(
                 "not allowed to stop fsd (PID {pid}); a service is stopped with systemctl \
                  or launchctl"
@@ -168,7 +254,7 @@ mod imp {
     }
 
     pub fn running(data_dir: &Path) -> bool {
-        pid(data_dir).is_some_and(|p| kill(p, None).is_ok())
+        held(&lock_path(data_dir)) || held(&index_lock_path(data_dir))
     }
 }
 
@@ -183,6 +269,55 @@ mod tests {
             stop(dir.path(), Duration::from_millis(10)).unwrap(),
             Outcome::NotRunning
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_daemon_to_a_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("fs.pid");
+        let guard = acquire(dir.path()).unwrap();
+        assert!(is_running(dir.path()));
+        let said = acquire(dir.path()).err().unwrap().to_string();
+        assert!(said.contains("already running"), "{said}");
+        assert!(said.contains(&format!("PID {}", std::process::id())));
+        // The one refused leaves the running one's PID file alone.
+        assert!(pid_file.exists());
+        drop(guard);
+        assert!(!is_running(dir.path()));
+        assert!(!pid_file.exists());
+        acquire(dir.path()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_fsd_is_known_by_its_index_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let index =
+            crate::store::tantivy_store::TantivyStore::new(&dir.path().join("tantivy")).unwrap();
+        assert!(is_running(dir.path()));
+        let said = acquire(dir.path()).err().unwrap().to_string();
+        assert!(said.contains("already running"), "{said}");
+        assert!(stop(dir.path(), Duration::ZERO).is_err(), "no PID to stop");
+        drop(index);
+        acquire(dir.path()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_left_behind_pid_file_stops_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        std::fs::write(dir.path().join("fs.pid"), other.id().to_string()).unwrap();
+        let outcome = stop(dir.path(), Duration::ZERO).unwrap();
+        let alive = other.try_wait().unwrap().is_none();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(outcome, Outcome::NotRunning);
+        assert!(alive);
     }
 
     #[cfg(windows)]

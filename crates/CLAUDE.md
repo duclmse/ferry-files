@@ -93,7 +93,7 @@ nucleo fuzzy scoring must not block the Tokio runtime.
 **Tantivy commits are batched.** Never call `commit()` in a loop; it flushes to
 disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`. Its
 `IndexWriter` holds a lock file: one writer per index directory, which the
-daemon's PID file or mutex ensures.
+daemon's `fs.lock` or mutex ensures.
 
 ## Dependency notes
 

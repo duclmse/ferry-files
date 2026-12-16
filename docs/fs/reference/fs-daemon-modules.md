@@ -7,7 +7,8 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 ## Startup and shutdown (`daemon.rs`)
 
 1. Load and validate the config; start logging (JSON, daily files in `log_dir`).
-2. Refuse to run twice: a PID file on Unix, a named mutex on Windows.
+2. Refuse to run twice: a locked `fs.lock` on Unix (`fs.pid` beside it
+   has the PID), a named mutex on Windows.
 3. Open the stores (`store::FileStore::from_config`, the memory store, plus
    Tantivy) and the archive registry.
 4. Start the background loops: extensions, the Tantivy commit loop, memory-store

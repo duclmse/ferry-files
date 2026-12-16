@@ -988,10 +988,54 @@ fn config_logs() -> Option<String> {
 /// Whether `config` (a path fsd gives) is Ferry's settings file.
 #[cfg(feature = "fsd")]
 fn is_ferrys_config(config: &str) -> bool {
-    let mine = config_path();
-    let mine = mine.canonicalize().unwrap_or(mine);
-    let theirs = PathBuf::from(config);
-    theirs.canonicalize().unwrap_or(theirs) == mine
+    same_file(&config_path(), Path::new(config))
+}
+
+#[cfg(feature = "fsd")]
+fn same_file(a: &Path, b: &Path) -> bool {
+    let full = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    full(a) == full(b)
+}
+
+/// Stops the fsd using `config`, if one is: the service, or one started by hand (as
+/// `scripts/ferry.sh run` does). Only one can use an index, so the service wouldn't start beside
+/// it. It saves its index first.
+pub(crate) fn stop_running(exe: &Path, config: &Path) -> Result<(), String> {
+    const WAIT_SECS: u64 = 60;
+    let out = crate::platform::command(exe)
+        .arg("--config")
+        .arg(config)
+        .args(["stop", "--wait", &WAIT_SECS.to_string()])
+        .output()
+        .map_err(|e| format!("Can't run {}: {e}", exe.display()))?;
+    match out.status.code() {
+        // Stopped, or none was running.
+        Some(0 | 3) => return Ok(()),
+        Some(2) => return Err(
+            "The Ferry Service already running is still saving its index. Try again in a minute."
+                .into(),
+        ),
+        _ => {}
+    }
+    // An older fsd may not be the one its PID file names, so ask the one answering.
+    #[cfg(feature = "fsd")]
+    if let Ok(Some(i)) = crate::fsd::about() {
+        if same_file(config, Path::new(&i.config_path))
+            && crate::platform::end_process(i.pid, std::time::Duration::from_secs(WAIT_SECS))
+        {
+            return Ok(());
+        }
+    }
+    // On Windows only an administrator stops the service, which installing or restarting it does.
+    if cfg!(windows) {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let said = said.lines().last().unwrap_or_default().trim();
+    Err(format!(
+        "Couldn't stop the Ferry Service already running: {}",
+        said.strip_prefix("stop: ").unwrap_or(said)
+    ))
 }
 
 /// fsd's settings from Ferry's file for it, or the ones Install would write.
@@ -1107,7 +1151,8 @@ fn ask(s: &mut FsdStatus) {
 }
 
 /// Installs fsd as a service with Ferry's settings and starts it: for this user while they're
-/// signed in, or on Windows for the whole PC from startup. Installing again restarts it.
+/// signed in, or on Windows for the whole PC from startup. Installing again restarts it. An fsd
+/// already running with Ferry's settings is stopped first.
 pub fn install() -> Result<FsdStatus, String> {
     {
         let exe = fsd_exe().ok_or_else(|| {
@@ -1132,6 +1177,7 @@ pub fn install() -> Result<FsdStatus, String> {
         let exe = crate::platform::lasting_exe(&exe)?;
         let config = config_path();
         write_config(&config)?;
+        stop_running(&exe, &config)?;
         let args = [
             "--config".to_string(),
             config.to_string_lossy().into_owned(),
@@ -1168,7 +1214,7 @@ pub fn uninstall() -> Result<FsdStatus, String> {
 }
 
 /// Stops Ferry's fsd service and starts it again from its registration, which also puts it back
-/// when another fsd took its place.
+/// when another fsd took its place: one running with Ferry's settings is stopped first.
 pub fn restart() -> Result<FsdStatus, String> {
     let Some(r) = registered() else {
         return Err("Ferry Service isn't installed. Install it first.".into());
@@ -1185,6 +1231,7 @@ pub fn restart() -> Result<FsdStatus, String> {
             exe_name()
         )
     })?;
+    stop_running(&exe, &config_path())?;
     crate::platform::run_for_service(&exe, &["restart-service".to_string()]).map_err(|e| {
         if e.contains("unrecognized subcommand") {
             "This Ferry Service can't restart itself. Install it again instead.".to_string()
