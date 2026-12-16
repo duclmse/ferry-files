@@ -151,8 +151,8 @@ pub(super) async fn catch_up_roots(
 
 /// Saves the memory store periodically so a crash does not cost a full crawl.
 ///
-/// Skipped during a crawl: a half-crawled index is not worth the seconds the
-/// save holds off the crawl's writer, and the stored change-log position only
+/// Skipped during a crawl: a half-crawled index is not worth the work and
+/// memory of a save, and the stored change-log position only
 /// advances once the crawl is done (see [`keep_journal_position`]), so a
 /// snapshot taken afterwards is the first one recovery can build on.
 pub(super) async fn keep_snapshot_fresh(

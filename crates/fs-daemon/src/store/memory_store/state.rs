@@ -387,6 +387,75 @@ pub(super) struct IndexState {
     orphans: std::collections::BTreeMap<String, Vec<u32>>,
 }
 
+/// A copy of the parts of an [`IndexState`] that are saved, as they were at
+/// one moment.
+pub(super) struct Saved {
+    tails: String,
+    entries: Vec<Entry>,
+    any_dead: bool,
+    exts: Vec<String>,
+    extra: HashMap<u32, Extra>,
+    meta: HashMap<String, String>,
+    crawl_gen: i64,
+}
+
+impl Saved {
+    pub(super) fn to_snapshot(&self) -> SnapshotRef<'_> {
+        let map = self.any_dead.then(|| renumbering(&self.entries));
+        let renumber = |k: u32| match &map {
+            None => Some(k),
+            Some(m) => Some(m[k as usize]).filter(|&m| m != NO_PARENT),
+        };
+        let mut extra: Vec<(u32, &Extra)> = self
+            .extra
+            .iter()
+            .filter(|(_, v)| v.on_wire())
+            .filter_map(|(&k, v)| Some((renumber(k)?, v)))
+            .collect();
+        extra.sort_unstable_by_key(|(k, _)| *k);
+        let mut meta: Vec<(&String, &String)> = self.meta.iter().collect();
+        meta.sort_unstable();
+        SnapshotRef {
+            arena: &self.tails,
+            entries: &self.entries,
+            extras: &self.extra,
+            renumber: map,
+            exts: &self.exts,
+            extra,
+            meta,
+            crawl_gen: self.crawl_gen,
+        }
+    }
+}
+
+/// For each entry, its number after dropping dead entries that no live
+/// entry extends, or `NO_PARENT` if it is dropped. Parents stay below
+/// children because the order is kept.
+fn renumbering(entries: &[Entry]) -> Vec<u32> {
+    let n = entries.len();
+    let mut keep = vec![false; n];
+    for i in (0..n).rev() {
+        let e = &entries[i];
+        if !e.dead() {
+            keep[i] = true;
+        }
+        if keep[i] && e.parent != NO_PARENT {
+            keep[e.parent as usize] = true;
+        }
+    }
+    let mut next = 0u32;
+    keep.iter()
+        .map(|&k| {
+            if k {
+                next += 1;
+                next - 1
+            } else {
+                NO_PARENT
+            }
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Path reconstruction
 //
@@ -1349,34 +1418,6 @@ impl IndexState {
         }
     }
 
-    /// For each entry, its number after dropping dead entries that no live
-    /// entry extends, or `NO_PARENT` if it is dropped. Parents stay below
-    /// children because the order is kept.
-    fn renumbering(&self) -> Vec<u32> {
-        let n = self.entries.len();
-        let mut keep = vec![false; n];
-        for i in (0..n).rev() {
-            let e = &self.entries[i];
-            if !e.dead() {
-                keep[i] = true;
-            }
-            if keep[i] && e.parent != NO_PARENT {
-                keep[e.parent as usize] = true;
-            }
-        }
-        let mut next = 0u32;
-        keep.iter()
-            .map(|&k| {
-                if k {
-                    next += 1;
-                    next - 1
-                } else {
-                    NO_PARENT
-                }
-            })
-            .collect()
-    }
-
     fn remapped_parent(map: &[u32], parent: u32) -> u32 {
         match parent {
             NO_PARENT => NO_PARENT,
@@ -1386,7 +1427,7 @@ impl IndexState {
 
     /// Drops dead entries that nothing extends, and their tails.
     pub(super) fn compact(&mut self) {
-        let map = self.renumbering();
+        let map = renumbering(&self.entries);
         let kept = map.iter().filter(|&&m| m != NO_PARENT).count();
         let mut tails = String::with_capacity(
             self.entries
@@ -1428,29 +1469,16 @@ impl IndexState {
         self.names = NameFilters::new(self.entries.len());
     }
 
-    pub(super) fn to_snapshot(&self) -> SnapshotRef<'_> {
-        let map = (self.dead > 0).then(|| self.renumbering());
-        let renumber = |k: u32| match &map {
-            None => Some(k),
-            Some(m) => Some(m[k as usize]).filter(|&m| m != NO_PARENT),
-        };
-        let mut extra: Vec<(u32, &Extra)> = self
-            .extra
-            .iter()
-            .filter(|(_, v)| v.on_wire())
-            .filter_map(|(&k, v)| Some((renumber(k)?, v)))
-            .collect();
-        extra.sort_unstable_by_key(|(k, _)| *k);
-        let mut meta: Vec<(&String, &String)> = self.meta.iter().collect();
-        meta.sort_unstable();
-        SnapshotRef {
-            arena: &self.tails,
-            entries: &self.entries,
-            extras: &self.extra,
-            renumber: map,
-            exts: &self.exts,
-            extra,
-            meta,
+    /// What a save writes, copied so the encoding needs no lock: for 1.8
+    /// million entries the copy takes 10 ms and the encoding 300 ms.
+    pub(super) fn copy_for_save(&self) -> Saved {
+        Saved {
+            tails: self.tails.clone(),
+            entries: self.entries.clone(),
+            any_dead: self.dead > 0,
+            exts: self.exts.clone(),
+            extra: self.extra.clone(),
+            meta: self.meta.clone(),
             crawl_gen: self.crawl_gen,
         }
     }

@@ -4,9 +4,10 @@
 //! `postcard::from_bytes` needed the whole file in memory next to the decoded
 //! arrays, and encoding built the file twice (1.5-1.6 GB peak RSS for a
 //! 420 MB snapshot). These functions read and write the same bytes field by
-//! field, so neither direction holds more than the index plus a small buffer.
-//! The writer also drops dead entries and their tails on the way out, so
-//! saving never needs to compact (copy) the index first.
+//! field, so neither direction needs the encoded body in memory. A save encodes
+//! from a copy of the index's arrays (`state::Saved`), to leave the index free
+//! meanwhile. The writer drops dead entries and their tails on the way out, so
+//! saving never needs to compact the index first.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -321,7 +322,8 @@ mod tests {
             meta: &'a [(&'a String, &'a String)],
             crawl_gen: i64,
         }
-        let s = st.to_snapshot();
+        let s = st.copy_for_save();
+        let s = s.to_snapshot();
         let entries = (0..s.entries.len() as u32)
             .map(|i| {
                 let e = &s.entries[i as usize];
@@ -362,7 +364,7 @@ mod tests {
 
     fn encode(st: &IndexState) -> Vec<u8> {
         let mut out = Vec::new();
-        let n = write(&mut out, &st.to_snapshot()).unwrap();
+        let n = write(&mut out, &st.copy_for_save().to_snapshot()).unwrap();
         assert_eq!(n as usize, out.len());
         out
     }
@@ -410,6 +412,22 @@ mod tests {
             format!("{:?}", back.view(i).to_record()),
             format!("{:?}", rec(99))
         );
+    }
+
+    #[test]
+    fn changes_made_while_a_save_encodes_wait_for_the_next() {
+        let mut st = IndexState::from_records((0..100).map(rec).collect());
+        assert!(st.remove(&rec(7).path));
+        let saved = st.copy_for_save();
+        assert!(st.remove(&rec(8).path));
+        st.upsert(&rec(200));
+        let mut out = Vec::new();
+        write(&mut out, &saved.to_snapshot()).unwrap();
+        let back = load(&out);
+        assert_eq!(back.len(), 99);
+        assert!(back.find(&rec(7).path).is_none());
+        assert!(back.find(&rec(8).path).is_some());
+        assert!(back.find(&rec(200).path).is_none());
     }
 
     #[test]

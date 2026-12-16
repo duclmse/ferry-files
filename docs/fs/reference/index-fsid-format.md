@@ -220,10 +220,12 @@ bounds-check it.
 
 ## Writing
 
-1. Write the whole snapshot to `<data_dir>/index.fsid.tmp`, streaming the body
+1. Copy the index's arrays in memory (about 100 bytes an entry, freed after the
+   write), so searches and changes wait only for the copy.
+2. Write the whole snapshot to `<data_dir>/index.fsid.tmp`, streaming the body
    through the zstd encoder, with `raw_len` and `data_len` as 0.
-2. Seek back, patch in `raw_len` and `data_len`, and `fsync`.
-3. Rename over `index.fsid`.
+3. Seek back, patch in `raw_len` and `data_len`, and `fsync`.
+4. Rename over `index.fsid`.
 
 A crash at any point leaves the previous snapshot intact. `fsd` saves on clean
 shutdown and, when entries have changed and no crawl is running, every

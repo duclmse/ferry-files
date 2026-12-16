@@ -28,7 +28,7 @@ const HEADER: usize = 4 + 2 + 8 + 8 + 8; // magic + version + checkpoint + raw_l
 /// of the gain.
 const ZSTD_LEVEL: i32 = 1;
 /// Threads compressing a save beside the one encoding the entries: a save
-/// of 3.7 million entries held the index for 0.85 s on one, 0.5 s on two.
+/// of 3.7 million entries took 0.85 s on one, 0.5 s on two.
 const ZSTD_WORKERS: u32 = 2;
 /// `compact_if_worth`: removed entries are dropped past one in this many.
 const COMPACT_SHARE: usize = 50;
@@ -183,34 +183,34 @@ impl MemoryStore {
         let path = data_dir.join(SNAPSHOT);
         let tmp = data_dir.join(format!("{SNAPSHOT}.tmp"));
         // The read lock holds up every change to the index while it is held,
-        // so only the entries' encoding is done under it: on more than one
-        // thread, and with the header, fsync and rename after it is let go.
-        let (file, raw_len, revision, entries, checkpoint) = {
+        // so only a copy is made under it, and encoded once it is let go.
+        let (saved, revision, entries, checkpoint) = {
             let state = self.read_state();
-            let encode = || -> std::io::Result<(File, u64)> {
-                let mut w = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
-                w.write_all(MAGIC)?;
-                w.write_all(&VERSION.to_le_bytes())?;
-                w.write_all(&state.usn_checkpoint.to_le_bytes())?;
-                // raw_len and data_len are patched in once the body is out.
-                w.write_all(&[0u8; 16])?;
-                let mut z = zstd::Encoder::new(&mut w, ZSTD_LEVEL)?;
-                // Past two workers the encoding, on this thread, is what waits.
-                let _ = z.multithread(ZSTD_WORKERS);
-                let raw_len = snapshot::write(&mut z, &state.to_snapshot())?;
-                z.finish()?;
-                let file = w.into_inner().map_err(|e| e.into_error())?;
-                Ok((file, raw_len))
-            };
-            let (file, raw_len) = encode().map_err(AppError::Io)?;
             (
-                file,
-                raw_len,
+                state.copy_for_save(),
                 state.revision(),
                 state.len(),
                 state.usn_checkpoint,
             )
         };
+        let encode = || -> std::io::Result<(File, u64)> {
+            let mut w = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
+            w.write_all(MAGIC)?;
+            w.write_all(&VERSION.to_le_bytes())?;
+            w.write_all(&checkpoint.to_le_bytes())?;
+            // raw_len and data_len are patched in once the body is out.
+            w.write_all(&[0u8; 16])?;
+            let mut z = zstd::Encoder::new(&mut w, ZSTD_LEVEL)?;
+            // Past two workers the encoding, on this thread, is what waits.
+            let _ = z.multithread(ZSTD_WORKERS);
+            let raw_len = snapshot::write(&mut z, &saved.to_snapshot())?;
+            z.finish()?;
+            let file = w.into_inner().map_err(|e| e.into_error())?;
+            Ok((file, raw_len))
+        };
+        let (file, raw_len) = encode().map_err(AppError::Io)?;
+        // As large as the index, so not kept through the fsync.
+        drop(saved);
         let finish = |mut file: File| -> std::io::Result<()> {
             let data_len = file.stream_position()? - HEADER as u64;
             file.seek(SeekFrom::Start((HEADER - 16) as u64))?;

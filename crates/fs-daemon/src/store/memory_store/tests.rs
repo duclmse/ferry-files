@@ -1284,7 +1284,7 @@ fn a_snapshot_of_another_version_is_refused() {
     store.upsert_file(&sample("/a/b.rs"));
     // Version 4: the same body, not compressed, and no raw_len.
     let mut body = Vec::new();
-    super::snapshot::write(&mut body, &store.read_state().to_snapshot()).unwrap();
+    super::snapshot::write(&mut body, &store.read_state().copy_for_save().to_snapshot()).unwrap();
     let mut file = b"FSID".to_vec();
     file.extend_from_slice(&4u16.to_le_bytes());
     file.extend_from_slice(&42u64.to_le_bytes());
