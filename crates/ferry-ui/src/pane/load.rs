@@ -62,8 +62,12 @@ impl Pane {
         self.loading_more = false;
         // A search it overtakes won't clear its flag.
         self.searching = false;
-        self.menu = None;
-        self.col_menu = None;
+        // A change followed here (fsd, another pane) lists the same folder again: an open menu
+        // stays, or it would vanish while being used in a folder that keeps changing.
+        if self.listed_of != (self.src.clone(), self.path.clone()) {
+            self.menu = None;
+            self.col_menu = None;
+        }
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (read, left, kids) = cx
@@ -185,6 +189,10 @@ impl Pane {
                 // What was selected stays selected, where it still is.
                 this.selected = folder::restore_selection(&this.entries, &chosen);
                 this.cursor = this.selected.iter().next().copied();
+                // A menu on what was picked closes once that's gone.
+                if this.menu.is_some_and(|m| m.1) && this.selected.is_empty() {
+                    this.menu = None;
+                }
                 // Listed again with nothing picked, the same folder (a change followed, or a
                 // refresh): the list stays where it is. Another folder starts at the top.
                 match this.cursor {

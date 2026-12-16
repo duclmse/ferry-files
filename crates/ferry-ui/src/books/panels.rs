@@ -290,14 +290,6 @@ impl BookView {
                 .when(here, |d| d.bg(t.hover))
                 .hover(|s| s.bg(t.hover_strong))
                 .active(|s| s.bg(t.line_strong))
-                .child(
-                    div()
-                        .w(px(24.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(t.subtle)
-                        .child(format!("{}", i + 1)),
-                )
                 .child(div().flex_1().min_w_0().truncate().child(label.clone()))
                 // The whole name, which the row may cut short.
                 .tooltip({

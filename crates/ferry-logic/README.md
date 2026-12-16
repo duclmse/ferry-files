@@ -30,13 +30,12 @@ and try again.
 
 ## Features
 
-| Feature        | Adds                                                                      |
-| -------------- | ------------------------------------------------------------------------- |
-| `zip`          | `zip` and what reads zip files: `books::epub` and `office`. On by default |
-| `test-support` | `books::epub::sample`, a small book for other crates' tests               |
+| Feature        | Adds                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------- |
+| `zip`          | `zip` and what reads zip files or their parts: `books::epub`, `books::rich` and `office`. On by default |
+| `test-support` | `books::epub::sample`, a small book for other crates' tests                                             |
 
-`--no-default-features` doesn't build at the moment: `books::rich` uses
-`books::epub` and `percent-encoding`, which come with `zip`.
+Both ways must build without warnings.
 
 ## Rules
 

@@ -27,6 +27,49 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+gpui::actions!(
+    browse,
+    [
+        Back,
+        Forward,
+        Up,
+        Into,
+        NewFolder,
+        ToggleHidden,
+        TypePath,
+        Rename,
+        Trash,
+        PutBack,
+    ]
+);
+
+/// Where the Browse dialog's keys work: not while a field in it is typed in, which has these
+/// keys itself. Settings > Keyboard changes them (`keys::COMMANDS`).
+pub const KEYS_CONTEXT: &str = "Browse && !TextField";
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    use gpui::KeyBinding;
+    let c = Some(KEYS_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("secondary-[", Back, c),
+        KeyBinding::new("secondary-left", Back, c),
+        KeyBinding::new("secondary-]", Forward, c),
+        KeyBinding::new("secondary-right", Forward, c),
+        KeyBinding::new("secondary-up", Up, c),
+        KeyBinding::new("backspace", Up, c),
+        KeyBinding::new("secondary-down", Into, c),
+        KeyBinding::new("secondary-shift-n", NewFolder, c),
+        KeyBinding::new("secondary-shift-.", ToggleHidden, c),
+        // ⇧⌘. on a Mac comes as the character Shift makes.
+        KeyBinding::new("secondary->", ToggleHidden, c),
+        KeyBinding::new("secondary-l", TypePath, c),
+        KeyBinding::new("f2", Rename, c),
+        KeyBinding::new("secondary-backspace", Trash, c),
+        KeyBinding::new("secondary-delete", Trash, c),
+        KeyBinding::new("secondary-z", PutBack, c),
+    ]);
+}
+
 /// What a pick answers: the paths picked, or None when it was cancelled.
 pub type Paths = Result<Option<Vec<PathBuf>>, String>;
 /// What a save answers: where to save, or None when it was cancelled.
@@ -652,6 +695,14 @@ impl Browse {
         }
     }
 
+    /// Goes into the folder picked, when one folder alone is.
+    fn open_picked(&mut self, cx: &mut Context<Self>) {
+        let one = self.picked.iter().next().and_then(|&i| self.entries.get(i));
+        if let Some(e) = one.filter(|e| e.dir).cloned() {
+            self.open(e.path, cx);
+        }
+    }
+
     fn keys(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // A field being typed in has these keys itself (Enter and Esc come as its events).
         let typing = self.path_field.read(cx).focused(window)
@@ -677,26 +728,8 @@ impl Browse {
             }
             "escape" => self.finish(None, cx),
             "enter" => self.confirm(cx),
-            "backspace" | "delete" if cmd => self.trash_picked(cx),
-            "backspace" => self.up(cx),
-            "up" if cmd => self.up(cx),
-            "down" if cmd => {
-                let one = self.picked.iter().next().and_then(|&i| self.entries.get(i));
-                if let Some(e) = one.filter(|e| e.dir).cloned() {
-                    self.open(e.path, cx);
-                }
-            }
-            "[" | "left" if cmd => self.go_back(cx),
-            "]" | "right" if cmd => self.go_forward(cx),
-            "n" if cmd && m.shift => self.start_new_folder(window, cx),
-            // ⇧⌘. on a Mac comes as the character Shift makes.
-            "." | ">" if cmd && (m.shift || key == ">") => {
-                self.set_view(|v| v.hidden = !v.hidden, cx)
-            }
-            "l" if cmd => self.type_path(None, window, cx),
-            "z" if cmd => self.put_back(cx),
-            "f2" => self.start_rename(window, cx),
-            "up" | "down" if !self.entries.is_empty() => {
+            // The keys Settings > Keyboard changes are actions (`bind_keys`), matched first.
+            "up" | "down" if !cmd && !self.entries.is_empty() => {
                 let last = self.entries.len() - 1;
                 let at = self.picked.iter().next().copied();
                 let i = match (key, at) {
@@ -877,6 +910,19 @@ impl Render for Browse {
             .id("browse")
             .relative()
             .track_focus(&self.focus)
+            .key_context("Browse")
+            .on_action(cx.listener(|this, _: &Back, _, cx| this.go_back(cx)))
+            .on_action(cx.listener(|this, _: &Forward, _, cx| this.go_forward(cx)))
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.up(cx)))
+            .on_action(cx.listener(|this, _: &Into, _, cx| this.open_picked(cx)))
+            .on_action(cx.listener(|this, _: &NewFolder, w, cx| this.start_new_folder(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| {
+                this.set_view(|v| v.hidden = !v.hidden, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TypePath, w, cx| this.type_path(None, w, cx)))
+            .on_action(cx.listener(|this, _: &Rename, w, cx| this.start_rename(w, cx)))
+            .on_action(cx.listener(|this, _: &Trash, _, cx| this.trash_picked(cx)))
+            .on_action(cx.listener(|this, _: &PutBack, _, cx| this.put_back(cx)))
             .on_key_down(cx.listener(Self::keys))
             .w(px(w))
             .h(px(h))

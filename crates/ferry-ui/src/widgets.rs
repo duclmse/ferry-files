@@ -694,6 +694,11 @@ fn menu_item_in(
     } else {
         (t.disabled, t.disabled)
     };
+    // "›" at the end of its keys: it opens a submenu, shown with a chevron.
+    let (keys, opens) = match keys.strip_suffix('›') {
+        Some(k) => (k.trim_end(), true),
+        None => (keys, false),
+    };
     div()
         .id(id)
         .flex()
@@ -707,6 +712,19 @@ fn menu_item_in(
         .child(icon(i, ic))
         .child(div().flex_1().child(label.into()))
         .child(div().text_xs().text_color(t.subtle).child(keys))
+        // A short line, then the chevron close after it.
+        .when(opens, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(div().w(px(1.)).h(px(14.)).bg(t.line))
+                    .child(sized_icon(Icon::Right, 12., t.subtle)),
+            )
+        })
         .when(enabled, |d| {
             d.hover(|s| s.bg(t.hover_strong))
                 .active(|s| s.bg(t.line_strong))

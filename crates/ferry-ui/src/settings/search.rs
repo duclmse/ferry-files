@@ -6,7 +6,6 @@ use super::*;
 use crate::editor::{Editor, EditorEvent};
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::fsd_service::{self as svc, FsdSettings, FsdStatus};
-use ferry_core::platform::shown;
 
 /// What the Search tab holds.
 #[derive(Default)]
@@ -204,12 +203,8 @@ impl SettingsView {
             );
             line("Version", a.version.clone());
         }
-        let native = |p: &str| ferry_core::platform::native(p).display().to_string();
         let mut link = |label, id: &'static str, path: &str, file: bool, cx: &mut Context<Self>| {
-            rows.push((
-                label,
-                path_link(id, native(path), path, file, cx).into_any_element(),
-            ));
+            rows.push((label, path_link(id, path, file, cx).into_any_element()));
         };
         link("Settings", "fsd-info-config", &st.config, true, cx);
         if let Some(l) = &st.logs {
@@ -845,7 +840,7 @@ impl SettingsView {
                                     .py_0p5()
                                     .when(i + 1 < rows, |d| d.border_b_1().border_color(t.line))
                                     .child(
-                                        path_link(("fsd-folder-path", i), shown(f), f, false, cx)
+                                        path_link(("fsd-folder-path", i), f, false, cx)
                                             .flex_1(),
                                     )
                                     .child(icon_button(
@@ -898,7 +893,7 @@ impl SettingsView {
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    path_link(("fsd-list-path", i), shown(f), f, true, cx)
+                                    path_link(("fsd-list-path", i), f, true, cx)
                                         .flex_1(),
                                 )
                                 .child(icon_button(
@@ -946,7 +941,7 @@ impl SettingsView {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(path_link("fsd-web-path", shown(dir), dir, false, cx).flex_1())
+                                .child(path_link("fsd-web-path", dir, false, cx).flex_1())
                                 .child(
                                     div()
                                         .id("fsd-web-address")

@@ -139,7 +139,7 @@ impl Pane {
         cx.notify();
     }
 
-    /// A menu item with "›" that opens `which` beside it, on hover or click.
+    /// A menu item with a chevron that opens `which` beside it, on hover or click.
     fn sub_trigger(
         &self,
         id: &'static str,
@@ -193,6 +193,8 @@ impl Pane {
     ) -> gpui::AnyElement {
         /// As wide as a submenu is likely to be, to tell whether it fits on the right.
         const SUB_W: f32 = 240.;
+        /// `menu_box`'s padding: the submenu's first item is level with the one opening it.
+        const MENU_PAD: f32 = 2.;
         let sub_at = self.sub_at.clone();
         let sub = sub.child(
             // Where it is, so a click in it doesn't count as outside the menu.
@@ -203,24 +205,19 @@ impl Pane {
         let placed = self
             .sub
             .and_then(|w| self.sub_room.borrow().get(w).copied());
-        // The scripts' submenu scrolls when there are many; the others don't.
-        let body = |left: bool| {
-            div()
-                .when(left, |d| d.pr_1())
-                .when(!left, |d| d.pl_1())
-                .child(crate::scrollbar::div(sub.occlude()))
-        };
         let menu: Option<gpui::AnyElement> = match placed {
             Some((b, window_w)) => {
+                // At the item's edge, over the menu's padding: no edge of the menu shows
+                // between them, so the submenu reads as coming out of it.
                 let left = b.right() + px(SUB_W + 8.) > window_w;
                 let (at, corner) = if left {
                     (
-                        gpui::point(b.left(), b.top() - px(6.)),
+                        gpui::point(b.left(), b.top() - px(MENU_PAD)),
                         gpui::Corner::TopRight,
                     )
                 } else {
                     (
-                        gpui::point(b.right(), b.top() - px(6.)),
+                        gpui::point(b.right(), b.top() - px(MENU_PAD)),
                         gpui::Corner::TopLeft,
                     )
                 };
@@ -230,7 +227,8 @@ impl Pane {
                             .position(at)
                             .anchor(corner)
                             .snap_to_window_with_margin(px(8.))
-                            .child(body(left)),
+                            // The scripts' submenu scrolls when there are many.
+                            .child(crate::scrollbar::div(sub.occlude())),
                     )
                     .with_priority(2)
                     .into_any_element(),

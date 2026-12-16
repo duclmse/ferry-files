@@ -3,13 +3,13 @@
 The wire contract between fsd and its clients (`fs`, and Ferry through
 ferry-core's `fsd` feature). It's the only fs crate Ferry depends on.
 
-| Module | What |
-| --- | --- |
+| Module         | What                                                                                                            |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
 | `ipc_protocol` | The messages: a `u32` length, then a postcard envelope with magic `ZFS1` and `PROTOCOL_VERSION`; 16 MiB at most |
-| `ipc_client` | The client: connect to the socket or pipe, send a request, read the reply |
-| `query_paths` | `~` and environment variables in a query's paths, filled in by the client |
-| `efu` | Everything file lists (`.efu`), read and written |
-| `attrib` | The index's file attribute bits and their Windows mapping |
+| `ipc_client`   | The client: connect to the socket or pipe, send a request, read the reply                                       |
+| `query_paths`  | `~` and environment variables in a query's paths, filled in by the client                                       |
+| `efu`          | Everything file lists (`.efu`), read and written                                                                |
+| `attrib`       | The index's file attribute bits and their Windows mapping                                                       |
 
 ## Changing the protocol
 

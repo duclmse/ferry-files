@@ -5,7 +5,6 @@
 //! too.
 
 use gpui::{App, KeyBinding, KeyBindingContextPredicate, NoAction};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// A command that can be given another key: its id (as kept), what it does, the action's name,
@@ -93,7 +92,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     ce(
         "delete",
-        "Delete (on the computer: to the Trash)",
+        "Delete (to the Trash)",
         "pane::Delete",
         "Pane",
         "delete",
@@ -384,14 +383,85 @@ pub const COMMANDS: &[Command] = &[
         "Editor || EditorFind",
         "secondary-s",
     ),
+    ce(
+        "browse_back",
+        "Browse dialog: Back",
+        "browse::Back",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-[",
+        &[("secondary-left", crate::browse::KEYS_CONTEXT)],
+    ),
+    ce(
+        "browse_forward",
+        "Browse dialog: Forward",
+        "browse::Forward",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-]",
+        &[("secondary-right", crate::browse::KEYS_CONTEXT)],
+    ),
+    ce(
+        "browse_up",
+        "Browse dialog: The folder it's in",
+        "browse::Up",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-up",
+        &[("backspace", crate::browse::KEYS_CONTEXT)],
+    ),
+    c(
+        "browse_into",
+        "Browse dialog: Go into the folder picked",
+        "browse::Into",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-down",
+    ),
+    c(
+        "browse_new_folder",
+        "Browse dialog: New folder",
+        "browse::NewFolder",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-shift-n",
+    ),
+    c(
+        "browse_hidden",
+        "Browse dialog: Show or hide hidden files",
+        "browse::ToggleHidden",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-shift-.",
+    ),
+    c(
+        "browse_type_path",
+        "Browse dialog: Type a path",
+        "browse::TypePath",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-l",
+    ),
+    c(
+        "browse_rename",
+        "Browse dialog: Rename",
+        "browse::Rename",
+        crate::browse::KEYS_CONTEXT,
+        "f2",
+    ),
+    ce(
+        "browse_trash",
+        "Browse dialog: Move to the Trash",
+        "browse::Trash",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-backspace",
+        &[("secondary-delete", crate::browse::KEYS_CONTEXT)],
+    ),
+    c(
+        "browse_put_back",
+        "Browse dialog: Put back what went to the Trash",
+        "browse::PutBack",
+        crate::browse::KEYS_CONTEXT,
+        "secondary-z",
+    ),
 ];
 
-/// Binds every key: each module's, then the changes in `changed` (command id → key).
-pub fn bind_all(
-    changed: &BTreeMap<String, String>,
-    more: &BTreeMap<String, Vec<String>>,
-    cx: &mut App,
-) {
+/// Binds every key: each module's, then the changes Settings > Keyboard made in `p`: a command's
+/// key (`keys`), the more given it (`more_keys`) and where they work (`key_context`).
+pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     cx.clear_key_bindings();
     cx.bind_keys([KeyBinding::new("secondary-q", crate::Quit, None)]);
     crate::pane::bind_keys(cx);
@@ -406,41 +476,98 @@ pub fn bind_all(
     crate::books::bind_keys(cx);
     crate::terminal::bind_keys(cx);
     crate::player::bind_keys(cx);
+    crate::browse::bind_keys(cx);
     let mut extra = vec![];
-    for cmd in COMMANDS {
-        let key = changed.get(cmd.id);
-        let others = more.get(cmd.id).map_or(&[][..], |v| v.as_slice());
-        if key.is_none() && others.is_empty() {
-            continue;
-        }
-        let Ok(predicate) = KeyBindingContextPredicate::parse(cmd.context) else {
-            continue;
-        };
-        let predicate: Rc<KeyBindingContextPredicate> = predicate.into();
-        if key.is_some() {
-            // The command's own keys do nothing where each was bound now.
-            if let Ok(off) = load(cmd.key, Box::new(NoAction), &predicate) {
+    for (cmd, keys) in changes(p) {
+        // Its own keys do nothing where each was bound now.
+        for (k, ctx) in std::iter::once((cmd.key, cmd.context)).chain(cmd.extra.iter().copied()) {
+            let Ok(pred) = KeyBindingContextPredicate::parse(ctx) else {
+                continue;
+            };
+            if let Ok(off) = load(k, Box::new(NoAction), &Rc::new(pred)) {
                 extra.extend(off);
             }
-            for (k, ctx) in cmd.extra {
-                let Ok(p) = KeyBindingContextPredicate::parse(ctx) else {
-                    continue;
-                };
-                if let Ok(off) = load(k, Box::new(NoAction), &Rc::new(p)) {
-                    extra.extend(off);
-                }
-            }
         }
-        // Bound after that, so its own key put back as another of its keys works again.
-        for k in key.into_iter().chain(others).filter(|k| !k.is_empty()) {
+        // Bound after that, so its own key put back as one of its keys works again.
+        for (k, ctx) in keys {
+            let Ok(pred) = KeyBindingContextPredicate::parse(&ctx) else {
+                continue;
+            };
+            let pred = Rc::new(pred);
             if let Ok(action) = cx.build_action(cmd.action, None) {
-                if let Ok(on) = load(k, action, &predicate) {
+                if let Ok(on) = load(&k, action, &pred) {
                     extra.extend(on);
                 }
             }
         }
     }
     cx.bind_keys(extra);
+}
+
+/// The commands `p` changes, each with all of its keys and where each works: its own (or the
+/// one given it) and the more given it, where it says (`key_context`), else its keys' own places
+/// (a key given it, or more, where its own key works).
+fn changes(p: &crate::settings::Prefs) -> Vec<(&'static Command, Vec<(String, String)>)> {
+    let mut out = vec![];
+    for cmd in COMMANDS {
+        let key = p.keys.get(cmd.id).filter(|k| !k.is_empty());
+        let given = p.keys.contains_key(cmd.id);
+        let more = p.more_keys.get(cmd.id).map_or(&[][..], |v| v.as_slice());
+        let ctx = p
+            .key_context
+            .get(cmd.id)
+            .filter(|w| KeyBindingContextPredicate::parse(w).is_ok())
+            .cloned();
+        if !given && more.is_empty() && ctx.is_none() {
+            continue;
+        }
+        let place = |own: &str| ctx.clone().unwrap_or_else(|| own.to_string());
+        let mut keys: Vec<(String, String)> = if given {
+            key.map(|k| (k.clone(), place(cmd.context)))
+                .into_iter()
+                .collect()
+        } else {
+            std::iter::once((cmd.key, cmd.context))
+                .chain(cmd.extra.iter().copied())
+                .map(|(k, ctx)| (k.to_string(), place(ctx)))
+                .collect()
+        };
+        keys.extend(
+            more.iter()
+                .filter(|k| !k.is_empty())
+                .map(|k| (k.clone(), place(cmd.context))),
+        );
+        out.push((cmd, keys));
+    }
+    out
+}
+
+/// Where command `c`'s keys work, as `p` has it: the context given it (`key_context`), else
+/// its own.
+pub fn context_of(p: &crate::settings::Prefs, c: &Command) -> String {
+    p.key_context
+        .get(c.id)
+        .cloned()
+        .unwrap_or_else(|| own_context(c))
+}
+
+/// Where command `c`'s keys work as it comes: its key's context, and any other its more keys
+/// come with, each once, joined by `||`.
+pub fn own_context(c: &Command) -> String {
+    let mut all = vec![c.context];
+    for (_, ctx) in c.extra {
+        if !all.contains(ctx) {
+            all.push(ctx);
+        }
+    }
+    all.join(" || ")
+}
+
+/// Whether `ctx` is a key context expression GPUI reads: what's wrong with it, if not.
+pub fn check_context(ctx: &str) -> Result<(), String> {
+    KeyBindingContextPredicate::parse(ctx)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// `key`, and its [`mac_twin`] when it has one, bound to `action` where `predicate` holds.
@@ -679,6 +806,60 @@ mod tests {
         }
         assert_eq!(shown("f2"), "F2");
         assert_eq!(shown(""), "None");
+    }
+
+    #[gpui::test]
+    fn a_context_given_moves_all_of_a_commands_keys(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut p = crate::settings::Prefs::default();
+            p.key_context
+                .insert("browse_back".into(), "Browse && Wide".into());
+            bind_all(&p, cx);
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let at = |key: &str, path: &[&str]| -> Option<String> {
+                let key = [gpui::Keystroke::parse(key).unwrap()];
+                let stack: Vec<gpui::KeyContext> = path
+                    .iter()
+                    .map(|c| gpui::KeyContext::parse(c).unwrap())
+                    .collect();
+                let found = keymap.bindings_for_input(&key, &stack).0;
+                found.first().map(|b| b.action().name().to_string())
+            };
+            // Names in a context are looked for in the innermost one, as GPUI does.
+            let wide = ["Ferry", "Browse Wide"];
+            assert_eq!(at("secondary-[", &wide).as_deref(), Some("browse::Back"));
+            // Its other key, which came with its own context, moved too.
+            assert_eq!(at("secondary-left", &wide).as_deref(), Some("browse::Back"));
+            assert_ne!(
+                at("secondary-[", &["Ferry", "Browse"]).as_deref(),
+                Some("browse::Back"),
+                "still where it was"
+            );
+            // The others are where they come.
+            assert_eq!(
+                at("secondary-]", &["Ferry", "Browse"]).as_deref(),
+                Some("browse::Forward")
+            );
+            assert_eq!(
+                at("f2", &["Ferry", "Browse"]).as_deref(),
+                Some("browse::Rename")
+            );
+            assert_eq!(
+                at("f2", &["Ferry", "Pane"]).as_deref(),
+                Some("pane::Rename")
+            );
+        });
+    }
+
+    #[test]
+    fn a_context_is_checked_and_shown() {
+        let back = COMMANDS.iter().find(|c| c.id == "browse_back").unwrap();
+        assert_eq!(own_context(back), crate::browse::KEYS_CONTEXT);
+        let find = COMMANDS.iter().find(|c| c.id == "find").unwrap();
+        assert_eq!(own_context(find), format!("Pane || {TYPING}"));
+        assert!(check_context("Pane && !TextField").is_ok());
+        assert!(check_context("Pane &&").is_err());
     }
 
     #[test]

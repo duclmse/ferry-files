@@ -19,7 +19,19 @@ pub(super) struct Keyboard {
     menu: Option<(gpui::Point<gpui::Pixels>, &'static str)>,
     /// The box gets the keyboard when next drawn (opened as Keyboard Shortcuts).
     pub(super) focus_query: bool,
+    /// A command's context being changed: the command, and the field it's typed in.
+    context_edit: Option<(&'static str, gpui::Entity<TextField>, gpui::Subscription)>,
+    /// That field gets the keyboard when next drawn.
+    focus_context: bool,
+    /// The Keys and Context columns' widths while dragged, before they're kept in the prefs.
+    cols: Option<[f32; 2]>,
+    /// A column's left edge being dragged: which (0 Keys, 1 Context), where the pointer started,
+    /// and the column's width then.
+    resizing: Option<(usize, f32, f32)>,
 }
+
+/// A Keys or Context column's left edge being dragged (`Keyboard::resizing` says which).
+struct KeyColResize;
 
 impl SettingsView {
     /// Gives the box that finds commands the keyboard, once it's drawn.
@@ -28,6 +40,158 @@ impl SettingsView {
             if let Some((f, _)) = &self.keyboard.query {
                 window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
             }
+        }
+        if std::mem::take(&mut self.keyboard.focus_context) {
+            if let Some((_, f, _)) = &self.keyboard.context_edit {
+                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+            }
+        }
+    }
+
+    /// Starts changing command `id`'s context: a field over it, its context chosen to type over.
+    fn edit_context(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let Some(c) = COMMANDS.iter().find(|c| c.id == id) else {
+            return;
+        };
+        let text = keys::context_of(&prefs(cx), c);
+        let field = cx.new(|cx| TextField::new(&text, 0..text.len(), cx));
+        let sub = cx.subscribe(&field, move |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(w) => this.set_context(id, w.trim().to_string(), cx),
+            FieldEvent::Cancel => {
+                this.keyboard.context_edit = None;
+                this.note = None;
+                cx.notify();
+            }
+            FieldEvent::Changed(_) => {}
+        });
+        self.keyboard.context_edit = Some((id, field, sub));
+        self.keyboard.focus_context = true;
+        self.note = Some((
+            "Where its keys work, as key contexts: Pane, Editor, !TextField, && and ||. Enter \
+             keeps it, Escape leaves it; empty puts its own back."
+                .into(),
+            false,
+        ));
+        cx.notify();
+    }
+
+    /// Gives command `id` context `ctx`, for all of its keys; empty, or its own, puts its own back. One
+    /// GPUI can't read is said, and left to be put right.
+    fn set_context(&mut self, id: &'static str, ctx: String, cx: &mut Context<Self>) {
+        let Some(c) = COMMANDS.iter().find(|c| c.id == id) else {
+            return;
+        };
+        let own = keys::own_context(c);
+        if !ctx.is_empty() && ctx != own {
+            if let Err(e) = keys::check_context(&ctx) {
+                self.note = Some((format!("Ferry can't read that context: {e}"), true));
+                cx.notify();
+                return;
+            }
+        }
+        self.set(
+            move |p| {
+                if ctx.is_empty() || ctx == own {
+                    p.key_context.remove(id);
+                } else {
+                    p.key_context.insert(id.to_string(), ctx);
+                }
+            },
+            cx,
+        );
+        self.keyboard.context_edit = None;
+        self.note = None;
+        self.bind_keys(cx);
+        cx.notify();
+    }
+
+    /// The Keys and Context columns' widths: as being dragged, else as kept.
+    fn key_cols(&self, p: &Prefs) -> [f32; 2] {
+        self.keyboard
+            .cols
+            .or(p.key_cols)
+            .unwrap_or([KEYS_W, CONTEXT_W])
+    }
+
+    /// The column heads, above the list (which scrolls under them). The Keys and Context columns'
+    /// left edges, dragged, make them wider or narrower.
+    fn key_heads(&self, [keys_w, context_w]: [f32; 2], cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let dragging = self.keyboard.resizing.map(|r| r.0);
+        let grip = |n: usize, w: f32| {
+            let group = SharedString::from(format!("key-grip-{n}"));
+            div()
+                .id(("key-grip", n))
+                .absolute()
+                // In the gap before the column.
+                .left(px(-7.))
+                .top_0()
+                .h_full()
+                .w(px(6.))
+                .cursor(gpui::CursorStyle::ResizeColumn)
+                .group(group.clone())
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(2.5))
+                        .top(px(3.))
+                        .bottom(px(3.))
+                        .w(px(1.))
+                        .bg(if dragging == Some(n) {
+                            t.accent
+                        } else {
+                            t.line
+                        })
+                        .group_hover(group, |s| s.bg(t.accent)),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, _| {
+                        this.keyboard.resizing = Some((n, f32::from(ev.position.x), w));
+                    }),
+                )
+                .on_drag(KeyColResize, |_, _, _, cx| cx.new(|_| gpui::Empty))
+        };
+        let keys_grip = grip(0, keys_w);
+        let context_grip = grip(1, context_w);
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .gap_2()
+            .py_1()
+            .border_b_1()
+            .border_color(t.line)
+            .text_xs()
+            .text_color(t.muted)
+            .child(div().flex_1().min_w_0().child("Command"))
+            .child(
+                div()
+                    .relative()
+                    .w(px(keys_w))
+                    .flex_none()
+                    .child("Keys")
+                    .child(keys_grip),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w(px(context_w))
+                    .flex_none()
+                    .child("Context")
+                    .child(context_grip),
+            )
+            // Over the change button.
+            .child(div().w(px(24.)).flex_none())
+    }
+
+    /// A column dragged and let go: its width is kept.
+    fn end_key_resize(&mut self, cx: &mut Context<Self>) {
+        if self.keyboard.resizing.take().is_some() {
+            if let Some(cols) = self.keyboard.cols.take() {
+                self.set(move |p| p.key_cols = Some(cols), cx);
+            }
+            cx.notify();
         }
     }
 
@@ -71,12 +235,15 @@ impl SettingsView {
         self.note = None;
         if let Some(key) = key {
             let p = prefs(cx);
-            let ctx = COMMANDS.iter().find(|c| c.id == id).map(|c| c.context);
+            let ctx = COMMANDS
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| main_context(&p, c));
             // Another command has it, where this one works: it's taken from that one, its own
             // key or one given it, which is left without it.
-            let taken = COMMANDS
-                .iter()
-                .find(|c| c.id != id && Some(c.context) == ctx && keys_of(&p, c.id).contains(&key));
+            let taken = COMMANDS.iter().find(|c| {
+                c.id != id && Some(main_context(&p, c)) == ctx && keys_of(&p, c.id).contains(&key)
+            });
             if let Some(other) = taken {
                 let (oid, k) = (other.id, key.clone());
                 self.set(move |p| take_key(p, oid, &k), cx);
@@ -120,7 +287,7 @@ impl SettingsView {
 
     fn bind_keys(&self, cx: &mut Context<Self>) {
         let p = prefs(cx);
-        keys::bind_all(&p.keys, &p.more_keys, cx);
+        keys::bind_all(&p, cx);
     }
 
     /// Gives command `id` `key`; None puts its own back, alone.
@@ -150,11 +317,15 @@ impl SettingsView {
             |p| {
                 p.keys.clear();
                 p.more_keys.clear();
+                p.key_context.clear();
             },
             cx,
         );
         self.bind_keys(cx);
-        self.note = Some(("Every command has its own key again.".into(), false));
+        self.note = Some((
+            "Every command has its own keys again, where they work as they come.".into(),
+            false,
+        ));
         cx.notify();
     }
 
@@ -184,46 +355,20 @@ impl SettingsView {
             .enumerate()
             .filter(|(_, c)| {
                 let shown: Vec<String> = keys_of(&p, c.id).iter().map(|k| keys::shown(k)).collect();
-                shows(c.what, &shown.join(" "))
+                shows(
+                    &format!("{} {}", c.what, keys::context_of(&p, c)),
+                    &shown.join(" "),
+                )
             })
             .collect();
-        let k = crate::pane::keys;
+        let code = crate::theme::code_font(cx);
+        let [keys_w, context_w] = self.key_cols(&p);
+        let heads = (!commands.is_empty()).then(|| self.key_heads([keys_w, context_w], cx));
         // Keys that are the same everywhere, not commands to change: found by the box too.
         let fixed: Vec<(&str, &str, String)> = [
-            ("Browse dialog", "Back", k("⌘[", "Ctrl+[")),
-            ("Browse dialog", "Forward", k("⌘]", "Ctrl+]")),
-            (
-                "Browse dialog",
-                "The folder it's in",
-                k("⌘↑ or ⌫", "Ctrl+Up or Backspace"),
-            ),
-            (
-                "Browse dialog",
-                "Go into the folder picked",
-                k("⌘↓", "Ctrl+Down"),
-            ),
-            ("Browse dialog", "New folder", k("⇧⌘N", "Ctrl+Shift+N")),
-            (
-                "Browse dialog",
-                "Show or hide hidden files",
-                k("⇧⌘.", "Ctrl+Shift+."),
-            ),
-            (
-                "Browse dialog",
-                "Type a path",
-                k("⌘L, / or ~", "Ctrl+L, / or ~"),
-            ),
-            ("Browse dialog", "Rename", "F2"),
-            (
-                "Browse dialog",
-                "Move to the Trash",
-                k("⌘⌫", "Ctrl+Backspace"),
-            ),
-            (
-                "Browse dialog",
-                "Put back what went to the Trash",
-                k("⌘Z", "Ctrl+Z"),
-            ),
+            ("Browse dialog", "Type a path from its start", "/ or ~"),
+            ("Browse dialog", "Pick the one above or below", "↑ or ↓"),
+            ("Browse dialog", "Open or pick", "Enter"),
             ("Browse dialog", "Go to a name", "Type its first letters"),
             ("Menus and dialogs", "Close", "Esc"),
             ("Forms", "The next field", "Tab"),
@@ -233,13 +378,32 @@ impl SettingsView {
         .filter(|(place, what, key)| shows(&format!("{place} {what}"), key))
         .collect();
         let none = commands.is_empty() && fixed.is_empty();
-        // The box stays on top; only the list under it scrolls.
+        // The box and the column heads stay on top; only the list under them scrolls.
         div()
             .size_full()
             .pt_4()
             .px_4()
             .flex()
             .flex_col()
+            .on_drag_move(cx.listener(
+                |this, ev: &gpui::DragMoveEvent<KeyColResize>, _, cx| {
+                    if let Some((n, x0, w0)) = this.keyboard.resizing {
+                        let mut cols = this.key_cols(&prefs(cx));
+                        let min = [80., 120.][n];
+                        cols[n] = (w0 + x0 - f32::from(ev.event.position.x)).clamp(min, 600.);
+                        this.keyboard.cols = Some(cols);
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_key_resize(cx)),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_key_resize(cx)),
+            )
             .child(
                 div()
                     .flex_none()
@@ -252,12 +416,13 @@ impl SettingsView {
                     .child(icon_button(
                         "key-reset-all",
                         Icon::Restore,
-                        "Reset all shortcuts: every command gets its own key back",
-                        !p.keys.is_empty() || !p.more_keys.is_empty(),
+                        "Reset all shortcuts: every command gets its own keys back, where they work as they come",
+                        !p.keys.is_empty() || !p.more_keys.is_empty() || !p.key_context.is_empty(),
                         t,
                         cx.listener(|this, _, _, cx| this.reset_all_keys(cx)),
                     )),
             )
+            .children(heads)
             .child(
                 div()
                     .id("keys-list")
@@ -300,7 +465,16 @@ impl SettingsView {
                     .border_b_1()
                     .border_color(t.line)
                     .child(div().flex_1().min_w_0().child(c.what))
-                    .map(|d| {
+                    .child(
+                        div()
+                            .w(px(keys_w))
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .map(|d| {
                         if changing {
                             d.child(div().text_color(t.accent).child("Press a key…"))
                         } else if own.is_empty() {
@@ -327,6 +501,45 @@ impl SettingsView {
                     }))
                     .when(adding, |d| {
                         d.child(div().text_color(t.accent).child("Press a key…"))
+                    }),
+                    )
+                    // Where its keys work, as GPUI's key contexts say it; the whole of it on hover.
+                    .child({
+                        let ctx = keys::context_of(&p, c);
+                        let editing = self
+                            .keyboard
+                            .context_edit
+                            .as_ref()
+                            .filter(|e| e.0 == id)
+                            .map(|e| e.1.clone());
+                        let cell = div()
+                            .w(px(context_w))
+                            .flex_none()
+                            .min_w_0()
+                            .font_family(code.clone())
+                            .text_xs();
+                        match editing {
+                            Some(field) => cell.child(field).into_any_element(),
+                            None => {
+                                let tip: SharedString =
+                                    format!("{ctx}\n\nClick to change where its keys work").into();
+                                cell.id(("key-context", i))
+                                    .truncate()
+                                    .cursor_pointer()
+                                    .text_color(if p.key_context.contains_key(id) {
+                                        t.accent
+                                    } else {
+                                        t.subtle
+                                    })
+                                    .hover(|s| s.text_color(t.accent))
+                                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.edit_context(id, cx)),
+                                    )
+                                    .child(ctx)
+                                    .into_any_element()
+                            }
+                        }
                     })
                     .child(
                         div()
@@ -421,6 +634,23 @@ impl SettingsView {
                 changed,
                 cx,
                 |this, id, cx| this.set_key(id, None, cx),
+            ))
+            .child(crate::widgets::separator(t))
+            .child(item(
+                "key-m-context",
+                Icon::Edit,
+                "Change where its keys work…",
+                true,
+                cx,
+                |this, id, cx| this.edit_context(id, cx),
+            ))
+            .child(item(
+                "key-m-context-reset",
+                Icon::Restore,
+                "Put its own context back",
+                p.key_context.contains_key(id),
+                cx,
+                |this, id, cx| this.set_context(id, String::new(), cx),
             ));
         Some(
             gpui::deferred(
@@ -460,6 +690,18 @@ fn take_key(p: &mut Prefs, id: &str, key: &str) {
             p.more_keys.remove(id);
         }
     }
+}
+
+/// The Keys and Context columns' widths as they come.
+const KEYS_W: f32 = 200.0;
+const CONTEXT_W: f32 = 300.0;
+
+/// Where `c`'s own key works, as `p` has it: the context given it, else its own.
+fn main_context(p: &Prefs, c: &keys::Command) -> String {
+    p.key_context
+        .get(c.id)
+        .cloned()
+        .unwrap_or_else(|| c.context.to_string())
 }
 
 /// A key, as on a keycap: its words in a box, in `fg`.

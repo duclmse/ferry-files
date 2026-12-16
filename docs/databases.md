@@ -26,12 +26,12 @@ asks which kind it's talking to. A session gives:
 `Caps` says what a driver can do (schemas, transactions, cancel, edits, keyset paging); the view
 hides the rest. Each column carries its database type name.
 
-| Driver | Notes |
-| --- | --- |
-| SQLite (`db/sqlite.rs`, rusqlite) | One thread per session owns the connection. Tables page by key (rowid or primary key), else by `OFFSET`. Typed SQL's unfinished results are let go after 10 minutes, as they hold a read transaction. |
-| PostgreSQL (`db/postgres.rs`, tokio-postgres + rustls) | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it. |
-| MySQL, MariaDB (`crates/ferry-db-mysql`) | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third. |
-| Redis, Valkey (`crates/ferry-db-redis`) | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI. |
+| Driver                                                 | Notes                                                                                                                                                                                                 |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite (`db/sqlite.rs`, rusqlite)                      | One thread per session owns the connection. Tables page by key (rowid or primary key), else by `OFFSET`. Typed SQL's unfinished results are let go after 10 minutes, as they hold a read transaction. |
+| PostgreSQL (`db/postgres.rs`, tokio-postgres + rustls) | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it.                 |
+| MySQL, MariaDB (`crates/ferry-db-mysql`)               | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third.                                                            |
+| Redis, Valkey (`crates/ferry-db-redis`)                | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI.                            |
 
 A server can be reached through one of the SFTP connections: `db/tunnel.rs` runs the computer's
 `ssh -L` for the session's life.
@@ -46,7 +46,7 @@ User data comes first, here as everywhere in Ferry.
 - **Read-only by default.** A connection changes nothing until "Allow changes" is turned on,
   and the driver enforces it: SQLite opens with `SQLITE_OPEN_READ_ONLY`; Postgres sets its
   session read-only and runs in a `READ ONLY` transaction; MySQL sets `SESSION TRANSACTION READ
-  ONLY` and accepts only reading statements; Redis allows only its list of reading commands.
+ONLY` and accepts only reading statements; Redis allows only its list of reading commands.
 - **Grid edits are staged** and saved in one transaction, showing the SQL first. An error rolls
   the whole save back and names the row.
 - **Destructive SQL asks twice.** `DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`, and

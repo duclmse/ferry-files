@@ -451,13 +451,22 @@ impl Pane {
             format!("{} · {}", folder::kind(&e), folder::human_size(e.size))
         };
         let picture: gpui::AnyElement = match got {
-            Some(img) => gpui::img(gpui::ImageSource::Render(img))
-                .size(px(PICTURE))
-                .object_fit(gpui::ObjectFit::Contain)
-                .into_any_element(),
+            Some(img) => {
+                // As big as fits, at its own shape: a wide picture is no taller than it is, so
+                // it sits right on the name rather than in the middle of a square.
+                let s = img.size(0);
+                let (w, h) = (s.width.0.max(1) as f32, s.height.0.max(1) as f32);
+                let k = (PICTURE - PICTURE_GAP) / w.max(h);
+                gpui::img(gpui::ImageSource::Render(img))
+                    .w(px((w * k).round()))
+                    .h(px((h * k).round()))
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .into_any_element()
+            }
             _ => gpui::svg()
                 .path(if e.dir { Icon::Folder } else { Icon::File }.path())
                 .size(px(48.))
+                .mb_1()
                 .text_color(if e.dir { t.accent } else { t.subtle })
                 .into_any_element(),
         };
@@ -477,10 +486,12 @@ impl Pane {
             .when(chosen && !self.active, |d| d.bg(t.hover))
             .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))
             .child(
+                // At the bottom of its square, just over the name.
                 div()
                     .size(px(PICTURE))
+                    .pb(px(PICTURE_GAP))
                     .flex()
-                    .items_center()
+                    .items_end()
                     .justify_center()
                     .child(picture),
             )

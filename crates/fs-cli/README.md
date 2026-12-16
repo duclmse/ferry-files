@@ -20,5 +20,6 @@ IPC path in fsd's config (`--config FILE`, or the default). `~` and environment
 variables in a query's paths are filled in here, as fsd may run under another
 account.
 
-The query language: [docs/fs/reference/query-language.md](../../docs/fs/reference/query-language.md).
+The query language:
+[docs/fs/reference/query-language.md](../../docs/fs/reference/query-language.md).
 Using fs and fsd: [docs/fs/USAGE.md](../../docs/fs/USAGE.md).

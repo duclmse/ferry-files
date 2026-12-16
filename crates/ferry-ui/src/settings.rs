@@ -95,6 +95,13 @@ pub struct Prefs {
     /// keys.
     #[serde(default)]
     pub more_keys: std::collections::BTreeMap<String, Vec<String>>,
+    /// Where a command's keys work, changed in Settings > Keyboard: command id → its `when`
+    /// (GPUI's key context expression), for all of its keys.
+    #[serde(default)]
+    pub key_context: std::collections::BTreeMap<String, String>,
+    /// Settings > Keyboard's Keys and When columns' widths, once dragged.
+    #[serde(default)]
+    pub key_cols: Option<[f32; 2]>,
     /// Database connections used before (passwords in the keychain).
     #[serde(default)]
     pub db_conns: Vec<crate::db::connect::Saved>,
@@ -251,6 +258,8 @@ impl Default for Prefs {
             script_places: vec![],
             keys: Default::default(),
             more_keys: Default::default(),
+            key_context: Default::default(),
+            key_cols: None,
             db_conns: vec![],
             secrets_in_ferry: false,
             sidebar_w: sidebar_w(),
@@ -746,12 +755,11 @@ impl SettingsView {
     }
 }
 
-/// A path of the computer's (an app path, `shown` as it reads) that shows its folder in Ferry
-/// when clicked (for a file, the folder it's in), in the accent colour under the pointer. Its
-/// click isn't the click of the row it's in.
+/// A path of the computer's (an app path), written as the computer writes it ("C:\Users\me" on
+/// Windows), that shows its folder in Ferry when clicked (for a file, the folder it's in), in the
+/// accent colour under the pointer. Its click isn't the click of the row it's in.
 fn path_link(
     id: impl Into<gpui::ElementId>,
-    shown: impl Into<SharedString>,
     path: &str,
     file: bool,
     cx: &mut Context<SettingsView>,
@@ -777,7 +785,7 @@ fn path_link(
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(SettingsEvent::ShowFolder(folder.clone()))
                 }))
-                .child(shown.into()),
+                .child(ferry_core::platform::shown(path)),
         )
 }
 
@@ -893,8 +901,8 @@ impl Render for SettingsView {
                     cx.stop_propagation();
                 }
             }))
-            .w(px(760.))
-            .h(px(560.))
+            .w(px(960.))
+            .h(px(680.))
             .max_w_full()
             .max_h_full()
             .flex()
