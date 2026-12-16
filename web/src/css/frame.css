@@ -118,12 +118,12 @@ body.sidebar-open #sidebar-toggle {
 /* ── The strip above the pane, and the pane ── */
 
 header,
-.content-split-container {
+.panes-split {
   margin-left: var(--activity);
 }
 
 body.sidebar-open header,
-body.sidebar-open .content-split-container {
+body.sidebar-open .panes-split {
   margin-left: calc(var(--activity) + var(--sidebar-w));
 }
 
@@ -157,18 +157,80 @@ header {
   background: none;
 }
 
-.content-split-container {
+/* The room for one pane or two, each a rounded box of its own with the frame between them. */
+.panes-split {
   height: calc(100dvh - var(--strip) - var(--inset));
   margin-right: var(--inset);
   margin-bottom: var(--inset);
+}
+
+.content-split-container {
   background: var(--bg);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
-body.sidebar-open .content-split-container {
-  margin-left: calc(var(--activity) + var(--sidebar-w));
+/* `display: flex` would show them all the same. */
+.content-split-container[hidden],
+.pane-split-handle[hidden] {
+  display: none;
+}
+
+/* A preview leaves the list some room; in a pane with none to leave, it covers the list. */
+.content-split-container {
+  container: pane / inline-size;
+}
+
+.preview-pane.open:not(.maximized) {
+  max-width: calc(100% - 240px);
+}
+
+@container pane (max-width: 480px) {
+  .preview-pane.open:not(.maximized) {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    max-width: none;
+    border-left: none;
+    z-index: 80;
+  }
+
+  .split-handle.visible {
+    display: none;
+  }
+}
+
+/* A short address bar keeps the path and its buttons: New folder is also F7 and in the list's
+   menu, as Upload is. */
+.main {
+  container: files / inline-size;
+}
+
+#pane-close {
+  flex-shrink: 0;
+}
+
+@container files (max-width: 380px) {
+  .address-bar.in-folder .addr-actions {
+    display: none;
+  }
+}
+
+/* Only the pane the keys, the search box and the URL act on has the accent's edge. */
+.content-split-container.active-pane {
+  border-color: var(--accent);
+}
+
+.pane-split-handle {
+  width: var(--inset);
+  background: none;
+  touch-action: none;
+}
+
+.pane-split-handle:hover,
+.pane-split-handle:active {
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
 }
 
 .preview-pane {
@@ -292,11 +354,11 @@ body.sidebar-open .content-split-container {
 
 @media (max-width: 768px) {
   body.sidebar-open header,
-  body.sidebar-open .content-split-container {
+  body.sidebar-open .panes-split {
     margin-left: var(--activity);
   }
 
-  .content-split-container {
+  .panes-split {
     margin-right: 4px;
     margin-bottom: 4px;
   }

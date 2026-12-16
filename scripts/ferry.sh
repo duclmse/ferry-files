@@ -822,6 +822,8 @@ path_patterns = ["**/.git/**", "**/node_modules/**", "**/target/**"]
 [api]
 rest_port    = $port
 grpc_enabled = false
+# The web page's sign-in: this computer's user name and password.
+os_login     = true 
 $listens
 EOF
     fi

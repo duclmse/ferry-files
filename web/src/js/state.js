@@ -1,4 +1,5 @@
 import { load, persist } from "./utils/utils.js";
+import { Trail } from "./trail.js";
 
 // Served by fsd, the page talks to where it came from. Opened as a file, or from Vite's dev
 // server, it starts at fsd's usual local address (its `rest_port`) until Settings says.
@@ -16,7 +17,7 @@ function makePane(id) {
     id, // "a" | "b"
     rootEl: null, // this pane's DOM root, set by panes.js once it's mounted
     previewEl: null, // this pane's own preview-pane root, set by panes.js
-    debounceTimer: null,
+    trail: new Trail(), // where it has been, for its own Back and Forward
     ctxTarget: null,
     search: {
       query: "",
@@ -78,6 +79,11 @@ export function activePane() {
 
 export function paneById(id) {
   return state.panes.find((p) => p.id === id);
+}
+
+/** The panes on the page: both when it's split. */
+export function shownPanes() {
+  return state.panes.filter((p) => p.rootEl && !p.rootEl.hidden);
 }
 
 export function persistSearch(pane = activePane()) {

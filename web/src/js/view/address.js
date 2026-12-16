@@ -3,7 +3,9 @@ import { q, elementEvt, removeClass, toggleClass } from "../utils/dom.js";
 import { html } from "../utils/html.js";
 import { crumbs as pathCrumbs, parentOf } from "../utils/path.js";
 import { debug } from "../utils/utils.js";
-import { goHome, openFolderInApp } from "../ui/ui-input.js";
+import { goHome, openFolderInApp, goToPlace } from "../ui/ui-input.js";
+import { noteHistory } from "../search.js";
+import { shownPanes } from "../state.js";
 
 function _buildFolderBreadcrumb(pane, currentPath) {
   if (!currentPath) {
@@ -79,8 +81,29 @@ export function createAddressController(pane) {
   // A click here fires this pane's capture-phase mousedown first (panes.js), so the shared
   // `openFolderInApp`/`goHome` (which act on whichever pane is active) already target this pane.
 
-  elementEvt(q(".addr-back", pane.rootEl), "click", () => history.back());
-  elementEvt(q(".addr-forward", pane.rootEl), "click", () => history.forward());
+  const _back = q(".addr-back", pane.rootEl);
+  const _forward = q(".addr-forward", pane.rootEl);
+
+  // One pane alone goes through the browser's history, as the browser's own buttons do. Beside
+  // another, whose steps are in there too, it goes through its own.
+  const _alone = () => shownPanes().length < 2;
+
+  /** Back and Forward can be pressed or not. */
+  function syncNav() {
+    if (_back) _back.disabled = !_alone() && !pane.trail.can(-1);
+    if (_forward) _forward.disabled = !_alone() && !pane.trail.can(1);
+  }
+
+  function _step(by) {
+    if (_alone()) return history.go(by);
+    const place = pane.trail.step(by);
+    if (place === undefined) return;
+    noteHistory(true);
+    goToPlace(pane, place);
+  }
+
+  elementEvt(_back, "click", () => _step(-1));
+  elementEvt(_forward, "click", () => _step(1));
 
   elementEvt(_addrUp, "click", () => {
     const from = addressPath();
@@ -132,5 +155,5 @@ export function createAddressController(pane) {
     }
   });
 
-  return { addressPath, renderAddress, renderFolderAddress, updateColViewAddress };
+  return { syncNav, addressPath, renderAddress, renderFolderAddress, updateColViewAddress };
 }

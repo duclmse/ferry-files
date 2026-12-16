@@ -1,5 +1,6 @@
-import { escHtml, PAGE_SIZE, debug, q } from "./utils/utils.js";
-import { state, activePane } from "./state.js";
+import { escHtml, PAGE_SIZE, debug, q, persist } from "./utils/utils.js";
+import { state, activePane, shownPanes } from "./state.js";
+import { placeOf } from "./trail.js";
 import { fetchResults, ensureDrivesProbed, forgetListings } from "./server/fetch.js";
 import { narrowed } from "./server/query.js";
 import { renderList, renderThumbs, renderStacks, renderPagination } from "./view/index.js";
@@ -25,6 +26,26 @@ export function parseUrlParams() {
     case: p.has("cs") ? p.get("cs") === "1" : null,
     ww: p.has("ww") ? p.get("ww") === "1" : null,
   };
+}
+
+let _entry = 0;
+/** The number of the history entry the page was last at. */
+export const entryShown = () => _entry;
+
+/** Writes where the panes are into the browser's history: the URL is the active pane's place, and
+ *  the entry holds both panes', for Back and a reload. `push` makes an entry of its own. */
+export function noteHistory(push = false) {
+  const panes = Object.fromEntries(shownPanes().map((p) => [p.id, p.trail.now]));
+  const place = activePane().trail.now;
+  if (place === undefined) return;
+  // `n`: how many entries of the page's are before it, for `goToEntry` to tell Back from Forward.
+  _entry = (globalThis.history.state?.n ?? 0) + (push ? 1 : 0);
+  const entry = { panes, active: state.activePaneId, n: _entry };
+  const url = place ? "?" + place : globalThis.location.pathname;
+  if (push) globalThis.history.pushState(entry, "", url);
+  else globalThis.history.replaceState(entry, "", url);
+  // For the next time the right pane is opened, in another tab or after this one is closed.
+  if (panes.b !== undefined) persist("placeB", panes.b);
 }
 
 // ── Drives (default-view fallback — see fetch.js's probeDrives for the caveats) ──
@@ -60,29 +81,11 @@ export function createSearchController(pane) {
   // The page shown, for `refreshShown`.
   let _offset = 0;
 
-  function updateUrl({ path = null } = {}) {
-    // Only the pane the browser's URL/back-forward describes drives it: switching panes is a
-    // local UI action, not a navigation worth a history entry.
-    if (pane.id !== state.activePaneId) return;
-    const p = new URLSearchParams();
-    const { sort, asc, filter, size, date, regex, caseSensitive, wholeWord, query } = pane.search;
-    if (query) p.set("query", query);
-    if (path) p.set("path", path);
-    if (sort !== "name") p.set("by", sort);
-    if (!asc) p.set("asc", "0");
-    if (filter !== "all") p.set("type", filter);
-    if (size !== "any") p.set("size", size);
-    if (date !== "any") p.set("dm", date);
-    if (pane.view !== "list") p.set("view", pane.view);
-    if (regex) p.set("re", "1");
-    if (caseSensitive) p.set("cs", "1");
-    if (wholeWord) p.set("ww", "1");
-    const search = p.toString();
-    globalThis.history.pushState(
-      { path, query },
-      "",
-      search ? "?" + search : globalThis.location.pathname
-    );
+  /** The pane went somewhere: a step in its trail, and in the browser's history. */
+  function updateUrl() {
+    const moved = pane.trail.go(placeOf(pane));
+    noteHistory(moved);
+    pane.controller.address.syncNav();
   }
 
   // Drives are probed lazily and cached on state.drives (see fetch.js). If this is the
@@ -271,7 +274,7 @@ export function createSearchController(pane) {
     }
     // Where it was scrolled to, and the item focused, to find again once drawn.
     const scroller = mainContent().parentElement;
-    const keep = quiet && { top: mainContent().scrollTop, outer: scroller?.scrollTop ?? 0, focused: document.activeElement?.closest?.(".main-content [data-name]")?.dataset };
+    const keep = quiet && { top: mainContent().scrollTop, outer: scroller?.scrollTop ?? 0, focused: mainContent().contains(document.activeElement) && document.activeElement.closest("[data-name]")?.dataset };
 
     debug("[search] rendering view", { pane: pane.id, view: pane.view, items: filtered.length, offset });
     const content = renderView(pane, pane.view, filtered, query);
@@ -292,15 +295,7 @@ export function createSearchController(pane) {
     pane.results.loading = false;
   }
 
-  function scheduleSearch() {
-    clearTimeout(pane.debounceTimer);
-    pane.debounceTimer = setTimeout(() => {
-      updateUrl();
-      doSearch();
-    }, 500);
-  }
-
-  return { doSearch, refreshShown, scheduleSearch, updateUrl };
+  return { doSearch, refreshShown, updateUrl };
 }
 
 /** The active pane's search, for the shared chrome (search box, filter dropdown, settings). */

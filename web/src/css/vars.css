@@ -250,11 +250,6 @@ body {
 }
 
 @media (max-width: 480px) {
-  .content-split-container {
-    height: calc(100vh - 50px);
-    height: calc(100dvh - 50px); /* dynamic viewport — adjusts when browser chrome shows/hides */
-  }
-
   .preview-pane {
     display: none;
   }

@@ -8,7 +8,7 @@ import "./ui-complete.js";
 import "./ui-overlays.js";
 import "./ui-settings.js";
 
-export { readUrlParams, openFolderInApp, goHome, syncSearchBox } from "./ui-input.js";
+export { readUrlParams, openFolderInApp, showPlace, goToPlace, goHome, syncSearchBox } from "./ui-input.js";
 export { initFilterUI, closeSearchTypeDrop, setFilter } from "./ui-filter.js";
 
 const ctxMenu = id("ctx-menu");
@@ -27,6 +27,7 @@ elementEvt(document, "click", () => {
 
 initSidebar({
   doSearch: (...args) => activePane().controller.search.doSearch(...args),
+  updateUrl: () => activePane().controller.search.updateUrl(),
   openFolderInApp,
   searchInput,
   searchClear,

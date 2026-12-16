@@ -14,7 +14,8 @@ keyboard navigation.
 `scripts/ferry.sh run web` opens the page in the browser (`run --web` opens it beside the desktop app): it builds it first when a source
 is newer, uses an fsd already running on the config (turning its REST server on if it's off, and
 saying so if the page it serves isn't the one built), and otherwise runs a debug fsd until Ctrl+C.
-Without a config of yours it writes one to `target/ferry-run/`, on port 7780, watching the repo.
+Without a config of yours it writes one to `target/ferry-run/`, on port 7780, watching the repo,
+where the page signs in with this computer's user name and password (`os_login`).
 
 The steps:
 
@@ -92,6 +93,8 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | File                 | Responsibility                                                                                                                               |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `state.js`           | Single global `state` object. No side effects — import freely.                                                                               |
+| `panes.js`           | The one or two panes: which is active, opening and closing the right one, the handle between them, `goToEntry()` for the browser's Back and Forward |
+| `trail.js`           | Pure: `placeOf(pane)` and `readPlace(place)` (a pane's folder, search and view as the URL's query string), `Trail` (one pane's own Back and Forward) |
 | `utils.js`           | Formatting, `escHtml`/`highlight`, `persist`/`load`, file-type detection (`is`, `getIcon`), toast/context-menu helpers, `initSwipe`, `debug` |
 | **Server layer** (`server/`) | |
 | `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
@@ -110,7 +113,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Ctrl/Cmd+Z |
 | `files/keys.js`      | Ferry's file keys where a browser allows them: F2, F7, copy/cut/paste, select all, Ctrl/Cmd+. (hidden), up, Ctrl/Cmd+L, F5/F6, Delete and Cmd+Backspace, the column view's arrows, typing a name |
 | `files/rename-many.js` | Rename many: find and replace, a name with `{n}` and `{date}`, case, shown before renaming |
-| `search.js`          | `doSearch(offset, {quiet})`, `refreshShown(changed)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
+| `search.js`          | `doSearch(offset, {quiet})`, `refreshShown(changed)`, `parseUrlParams()`, `updateUrl()`, `noteHistory(push)`                                                                    |
 | `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched in one request), `zipEntries`, `zipEntry`, `zipUnpack` (an entry's bytes the page fetched itself), `zipWrite`, `tarScan` |
 | `ui/dialog.js`       | The page's questions: `askText` (a name, checked as typed), `askYes` (Cancel focused when it destroys something); `dialogOpen` keeps the list's keys off |
 | `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
@@ -142,10 +145,14 @@ and `/watch_paths`, and Update index posts `/reindex`.
 
 ### Boot (`index.js`)
 
-1. `initFinderResizing()`, `initPreviewResizing()`, `updateSortMenu()`, `setViewButtons()`, `initFilterUI()` — restore persisted UI state to controls.
-2. `readUrlParams()` — parses `?query=&path=&view=&by=&type=…` from the URL, writes into `state`, syncs controls. Returns `path` if a folder path was in the URL.
-3. **If a path was in the URL** → `openFolderInApp(path)` (see below).  
-   **If a query was in the URL** → `doSearch(0)`.
+1. `signIn()`, then `initPanes(history.state)`: after a reload each pane goes where the history entry says. Otherwise the left one follows the URL (`readUrlParams()`), and the right one, if it was open, goes where it was last (`placeB` in localStorage).
+2. `followChanges()`.
+
+### Two panes (`panes.js`)
+
+- Each pane has its own folder, search, order, view, selection, preview, terminal and Back and Forward (`pane.trail`). The header's search box and filters, the keys, the sidebar and the URL act on the active one, the only one with the accent's edge (`.active-pane`): the one last clicked or that the keyboard is in.
+- The right pane opens where it was last, or the first time where the left one is. Its ✕ or the header's split button closes it, which ends its preview and its shell. 768px wide or less, only the left one shows.
+- A history entry holds both panes' places, so the browser's Back undoes the last step in whichever pane made it. A pane's own Back button goes through its trail while there are two, and through the browser's history when it's alone.
 
 ### User types in the search box (`ui-input.js`)
 
@@ -175,7 +182,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 3. Calls `renderFinderView()` to paint the existing column state immediately.
 4. `navigateFinderToPath(folderPath)` walks each path segment:
    - For each segment, calls `openFinderFolder(parentColIdx, …)` which calls `fetchFolderContents()` and pushes a new column into `state.finder.cols`.
-5. `updateUrl({ path: folderPath })` pushes to history.
+5. `updateUrl()` adds a step to the pane's trail and to the browser's history.
 
 ### Clicking a ZIP file (`view/finder.js` → `zip-viewer.js`)
 

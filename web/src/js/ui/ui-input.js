@@ -2,6 +2,7 @@
 import { persist, debug, id, q, elementEvt, addClass, removeClass, toggleClass } from "../utils/utils.js";
 import { persistSearch, activePane } from "../state.js";
 import { doSearch, parseUrlParams, updateUrl } from "../search.js";
+import { readPlace } from "../trail.js";
 import { parseSearchBox, parseBool } from "./ui-search.js";
 import { initFilterUI, updateModButtons } from "./ui-filter.js";
 import { VIEWS } from "./ui-view.js";
@@ -11,12 +12,27 @@ import { serverPath, typedPath } from "../utils/path.js";
 const searchInput = id("search-input");
 const searchClear = id("search-clear");
 
+// What was typed and isn't searched for yet: run by its timer, or before another pane is active.
+let _typed = null;
+let _typedTimer = null;
+
+function forgetTyped() {
+  clearTimeout(_typedTimer);
+  _typed = null;
+}
+
+/** Searches now for what was just typed, in the pane it was typed for. */
+export function flushSearchBox() {
+  const run = _typed;
+  forgetTyped();
+  run?.();
+}
+
 /** The search box's value and controls reflect the pane that's now active. */
 export function syncSearchBox() {
   const pane = activePane();
-  searchInput.value = pane.search.folderPath
-    ? `path:${typedPath(pane.search.folderPath)}`
-    : pane.search.query;
+  const { query, folderPath } = pane.search;
+  searchInput.value = [query, folderPath && `path:${typedPath(folderPath)}`].filter(Boolean).join(" ");
   toggleClass(searchClear, "visible", !!searchInput.value);
   pane.controller.view.updateSortMenu();
   initFilterUI();
@@ -66,19 +82,34 @@ export async function openFolderInApp(folderPath) {
   const pane = activePane();
   pane.search.query = "";
   pane.search.folderPath = folderPath;
-  searchInput.value = `path:${typedPath(folderPath)}`;
-  addClass(searchClear, "visible");
-  updateUrl({ path: folderPath });
+  updateUrl();
+  syncSearchBox();
+  await showPlace(pane);
+}
 
-  if (pane.view === "col") {
-    const { finder, preview } = pane.controller;
-    if (!pane.finder.cols.length) pane.finder.cols = [createEmptyCol()];
-    preview.clearPreview();
-    finder.renderColView();
-    await finder.navigateColToPath(folderPath);
-  } else {
-    doSearch(0);
+/** Lists or searches what `pane` is at, in its view. */
+export async function showPlace(pane) {
+  const { query, folderPath } = pane.search;
+  if (pane.view !== "col" || query || !folderPath) return pane.controller.search.doSearch(0);
+  const { finder, preview } = pane.controller;
+  if (!pane.finder.cols.length) pane.finder.cols = [createEmptyCol()];
+  preview.clearPreview();
+  finder.renderColView();
+  await finder.navigateColToPath(folderPath);
+}
+
+/** Puts `pane` at `place` (trail.js) and shows it, without a step in any history. */
+export function goToPlace(pane, place) {
+  const { search, view } = readPlace(place);
+  Object.assign(pane.search, search);
+  if (VIEWS.includes(view) && pane.view !== view) {
+    pane.controller.preview.clearPreview();
+    pane.view = view;
   }
+  pane.controller.view.setViewButtons(pane.view);
+  pane.controller.address.syncNav();
+  if (pane === activePane()) syncSearchBox();
+  return showPlace(pane);
 }
 
 function applyParsedSearch(parsed) {
@@ -125,7 +156,7 @@ function applyParsedSearch(parsed) {
 
   pane.search.query = query;
   pane.search.folderPath = path;
-  updateUrl(path ? { path } : undefined);
+  updateUrl();
   doSearch(0);
 }
 
@@ -134,8 +165,8 @@ elementEvt(searchInput, "input", () => {
   const pane = activePane();
   const raw = searchInput.value;
   toggleClass(searchClear, "visible", !!raw);
-  clearTimeout(pane.debounceTimer);
-  pane.debounceTimer = setTimeout(() => {
+  forgetTyped();
+  _typed = () => {
     if (!raw.trim()) {
       pane.search.query = "";
       pane.search.folderPath = null;
@@ -144,13 +175,14 @@ elementEvt(searchInput, "input", () => {
       return;
     }
     applyParsedSearch(parseSearchBox(raw));
-  }, 400);
+  };
+  _typedTimer = setTimeout(flushSearchBox, 400);
 });
 
 elementEvt(searchInput, "keydown", (e) => {
   const pane = activePane();
   if (e.key === "Escape") {
-    clearTimeout(pane.debounceTimer);
+    forgetTyped();
     searchInput.value = "";
     pane.search.query = "";
     pane.search.folderPath = null;
@@ -160,7 +192,7 @@ elementEvt(searchInput, "keydown", (e) => {
     return;
   }
   if (e.key === "Enter") {
-    clearTimeout(pane.debounceTimer);
+    forgetTyped();
     const raw = searchInput.value;
     if (!raw.trim()) {
       pane.search.query = "";
@@ -181,6 +213,7 @@ elementEvt(searchInput, "keydown", (e) => {
 
 elementEvt(searchClear, "click", () => {
   debug("[ui] search clear click");
+  forgetTyped();
   const pane = activePane();
   searchInput.value = "";
   pane.search.query = "";
@@ -195,6 +228,7 @@ elementEvt(searchClear, "click", () => {
 // ─── Home — back to the drives / welcome screen (header logo, breadcrumb ⌂)
 export function goHome() {
   debug("[ui] go home");
+  forgetTyped();
   const pane = activePane();
   searchInput.value = "";
   pane.search.query = "";

@@ -34,19 +34,19 @@
 /* ─── LAYOUT SHIFT WHEN SIDEBAR IS OPEN (desktop) ─── */
 
 header,
-.content-split-container {
+.panes-split {
   transition: margin-left 0.22s ease;
 }
 
 body.sidebar-open header,
-body.sidebar-open .content-split-container {
+body.sidebar-open .panes-split {
   margin-left: 240px;
 }
 
 /* On mobile, sidebar overlays (no layout shift) */
 @media (max-width: 768px) {
   body.sidebar-open header,
-  body.sidebar-open .content-split-container {
+  body.sidebar-open .panes-split {
     margin-left: 0;
   }
 

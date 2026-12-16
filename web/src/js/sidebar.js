@@ -161,7 +161,7 @@ export function updateSidebarActive(query, folderPath) {
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 
-export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClear }) {
+export function initSidebar({ doSearch, updateUrl, openFolderInApp, searchInput, searchClear }) {
   _recentsBody = id("sb-recents-body");
   _bookmarksBody = id("sb-bookmarks-body");
   _placesBody = id("sb-places-body");
@@ -214,6 +214,7 @@ export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClea
       activePane().search.folderPath = null;
       searchInput.value = item.dataset.query;
       addClass(searchClear, "visible");
+      updateUrl();
       doSearch();
     }
   });
@@ -239,6 +240,7 @@ export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClea
       activePane().search.folderPath = null;
       searchInput.value = item.dataset.query;
       addClass(searchClear, "visible");
+      updateUrl();
       doSearch();
     }
   });

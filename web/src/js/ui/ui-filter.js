@@ -40,7 +40,7 @@ export function setNarrow(change) {
   Object.assign(pane.search, change);
   persistSearch(pane);
   initFilterUI();
-  updateUrl(pane.search.folderPath ? { path: pane.search.folderPath } : undefined);
+  updateUrl();
   doSearch();
 }
 

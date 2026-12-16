@@ -1,5 +1,6 @@
 import { persist, load, debug, q, qa, elementEvt, qEvt, PAGE_SIZE, toggleClass } from "../utils/utils.js";
 import { persistSearch } from "../state.js";
+import { showPlace } from "./ui-input.js";
 
 const SORT_LABELS = {
   name: "Name",
@@ -76,7 +77,7 @@ export function createViewController(pane) {
     persist("view", view);
     setViewButtons(view);
     pane.controller.search.updateUrl();
-    if (view === "col" || pane.search.query || pane.search.folderPath) pane.controller.search.doSearch(0);
+    if (view === "col" || pane.search.query || pane.search.folderPath) showPlace(pane);
   }
 
   // ─── Column chooser

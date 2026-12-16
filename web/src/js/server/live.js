@@ -3,12 +3,12 @@
 // EventSource, which can't send the token.
 import { debug } from "../utils/utils.js";
 import { base, fsdHeaders } from "./server.js";
-import { state } from "../state.js";
+import { shownPanes } from "../state.js";
 
 /** Refreshes whichever pane(s) are showing a folder `changed(path)` holds for — a file change
  *  could land in either pane's folder, not just the active one. */
 function refreshShown(changed) {
-  for (const pane of state.panes) pane.controller.search.refreshShown(changed);
+  for (const pane of shownPanes()) pane.controller.search.refreshShown(changed);
 }
 
 // The most folders a notice names (fs-protocol's NOTICE_FOLDERS): one naming that many may have
