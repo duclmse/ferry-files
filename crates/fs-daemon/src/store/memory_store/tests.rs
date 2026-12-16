@@ -630,6 +630,73 @@ fn archive_members_share_the_archive_entry() {
 }
 
 #[test]
+fn an_archives_entries_are_found_however_they_were_added() {
+    let store = make_store();
+    let member = |zip: &str, p: &str| {
+        let mut r = sample(&format!("{zip}!/{p}"));
+        r.archive_path = Some(zip.into());
+        r
+    };
+    let x = "/a/x.zip";
+    // Before the archive itself, so with no parent, and after it; in folders
+    // listed and not; and in an archive inside it.
+    store.upsert_file(&member(x, "early.rs"));
+    store.upsert_file(&member(x, "e/early.rs"));
+    store.upsert_file(&dir("/a"));
+    store.upsert_file(&sample(x));
+    for p in [
+        "late.rs",
+        "d",
+        "d/f.rs",
+        "in.zip",
+        "in.zip!/deep.rs",
+        "q/r/s.rs",
+    ] {
+        store.upsert_file(&member(x, p));
+    }
+    // Others' entries, and real files with names like it.
+    let others = [
+        member("/a/x.zip2", "f.rs"),
+        member("/a/y.zip", "f.rs"),
+        member("/b/x.zip", "f.rs"),
+        sample("/a/x.zip!"),
+        sample("/a/x.zip!y/f.rs"),
+        sample("/a/x.zip/f.rs"),
+    ];
+    for r in &others {
+        store.upsert_file(r);
+    }
+    // Its parent is the file above, not the archive.
+    store.upsert_file(&member(x, "last.rs"));
+
+    let scan = || {
+        let mut v = paths(
+            store
+                .search_conditions(&[Condition::ArchiveOf(x.into())], 100)
+                .unwrap(),
+        );
+        v.sort();
+        v
+    };
+    let mut found = store.paths_in_archive(x);
+    found.sort();
+    assert_eq!(found.len(), 9);
+    assert_eq!(found, scan());
+
+    assert_eq!(store.remove_archive_entries(x), 9);
+    assert!(scan().is_empty() && store.paths_in_archive(x).is_empty());
+    assert_eq!(store.remove_archive_entries(x), 0);
+    assert!(store.get_by_path(x).unwrap().is_some());
+    for r in &others {
+        assert!(store.get_by_path(&r.path).unwrap().is_some(), "{}", r.path);
+    }
+    // Indexed again after the archive's own entry went.
+    store.upsert_file(&member(x, "d/f.rs"));
+    store.remove_file(x);
+    assert_eq!(store.remove_archive_entries(x), 1);
+}
+
+#[test]
 fn compaction_keeps_ghost_ancestors_and_snapshot_round_trips() {
     let dir_path = TempDir::new().unwrap();
     let store = MemoryStore::new(dir_path.path()).unwrap();

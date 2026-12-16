@@ -486,9 +486,9 @@ impl MemoryStore {
     pub fn paths_in_archive(&self, archive_path: &str) -> Vec<String> {
         let state = self.read_state();
         state
-            .iter()
-            .filter(|e| e.is_archive() && e.with_archive_path(|a| a == Some(archive_path)))
-            .map(|e| e.path_string())
+            .archive_members(archive_path)
+            .into_iter()
+            .map(|i| state.view(i).path_string())
             .collect()
     }
 

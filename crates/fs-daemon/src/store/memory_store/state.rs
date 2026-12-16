@@ -797,6 +797,41 @@ impl IndexState {
         out
     }
 
+    /// The live entries of the archive at `archive`, those of archives inside
+    /// it included, by following links as `descendants` does. They are the
+    /// entries whose `archive_path` it is: an indexed member's path always
+    /// begins with its archive's, then `!/`.
+    pub(super) fn archive_members(&self, archive: &str) -> Vec<u32> {
+        let inside = format!("{archive}!");
+        let mut stack: Vec<u32> = Vec::new();
+        if let Some(a) = self.find_any(archive) {
+            stack.extend(self.linked(a).filter(|&c| !self.tail_starts_folder(c)));
+        }
+        // A file or folder really named `x.zip!` would be their parent instead.
+        if let Some(d) = self.find_any(&inside) {
+            stack.extend(self.linked(d));
+        }
+        // Those indexed before the archive itself have no parent.
+        stack.extend(
+            self.orphans
+                .range::<str, _>((
+                    std::ops::Bound::Included(inside.as_str()),
+                    std::ops::Bound::Unbounded,
+                ))
+                .take_while(|(k, _)| k.starts_with(&inside))
+                .flat_map(|(_, v)| v.iter().copied()),
+        );
+        let mut out = Vec::new();
+        while let Some(i) = stack.pop() {
+            stack.extend(self.linked(i));
+            let e = self.view(i);
+            if self.is_live(i) && e.is_archive() && e.with_archive_path(|a| a == Some(archive)) {
+                out.push(i);
+            }
+        }
+        out
+    }
+
     /// The live entries in folder `dir` (`Reach::Children`) or anywhere under
     /// it (`Reach::Descendants`), in entry order: all a scan for `parent:` or
     /// a `path:` prefix needs to read. `dir` is matched regardless of ASCII

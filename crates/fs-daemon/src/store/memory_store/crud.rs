@@ -366,7 +366,16 @@ impl MemoryStore {
     }
 
     pub fn remove_archive_entries(&self, archive_path: &str) -> usize {
-        self.remove_where(|e| e.is_archive() && e.with_archive_path(|a| a == Some(archive_path)))
+        // Run for each archive crawled: reading every entry to find its own
+        // held the write lock for half a second a time on a whole disk, with
+        // searches and file changes waiting behind it.
+        let mut state = self.write_state();
+        let hits = state.archive_members(archive_path);
+        for &i in &hits {
+            state.remove_at(i);
+        }
+        state.maybe_compact();
+        hits.len()
     }
 
     // -----------------------------------------------------------------------
