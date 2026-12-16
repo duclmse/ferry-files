@@ -215,10 +215,7 @@ impl Ferry {
         let dir = dirname(&path);
         let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
             tabs.iter()
-                .position(|p| {
-                    let p = p.read(cx);
-                    p.src == "pc" && p.path == dir
-                })
+                .position(|p| Self::shows(p, "pc", &dir, cx))
                 .map(|i| (side, i))
         });
         let pane = match at {

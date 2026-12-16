@@ -166,7 +166,7 @@ impl Pane {
     /// Whether this is a Search tab, said when asked to make or paste something in it: its
     /// results aren't a folder to put things in.
     fn no_folder_here(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.global.is_none() {
+        if !self.is_search() {
             return false;
         }
         self.tell(

@@ -70,6 +70,7 @@ impl Pane {
                 })
                 .detach();
             }
+            Reopen::SearchHere(q) => self.search_here_for(q, cx),
             Reopen::DbFile(path) if self.src == "pc" => {
                 let name = basename(&path).to_string();
                 self.open_file(
@@ -142,6 +143,7 @@ impl Pane {
             "{n} found on this computer for {query}{}.",
             if complete { "" } else { " (the first ones)" }
         )));
+        self.in_folder = None;
         self.global = Some(query);
     }
 
@@ -507,6 +509,7 @@ impl Pane {
     /// Shows what the filter box's text matches in the folder, from the top.
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
         self.found = None;
+        self.in_folder = None;
         self.refilter();
         self.selected.clear();
         self.cursor = None;
@@ -524,21 +527,37 @@ impl Pane {
         self.filter_text.clear();
         self.bad_filter = None;
         self.found = None;
+        self.in_folder = None;
         self.refilter();
         self.selected.clear();
         self.cursor = None;
         cx.notify();
     }
 
-    /// Searches for `q` typed in the address box: as Enter in the filter box does, the box
-    /// showing it.
+    /// Searches for `q` typed in the address box, as Enter in the filter box does, the tab a
+    /// Search tab from now on. Back goes to what it showed.
     pub(super) fn search_typed(&mut self, q: String, cx: &mut Context<Self>) {
-        self.filter_text = q.clone();
-        if let Some((f, _)) = &self.filter {
-            let f = f.clone();
-            f.update(cx, |f, cx| f.set_text(&q, cx));
-        }
+        let was = self.here();
+        self.back.push(was);
+        self.forward.clear();
+        self.global = None;
+        self.search_here_for(q, cx);
+        // The tab is kept with its search.
+        cx.emit(PaneEvent::Moved);
+    }
+
+    fn search_here_for(&mut self, q: String, cx: &mut Context<Self>) {
+        self.set_filter_text(&q, cx);
+        self.in_folder = Some(q.clone());
         self.search(q, cx);
+    }
+
+    /// Puts `text` in the filter, and in its box when that's open.
+    pub(super) fn set_filter_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.filter_text = text.to_string();
+        if let Some((f, _)) = &self.filter {
+            f.clone().update(cx, |f, cx| f.set_text(text, cx));
+        }
     }
 
     /// Searches the folder and its subfolders for names with `text` in them (* and ? match any run
@@ -548,6 +567,9 @@ impl Pane {
         // With a kind, size or date chosen, no name is needed: everything of it is looked for.
         if text.is_empty() && self.narrow == (0, 0, 0) {
             return;
+        }
+        if self.in_folder.is_some() {
+            self.in_folder = Some(text.clone()).filter(|q| !q.is_empty());
         }
         let narrow = self.narrow;
         let (dev, dir) = (self.dev.clone(), self.path.clone());

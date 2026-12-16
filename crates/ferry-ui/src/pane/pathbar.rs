@@ -583,6 +583,7 @@ impl Pane {
     pub(in crate::pane) fn search_crumb(
         &self,
         q: String,
+        place: String,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = theme(cx);
@@ -607,12 +608,7 @@ impl Pane {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(format!("“{q}”")),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(t.muted)
-                    .child(format!("on this {}", platform::COMPUTER)),
-            )
+            .child(div().flex_none().text_color(t.muted).child(place))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {

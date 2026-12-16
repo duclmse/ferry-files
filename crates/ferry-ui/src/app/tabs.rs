@@ -80,12 +80,17 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
         let side = self.active.min(self.panes.len() - 1);
-        let (src, path) = at.unwrap_or_else(|| {
-            let p = self.panes[side].read(cx);
-            (p.src.clone(), p.path.clone())
-        });
-        let view = self.panes[side].read(cx).view;
+        let shown = self.panes[side].read(cx);
+        let view = shown.view;
+        // The same folder again has the same columns; another starts them.
+        let ((src, path), root) = match at {
+            Some(at) => (at, None),
+            None => ((shown.src.clone(), shown.path.clone()), shown.col_root()),
+        };
         let tab = self.pane_at(src, path, view, cx);
+        if root.is_some() {
+            tab.update(cx, |p, cx| p.restore_columns(root, cx));
+        }
         self.watch(&tab, cx);
         let at = self.tab_on[side] + 1;
         self.tabs[side].insert(at, tab.clone());
@@ -111,8 +116,10 @@ impl Ferry {
             };
             let mut p = Pane::new(st, start, cx);
             p.view = view;
-            if !mac {
-                p.go(&src, path, cx);
+            if mac {
+                p.restore_columns(None, cx);
+            } else {
+                p.open_place(&src, path, cx);
             }
             p
         })
@@ -180,13 +187,14 @@ impl Ferry {
             p.view = sp.view();
             p.preview_on = sp.preview;
             (p.tree, p.group) = (sp.tree, sp.group);
-            p.reopen = sp.reopen();
             p.list_w = sp.list_w.clone();
             if src == "pc" {
                 p.restore_columns(sp.col_root.clone(), cx);
             } else {
-                p.go(&src, path, cx);
+                p.open_place(&src, path, cx);
             }
+            // Last, as going to a folder drops it.
+            p.reopen = sp.reopen();
             p
         });
         let lens: Vec<usize> = self.tabs.iter().map(Vec::len).collect();
@@ -759,6 +767,47 @@ impl Ferry {
         self.panes[self.active.min(self.panes.len() - 1)].clone()
     }
 
+    /// The active pane when its tab shows files, else a new tab beside it: a folder gone to from a
+    /// Search or database tab, a book, the player or a preview filling the pane leaves that as it
+    /// is.
+    pub(super) fn files_pane(&mut self, cx: &mut Context<Self>) -> Entity<Pane> {
+        let pane = self.active_pane();
+        let p = pane.read(cx);
+        if p.kind() == crate::pane::TabKind::Files && !p.covered(cx) {
+            return pane;
+        }
+        self.add_tab(cx)
+    }
+
+    /// As `open_tab` on the shown folder, for where there's no window at hand: the tab is made
+    /// and shown now, and gets the keyboard right after.
+    pub(super) fn add_tab(&mut self, cx: &mut Context<Self>) -> Entity<Pane> {
+        let side = self.active.min(self.panes.len() - 1);
+        let (src, path, view) = {
+            let p = self.panes[side].read(cx);
+            (p.src.clone(), p.path.clone(), p.view)
+        };
+        let tab = self.pane_at(src, path, view, cx);
+        self.watch(&tab, cx);
+        let at = self.tab_on[side] + 1;
+        self.tabs[side].insert(at, tab.clone());
+        self.tab_on[side] = at;
+        self.panes[side] = tab.clone();
+        self.remember(cx);
+        cx.notify();
+        let (handle, me, new) = (self.window, cx.entity(), tab.clone());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                me.update(cx, |this, cx| {
+                    if this.active_pane() == new {
+                        this.activate(side, window, cx);
+                    }
+                })
+            });
+        });
+        tab
+    }
+
     /// One pane or two side by side.
     pub(super) fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panes.len() > 1 {
@@ -779,7 +828,7 @@ impl Ferry {
             let st = self.st.clone();
             let second = cx.new(|cx| {
                 let mut p = Pane::new(st, path.clone(), cx);
-                p.go(&src, path, cx);
+                p.open_place(&src, path, cx);
                 p
             });
             self.add_pane(second, cx);

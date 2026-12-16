@@ -67,7 +67,7 @@ impl Ferry {
         self.show_panel(v.into(), sub, cx);
     }
 
-    /// Connect to a database server; what's opened shows in the active pane. `at`: a kept
+    /// Connect to a database server; what's opened shows in a tab of its own. `at`: a kept
     /// connection to show, and whether to connect with it at once.
     pub(super) fn open_databases(&mut self, at: Option<(usize, bool)>, cx: &mut Context<Self>) {
         let saved = prefs(cx).db_conns;
@@ -108,7 +108,7 @@ impl Ferry {
                         .find_map(|d| d.view.upgrade())
                         .and_then(|v| this.db_pane(&v, cx))
                         .and_then(|(side, tab)| this.tabs.get(side)?.get(tab).cloned())
-                        .unwrap_or_else(|| this.active_pane());
+                        .unwrap_or_else(|| this.add_tab(cx));
                     let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
                     let dir = saved.scripts_dir();
                     pane.update(cx, |p, cx| p.open_db_session(s, a, t, d, dir, cx));
@@ -180,7 +180,7 @@ impl Ferry {
             }
             ScriptsEvent::Edit(path) => {
                 this.panel = None;
-                let pane = this.active_pane();
+                let pane = this.files_pane(cx);
                 pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
                 cx.notify();
             }
@@ -233,7 +233,7 @@ impl Ferry {
             }
             DupesEvent::Show { src, path } => {
                 this.panel = None;
-                let pane = this.active_pane();
+                let pane = this.files_pane(cx);
                 pane.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
                 cx.notify();
             }
@@ -374,7 +374,7 @@ impl Ferry {
                 SettingsEvent::RemoveServer(id) => this.remove_server(id.clone(), cx),
                 SettingsEvent::Edit(path) => {
                     this.close_settings(window, cx);
-                    let pane = this.active_pane();
+                    let pane = this.files_pane(cx);
                     pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
                 }
                 SettingsEvent::Restored { src, dir } => {
@@ -395,7 +395,7 @@ impl Ferry {
                 }
                 SettingsEvent::ShowFolder(path) => {
                     this.close_settings(window, cx);
-                    let pane = this.active_pane();
+                    let pane = this.files_pane(cx);
                     pane.update(cx, |p, cx| p.show_from_settings(path.clone(), cx));
                     pane.read(cx).focus(window);
                 }

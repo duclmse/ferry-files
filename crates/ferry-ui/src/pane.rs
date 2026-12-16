@@ -128,8 +128,17 @@ pub enum TabKind {
 #[derive(Clone, Debug)]
 pub enum Reopen {
     Search(String),
+    /// A search from the path bar, in the tab's folder.
+    SearchHere(String),
     DbFile(String),
     DbConn(crate::db::connect::Saved),
+}
+
+/// Where a tab was, for Back and Forward: its device and folder, and the search shown there.
+struct Past {
+    src: String,
+    path: String,
+    search: Option<Reopen>,
 }
 
 /// What a pane tells the window.
@@ -311,8 +320,8 @@ pub struct Pane {
     pub label: String,
     /// The folder shown, as an app path.
     pub path: String,
-    back: Vec<(String, String)>,
-    forward: Vec<(String, String)>,
+    back: Vec<Past>,
+    forward: Vec<Past>,
     /// Where to go if the folder being listed can't be (`go_or`).
     fallback: Option<String>,
     /// A folder listed a page at a time (on an Everything or fsd server): how many of its items
@@ -492,6 +501,9 @@ pub struct Pane {
     /// What fsd found anywhere on the computer, shown in place of the folder (a Search tab):
     /// the search. Going to a folder ends it.
     pub global: Option<String>,
+    /// What was searched for from the path bar, in the folder shown and its subfolders (a Search
+    /// tab too). The filter box's searches aren't this: they're the folder's, narrowed.
+    pub in_folder: Option<String>,
     /// What to open again once the folder is listed: a tab put back from the last run.
     pub reopen: Option<Reopen>,
     /// Results waiting for the folder being listed, to be shown in its place.
@@ -566,7 +578,7 @@ impl Pane {
     /// elsewhere isn't worth a listing nobody sees.
     pub fn reload(&mut self, shown: bool, cx: &mut Context<Self>) {
         // A Search tab's results aren't the folder under them: they stay until asked again.
-        if self.global.is_some() {
+        if self.is_search() {
             return;
         }
         if shown {
@@ -699,6 +711,7 @@ impl Pane {
             from_view: Default::default(),
             pending_select: None,
             global: None,
+            in_folder: None,
             reopen: None,
             pending_found: None,
             pending_act: None,
@@ -758,13 +771,50 @@ impl Pane {
 
     /// Shows `path` on `src` (the history remembers where it was).
     pub fn go(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
-        if src == self.src && path == self.path {
+        // The folder under a search's results is somewhere else than the results.
+        if src == self.src && path == self.path && !self.is_search() {
             return;
         }
-        let was = (self.src.clone(), self.path.clone());
+        let was = self.here();
+        if self.is_search() {
+            // A result: its folder isn't one gone down to from the folder under the results.
+            self.col_root = Some((src.to_string(), path.clone()));
+        }
         if self.switch(src, path, cx) {
             self.back.push(was);
             self.forward.clear();
+        }
+    }
+
+    /// Where the tab is, for Back and Forward.
+    fn here(&self) -> Past {
+        Past {
+            src: self.src.clone(),
+            path: self.path.clone(),
+            search: self.search_shown(),
+        }
+    }
+
+    /// The search a Search tab shows: anywhere on the computer, or from its path bar.
+    pub fn search_shown(&self) -> Option<Reopen> {
+        match (&self.global, &self.in_folder) {
+            (Some(q), _) => Some(Reopen::Search(q.clone())),
+            (None, Some(q)) => Some(Reopen::SearchHere(q.clone())),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether this is a Search tab.
+    pub(crate) fn is_search(&self) -> bool {
+        self.global.is_some() || self.in_folder.is_some()
+    }
+
+    /// A Search tab is a folder's again.
+    fn end_search(&mut self, cx: &mut Context<Self>) {
+        self.global = None;
+        if self.in_folder.take().is_some() {
+            // Or the folder would be filtered by the words searched for.
+            self.set_filter_text("", cx);
         }
     }
 
@@ -824,15 +874,21 @@ impl Pane {
         }
     }
 
-    /// As `go`, the column view then starting at `path`: a place opened from the path or the
-    /// sidebar. Here already, the columns start there.
+    /// As `go`, the column view then starting at `path`: what opens a folder from anywhere but the
+    /// files listed (the path, the sidebar, the palette, a panel). Here already, the columns start
+    /// there. `go` alone is for going on from the folder shown, which keeps its columns.
     pub fn open_place(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
         self.col_root = Some((src.to_string(), path.clone()));
-        if src == self.src && path == self.path {
+        if src == self.src && path == self.path && !self.is_search() {
             self.load(cx);
         } else {
             self.go(src, path, cx);
         }
+    }
+
+    /// The column view starts at `root` on `src`, for a folder in it about to be shown.
+    pub fn start_columns(&mut self, src: &str, root: String) {
+        self.col_root = Some((src.to_string(), root));
     }
 
     /// As `go`, to `path` or, when it can't be listed (it's gone), to `fallback`.
@@ -849,6 +905,9 @@ impl Pane {
         self.fallback = None;
         match self.st.source(Some(src)) {
             Ok(dev) => {
+                // A search Back was to run again, its folder not listed yet.
+                self.reopen = None;
+                self.end_search(cx);
                 if src != self.src {
                     self.label = dev.label();
                     self.dev = dev;
@@ -870,9 +929,10 @@ impl Pane {
 
     /// A device went: a pane showing it goes back to the computer's home folder.
     pub fn device_gone(&mut self, src: &str, home: String, cx: &mut Context<Self>) {
-        self.back.retain(|(s, _)| s != src);
-        self.forward.retain(|(s, _)| s != src);
+        self.back.retain(|p| p.src != src);
+        self.forward.retain(|p| p.src != src);
         if self.src == src {
+            self.col_root = Some(("pc".into(), home.clone()));
             self.switch("pc", home, cx);
         }
     }
@@ -926,7 +986,7 @@ impl Pane {
     /// Lists again when one of `dirs`, changed, is shown here (`shows`), the columns too when
     /// it's one of theirs.
     pub fn relist_if_shown(&mut self, dirs: &[&str], cx: &mut Context<Self>) {
-        if self.global.is_some() || !dirs.iter().any(|d| self.shows(d)) {
+        if self.is_search() || !dirs.iter().any(|d| self.shows(d)) {
             return;
         }
         if dirs.iter().any(|d| self.in_column(d)) {
@@ -947,30 +1007,18 @@ impl Pane {
         self.show_file(src, path, cx);
     }
 
-    /// Shows `path` on `src` selected, in its folder.
+    /// Shows `path` on `src` selected, in its folder, where the column view then starts.
     pub fn show_file(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
         self.pending_select = Some(path);
-        if src == self.src && dir == self.path {
-            self.load(cx);
-        } else {
-            self.reveal_root(src, &dir);
-            self.go(src, dir, cx);
-        }
+        self.open_place(src, dir, cx);
     }
 
-    /// Shows the folder `path` on `src`, asked for from elsewhere (Settings, a panel): unlike a
-    /// place opened from the sidebar or the path bar, the column view keeps the folders it's in.
-    pub fn show_folder(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
-        self.reveal_root(src, &path);
-        self.go(src, path, cx);
-    }
-
-    /// Shows the computer's folder `path`, asked for in Settings: as `show_folder`, but for one of
+    /// Shows the computer's folder `path`, asked for in Settings: as `open_place`, but for one of
     /// Ferry's own, whose columns start at the "ferry-files" folder it's in.
     pub fn show_from_settings(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(root) = ferry_core::settings::own_folder(&path) else {
-            return self.show_folder("pc", path, cx);
+            return self.open_place("pc", path, cx);
         };
         self.col_root = Some(("pc".to_string(), root));
         if self.src == "pc" && self.path == path {
@@ -978,26 +1026,6 @@ impl Pane {
         } else {
             self.go("pc", path, cx);
         }
-    }
-
-    /// Where the column view starts for `dir`, shown from elsewhere: the first column stays when
-    /// `dir` is in it, else it's the home folder when `dir` is in that, else the top, so the
-    /// folders on the way are there to go back up through (`next_root` would start at `dir`).
-    fn reveal_root(&mut self, src: &str, dir: &str) {
-        let kept = self
-            .col_root
-            .as_ref()
-            .is_some_and(|(s, r)| s == src && (r == dir || crate::app::inside(r, dir)));
-        if kept {
-            return;
-        }
-        let home = crate::places::home();
-        let root = if src == "pc" && (dir == home || crate::app::inside(&home, dir)) {
-            home
-        } else {
-            "/".to_string()
-        };
-        self.col_root = Some((src.to_string(), root));
     }
 
     /// Whether a video or sound plays in the tab: in its player or its preview.
@@ -1012,18 +1040,26 @@ impl Pane {
     pub fn kind(&self) -> TabKind {
         if self.dbv.is_some() {
             TabKind::Database
-        } else if self.global.is_some() {
+        } else if self.is_search() {
             TabKind::Search
         } else {
             TabKind::Files
         }
     }
 
+    /// Whether the files are hidden behind what's read or played: a book, the player, or the
+    /// preview filling the pane.
+    pub fn covered(&self, cx: &App) -> bool {
+        self.book.is_some()
+            || self.player.is_some()
+            || (self.preview_shown() && self.view != View::Code && self.preview.read(cx).max)
+    }
+
     /// The tab's name: the database's, the search's, else the folder's.
     pub fn tab_name(&self, cx: &App) -> SharedString {
-        match (self.kind(), &self.dbv, &self.global) {
-            (TabKind::Database, Some((v, _)), _) => v.read(cx).name().into(),
-            (TabKind::Search, _, Some(q)) => format!("Search: {q}").into(),
+        match (&self.dbv, self.global.as_ref().or(self.in_folder.as_ref())) {
+            (Some((v, _)), _) => v.read(cx).name().into(),
+            (None, Some(q)) => format!("`{q}`").into(),
             _ => folder_name(&self.label, &self.path),
         }
     }
@@ -1034,6 +1070,12 @@ impl Pane {
         match self.kind() {
             TabKind::Files if self.src == "pc" => self.shown_path(&self.path).into(),
             TabKind::Files => format!("{}: {}", self.label, self.path).into(),
+            TabKind::Search if self.global.is_none() => format!(
+                "{} in {}",
+                self.tab_name(cx),
+                folder_name(&self.label, &self.path)
+            )
+            .into(),
             _ => self.tab_name(cx),
         }
     }

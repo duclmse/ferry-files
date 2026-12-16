@@ -375,15 +375,15 @@ impl Ferry {
                     // Once the pane has the keyboard, so the action goes to it.
                     window.defer(cx, move |window, cx| window.dispatch_action(a, cx));
                 }
-                PaletteEvent::Run(Cmd::Go(src, path)) => {
-                    pane.update(cx, |p, cx| p.open_place(src, path.clone(), cx))
-                }
-                PaletteEvent::Run(Cmd::Show(path)) => {
-                    pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx))
-                }
-                PaletteEvent::Run(Cmd::Open(src, e)) => {
-                    pane.update(cx, |p, cx| p.open_found(src, e.clone(), cx))
-                }
+                PaletteEvent::Run(Cmd::Go(src, path)) => this
+                    .files_pane(cx)
+                    .update(cx, |p, cx| p.open_place(src, path.clone(), cx)),
+                PaletteEvent::Run(Cmd::Show(path)) => this
+                    .files_pane(cx)
+                    .update(cx, |p, cx| p.show_file("pc", path.clone(), cx)),
+                PaletteEvent::Run(Cmd::Open(src, e)) => this
+                    .files_pane(cx)
+                    .update(cx, |p, cx| p.open_found(src, e.clone(), cx)),
                 PaletteEvent::Run(Cmd::Script(path)) => {
                     this.open_scripts_in(Some((path.clone(), false)), None, cx)
                 }

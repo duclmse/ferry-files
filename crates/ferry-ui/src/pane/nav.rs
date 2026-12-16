@@ -4,21 +4,30 @@ use super::*;
 
 impl Pane {
     pub(super) fn back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((src, path)) = self.back.pop() {
-            let was = (self.src.clone(), self.path.clone());
-            if self.switch(&src, path, cx) {
+        if let Some(to) = self.back.pop() {
+            let was = self.here();
+            if self.return_to(to, cx) {
                 self.forward.push(was);
             }
         }
     }
 
     pub(super) fn forward(&mut self, _: &Forward, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((src, path)) = self.forward.pop() {
-            let was = (self.src.clone(), self.path.clone());
-            if self.switch(&src, path, cx) {
+        if let Some(to) = self.forward.pop() {
+            let was = self.here();
+            if self.return_to(to, cx) {
                 self.back.push(was);
             }
         }
+    }
+
+    /// Shows `to` again; its search is run again once its folder is listed.
+    fn return_to(&mut self, to: Past, cx: &mut Context<Self>) -> bool {
+        let there = self.switch(&to.src, to.path, cx);
+        if there {
+            self.reopen = to.search;
+        }
+        there
     }
 
     pub(super) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
@@ -76,11 +85,6 @@ impl Pane {
 
     /// Opens `e`, a folder here, a file as `open_file` does.
     fn open_now(&mut self, e: Entry, cx: &mut Context<Self>) {
-        // From a Search tab, beside it: the results stay.
-        if e.dir && self.global.is_some() {
-            cx.emit(PaneEvent::OpenTab(e.path));
-            return;
-        }
         if e.dir {
             let src = self.src.clone();
             self.go(&src, e.path, cx);

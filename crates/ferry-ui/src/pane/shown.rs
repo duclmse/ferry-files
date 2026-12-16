@@ -56,7 +56,7 @@ impl Pane {
     pub fn edit_file(&mut self, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
         if self.src != "pc" || self.path != dir {
-            self.show_folder("pc", dir, cx);
+            self.open_place("pc", dir, cx);
         }
         self.open_editor(path, cx);
     }
@@ -66,7 +66,7 @@ impl Pane {
     pub fn preview_file(&mut self, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
         if self.src != "pc" || self.path != dir {
-            self.show_folder("pc", dir, cx);
+            self.open_place("pc", dir, cx);
         }
         self.preview_text(path, cx);
     }

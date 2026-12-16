@@ -278,3 +278,146 @@ fn the_status_bar_fits_the_pane(cx: &mut gpui::TestAppContext) {
     assert_eq!(width(cx), gpui::px(900.));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A folder among a search's results opens in the Search tab, and Back goes to the search; the
+/// files are covered while the preview fills the pane.
+#[gpui::test]
+fn a_result_opens_in_the_search_tab(cx: &mut gpui::TestAppContext) {
+    use super::{Reopen, TabKind};
+    let dir = std::env::temp_dir().join(format!("ferry-result-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+        p.view = super::View::List;
+        p
+    });
+    cx.executor().allow_parking();
+    let sub = format!("{path}/sub");
+    // Its own folder too, which the results are shown over.
+    for to in [sub, path.clone()] {
+        cx.run_until_parked();
+        pane.update(cx, |p, cx| {
+            p.put_found("words".into(), vec![], true);
+            assert!(p.kind() == TabKind::Search);
+            p.go("pc", to.clone(), cx);
+        });
+        cx.run_until_parked();
+        pane.update_in(cx, |p, window, cx| {
+            assert!(p.kind() == TabKind::Files);
+            assert_eq!(p.path, to);
+            p.back(&super::Back, window, cx);
+            assert_eq!(p.path, path);
+            assert!(matches!(&p.reopen, Some(Reopen::Search(q)) if q == "words"));
+            // Not run here: it would ask the computer's fsd.
+            p.reopen = None;
+        });
+    }
+    // From the path bar: the tab is named by the words, and Back and Forward go between the folder
+    // and the search.
+    std::fs::write(dir.join("sub/needle.txt"), "x").unwrap();
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| p.search_typed("needle".into(), cx));
+    let found = |p: &mut super::Pane, cx: &mut gpui::Context<super::Pane>| {
+        assert!(p.kind() == TabKind::Search);
+        assert_eq!(p.tab_name(cx).as_ref(), "`needle`");
+        assert_eq!(p.entries.len(), 1);
+        assert_eq!(p.entries[0].name, "needle.txt");
+    };
+    cx.run_until_parked();
+    pane.update(cx, found);
+    // Listed again, it's the search again.
+    pane.update(cx, |p, cx| p.load(cx));
+    cx.run_until_parked();
+    pane.update_in(cx, |p, window, cx| {
+        found(p, cx);
+        p.back(&super::Back, window, cx);
+    });
+    cx.run_until_parked();
+    pane.update_in(cx, |p, window, cx| {
+        assert!(p.kind() == TabKind::Files);
+        assert_eq!(p.filter_text, "");
+        assert_eq!(p.entries[0].name, "sub");
+        p.forward(&super::Forward, window, cx);
+    });
+    cx.run_until_parked();
+    pane.update(cx, found);
+    // Words in the filter box narrow the folder, which stays a folder's tab.
+    pane.update(cx, |p, cx| p.close_filter(cx));
+    pane.update(cx, |p, cx| p.search("needle".into(), cx));
+    cx.run_until_parked();
+    pane.update(cx, |p, _| {
+        assert!(p.kind() == TabKind::Files);
+        assert_eq!(p.entries.len(), 1);
+    });
+    pane.update(cx, |p, cx| {
+        p.preview_on = true;
+        assert!(!p.covered(cx));
+        p.preview.update(cx, |v, _| v.max = true);
+        p.row_w.set(900.);
+        assert!(p.covered(cx));
+        // Too narrow for the preview: the files are shown.
+        p.row_w.set(100.);
+        assert!(!p.covered(cx));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In columns, a folder opened from elsewhere is the first column; one gone to from the files
+/// keeps the columns before it.
+#[gpui::test]
+fn a_folder_opened_from_elsewhere_starts_the_columns(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-root-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("a/b")).unwrap();
+    std::fs::write(dir.join("a/b/c.txt"), "x").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+        p.view = super::View::Columns;
+        p.restore_columns(None, cx);
+        p
+    });
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    let (a, b) = (format!("{path}/a"), format!("{path}/a/b"));
+    let at = |p: &super::Pane| (p.path.clone(), p.col_root().unwrap(), p.columns.len());
+    pane.update(cx, |p, cx| p.go("pc", b.clone(), cx));
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert_eq!(at(p), (b.clone(), path.clone(), 2)));
+    // What a search in the palette found, its folder shown already or not.
+    for from in [&b, &path] {
+        pane.update(cx, |p, cx| p.open_place("pc", path.clone(), cx));
+        pane.update(cx, |p, cx| p.go("pc", from.clone(), cx));
+        cx.run_until_parked();
+        pane.update(cx, |p, cx| p.show_file("pc", format!("{b}/c.txt"), cx));
+        cx.run_until_parked();
+        pane.read_with(cx, |p, _| {
+            assert_eq!(at(p), (b.clone(), b.clone(), 0));
+            assert_eq!(p.chosen().len(), 1);
+        });
+    }
+    // A Search tab's result.
+    pane.update(cx, |p, cx| p.open_place("pc", path.clone(), cx));
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        p.put_found("words".into(), vec![], true);
+        p.go("pc", a.clone(), cx);
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert_eq!(at(p), (a.clone(), a.clone(), 0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

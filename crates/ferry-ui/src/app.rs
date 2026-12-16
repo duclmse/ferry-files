@@ -847,7 +847,7 @@ impl Ferry {
                     let Some(p) = this.panes.get(i) else { continue };
                     p.update(cx, |p, cx| {
                         if p.src == "pc" && p.path == *path {
-                            p.go("pc", places::home(), cx);
+                            p.open_place("pc", places::home(), cx);
                         }
                     });
                 }

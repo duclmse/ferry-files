@@ -82,7 +82,7 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         if src != self.src {
-            self.go(src, path.clone(), cx);
+            self.open_place(src, path.clone(), cx);
         }
         if !self.term_on {
             self.toggle_terminal(&ToggleTerminal, window, cx);

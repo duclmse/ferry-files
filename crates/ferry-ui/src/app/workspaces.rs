@@ -47,6 +47,8 @@ impl Ferry {
             tree: p.tree,
             group: p.group,
             search: p.global.clone(),
+            // Not a phone's or server's, as its folder isn't kept.
+            search_here: p.in_folder.clone().filter(|_| p.src == "pc"),
             db_file,
             db,
         }

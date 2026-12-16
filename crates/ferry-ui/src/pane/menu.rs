@@ -882,7 +882,7 @@ impl Pane {
             m = m
                 // A Search tab's results aren't a folder to make or paste things in, nor is
                 // a folder inside an archive.
-                .when(self.global.is_none() && can_change, |m| {
+                .when(!self.is_search() && can_change, |m| {
                     m.child(item(
                         "m-new",
                         Icon::FolderPlus,
@@ -925,7 +925,7 @@ impl Pane {
                 .child(item(
                     "m-refresh",
                     Icon::Refresh,
-                    if self.global.is_some() {
+                    if self.is_search() {
                         "Search again"
                     } else {
                         "List again"

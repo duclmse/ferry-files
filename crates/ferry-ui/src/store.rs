@@ -100,6 +100,9 @@ pub struct SavedPane {
     /// A Search tab: the search, run again when it's put back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
+    /// As `search`, for one from the path bar: in the tab's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_here: Option<String>,
     /// A database file on the computer shown in the tab, opened again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub db_file: Option<String>,
@@ -114,6 +117,8 @@ impl SavedPane {
         use crate::pane::Reopen;
         if let Some(q) = &self.search {
             Some(Reopen::Search(q.clone()))
+        } else if let Some(q) = &self.search_here {
+            Some(Reopen::SearchHere(q.clone()))
         } else if let Some(f) = &self.db_file {
             Some(Reopen::DbFile(f.clone()))
         } else {
@@ -337,6 +342,11 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&search).unwrap()).unwrap();
         assert_eq!(back, search);
         assert!(matches!(back.reopen(), Some(Reopen::Search(q)) if q == "ext:pdf"));
+        let here = SavedPane {
+            search_here: Some("*.pdf".into()),
+            ..Default::default()
+        };
+        assert!(matches!(here.reopen(), Some(Reopen::SearchHere(q)) if q == "*.pdf"));
         let file = SavedPane {
             db_file: Some("/Users/me/a.sqlite".into()),
             ..Default::default()

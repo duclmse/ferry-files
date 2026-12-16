@@ -517,7 +517,7 @@ impl Ferry {
             let (path, home) = (path.clone(), home.clone());
             p.update(cx, |p, cx| {
                 if p.src == "pc" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
-                    p.go("pc", home, cx);
+                    p.open_place("pc", home, cx);
                 }
             });
         }
@@ -556,7 +556,7 @@ impl Ferry {
             let (path, home) = (path.clone(), home.clone());
             p.update(cx, |p, cx| {
                 if p.src == "pc" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
-                    p.go("pc", home, cx);
+                    p.open_place("pc", home, cx);
                 }
             });
         }

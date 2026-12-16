@@ -42,10 +42,19 @@ impl Pane {
                 t,
                 cx.listener(|this, _, w, cx| this.up(&Up, w, cx)),
             ))
-            .child(match (&self.typing, &self.global) {
+            .child(match (&self.typing, self.search_shown()) {
                 (Some((f, _)), _) => self.path_field(f, cx).into_any_element(),
-                (None, Some(q)) => self.search_crumb(q.clone(), cx).into_any_element(),
-                (None, None) => self.crumbs(window, cx).into_any_element(),
+                (None, Some(Reopen::Search(q))) => self
+                    .search_crumb(q, format!("on this {}", platform::COMPUTER), cx)
+                    .into_any_element(),
+                (None, Some(Reopen::SearchHere(q))) => self
+                    .search_crumb(
+                        q,
+                        format!("in {}", folder_name(&self.label, &self.path)),
+                        cx,
+                    )
+                    .into_any_element(),
+                (None, _) => self.crumbs(window, cx).into_any_element(),
             })
             // The Editor's tree isn't filtered.
             .when(self.view != View::Code, |d| {
@@ -60,7 +69,7 @@ impl Pane {
             })
             // A Search tab's results aren't a folder to make one in, nor is an archive.
             .when(
-                self.global.is_none() && !ferry_core::inside::is_inside(&self.path),
+                !self.is_search() && !ferry_core::inside::is_inside(&self.path),
                 |d| {
                     d.child(icon_button(
                         "new-folder",
@@ -75,7 +84,7 @@ impl Pane {
             .child(icon_button(
                 "refresh",
                 Icon::Refresh,
-                if self.global.is_some() {
+                if self.is_search() {
                     "Search again"
                 } else {
                     "List this folder again"

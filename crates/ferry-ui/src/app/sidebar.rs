@@ -46,7 +46,7 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pane = self.active_pane();
+        let pane = self.files_pane(cx);
         pane.update(cx, |p, cx| p.open_place(&src, path, cx));
         pane.read(cx).focus(window);
     }
@@ -62,7 +62,7 @@ impl Ferry {
     /// Shows a phone or server in the active pane: the folder this side was last in there, or
     /// `home` (also when that folder has gone).
     pub(super) fn go_device(&mut self, src: &str, home: String, cx: &mut Context<Self>) {
-        let pane = self.active_pane();
+        let pane = self.files_pane(cx);
         let last = self
             .last_key(&pane, src)
             .and_then(|k| self.last.get(&k))
@@ -74,8 +74,13 @@ impl Ferry {
             })
             .cloned();
         pane.update(cx, |p, cx| match last {
-            Some(path) if path != home => p.go_or(src, path, home, cx),
-            _ => p.go(src, home, cx),
+            Some(path) if path != home => {
+                // The columns start at the place asked for, the folder it was left in among them.
+                let root = if inside(&home, &path) { &home } else { &path };
+                p.start_columns(src, root.clone());
+                p.go_or(src, path, home, cx)
+            }
+            _ => p.open_place(src, home, cx),
         });
     }
 

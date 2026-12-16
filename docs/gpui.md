@@ -13,9 +13,15 @@ feature. The root `AGENTS.md` applies here too.
 The root `README.md` lists what the app does. A few things that aren't obvious from it:
 
 - **Tabs** are a folder's files, a database or a Search tab (`TabKind`); each comes back at
-  launch (`Reopen`) when it's first shown. Closing a tab, side, workspace or the window with
-  unsaved edits stops at the tab that has them. Dragging a tab out of a pane's last tab closes
-  that pane (`move_between` in `app.rs`).
+  launch (`Reopen`) when it's first shown. A search or database opens in a new tab, and what goes
+  to a folder from outside a pane uses `Ferry::files_pane`, which leaves those, a book, the player
+  and a preview filling the pane as they are. A folder opened from a search's results takes the
+  Search tab's place, and Back runs the search again (`Past`). Words searched for from the path bar
+  make the tab a Search tab of that folder (`Pane::in_folder`); the filter box's searches don't.
+  Closing a tab, side, workspace or the window with unsaved edits stops at the tab that has them.
+  Dragging a tab out of a pane's last tab closes that pane (`move_between` in `app.rs`).
+- **Columns** start at a folder opened from elsewhere (`Pane::open_place`, `show_file`, a new tab);
+  `Pane::go` is for going on from the files listed, and keeps the columns before.
 - **Sizes** dragged (the sides, sidebar, preview, terminal, a script's rows, a book's left column, the
   columns of a database's Structure, the Browse dialog and Rename several) are kept in settings (`Prefs::sizes`, `split.rs`).
 - **Hover buttons**: a sidebar heading's and row's buttons show only under the pointer, drawn

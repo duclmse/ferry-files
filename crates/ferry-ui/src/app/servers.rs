@@ -54,8 +54,8 @@ impl Ferry {
                         this.mounts.retain(|x| x.path != m.path);
                         this.mounts.push(m.clone());
                         if show {
-                            let pane = this.active_pane();
-                            pane.update(cx, |p, cx| p.go("pc", m.path.clone(), cx));
+                            let pane = this.files_pane(cx);
+                            pane.update(cx, |p, cx| p.open_place("pc", m.path.clone(), cx));
                         }
                     }
                     // Connected meanwhile.
