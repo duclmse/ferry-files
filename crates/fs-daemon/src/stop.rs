@@ -193,10 +193,13 @@ mod imp {
 
     /// Whether another open file holds the lock on `path`. Never creates it.
     fn held(path: &Path) -> bool {
-        OpenOptions::new()
-            .write(true)
-            .open(path)
-            .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+        OpenOptions::new().write(true).open(path).is_ok_and(|f| {
+            let busy = matches!(f.try_lock(), Err(TryLockError::WouldBlock));
+            if !busy {
+                let _ = f.unlock();
+            }
+            busy
+        })
     }
 
     /// The processes, this one aside, that have `path` open.
@@ -272,13 +275,15 @@ mod imp {
     /// Daemon side: the one daemon on a data folder, until this is dropped.
     /// The system lets go of the lock when the process ends, however it ends.
     pub struct InstanceGuard {
-        _lock: File,
+        lock: File,
         pid_path: PathBuf,
     }
 
     impl Drop for InstanceGuard {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.pid_path);
+            // Closing the file is not enough while a process just started still has a copy of it.
+            let _ = self.lock.unlock();
         }
     }
 
@@ -289,17 +294,23 @@ mod imp {
             .truncate(false)
             .open(lock_path(data_dir))
             .map_err(AppError::Io)?;
-        // `held` takes the lock for a moment to look at it, so one refusal is not yet an answer.
-        let mut got = lock.try_lock();
-        for _ in 0..5 {
-            if !matches!(got, Err(TryLockError::WouldBlock)) {
-                break;
+        // `held` takes the lock for a moment to look at it, and a process just started has a copy
+        // of it until it runs its program, so one refusal is not yet an answer.
+        let settled = |busy: &dyn Fn() -> bool| {
+            for _ in 0..5 {
+                if !busy() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            got = lock.try_lock();
-        }
-        let taken = match got {
-            Ok(()) => held(&index_lock_path(data_dir)),
+        };
+        settled(&|| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+        let index_lock = index_lock_path(data_dir);
+        let taken = match lock.try_lock() {
+            Ok(()) => {
+                settled(&|| held(&index_lock));
+                held(&index_lock)
+            }
             Err(TryLockError::WouldBlock) => true,
             // Some network file systems have no locks; Tantivy's own check is left there.
             Err(TryLockError::Error(e)) => {
@@ -319,10 +330,7 @@ mod imp {
         let pid_path = data_dir.join("fs.pid");
         let mut f = File::create(&pid_path).map_err(AppError::Io)?;
         writeln!(f, "{}", std::process::id()).map_err(AppError::Io)?;
-        Ok(InstanceGuard {
-            _lock: lock,
-            pid_path,
-        })
+        Ok(InstanceGuard { lock, pid_path })
     }
 
     /// Sends SIGTERM; false when no daemon runs.
