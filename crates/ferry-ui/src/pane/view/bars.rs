@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Whether the status bar, `w` wide (0 before it's drawn), has room for the storage's free space
+/// beside the counts, the device and the buttons.
+fn shows_free(w: f32) -> bool {
+    w >= 480.
+}
+
 impl Pane {
     pub(in crate::pane) fn toolbar(
         &self,
@@ -367,7 +373,27 @@ impl Pane {
                 words.push_str(&format!(" · {}", folder::human_size(bytes)));
             }
         }
+        let (bar_w, me) = (self.bar_w.clone(), cx.entity().downgrade());
         div()
+            .relative()
+            .child(
+                gpui::canvas(
+                    move |b, window, _| {
+                        let w = f32::from(b.size.width);
+                        // Drawn for the width before: again when that changes what's shown.
+                        if shows_free(bar_w.replace(w)) != shows_free(w) {
+                            window.on_next_frame(move |_, cx| {
+                                let _ = me.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .px_3()
             .h(px(28.))
             .flex_none()
@@ -387,9 +413,19 @@ impl Pane {
                     .flex()
                     .child(crate::fitted::fitted(words, 0)),
             )
-            .when_some(self.free_text(), |d, f| {
-                d.child(div().flex_none().whitespace_nowrap().pr_3().child(f))
-            })
+            .when_some(
+                self.free_text().filter(|_| shows_free(self.bar_w.get())),
+                |d, f| {
+                    d.child(
+                        div()
+                            .debug_selector(|| "free-space".into())
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .pr_3()
+                            .child(f),
+                    )
+                },
+            )
             .child(self.device_label(cx))
             .child(self.view_seg(cx))
     }
@@ -411,34 +447,35 @@ impl Pane {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ToggleNotifications)))
     }
 
-    /// The Editor's status bar with no text file shown (an empty one, or a preview tab): the
-    /// device, the view buttons and the terminal's. A text file's editor has its own, which ends
-    /// in the same buttons (`editor_trailer`).
+    /// The Editor's status bar, across the tree and the text: the text file's own line, or the
+    /// device when none is shown (an empty one, or a preview tab), then the view buttons and the
+    /// terminal's.
     pub(in crate::pane) fn code_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let text = self.doc().map(|d| d.read(cx).text.clone());
         div()
+            .debug_selector(|| "code-status".into())
             .px_3()
             .h(px(28.))
             .flex_none()
             .flex()
             .flex_row()
             .items_center()
+            .gap_2()
             .text_xs()
             .text_color(t.subtle)
             .border_t_1()
             .border_color(t.line)
-            .child(div().flex_1())
-            .child(self.device_label(cx))
+            .map(|d| match text {
+                Some(e) => d.child(e.update(cx, |e, cx| e.status_line(cx))),
+                None => d.child(div().flex_1()).child(self.device_label(cx)),
+            })
             .child(self.view_seg(cx))
     }
 
+    /// The four ways to show the folder (the one in use lit) and the terminal's button.
     fn view_seg(&self, cx: &mut Context<Self>) -> gpui::Div {
-        Self::view_seg_of(cx.entity().downgrade(), self.view, self.term_on, theme(cx))
-    }
-
-    /// The four ways to show the folder (the one in use lit) and the terminal's button, for the
-    /// pane `me`.
-    fn view_seg_of(me: gpui::WeakEntity<Self>, now: View, term_on: bool, t: Theme) -> gpui::Div {
+        let (me, now, term_on, t) = (cx.entity().downgrade(), self.view, self.term_on, theme(cx));
         let views = [
             (View::List, "view-list", Icon::List, "Show as a list"),
             (View::Thumbs, "view-thumbs", Icon::Grid, "Show thumbnails"),
@@ -500,24 +537,6 @@ impl Pane {
                 },
                 t,
             ))
-    }
-
-    /// The end of a text file's status bar in the Editor: the pane's view and terminal buttons.
-    pub(in crate::pane) fn editor_trailer(cx: &mut Context<Self>) -> crate::editor::Trailer {
-        let me = cx.entity().downgrade();
-        std::rc::Rc::new(move |cx: &mut App| {
-            let Some(p) = me.upgrade() else {
-                return gpui::Empty.into_any_element();
-            };
-            let (now, term_on) = {
-                let p = p.read(cx);
-                (p.view, p.term_on)
-            };
-            div()
-                .pl_2()
-                .child(Self::view_seg_of(me.clone(), now, term_on, theme(cx)))
-                .into_any_element()
-        })
     }
 
     /// A small button in the status bar, lit while `on`.

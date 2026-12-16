@@ -370,7 +370,7 @@ impl Pane {
             ways.push((Some(As::Video), Icon::Play, "As a video"));
         }
         if !crate::preview::is_zip(&name) {
-            ways.push((Some(As::Zip), Icon::Columns, "As a ZIP"));
+            ways.push((Some(As::Zip), Icon::Columns, "As an Archive"));
         }
         if !ferry_core::diff::patch::is_patch(&name) {
             ways.push((Some(As::Patch), Icon::Compare, "As changes (a patch)"));
@@ -397,7 +397,7 @@ impl Pane {
             sub = sub.child(separator(t)).child(act_item(
                 "m-as-zip",
                 Icon::Columns,
-                "As a ZIP, in columns",
+                "As an Archive, in columns",
                 "",
                 true,
                 Box::new(OpenAsZip),

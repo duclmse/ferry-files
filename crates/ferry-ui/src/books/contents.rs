@@ -6,7 +6,7 @@
 //! a chapter, move chapters up or down, move entries a level in or out, take entries out of the
 //! contents, remove chapters from the book. A change to several rows is made whole or not at all.
 //! A row's chevron folds the rows under it away (⌥-click: under every row); the bar over them
-//! expands or collapses every row, adds the chapters the contents lack (making the contents when
+//! expands or collapses every row, adds a new chapter, adds the chapters the contents lack (making the contents when
 //! the book has none), and finds and replaces in the names.
 
 use super::{BookView, Mode};
@@ -35,6 +35,17 @@ pub(super) struct NameSwap {
     _subs: [gpui::Subscription; 2],
 }
 
+/// What a name is being typed for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Adding {
+    /// A bookmark, in a row above this chapter's.
+    Bookmark(usize),
+    /// A chapter after this one, over the rows.
+    Chapter(usize),
+    /// A bookmark at this block of the chapter shown, over the rows.
+    Place(usize),
+}
+
 /// A rename: a row's entry (else its chapter's own name), its chapter's path, its name and
 /// the new one.
 type Rename = (Option<usize>, String, String, String);
@@ -48,7 +59,7 @@ impl BookView {
         let b = book.borrow();
         self.toc = b.toc().unwrap_or_default();
         self.chapters = b.chapters().unwrap_or_default();
-        self.toc_page = b.has_toc_page();
+        self.toc_page = b.toc_page();
         self.at = self.at.min(self.chapters.len().saturating_sub(1));
     }
 
@@ -803,11 +814,16 @@ impl BookView {
         );
     }
 
-    /// Shows a field for a bookmark's name above chapter `at`'s row, focused.
-    fn start_bookmark(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a field for the name of a new bookmark or chapter, focused.
+    fn start_adding(&mut self, what: Adding, window: &mut Window, cx: &mut Context<Self>) {
         let f = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
-            f.set_hint("Bookmark name, as the contents will show it");
+            f.set_hint(match what {
+                Adding::Bookmark(_) | Adding::Place(_) => {
+                    "Bookmark name, as the contents will show it"
+                }
+                Adding::Chapter(_) => "The new chapter's name",
+            });
             f
         });
         window.focus(&f.focus_handle(cx));
@@ -819,7 +835,11 @@ impl BookView {
                     cx.notify();
                     return;
                 }
-                this.add_bookmark(at, label, cx);
+                match what {
+                    Adding::Bookmark(at) => this.add_bookmark(at, label, cx),
+                    Adding::Chapter(at) => this.add_chapter(at, label, cx),
+                    Adding::Place(b) => this.add_bookmark_at(b, label, cx),
+                }
             }
             FieldEvent::Cancel => {
                 this.adding = None;
@@ -829,7 +849,119 @@ impl BookView {
         });
         self.renaming = None;
         self.name_swap = None;
-        self.adding = Some((at, f, sub));
+        self.adding = Some((what, f, sub));
+        cx.notify();
+    }
+
+    /// Adds an empty chapter called `title` after chapter `at`, and shows it.
+    pub(super) fn add_chapter(&mut self, at: usize, title: String, cx: &mut Context<Self>) {
+        let Some(after) = self.chapters.get(at).map(|c| c.path.clone()) else {
+            return;
+        };
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        self.change_contents(
+            format!("Added the chapter “{title}”."),
+            |b| b.add_chapter(&after, &title).map(|_| ()),
+            cx,
+        );
+        if self.note.as_ref().is_some_and(|n| !n.1) {
+            self.pick_chapters(&[at + 1]);
+            self.show(at + 1, cx);
+        }
+    }
+
+    /// Set bookmark here, on the page: its name is typed in Contents, starting as the words
+    /// selected in block `b`, else the block's first.
+    pub(super) fn start_bookmark_at(
+        &mut self,
+        b: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let words = self
+            .text
+            .get(b)
+            .map(|w| w.1.to_string())
+            .unwrap_or_default();
+        let name = self
+            .typing_at()
+            .filter(|(at, r)| *at == b && !r.is_empty())
+            .and_then(|(_, r)| words.get(r))
+            .unwrap_or(&words);
+        let mut short = String::new();
+        for w in name.split_whitespace() {
+            if !short.is_empty() && short.chars().count() + w.chars().count() > 60 {
+                break;
+            }
+            if !short.is_empty() {
+                short.push(' ');
+            }
+            short.push_str(w);
+        }
+        self.open_pane(super::Pane::Contents, cx);
+        self.start_adding(Adding::Place(b), window, cx);
+        if let Some((_, f, _)) = &self.adding {
+            f.update(cx, |f, cx| {
+                f.set_text(&short, cx);
+                f.choose_all(cx);
+            });
+        }
+    }
+
+    pub(super) fn add_bookmark_at(&mut self, b: usize, label: String, cx: &mut Context<Self>) {
+        let (Some(path), Some(words)) = (
+            self.chapters.get(self.at).map(|c| c.path.clone()),
+            self.text.get(b).map(|w| w.1.clone()),
+        ) else {
+            return;
+        };
+        let nth = self.nth_same(b);
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        self.change_contents(
+            format!("Added the bookmark “{label}”."),
+            |book| book.add_bookmark_at(&path, &words, nth, &label),
+            cx,
+        );
+        if self.note.as_ref().is_some_and(|n| !n.1) {
+            let (toc, rows) = (&self.toc, contents_rows(&self.chapters, &self.toc));
+            let new = toc.iter().position(|e| e.path == path && e.label == label);
+            self.picks.clear();
+            self.row = rows.into_iter().find(|r| match r {
+                ContentsRow::Chapter { entry, .. } => entry.is_some() && *entry == new,
+                ContentsRow::Entry(k) => Some(*k) == new,
+            });
+        }
+    }
+
+    /// Shows the row's chapter, at the place in it the row's entry opens.
+    pub(super) fn go_row(&mut self, row: &ContentsRow, cx: &mut Context<Self>) {
+        let Some(at) = self.row_chapter(row) else {
+            cx.notify();
+            return;
+        };
+        let place = self.row_entry(row).and_then(|(k, _)| {
+            let e = self.toc.get(k)?;
+            let b = self.book.as_ref()?.borrow();
+            let from = b.id_offset(&e.path, e.fragment.as_deref()?)?;
+            let words = ferry_core::books::place::xhtml_words(&b.text(&e.path).ok()?);
+            let n = words.iter().position(|(o, _)| *o >= from)?;
+            Some(super::place::place_in(&e.path, &words, n))
+        });
+        // Raw content on the chapter already stays as it is: opened again, it would lose its Undo.
+        if at != self.at || (place.is_some() && self.mode == Mode::Read) {
+            self.show(at, cx);
+        }
+        if self.at == at {
+            match (self.mode, place) {
+                (Mode::Source, Some(p)) => self.source_at(&p, cx),
+                (Mode::Read, p) => self.to_place = p,
+                _ => {}
+            }
+        }
         cx.notify();
     }
 
@@ -852,19 +984,23 @@ impl BookView {
     }
 
     /// Adds the chapters the contents don't have to them, and makes the contents, and their page
-    /// (toc.xhtml), when the book has none.
+    /// (toc.xhtml), when the book has none. The page goes among the chapters when it isn't there.
     pub(super) fn add_chapters(&mut self, cx: &mut Context<Self>) {
         if !self.commit_chapter(cx) {
             return;
         }
         let n = self.unlisted();
         let chapters = plural(n, "chapter", "chapters");
-        let done = match (self.toc.is_empty(), self.toc_page) {
+        let page = match &self.toc_page {
+            Some(f) => ferry_core::device::basename(f).to_string(),
+            None => "toc.xhtml".into(),
+        };
+        let done = match (self.toc.is_empty(), self.toc_page_shown()) {
             (true, _) => format!("Added a table of contents with {chapters}."),
             (false, true) => format!("Added {chapters} to the contents."),
-            (false, false) if n == 0 => "Added a contents page, toc.xhtml.".into(),
+            (false, false) if n == 0 => format!("Added the contents page, {page}."),
             (false, false) => {
-                format!("Added {chapters} to the contents, and a contents page, toc.xhtml.")
+                format!("Added {chapters} to the contents, and the contents page, {page}.")
             }
         };
         self.row = None;
@@ -874,10 +1010,18 @@ impl BookView {
         self.change_contents(done, |b| b.add_chapters_to_toc().map(|_| ()), cx);
     }
 
-    /// How many chapters no entry of the contents opens.
-    fn unlisted(&self) -> usize {
+    /// The contents page is one of the chapters listed.
+    pub(super) fn toc_page_shown(&self) -> bool {
+        self.toc_page
+            .as_ref()
+            .is_some_and(|f| self.chapters.iter().any(|c| c.path == *f))
+    }
+
+    /// How many chapters no entry of the contents opens, but for the contents page itself.
+    pub(super) fn unlisted(&self) -> usize {
         self.chapters
             .iter()
+            .filter(|c| Some(&c.path) != self.toc_page.as_ref())
             .filter(|c| !self.toc.iter().any(|e| e.path == c.path))
             .count()
     }
@@ -895,9 +1039,9 @@ impl BookView {
 
     /// Reads the row: its chapter.
     fn open_row(&mut self, row: &ContentsRow, cx: &mut Context<Self>) {
-        if let Some(at) = self.row_chapter(row) {
+        if self.row_chapter(row).is_some() {
             self.set_mode(Mode::Read, cx);
-            self.show(at, cx);
+            self.go_row(row, cx);
         }
     }
 
@@ -960,19 +1104,23 @@ impl BookView {
                         let menu_row = row.clone();
                         // A new bookmark's name is typed in a row of its own, above its chapter's.
                         let bookmark = match (&adding, &row) {
-                            (Some((a, f)), ContentsRow::Chapter { at, .. }) if a == at => Some(
-                                div()
-                                    .pl(px(20. + 16. * depth.saturating_sub(1) as f32))
-                                    .pr_3()
-                                    .py_1()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(crate::widgets::icon(Icon::List, t.muted))
-                                    .child(div().flex_1().min_w_0().child(f.clone()))
-                                    .into_any_element(),
-                            ),
+                            (Some((Adding::Bookmark(a), f)), ContentsRow::Chapter { at, .. })
+                                if a == at =>
+                            {
+                                Some(
+                                    div()
+                                        .pl(px(20. + 16. * depth.saturating_sub(1) as f32))
+                                        .pr_3()
+                                        .py_1()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(crate::widgets::icon(Icon::List, t.muted))
+                                        .child(div().flex_1().min_w_0().child(f.clone()))
+                                        .into_any_element(),
+                                )
+                            }
                             _ => None,
                         };
                         let line = div()
@@ -1043,10 +1191,7 @@ impl BookView {
                                     this.pick(&row, &all, m);
                                     this.renaming = None;
                                     this.adding = None;
-                                    match this.row_chapter(&row) {
-                                        Some(at) if at != this.at => this.show(at, cx),
-                                        _ => cx.notify(),
-                                    }
+                                    this.go_row(&row, cx);
                                 }
                             }))
                             .into_any_element();
@@ -1060,6 +1205,33 @@ impl BookView {
             .flex_col()
             .child(self.contents_bar(cx))
             .children(self.name_swap_view(window, cx))
+            .children(match &self.adding {
+                Some((what @ (Adding::Chapter(_) | Adding::Place(_)), f, _)) => {
+                    let words = match what {
+                        Adding::Chapter(at) => self
+                            .chapters
+                            .get(*at)
+                            .map(|c| format!("Goes after {}. Return adds it.", c.label)),
+                        _ => Some("A bookmark at the place clicked. Return adds it.".into()),
+                    };
+                    Some(
+                        div()
+                            .flex_none()
+                            .px_3()
+                            .py_1()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(f.clone())
+                            .children(
+                                words.map(|w| {
+                                    div().text_xs().truncate().text_color(t.muted).child(w)
+                                }),
+                            ),
+                    )
+                }
+                _ => None,
+            })
             .child(list)
             .children(self.toc_menu_view(cx))
             .into_any_element()
@@ -1123,11 +1295,11 @@ impl BookView {
                 d.child(item(
                     "toc-bookmark",
                     Icon::Plus,
-                    "Add a bookmark here…".into(),
+                    "Set bookmark here…".into(),
                     true,
                     |this, window, cx| {
                         if let Some(a) = this.picked_chapter() {
-                            this.start_bookmark(a, window, cx)
+                            this.start_adding(Adding::Bookmark(a), window, cx)
                         }
                     },
                     cx,
@@ -1360,6 +1532,7 @@ impl BookView {
         let some_open = rows.iter().any(|r| r.2 == Some(false));
         let several = self.picked_rows().len() > 1;
         let unlisted = self.unlisted();
+        let page_shown = self.toc_page_shown();
         div()
             .flex_none()
             .flex()
@@ -1394,20 +1567,36 @@ impl BookView {
             ))
             .child(div().flex_1())
             .child(icon_button(
+                "toc-add-chapter",
+                Icon::FilePlus,
+                "Add a chapter after the one picked…",
+                !self.chapters.is_empty(),
+                t,
+                cx.listener(|this, _, window, cx| {
+                    // None picked: after the one shown.
+                    let at = this
+                        .row
+                        .as_ref()
+                        .and_then(|r| this.row_chapter(r))
+                        .unwrap_or(this.at);
+                    this.start_adding(Adding::Chapter(at), window, cx);
+                }),
+            ))
+            .child(icon_button(
                 "toc-add-chapters",
                 Icon::ContentsPlus,
                 if self.toc.is_empty() {
                     "Add a table of contents, made from the chapters"
-                } else if !self.toc_page && unlisted > 0 {
-                    "Add the chapters that aren't in the contents, and a contents page (toc.xhtml)"
-                } else if !self.toc_page {
-                    "Add a contents page (toc.xhtml)"
+                } else if !page_shown && unlisted > 0 {
+                    "Add the chapters that aren't in the contents, and the contents page"
+                } else if !page_shown {
+                    "Add the contents page"
                 } else if unlisted > 0 {
                     "Add the chapters that aren't in the contents"
                 } else {
                     "Every chapter is in the contents"
                 },
-                !self.chapters.is_empty() && (unlisted > 0 || !self.toc_page),
+                !self.chapters.is_empty() && (unlisted > 0 || !page_shown),
                 t,
                 cx.listener(|this, _, _, cx| this.add_chapters(cx)),
             ))

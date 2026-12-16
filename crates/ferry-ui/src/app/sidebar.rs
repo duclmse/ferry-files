@@ -220,6 +220,7 @@ impl Ferry {
             .child(crate::scrollbar::div(side))
             .children(self.side_menu(cx).map(IntoElement::into_any_element))
             .children(self.place_menu(cx).map(IntoElement::into_any_element))
+            .children(self.workspace_menu(cx).map(IntoElement::into_any_element))
             .children(self.pair_menu(cx).map(IntoElement::into_any_element))
     }
 

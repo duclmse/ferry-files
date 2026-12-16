@@ -509,6 +509,10 @@ pub struct Ferry {
     workspaces: Vec<Workspace>,
     /// The name being typed for a new workspace, in the sidebar.
     ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
+    /// A workspace's new name being typed in its row: the name it has, and the field.
+    ws_rename: Option<(String, Entity<crate::text_field::TextField>, Subscription)>,
+    /// A workspace's menu: where it was opened, and the workspace's name.
+    ws_menu: Option<(gpui::Point<gpui::Pixels>, String)>,
     /// The sidebar headings' menu, for choosing the sections, where it was opened.
     side_menu: Option<gpui::Point<gpui::Pixels>>,
     /// A sync pair's menu: where it was opened, and the pair.
@@ -793,6 +797,8 @@ impl Ferry {
             last: saved.last.clone(),
             workspaces: saved.workspaces.clone(),
             ws_name: None,
+            ws_rename: None,
+            ws_menu: None,
             side_menu: None,
             pair_menu: None,
             tab_menu: None,

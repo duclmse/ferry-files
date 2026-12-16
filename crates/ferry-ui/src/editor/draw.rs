@@ -459,12 +459,26 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Under the text: what happened last (or whether it's saved), what's selected, where the
-    /// caret is, the line endings, the encoding and the language.
+    /// Under the text: the status line in a bar.
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .px_3()
+            .h(px(24.))
+            .border_t_1()
+            .border_color(theme(cx).line)
+            .text_xs()
+            .child(self.status_line(cx))
+    }
+
+    /// What happened last (or whether it's saved), what's selected, where the caret is, the line
+    /// endings, the encoding and the language, across the bar it's put in.
+    pub fn status_line(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let actions = self.actions.clone().map(|f| f(cx));
-        let trailer = self.trailer.clone().map(|f| f(cx));
         let (words, bad) = match &self.note {
             Some((w, bad)) => (w.clone(), *bad),
             None if self.is_dirty() => ("Unsaved changes".to_string(), false),
@@ -504,16 +518,12 @@ impl Editor {
                 })
         };
         div()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_row()
             .items_center()
             .gap_3()
-            .px_3()
-            .h(px(24.))
-            .border_t_1()
-            .border_color(t.line)
-            .text_xs()
             .child(
                 div()
                     .flex_1()
@@ -618,7 +628,6 @@ impl Editor {
                     }),
                 ),
             )
-            .children(trailer)
     }
 }
 

@@ -292,10 +292,10 @@ impl Pane {
                             cx.notify();
                             return;
                         }
-                        let trailer = Self::editor_trailer(cx);
                         let ed = cx.new(|cx| {
                             let ed = FileEditor::new(dev, path, text, version, cx);
-                            ed.text.update(cx, |e, _| e.trailer = Some(trailer));
+                            // Its status bar goes across the pane, under the tree too (`code_status`).
+                            ed.text.update(cx, |e, _| e.bar_outside = true);
                             ed
                         });
                         let sub = cx.subscribe(&ed, |this, ed, ev: &FileEvent, cx| match ev {

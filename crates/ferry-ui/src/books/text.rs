@@ -5,8 +5,19 @@ use super::*;
 /// The level `blocks` gives a picture; its words are the picture's address, as written.
 pub const PICTURE: u8 = u8::MAX;
 
-/// A chapter's body as text, block by block: (heading level, 0 for others; its words), and its
-/// pictures (`PICTURE`). Other tags are dropped, the usual entities written out.
+/// Added to how deep in lists a list's words are: the level `blocks` gives them.
+pub const LIST: u8 = 16;
+
+/// How deep in lists a block is, by its level (0: in none).
+pub fn list_depth(level: u8) -> u8 {
+    match level {
+        PICTURE => 0,
+        l => l.saturating_sub(LIST),
+    }
+}
+
+/// A chapter's body as text, block by block: (heading level, 0 for others, over `LIST` in a list;
+/// its words), and its pictures (`PICTURE`). Other tags are dropped, the usual entities written out.
 pub fn blocks(html: &str) -> Vec<(u8, String)> {
     const BLOCKS: &[&str] = &[
         "p",
@@ -32,6 +43,7 @@ pub fn blocks(html: &str) -> Vec<(u8, String)> {
     let mut out: Vec<(u8, String)> = vec![];
     let mut cur = String::new();
     let mut level = 0u8;
+    let mut lists = 0u8;
     let mut rest = html;
     let flush = |cur: &mut String, level: u8, out: &mut Vec<(u8, String)>| {
         let words = cur.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -59,10 +71,19 @@ pub fn blocks(html: &str) -> Vec<(u8, String)> {
             if let Some(src) = attr(tag, &["src", "xlink:href", "href"]) {
                 out.push((PICTURE, entities(src)));
             }
+        } else if name == "ol" || name == "ul" {
+            flush(&mut cur, level, &mut out);
+            lists = if closing {
+                lists.saturating_sub(1)
+            } else {
+                (lists + 1).min(9)
+            };
+            level = if lists > 0 { LIST + lists } else { 0 };
         } else if BLOCKS.contains(&name.as_str()) {
             flush(&mut cur, level, &mut out);
             level = match (closing, name.as_bytes()) {
                 (false, [b'h', d]) if d.is_ascii_digit() => d - b'0',
+                _ if lists > 0 => LIST + lists,
                 _ => 0,
             };
         }
@@ -273,6 +294,27 @@ fn entities(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nested_lists_keep_their_depth() {
+        use super::{blocks, list_depth};
+        let b = blocks("<h1>Contents</h1><ol><li><a>One</a><ol><li>Two</li></ol></li><li>Three</li></ol><p>End</p>");
+        let got: Vec<(&str, u8)> = b
+            .iter()
+            .map(|(l, w)| (w.as_str(), list_depth(*l)))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Contents", 0),
+                ("One", 1),
+                ("Two", 2),
+                ("Three", 1),
+                ("End", 0)
+            ]
+        );
+        assert_eq!((b[0].0, b[4].0), (1, 0));
+    }
+
     #[test]
     fn pictures_are_fitted_to_a_side() {
         use super::fit_size;

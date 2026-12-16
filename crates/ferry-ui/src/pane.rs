@@ -533,6 +533,8 @@ pub struct Pane {
     /// The width of the row of files and preview, as last drawn: the preview is left out while
     /// it's too narrow for both.
     row_w: Rc<Cell<f32>>,
+    /// The status bar's width, as last drawn: the free space is left out of a narrow one.
+    bar_w: Rc<Cell<f32>>,
     preview: Entity<Preview>,
     scroll: UniformListScrollHandle,
     /// Where the mouse went down in the list (its own coordinates), and the keys held.
@@ -719,6 +721,7 @@ impl Pane {
             active: false,
             preview_on: false,
             row_w: Rc::new(Cell::new(f32::MAX)),
+            bar_w: Rc::default(),
             preview,
             scroll: UniformListScrollHandle::new(),
             pressed: None,
@@ -1258,6 +1261,7 @@ impl Render for Pane {
                         .children(self.term_strip(cx))
                         .children(self.script_strip(cx)),
                 )
+                .child(self.code_status(cx))
                 .children(self.tree_menu_view(cx))
                 .children(self.doc_menu_view(cx))
                 .into_any_element();

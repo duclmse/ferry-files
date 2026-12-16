@@ -37,8 +37,8 @@ mod typing;
 pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
 pub use reading::bind_keys;
 pub use text::{
-    blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, resplice, Picture,
-    COVER_PX, PICTURE, PICTURE_PX,
+    blocks, free_all, list_depth, picture_block, picture_of, picture_of_type, picture_paths,
+    resplice, Picture, COVER_PX, PICTURE, PICTURE_PX,
 };
 
 /// Each chapter and its text (None: not readable as text).
@@ -123,19 +123,21 @@ pub struct BookView {
     chapter_spot: crate::widgets::Spot,
     /// The table of contents, the Contents row picked, and the field renaming it.
     toc: Vec<TocEntry>,
-    /// The book has a contents page (`Book::has_toc_page`).
-    toc_page: bool,
+    /// The book's contents page (`Book::toc_page`), which may not be among the chapters.
+    toc_page: Option<String>,
     row: Option<ContentsRow>,
     /// Every row picked, when ⌘ or ⇧ picked more than one (`row` is the last clicked); empty:
     /// `row` alone.
     picks: Vec<ContentsRow>,
     renaming: Option<(Entity<TextField>, Subscription)>,
-    /// A bookmark's name being typed, in a row above chapter `.0`'s.
-    adding: Option<(usize, Entity<TextField>, Subscription)>,
+    /// The name of a new bookmark or chapter being typed.
+    adding: Option<(contents::Adding, Entity<TextField>, Subscription)>,
     /// Rename ▸ Find and Replace… in the names of the rows picked.
     name_swap: Option<contents::NameSwap>,
     /// The Contents rows whose rows under them are folded away (`fold_key`).
     folded: std::collections::HashSet<String>,
+    /// The reading page's menu: where it's open, and the block it was opened on.
+    page_menu: Option<(gpui::Point<gpui::Pixels>, Option<usize>)>,
     /// Where a Contents row's menu is open (it acts on `row`).
     toc_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Its Rename ▸ submenu: open, where its item is (with the window's width, to open it to
@@ -289,13 +291,14 @@ impl BookView {
             chapter_menu: None,
             chapter_spot: Default::default(),
             toc: vec![],
-            toc_page: true,
+            toc_page: None,
             row: None,
             picks: vec![],
             adding: None,
             name_swap: None,
             folded: Default::default(),
             toc_menu: None,
+            page_menu: None,
             toc_sub: false,
             toc_sub_room: Rc::default(),
             toc_sub_at: Rc::default(),
@@ -989,6 +992,7 @@ impl Render for BookView {
             )
             .children(self.save_menu_view(t, cx))
             .children(self.chapter_menu_view(t, cx))
+            .children(self.page_menu_view(t, cx))
     }
 }
 

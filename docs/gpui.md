@@ -36,9 +36,12 @@ Things to know:
   splitting or joining paragraphs) is edited as the chapter's XHTML in the
   editor (Raw content). There is no visual chapter view. The Contents tab acts on
   the row picked with the buttons above the list (move, a level in or out, take
-  out, rename) instead of a menu. A button over the list adds the chapters that the
-  book's table of contents lacks (`Book::add_chapters_to_toc`), and makes one, and
-  its page `toc.xhtml`, when it has none.
+  out, rename) instead of a menu. Buttons over the list add an empty chapter after
+  the one picked (`Book::add_chapter`), and add to the book's
+  table of contents the chapters it lacks (`Book::add_chapters_to_toc`), making one,
+  and its page `toc.xhtml`, when there's none. The page goes in the reading order, after
+  the cover, so it's listed with the chapters. A right-click on the page sets a
+  bookmark at that paragraph (`Book::add_bookmark_at`, which gives it an id).
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`). It needs an ffmpeg (the app's own in
   `libs/ffmpeg`, or one on the PATH). Played faster, the sound is higher

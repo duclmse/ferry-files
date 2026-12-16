@@ -301,9 +301,9 @@ pub struct Editor {
     /// Hands the note to the window's notifications as it's drawn (`told.rs`).
     teller: crate::told::Teller,
     /// Drawn in the status bar after what happened last: what to do about it.
-    pub actions: Option<Trailer>,
-    /// Drawn at the end of the status bar: the pane's view buttons, in the Editor view.
-    pub trailer: Option<Trailer>,
+    pub actions: Option<Actions>,
+    /// The status bar is drawn by the editor's owner, with `status_line`, in a bar of its own.
+    pub bar_outside: bool,
     /// A text box in a form: no status bar.
     bare: bool,
     /// Text to read, select and copy, not change: a log.
@@ -315,7 +315,7 @@ pub struct Editor {
 }
 
 /// Something the editor's owner puts in its status bar.
-pub type Trailer = Rc<dyn Fn(&mut App) -> gpui::AnyElement>;
+pub type Actions = Rc<dyn Fn(&mut App) -> gpui::AnyElement>;
 
 impl EventEmitter<EditorEvent> for Editor {}
 
@@ -390,7 +390,7 @@ impl Editor {
             note: None,
             teller: Default::default(),
             actions: None,
-            trailer: None,
+            bar_outside: false,
             bare: false,
             read_only: false,
             lang,
@@ -957,7 +957,7 @@ impl Render for Editor {
                     .child(body)
                     .children(find_bar),
             )
-            .children((!self.bare).then(|| self.status_bar(cx)))
+            .children((!self.bare && !self.bar_outside).then(|| self.status_bar(cx)))
     }
 }
 

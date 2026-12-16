@@ -24,6 +24,8 @@ pub enum FormEvent {
 
 pub struct ServerForm {
     conn: Conn,
+    /// How it logged in when the form opened: what's saved is for that.
+    was: (ConnKind, Auth),
     is_new: bool,
     /// The type's list, open where its button was clicked.
     kind_menu: Option<gpui::Point<gpui::Pixels>>,
@@ -64,7 +66,11 @@ fn auth_choices(kind: ConnKind) -> &'static [(Auth, &'static str)] {
             (Auth::Password, "User name and password"),
         ],
         ConnKind::S3 => &[(Auth::Password, "Access key")],
-        ConnKind::Fsd => &[(Auth::System, "No token"), (Auth::Password, "fsd's token")],
+        ConnKind::Fsd => &[
+            (Auth::System, "No login"),
+            (Auth::Password, "Token"),
+            (Auth::Account, "User name and password"),
+        ],
     }
 }
 
@@ -113,6 +119,7 @@ impl ServerForm {
         window.focus(&host.focus_handle(cx));
         let [label, host, port, user, share, region, domain, key_file, password] = fields;
         let mut this = ServerForm {
+            was: (conn.kind, conn.auth),
             conn,
             is_new,
             kind_menu: None,
@@ -170,12 +177,20 @@ impl ServerForm {
         );
         hint(&self.domain, "Only if the server wants one".into(), cx);
         hint(&self.key_file, "~/.ssh/id_ed25519".into(), cx);
-        let secret = match (c.saved, c.auth) {
+        let secret = match (c.saved && !self.other_secret(), c.auth) {
             (true, _) => "Saved. Type a new one to replace it.",
             (false, Auth::Key) => "Only if the key has one",
             _ => "",
         };
         hint(&self.password, secret.into(), cx);
+    }
+
+    /// What's saved was for fsd's other login: a token isn't a password, nor the other way round.
+    fn other_secret(&self) -> bool {
+        let c = &self.conn;
+        c.saved
+            && (c.auth == Auth::Account || self.was.1 == Auth::Account)
+            && self.was != (c.kind, c.auth)
     }
 
     fn set_kind(&mut self, kind: ConnKind, cx: &mut Context<Self>) {
@@ -207,6 +222,10 @@ impl ServerForm {
             }
         };
         c.user = text(&self.user, cx);
+        // Not shown, so not kept: the address would name a user that isn't used.
+        if c.kind == ConnKind::Fsd && c.auth != Auth::Account {
+            c.user.clear();
+        }
         c.share = text(&self.share, cx).trim_matches('/').to_string();
         c.region = text(&self.region, cx);
         c.domain = text(&self.domain, cx);
@@ -217,6 +236,17 @@ impl ServerForm {
             return;
         }
         let password = self.password.read(cx).text().to_string();
+        let needs_new = self.other_secret() || (c.auth == Auth::Account && !c.saved);
+        if needs_new && c.auth != Auth::System && password.is_empty() {
+            let what = if c.kind == ConnKind::Fsd && c.auth == Auth::Password {
+                "Enter fsd's token."
+            } else {
+                "Enter the password."
+            };
+            self.error = Some(what.into());
+            cx.notify();
+            return;
+        }
         cx.emit(FormEvent::Save {
             conn: Box::new(c),
             password,
@@ -330,12 +360,15 @@ impl Render for ServerForm {
             _ => None,
         };
         let choices = auth_choices(c.kind);
-        let shows_user = c.kind != ConnKind::Fsd
-            && (c.kind == ConnKind::Sftp || c.auth != Auth::System || c.kind == ConnKind::Smb);
+        let shows_user = match c.kind {
+            ConnKind::Fsd => c.auth == Auth::Account,
+            ConnKind::Sftp | ConnKind::Smb => true,
+            _ => c.auth != Auth::System,
+        };
         let secret_label = match (c.kind, c.auth) {
             (_, Auth::Key) => "Passphrase",
             (ConnKind::S3, _) => "Secret access key",
-            (ConnKind::Fsd, _) => "Token",
+            (ConnKind::Fsd, Auth::Password) => "Token",
             _ => "Password",
         };
         // The fields shown, in order, for Tab.

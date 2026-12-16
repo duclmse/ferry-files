@@ -1645,9 +1645,7 @@ impl Pane {
                                 .child("Open a text file from the tree.")
                                 .into_any_element(),
                         },
-                    })
-                    // No text file shown: the view's buttons, as a text file's status bar has.
-                    .when(self.doc().is_none(), |d| d.child(self.code_status(cx))),
+                    }),
             )
             .into_any_element()
     }

@@ -104,7 +104,7 @@ impl Preview {
             v.push((Some(As::Video), "As a video".into()));
         }
         if !is_zip(&name) {
-            v.push((Some(As::Zip), "As a ZIP".into()));
+            v.push((Some(As::Zip), "As an Archive".into()));
         }
         if !ferry_core::diff::patch::is_patch(&name) {
             v.push((Some(As::Patch), "As changes (a patch)".into()));

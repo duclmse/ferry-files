@@ -112,6 +112,20 @@ impl BookView {
         Some((b, a.min(f)..a.max(f)))
     }
 
+    /// Which of the blocks with the same words block `b` is (from 0), and how many there are: how
+    /// the book finds it in the chapter's XHTML.
+    pub(super) fn nth_same(&self, b: usize) -> (usize, usize) {
+        let want = collapsed(self.words(b));
+        let same: Vec<usize> = self
+            .text
+            .iter()
+            .enumerate()
+            .filter(|(_, (k, w))| *k != PICTURE && collapsed(w) == want)
+            .map(|(i, _)| i)
+            .collect();
+        (same.iter().position(|&i| i == b).unwrap_or(0), same.len())
+    }
+
     /// Whether the page takes typing: there's a caret, or words selected in one block.
     pub(super) fn typing(&self) -> bool {
         self.mode == super::Mode::Read && self.typing_at().is_some()
@@ -139,15 +153,7 @@ impl BookView {
         let with = with.replace(['\n', '\r', '\t'], " ");
         let mut new = old.clone();
         new.replace_range(r.clone(), &with);
-        let want = collapsed(&old);
-        let same: Vec<usize> = self
-            .text
-            .iter()
-            .enumerate()
-            .filter(|(_, (k, w))| *k != PICTURE && collapsed(w) == want)
-            .map(|(i, _)| i)
-            .collect();
-        let nth = same.iter().position(|&i| i == b).unwrap_or(0);
+        let nth = self.nth_same(b);
         let now = Instant::now();
         let new_burst = self
             .typing_state
@@ -156,9 +162,7 @@ impl BookView {
         let before = new_burst
             .then(|| book.borrow().text(&ch.path).ok())
             .flatten();
-        let done = book
-            .borrow_mut()
-            .edit_words(&ch.path, &old, (nth, same.len()), &new);
+        let done = book.borrow_mut().edit_words(&ch.path, &old, nth, &new);
         if let Err(e) = done {
             self.typing_state.marked = None;
             self.note = Some((e.to_string(), true));

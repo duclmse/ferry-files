@@ -156,12 +156,66 @@ impl Ferry {
         true
     }
 
-    /// Drops the field for a new workspace's name, as the Cancel key does: its section is no
+    /// Drops the field for a workspace's name, new or changed, as the Cancel key does: its section is no
     /// longer in view, and a field out of sight mustn't keep the keyboard.
     pub(super) fn cancel_workspace_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ws_name.take().is_some() {
+        let renaming = self.ws_rename.take().is_some();
+        if self.ws_name.take().is_some() || renaming {
             self.active_pane().read(cx).focus(window);
         }
+    }
+
+    /// A field in place of workspace `name`'s name, to type a new one. Return renames it; Escape
+    /// leaves it.
+    pub(super) fn start_workspace_rename(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::text_field::{FieldEvent, TextField};
+        let f = cx.new(|cx| TextField::new(&name, 0..name.len(), cx));
+        let old = name.clone();
+        let sub = cx.subscribe_in(&f, window, move |this, _, ev: &FieldEvent, window, cx| {
+            match ev {
+                FieldEvent::Submit(text) => {
+                    match renamed(&mut this.workspaces, &old, text.trim()) {
+                        Ok(()) => this.remember(cx),
+                        Err(why) => this.active_pane().update(cx, |p, cx| p.tell(why, true, cx)),
+                    }
+                }
+                FieldEvent::Cancel => {}
+                FieldEvent::Changed(_) => return,
+            }
+            this.ws_rename = None;
+            this.active_pane().read(cx).focus(window);
+            cx.notify();
+        });
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        self.ws_name = None;
+        self.ws_rename = Some((name, f, sub));
+        cx.notify();
+    }
+
+    /// Asks, then keeps the tabs open now as workspace `name`, in place of the ones it has.
+    pub(super) fn ask_workspace_update(&mut self, name: String, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Update {name} to the tabs open now?"),
+            "The tabs it was saved with are forgotten. No files change.",
+            "Update",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    let now = this.snapshot(name.clone(), cx);
+                    if let Some(w) = this.workspaces.iter_mut().find(|w| w.name == name) {
+                        *w = now;
+                        this.remember(cx);
+                        cx.notify();
+                    }
+                });
+            },
+        )
+        .show(cx);
     }
 
     /// The field in the sidebar for the new workspace's name.
@@ -196,6 +250,7 @@ impl Ferry {
             },
         );
         window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        self.ws_rename = None;
         self.sidebar_on = true;
         self.ws_name = Some((f, sub));
         cx.notify();
@@ -237,6 +292,22 @@ impl Ferry {
     }
 }
 
+/// Gives workspace `old` the name `new`, unless another has it. An empty name leaves it as it is.
+fn renamed(all: &mut [Workspace], old: &str, new: &str) -> Result<(), String> {
+    if new.is_empty() || new == old {
+        return Ok(());
+    }
+    if all.iter().any(|w| w.name == new) {
+        return Err(format!(
+            "There's already a workspace called {new}. Pick another name."
+        ));
+    }
+    if let Some(w) = all.iter_mut().find(|w| w.name == old) {
+        w.name = new.to_string();
+    }
+    Ok(())
+}
+
 /// Numbers the workspace openings, so only the newest one lands.
 #[derive(Default)]
 pub(super) struct Latest(u64);
@@ -266,6 +337,21 @@ pub(super) fn gone_paths(paths: Vec<String>) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_is_renamed_unless_another_has_the_name() {
+        let ws = |n: &str| Workspace {
+            name: n.into(),
+            ..Default::default()
+        };
+        let mut all = vec![ws("a"), ws("b")];
+        assert!(super::renamed(&mut all, "a", "b").is_err());
+        super::renamed(&mut all, "a", "").unwrap();
+        super::renamed(&mut all, "a", "a").unwrap();
+        assert_eq!(all, [ws("a"), ws("b")]);
+        super::renamed(&mut all, "a", "c").unwrap();
+        assert_eq!(all, [ws("c"), ws("b")]);
+    }
 
     #[test]
     fn only_the_newest_opening_lands() {

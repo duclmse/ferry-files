@@ -191,7 +191,7 @@ impl SettingsView {
                                             .text_color(t.muted)
                                             .child(r.conn.kind.label()),
                                     )
-                                    .child(div().truncate().child(r.conn.name())),
+                                    .child(div().truncate().child(r.conn.title())),
                             )
                             .child(
                                 div()

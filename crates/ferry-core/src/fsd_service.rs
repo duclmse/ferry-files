@@ -434,12 +434,12 @@ pub struct FsdSettings {
     /// only: saving doesn't change it.
     #[serde(default)]
     pub web_address: String,
-    /// Its HTTP API: whether it runs, its port, who may reach it, what needs the token.
+    /// Its HTTP API: whether it runs, its port, who may reach it, how they sign in.
     #[serde(default)]
     pub http: FsdHttp,
 }
 
-/// fsd's HTTP API, as Settings > Search shows it. fsd reads these only when it starts.
+/// fsd's HTTP API, as Settings > Search shows it.
 #[derive(Serialize, serde::Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
 pub struct FsdHttp {
     /// `api.rest_enabled`.
@@ -449,9 +449,17 @@ pub struct FsdHttp {
     /// Listening on every network the computer is on (`api.rest_bind` other than loopback),
     /// not this computer alone.
     pub network: bool,
-    /// Every call needs the token, reading files too (`api.auth_mode = "all"`, fsd's default),
+    /// Every call needs signing in, reading files too (`api.auth_mode = "all"`, fsd's default),
     /// not only those that change them.
-    pub token_for_all: bool,
+    pub sign_in_for_all: bool,
+    /// This computer's user names and passwords are taken, from this computer alone
+    /// (`api.os_login`).
+    #[serde(default)]
+    pub os_login: bool,
+    /// A token is set (`api.auth_token_hash`). Read only: `new_token` and `remove_token` change
+    /// it.
+    #[serde(default)]
+    pub token: bool,
 }
 
 impl Default for FsdHttp {
@@ -460,7 +468,9 @@ impl Default for FsdHttp {
             on: true,
             port: 7700,
             network: false,
-            token_for_all: true,
+            sign_in_for_all: true,
+            os_login: false,
+            token: false,
         }
     }
 }
@@ -481,7 +491,13 @@ fn http_in(api: Option<&toml_edit::Item>) -> FsdHttp {
             .and_then(toml_edit::Item::as_str)
             .and_then(|a| a.parse::<std::net::IpAddr>().ok())
             .is_some_and(|a| !a.is_loopback()),
-        token_for_all: get("auth_mode").and_then(toml_edit::Item::as_str) != Some("writes"),
+        sign_in_for_all: get("auth_mode").and_then(toml_edit::Item::as_str) != Some("writes"),
+        os_login: get("os_login")
+            .and_then(toml_edit::Item::as_bool)
+            .unwrap_or(usual.os_login),
+        token: get("auth_token_hash")
+            .and_then(toml_edit::Item::as_str)
+            .is_some_and(|h| !h.is_empty()),
     }
 }
 
@@ -683,6 +699,56 @@ fn tidy(s: &FsdSettings) -> Result<(Vec<String>, Vec<String>), String> {
     Ok((folders, skip))
 }
 
+/// The file's `[api]`, made when it has none.
+fn api_table(doc: &mut toml_edit::DocumentMut) -> Result<&mut toml_edit::Item, String> {
+    let api = &mut doc["api"];
+    if api.is_none() {
+        *api = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    if !api.is_table_like() {
+        return Err("Ferry Service's settings file has api as something other than a table. Fix it in the file.".into());
+    }
+    Ok(api)
+}
+
+/// `text` with the token whose digest is `hash`, or with none.
+fn with_token(text: &str, hash: Option<&str>) -> Result<String, String> {
+    let mut doc = parse(text)?;
+    match hash {
+        Some(h) => api_table(&mut doc)?["auth_token_hash"] = toml_edit::value(h),
+        None => {
+            if let Some(api) = doc.get_mut("api").and_then(|a| a.as_table_like_mut()) {
+                api.remove("auth_token_hash");
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Makes a token for fsd's HTTP API, in place of the one there was, and has fsd take it. The
+/// token itself is only given here: the file keeps its digest, as `fsd generate-token` has it.
+pub fn new_token() -> Result<(String, FsdSaved), String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("Can't make a token: {e}"))?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let hash = blake3::hash(token.as_bytes()).to_hex();
+    Ok((token, save_token(Some(&hash))?))
+}
+
+/// Takes the token away: what uses it can't sign in any more.
+pub fn remove_token() -> Result<FsdSaved, String> {
+    save_token(None)
+}
+
+fn save_token(hash: Option<&str>) -> Result<FsdSaved, String> {
+    let text = with_token(&config_now()?, hash)?;
+    store(&text)?;
+    Ok(FsdSaved {
+        settings: settings_in(&text)?,
+        note: apply(),
+    })
+}
+
 /// `text` with `s` in it, keeping the rest of the file, its comments and layout.
 fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
     use toml_edit::value;
@@ -722,13 +788,7 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             if !native.is_dir() {
                 return Err(format!("{dir} isn't a folder on this computer."));
             }
-            let api = &mut doc["api"];
-            if api.is_none() {
-                *api = toml_edit::Item::Table(toml_edit::Table::new());
-            }
-            if !api.is_table_like() {
-                return Err("Ferry Service's settings file has api as something other than a table. Fix it in the file.".into());
-            }
+            let api = api_table(&mut doc)?;
             api["web_dir"] = value(native.to_string_lossy().into_owned());
         }
         None => {
@@ -745,13 +805,7 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         if h.port == 0 {
             return Err("The HTTP port can't be 0. Pick one from 1 to 65535.".into());
         }
-        let api = &mut doc["api"];
-        if api.is_none() {
-            *api = toml_edit::Item::Table(toml_edit::Table::new());
-        }
-        if !api.is_table_like() {
-            return Err("Ferry Service's settings file has api as something other than a table. Fix it in the file.".into());
-        }
+        let api = api_table(&mut doc)?;
         if h.on != was.on {
             api["rest_enabled"] = value(h.on);
         }
@@ -761,8 +815,11 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         if h.network != was.network {
             api["rest_bind"] = value(if h.network { "0.0.0.0" } else { "127.0.0.1" });
         }
-        if h.token_for_all != was.token_for_all {
-            api["auth_mode"] = value(if h.token_for_all { "all" } else { "writes" });
+        if h.sign_in_for_all != was.sign_in_for_all {
+            api["auth_mode"] = value(if h.sign_in_for_all { "all" } else { "writes" });
+        }
+        if h.os_login != was.os_login {
+            api["os_login"] = value(h.os_login);
         }
     }
     // Tidying: once a day when on; turned off, written only where it was on.
@@ -1476,7 +1533,8 @@ mod tests {
         let h = FsdHttp {
             port: 8123,
             network: true,
-            token_for_all: false,
+            sign_in_for_all: false,
+            os_login: true,
             ..s.http
         };
         let on = with_settings(
@@ -1492,6 +1550,7 @@ mod tests {
         assert_eq!(back.web_address, "http://127.0.0.1:8123/");
         assert!(on.contains("rest_bind = \"0.0.0.0\""), "{on}");
         assert!(on.contains("auth_mode = \"writes\""), "{on}");
+        assert!(on.contains("os_login = true"), "{on}");
         // Saved again unchanged, an address of the user's own stays.
         let own = on.replace("\"0.0.0.0\"", "\"192.168.1.20\"");
         let kept = with_settings(&own, &settings_in(&own).unwrap()).unwrap();
@@ -1513,6 +1572,31 @@ mod tests {
         assert!(!off.on && !off.network && off.port == 8123);
         let zero = FsdHttp { port: 0, ..h };
         assert!(with_settings(&text, &FsdSettings { http: zero, ..s }).is_err());
+    }
+
+    #[test]
+    fn a_token_is_kept_by_its_digest_and_taken_away() {
+        let site = tempfile::tempdir().unwrap();
+        let text = config_text(&[site.path().to_path_buf()], site.path());
+        assert!(!settings_in(&text).unwrap().http.token);
+        let hash = blake3::hash(b"x").to_hex();
+        let on = with_token(&text, Some(&hash)).unwrap();
+        assert!(
+            on.contains(&format!("auth_token_hash = \"{hash}\"")),
+            "{on}"
+        );
+        let s = settings_in(&on).unwrap();
+        assert!(s.http.token);
+        // Other settings saved leave it there.
+        let http = FsdHttp {
+            os_login: true,
+            ..s.http
+        };
+        let other = with_settings(&on, &FsdSettings { http, ..s }).unwrap();
+        assert!(other.contains(hash.as_str()), "{other}");
+        let off = with_token(&other, None).unwrap();
+        let h = settings_in(&off).unwrap().http;
+        assert!(!h.token && h.os_login && !off.contains("auth_token_hash"));
     }
 
     #[test]

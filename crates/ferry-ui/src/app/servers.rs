@@ -210,7 +210,7 @@ impl Ferry {
         };
         let me = cx.entity().downgrade();
         crate::ask::Ask::new(
-            format!("Remove {} from the connections?", c.name()),
+            format!("Remove {} from the connections?", c.title()),
             body,
             "Remove",
             move |_, cx| {

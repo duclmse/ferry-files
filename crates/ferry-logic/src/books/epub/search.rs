@@ -18,6 +18,27 @@ const INLINE: &[&str] = &[
     "time", "tt", "u", "var",
 ];
 
+/// The token that starts the block (not an inline element) the place `at` is in: a paragraph,
+/// else what holds it, else the body.
+pub(super) fn block_around(toks: &[Tok], at: usize) -> Option<usize> {
+    let mut open: Vec<usize> = vec![];
+    for (k, t) in toks.iter().enumerate().take_while(|(_, t)| t.start <= at) {
+        match t.kind {
+            Kind::Open => open.push(k),
+            Kind::Close => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    let body = open.iter().position(|&k| toks[k].local() == "body")?;
+    open[body..]
+        .iter()
+        .rev()
+        .find(|&&k| !INLINE.contains(&toks[k].local()))
+        .copied()
+}
+
 /// A text token in a run: where its decoded text starts in the run's, and for each place in that
 /// text, where it is in the chapter (see `xml::decode_at`).
 struct Piece {
@@ -502,6 +523,29 @@ impl Book {
             .into_iter()
             .filter_map(|(_, e)| Some((e.first()?.0, e.last()?.1)))
             .collect())
+    }
+
+    /// Where the block that shows `words`, the `nth` of `of`, has its first words in the XHTML,
+    /// and whether it's the chapter's first; as `edit_words` finds it.
+    pub(super) fn words_at(
+        text: &str,
+        toks: &[Tok],
+        words: &str,
+        (nth, of): (usize, usize),
+    ) -> Option<(usize, bool)> {
+        let want = collapsed(words);
+        let same: Vec<(usize, Run)> = Self::runs(text, toks)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, r)| collapsed(&r.plain) == want)
+            .collect();
+        if same.len() != of {
+            return None;
+        }
+        let (n, run) = same.get(nth)?;
+        let word = run.plain.find(|c: char| !c.is_whitespace())?;
+        let piece = run.pieces.iter().rev().find(|p| p.from <= word)?;
+        Some(((*piece.at.get(word - piece.from)?)?, *n == 0))
     }
 
     /// Puts `new` in place of a paragraph's words (or a heading's…) in the chapter at `path`, as

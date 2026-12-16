@@ -80,10 +80,12 @@ pub enum Auth {
     /// SFTP: this computer's ssh keys and settings. SMB: the system asks. Everything: no login.
     #[default]
     System,
-    /// A user name and a password saved in the keychain.
+    /// A user name and a password saved in the keychain. fsd: its token, kept there too.
     Password,
     /// SFTP only: a key file, with its passphrase in the keychain when it has one.
     Key,
+    /// fsd only, where `Password` is its token: a user name and password of fsd's computer.
+    Account,
 }
 
 /// One connection in the list.
@@ -170,6 +172,8 @@ impl Conn {
             self.auth = Auth::Password;
         } else if self.auth == Auth::Key && kind != ConnKind::Sftp {
             self.auth = Auth::System;
+        } else if self.auth == Auth::Account && kind != ConnKind::Fsd {
+            self.auth = Auth::Password;
         }
     }
 
@@ -268,11 +272,20 @@ impl Conn {
         if self.kind == ConnKind::S3 && self.user.trim().is_empty() {
             return Some("Enter the access key ID.");
         }
-        if self.auth == Auth::Password
-            && self.user.trim().is_empty()
-            && !matches!(self.kind, ConnKind::Sftp | ConnKind::Fsd)
-        {
+        let wants_user = match self.auth {
+            Auth::Password => !matches!(self.kind, ConnKind::Sftp | ConnKind::Fsd),
+            Auth::Account => true,
+            _ => false,
+        };
+        if wants_user && self.user.trim().is_empty() {
             return Some("Enter the user name to log in with.");
+        }
+        // fsd refuses a password from another computer, but only once it has crossed the network
+        // unencrypted.
+        if self.auth == Auth::Account && !self.tls && !is_this_computer(&self.host) {
+            return Some(
+                "fsd takes a user name and password only on its own computer, or over https. Use its token.",
+            );
         }
         if self.auth == Auth::Key && self.key_file.trim().is_empty() {
             return Some("Enter the key file's path, like ~/.ssh/id_ed25519.");
@@ -313,9 +326,9 @@ impl Conn {
     pub fn auth_label(&self) -> &'static str {
         match (self.kind, self.auth) {
             (ConnKind::Everything, Auth::System) => "No login",
-            (ConnKind::Fsd, Auth::System) => "No token",
-            (ConnKind::Fsd, _) if self.saved => "Token saved",
-            (ConnKind::Fsd, _) => "Token not saved",
+            (ConnKind::Fsd, Auth::System) => "No login",
+            (ConnKind::Fsd, Auth::Password) if self.saved => "Token saved",
+            (ConnKind::Fsd, Auth::Password) => "Token not saved",
             (ConnKind::Sftp, Auth::System) => "ssh keys",
             (ConnKind::Smb, Auth::System) => "System asks",
             (ConnKind::Nfs, _) => "No login",
@@ -323,8 +336,8 @@ impl Conn {
             (ConnKind::Ftp, Auth::System) => "Anonymous",
             (ConnKind::S3, _) if self.saved => "Key saved",
             (ConnKind::S3, _) => "Key not saved",
-            (_, Auth::Password) if self.saved => "Password saved",
-            (_, Auth::Password) => "Password not saved",
+            (_, Auth::Password | Auth::Account) if self.saved => "Password saved",
+            (_, Auth::Password | Auth::Account) => "Password not saved",
             (_, Auth::Key) => "Key file",
         }
     }
@@ -338,6 +351,15 @@ impl Conn {
                 .and_then(|u| u.split_once(':'))
                 .is_some_and(|(_, addr)| addr == self.addr())
     }
+}
+
+/// Whether `host` names the computer Ferry runs on.
+fn is_this_computer(host: &str) -> bool {
+    let host = host.trim();
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// "user@host:port" split up, from an address typed in Settings > Connections.
@@ -416,7 +438,10 @@ pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
     let addr = c.addr();
     let info = match c.kind {
         ConnKind::Everything => everything::connect(st, &addr, user, c.secret())?,
-        ConnKind::Fsd => fsd_remote::connect(st, &addr, c.secret())?,
+        ConnKind::Fsd => {
+            let user = (c.auth == Auth::Account).then(|| c.user.trim().to_string());
+            fsd_remote::connect(st, &addr, user, c.secret())?
+        }
         ConnKind::Sftp => {
             let key = (c.auth == Auth::Key).then(|| c.key_file.clone());
             sftp::connect(st, &addr, key, c.secret())?
@@ -572,6 +597,28 @@ mod tests {
             .problem()
             .is_some());
         assert_eq!(conn(ConnKind::Sftp, "box", "me", None, "").problem(), None);
+    }
+
+    #[test]
+    fn fsd_takes_a_password_only_where_it_is_not_read_on_the_way() {
+        let mut c = conn(ConnKind::Fsd, "localhost", "", None, "");
+        c.auth = Auth::Account;
+        assert!(c.problem().unwrap().contains("user name"));
+        c.user = "ann".into();
+        assert_eq!(c.problem(), None);
+        c.host = "127.0.0.1".into();
+        assert_eq!(c.problem(), None);
+        c.host = "pc".into();
+        assert!(c.problem().unwrap().contains("Use its token"));
+        c.tls = true;
+        assert_eq!(c.problem(), None);
+        // Its token may go to another computer.
+        (c.tls, c.auth) = (false, Auth::Password);
+        assert_eq!(c.problem(), None);
+        // Another type has no such login.
+        c.auth = Auth::Account;
+        c.set_kind(ConnKind::WebDav);
+        assert_eq!(c.auth, Auth::Password);
     }
 
     #[test]

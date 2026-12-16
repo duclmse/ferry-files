@@ -4,8 +4,8 @@
 //! box searches below the folder as on an Everything server.
 //!
 //! fsd's REST API answers only on its own computer unless `api.rest_bind` says otherwise. With
-//! `api.auth_mode = "all"` it wants its token on every request; the token is kept in the
-//! keychain like a password. Files are only read: fsd's routes that change files aren't used, so
+//! `api.auth_mode = "all"` it wants a login on every request: its token, or with `api.os_login` a
+//! user name and password of its computer, kept in the keychain. Files are only read: fsd's routes that change files aren't used, so
 //! nothing on the other computer changes without the backups `Device` keeps for every write.
 //!
 //! Paths are the app's: "/home/me" from a Mac or Linux, "/C:/Users/me" from Windows, whose
@@ -154,9 +154,33 @@ const FIND_MAX: usize = 1000;
 /// How long a folder listing is reused for its pages and for looking up the files in it.
 const KEEP: Duration = Duration::from_secs(10);
 
+/// What fsd is given to say who asks.
+pub enum Login {
+    None,
+    Token(String),
+    /// A user name and password of fsd's computer.
+    Account(String, String),
+}
+
+impl Login {
+    /// The Authorization header.
+    fn header(&self) -> Option<String> {
+        use base64::Engine;
+        match self {
+            Login::None => None,
+            Login::Token(t) if t.trim().is_empty() => None,
+            Login::Token(t) => Some(format!("Bearer {}", t.trim())),
+            Login::Account(user, password) => Some(format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"))
+            )),
+        }
+    }
+}
+
 pub struct FsdRemote {
     base: String,
-    /// "Bearer …", when fsd wants its token.
+    /// The Authorization header, when there's a login.
     auth: Option<String>,
     /// The places shown under it in the sidebar: Windows' drives, then the folders fsd indexes.
     places: Mutex<Vec<(String, String)>>,
@@ -167,15 +191,12 @@ pub struct FsdRemote {
 }
 
 impl FsdRemote {
-    /// Connects to the fsd at `server`: it must answer. With `token`, sends it with every request.
-    pub fn open(server: &str, token: Option<&str>) -> std::result::Result<Self, String> {
+    /// Connects to the fsd at `server`: it must answer. `login` goes with every request.
+    pub fn open(server: &str, login: &Login) -> std::result::Result<Self, String> {
         let base = base_url(server)?;
         let mut fsd = FsdRemote {
             base,
-            auth: token
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(|t| format!("Bearer {t}")),
+            auth: login.header(),
             places: Mutex::new(vec![]),
             windows: false,
             last: Mutex::new(None),
@@ -194,12 +215,18 @@ impl FsdRemote {
     fn failed(&self, e: web::Error) -> String {
         let base = &self.base;
         match e {
-            web::Error::Status(401, _) if self.auth.is_some() => {
-                format!("fsd at {base} didn't take the token. Check it in Settings > Connections.")
-            }
-            web::Error::Status(401, _) => format!(
-                "fsd at {base} asks for its token. Add it in Settings > Connections."
-            ),
+            web::Error::Status(401, _) => match &self.auth {
+                Some(a) if a.starts_with("Basic ") => format!(
+                    "fsd at {base} didn't take the user name and password. Check them in \
+                     Settings > Connections, and that its api.os_login is on."
+                ),
+                Some(_) => format!(
+                    "fsd at {base} didn't take the token. Check it in Settings > Connections."
+                ),
+                None => format!(
+                    "fsd at {base} wants you to sign in. Choose how in Settings > Connections."
+                ),
+            },
             web::Error::Status(404, _) => {
                 format!("fsd at {base} doesn't have that, or it was built without its REST API.")
             }
@@ -562,15 +589,25 @@ fn read_only<T>() -> Result<T> {
     err("Files on a computer reached through fsd can only be read. Copy them to this computer to change them.")
 }
 
-/// Connects the fsd at `server` as a drive, with the token kept in the keychain as `secret`.
+/// Connects the fsd at `server` as a drive, with the password of `user` there, or its token,
+/// kept in the keychain as `secret`.
 /// Slow: it asks the server.
 pub fn connect(
     st: &crate::state::AppState,
     server: &str,
+    user: Option<String>,
     secret: Option<String>,
 ) -> std::result::Result<crate::devices::connect::Info, String> {
-    let token = secret.as_deref().and_then(crate::servers::secrets::get);
-    let fsd = FsdRemote::open(server, token.as_deref())?;
+    let kept = secret.as_deref().and_then(crate::servers::secrets::get);
+    let login = match (user, kept) {
+        (Some(user), Some(password)) => Login::Account(user, password),
+        (Some(_), None) => {
+            return Err("No password is saved for it. Type it in Settings > Connections.".into())
+        }
+        (None, Some(token)) => Login::Token(token),
+        (None, None) => Login::None,
+    };
+    let fsd = FsdRemote::open(server, &login)?;
     let (usb, taken) = (
         format!("fsd:{}", fsd.base()),
         format!("fsd at {} is already added.", fsd.base()),
@@ -603,6 +640,20 @@ mod tests {
         assert_eq!(app_path_of("/"), "/");
     }
 
+    #[test]
+    fn logins_are_headers_as_fsd_reads_them() {
+        assert_eq!(Login::None.header(), None);
+        assert_eq!(Login::Token(" ".into()).header(), None);
+        assert_eq!(
+            Login::Token(" abc\n".into()).header().as_deref(),
+            Some("Bearer abc")
+        );
+        assert_eq!(
+            Login::Account("me".into(), "pw".into()).header().as_deref(),
+            Some("Basic bWU6cHc=")
+        );
+    }
+
     /// Against a scratch fsd's REST API: FERRY_FSD_REST is its address, FERRY_FSD_DIR a folder
     /// it indexes, holding one.txt.
     #[test]
@@ -610,7 +661,7 @@ mod tests {
     fn reads_a_live_fsd() {
         let at = std::env::var("FERRY_FSD_REST").unwrap();
         let dir = std::env::var("FERRY_FSD_DIR").unwrap();
-        let fsd = FsdRemote::open(&at, None).unwrap();
+        let fsd = FsdRemote::open(&at, &Login::None).unwrap();
         assert!(fsd.quick_dirs().iter().any(|(_, p)| *p == dir));
         let names: Vec<String> = fsd
             .listdir(&dir)

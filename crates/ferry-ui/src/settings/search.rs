@@ -24,6 +24,8 @@ pub(super) struct Search {
     memory: Option<Result<Option<svc::FsdMemory>, String>>,
     /// The HTTP port, saved with Enter.
     port: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
+    /// The token just made, shown till Done: it's kept nowhere.
+    new_token: Option<String>,
 }
 
 impl SettingsView {
@@ -414,6 +416,54 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    /// Makes a token, or takes it away (`make` false), and shows a new one to copy.
+    fn change_token(&mut self, make: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    if make {
+                        svc::new_token().map(|(token, saved)| (Some(token), saved))
+                    } else {
+                        svc::remove_token().map(|saved| (None, saved))
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok((token, saved)) => {
+                        this.search.new_token = token;
+                        this.search.settings = Some(saved.settings);
+                        this.note = Some((saved.note, false));
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks before a token that may be in use goes, replaced by a new one (`make`) or not.
+    fn ask_token(&mut self, make: bool, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let (title, yes) = if make {
+            ("Replace the token?", "Replace")
+        } else {
+            ("Remove the token?", "Remove")
+        };
+        crate::ask::Ask::new(
+            title,
+            "Scripts and devices that sign in with the one there is now can't any more.",
+            yes,
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.change_token(make, cx));
+            },
+        )
+        .danger()
+        .show(cx);
     }
 
     /// The port box, showing the port saved.
@@ -1041,8 +1091,8 @@ const DEV: bool = cfg!(debug_assertions);
 /// The fsd answering in a line: its version, process, how long it has run and for whom (its
 /// settings file goes on a line of its own).
 impl SettingsView {
-    /// fsd's HTTP server: on or off, its port and address, who can reach it, what needs the
-    /// token. fsd takes these when it restarts, as the note after saving says.
+    /// fsd's HTTP server: on or off, its port and address, who can reach it, how they
+    /// sign in and what for.
     fn http_part(&self, s: &FsdSettings, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let h = s.http;
@@ -1106,36 +1156,171 @@ impl SettingsView {
                     |s| s.http.network = !s.http.network,
                     cx,
                 ))
+                .child(div().pt_2().text_color(t.muted).child("Ways to sign in"))
                 .child(check(
-                    "fsd-http-token",
-                    h.token_for_all,
-                    "Ask for the token to search and read files too, not only to change them",
-                    |s| s.http.token_for_all = !s.http.token_for_all,
+                    "fsd-http-login",
+                    h.os_login,
+                    "This computer's user names and passwords (only from this computer)",
+                    |s| s.http.os_login = !s.http.os_login,
                     cx,
                 ))
-                .child(div().text_xs().text_color(t.muted).child(
-                    match (h.network, h.token_for_all) {
-                        (true, false) => {
-                            "Anyone on the network can search and read the files it \
-                                 indexes. Changing them needs the token, made with fsd \
-                                 generate-token."
-                        }
-                        (true, true) => {
-                            "Others on the network reach it at this computer's address, \
-                                 with the token (made with fsd generate-token)."
-                        }
-                        (false, true) => {
-                            "Only this computer reaches it, with the token (made with fsd \
-                                 generate-token)."
-                        }
-                        (false, false) => {
-                            "Only this computer reaches it. Changing files needs the \
-                                 token, made with fsd generate-token."
-                        }
-                    },
+                .child(self.token_row(h.token, cx))
+                .children(self.new_token_box(cx))
+                .child(check(
+                    "fsd-http-all",
+                    h.sign_in_for_all,
+                    "Sign in to search and read files too, not only to change them",
+                    |s| s.http.sign_in_for_all = !s.http.sign_in_for_all,
+                    cx,
+                ))
+                .child(div().text_xs().text_color(t.muted).child(http_words(&h)))
+            })
+    }
+
+    /// The token as a way to sign in: whether there's one, and Create, or Replace and Remove.
+    fn token_row(&self, set: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .py_1()
+            .child(crate::widgets::sized_icon(
+                if set { Icon::Check } else { Icon::Blank },
+                16.,
+                t.accent,
+            ))
+            .child(div().flex_1().child(if set {
+                "A token, for scripts and other devices: set"
+            } else {
+                "A token, for scripts and other devices: none yet"
+            }))
+            .when(!set, |d| {
+                d.child(word_button(
+                    "fsd-token-new",
+                    None,
+                    "Create token",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.change_token(true, cx)),
+                ))
+            })
+            .when(set, |d| {
+                d.child(word_button(
+                    "fsd-token-replace",
+                    None,
+                    "Replace…",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.ask_token(true, cx)),
+                ))
+                .child(word_button(
+                    "fsd-token-remove",
+                    None,
+                    "Remove…",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.ask_token(false, cx)),
                 ))
             })
     }
+
+    /// The token just made, to copy while it can be seen.
+    fn new_token_box(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let token = self.search.new_token.clone()?;
+        let t = theme(cx);
+        let copied = token.clone();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .border_1()
+                .border_color(t.line)
+                .rounded(crate::theme::size::r8())
+                .child("The new token. Copy it now: it isn't shown again.")
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .font_family(crate::theme::code_font(cx))
+                                .child(token),
+                        )
+                        .child(word_button(
+                            "fsd-token-copy",
+                            Some(Icon::Copy),
+                            "Copy",
+                            true,
+                            t,
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copied.clone(),
+                                ))
+                            },
+                        ))
+                        .child(word_button(
+                            "fsd-token-done",
+                            None,
+                            "Done",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.search.new_token = None;
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child("Scripts send it as: Authorization: Bearer, then the token."),
+                ),
+        )
+    }
+}
+
+/// What the HTTP settings come to: who can do what, and what's missing for it.
+fn http_words(h: &svc::FsdHttp) -> String {
+    let who = if h.network {
+        "Anyone on the network"
+    } else {
+        "Anyone using this computer"
+    };
+    let mut words = match (h.sign_in_for_all, h.os_login || h.token) {
+        (true, false) => {
+            return "No way to sign in is set up, so it refuses everything. Turn one on above."
+                .into()
+        }
+        (false, false) => format!(
+            "{who} can search and read the files it indexes. Nobody can change them until a way \
+             to sign in is set up."
+        ),
+        (false, true) => format!(
+            "{who} can search and read the files it indexes. Changing them needs signing in."
+        ),
+        (true, true) if h.network => {
+            "Others on the network reach it at this computer's address, and have to sign in.".into()
+        }
+        (true, true) => "Only this computer reaches it, and has to sign in.".into(),
+    };
+    if h.network {
+        words += if h.token {
+            " The token isn't encrypted on the way: use it only on a network you trust."
+        } else {
+            " Other devices can sign in only with a token."
+        };
+    }
+    words
 }
 
 fn about(a: &svc::FsdDaemon) -> String {
@@ -1172,6 +1357,28 @@ fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_http_settings_say_who_can_sign_in() {
+        let h = |network, sign_in_for_all, os_login, token| {
+            http_words(&svc::FsdHttp {
+                network,
+                sign_in_for_all,
+                os_login,
+                token,
+                ..Default::default()
+            })
+        };
+        assert!(h(true, true, false, false).contains("refuses everything"));
+        assert!(h(false, false, false, false).contains("Nobody can change them"));
+        // A password isn't taken from another device.
+        assert!(h(true, true, true, false).contains("only with a token"));
+        assert!(h(true, true, false, true).contains("isn't encrypted"));
+        assert_eq!(
+            h(false, true, true, false),
+            "Only this computer reaches it, and has to sign in."
+        );
+    }
 
     #[test]
     fn the_full_disk_access_hint_goes_once_fsd_can_look() {

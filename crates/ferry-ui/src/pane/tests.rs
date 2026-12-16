@@ -212,3 +212,69 @@ fn the_folders_menu_opens_past_the_last_row(cx: &mut gpui::TestAppContext) {
     assert_eq!(right_click(cx), Some(false));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Editor's status bar goes under the tree too, and the files' leaves out the free space in a
+/// narrow pane.
+#[gpui::test]
+fn the_status_bar_fits_the_pane(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-status-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "x").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let file = format!("{path}/a.txt");
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path, cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    let draw = |cx: &mut gpui::VisualTestContext, w: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(500.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear()
+            });
+        }
+    };
+    draw(cx, 400.);
+    pane.update(cx, |p, _| {
+        p.space = vec![ferry_core::device::Space {
+            free: 1,
+            total: 2,
+            name: String::new(),
+            path: String::new(),
+        }]
+    });
+    draw(cx, 400.);
+    // Bounds from an earlier frame stay when what they were for is gone, so it's drawn when it
+    // moves with the pane's edge.
+    let drawn = |cx: &mut gpui::VisualTestContext, w: f32| {
+        draw(cx, w);
+        let before = cx.debug_bounds("free-space");
+        draw(cx, w + 20.);
+        cx.debug_bounds("free-space") != before
+    };
+    assert!(!drawn(cx, 400.));
+    assert!(drawn(cx, 800.));
+    // The Editor with no file shown, then with one.
+    pane.update(cx, |p, cx| p.set_view(super::View::Code, cx));
+    draw(cx, 800.);
+    let width =
+        |cx: &mut gpui::VisualTestContext| cx.debug_bounds("code-status").unwrap().size.width;
+    assert_eq!(width(cx), gpui::px(800.));
+    pane.update(cx, |p, cx| p.open_editor(file, cx));
+    draw(cx, 900.);
+    assert!(pane.read_with(cx, |p, _| p.doc().is_some()));
+    assert_eq!(width(cx), gpui::px(900.));
+    let _ = std::fs::remove_dir_all(&dir);
+}

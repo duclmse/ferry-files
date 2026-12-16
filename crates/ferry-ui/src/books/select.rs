@@ -94,6 +94,11 @@ impl BookView {
         })
     }
 
+    /// The block of words at `pos`, or the closest to it.
+    pub(super) fn block_at(&self, pos: Point<Pixels>) -> Option<usize> {
+        self.at_point(pos, true).map(|a| a.0)
+    }
+
     pub(super) fn press(
         &mut self,
         pos: Point<Pixels>,

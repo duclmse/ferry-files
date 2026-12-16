@@ -5,7 +5,7 @@
 //! Ctrl elsewhere), Home and End move it, and Space is typed.
 
 use super::typing::Move;
-use super::{picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
+use super::{list_depth, picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
 use gpui::{
     div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, SharedString, Window,
 };
@@ -194,6 +194,8 @@ fn page(dark: bool) -> Page {
     }
 }
 
+/// How far in each level of a list is.
+const LEVEL: f32 = 22.0;
 /// How far to scroll on, past the end, to turn to the next chapter.
 const TURN: f32 = 240.0;
 /// A pause this long between scrolls starts a new one: scrolling that only just reached the
@@ -444,6 +446,68 @@ impl BookView {
         cx.notify();
     }
 
+    /// The reading page's menu: a bookmark where it was opened, and what copies its words.
+    pub(super) fn page_menu_view(
+        &self,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        use crate::icons::Icon;
+        use crate::widgets::{menu_box, menu_item, separator};
+        let (at, block) = self.page_menu?;
+        let m = menu_box(t)
+            .id("book-page-menu")
+            .occlude()
+            .child(menu_item(
+                "page-bookmark",
+                Icon::Plus,
+                "Set bookmark here…",
+                "",
+                block.is_some(),
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.page_menu = None;
+                    if let Some(b) = block {
+                        this.start_bookmark_at(b, window, cx);
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(separator(t))
+            .child(menu_item(
+                "page-copy",
+                Icon::Copy,
+                "Copy",
+                crate::pane::keys("⌘C", "Ctrl+C"),
+                self.sel.is_some_and(|s| !s.is_empty()),
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.page_menu = None;
+                    this.copy(cx);
+                    cx.notify();
+                }),
+            ))
+            .child(menu_item(
+                "page-all",
+                Icon::Text,
+                "Select all",
+                crate::pane::keys("⌘A", "Ctrl+A"),
+                !self.text.is_empty(),
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.page_menu = None;
+                    this.select_all(cx);
+                }),
+            ))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.page_menu = None;
+                cx.notify();
+            }));
+        Some(gpui::deferred(
+            gpui::anchored().position(at).snap_to_window().child(m),
+        ))
+    }
+
     /// The chapter's text on its page, and a line at the end to the next chapter.
     pub(super) fn read_view(&self, dark: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = page(dark);
@@ -474,6 +538,12 @@ impl BookView {
             ..Default::default()
         };
         let mark_at = self.mark_at;
+        // The contents page's levels have lines down them, as a tree has.
+        let tree = self
+            .chapters
+            .get(self.at)
+            .is_some_and(|c| Some(&c.path) == self.toc_page.as_ref());
+        let guide = crate::theme::theme(cx).line_strong;
         let chosen = gpui::HighlightStyle {
             background_color: Some(crate::theme::theme(cx).text_sel.into()),
             ..Default::default()
@@ -623,6 +693,15 @@ impl BookView {
                     this.press(ev.position, ev.modifiers.shift, ev.click_count, cx);
                 }),
             )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, window: &mut Window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.read_focus);
+                    this.page_menu = Some((ev.position, this.block_at(ev.position)));
+                    cx.notify();
+                }),
+            )
             .on_mouse_move(
                 cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| this.drag(ev.position, cx)),
             )
@@ -657,10 +736,23 @@ impl BookView {
                                     .child(picture_block(pictures.get(words.as_ref())))
                                     .into_any_element();
                             }
+                            // A list in a list is further in.
+                            let deep = list_depth(*h).saturating_sub(1);
                             return row
+                                .relative()
+                                .children((0..deep).filter(|_| tree).map(|k| {
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left(px(26. + LEVEL * f32::from(k)))
+                                        .w(px(1.))
+                                        .bg(guide)
+                                }))
                                 .child(
                                     div()
-                                        .when(*h > 0, |d| {
+                                        .pl(px(LEVEL * f32::from(deep)))
+                                        .when((1..=6).contains(h), |d| {
                                             d.font_weight(gpui::FontWeight::BOLD)
                                                 .line_height(gpui::relative(1.3))
                                                 .text_size(px(size

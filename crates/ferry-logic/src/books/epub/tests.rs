@@ -1094,13 +1094,13 @@ fn a_table_of_contents_is_made_from_the_chapters() {
     const PAGE: &str = "OEBPS/toc.xhtml";
     for version in ["3.0", "2.0"] {
         let mut b = without_contents(version);
-        assert!(b.toc().unwrap().is_empty() && !b.has_toc_page());
+        assert!(b.toc().unwrap().is_empty() && b.toc_page().is_none());
         assert_eq!(b.add_chapters_to_toc().unwrap(), added(2, Some(PAGE)));
         // Chapter two has no heading: its <title> names it.
         let made = pairs(&[("Cats & hats", 1), ("2", 1)]);
         // Saved and opened again, it's the book's table of contents.
         let mut b = Book::open(&b.to_bytes().unwrap(), String::new(), String::new()).unwrap();
-        assert!(b.has_toc_page());
+        assert_eq!(b.toc_page().as_deref(), Some(PAGE));
         assert_eq!(outline(&b), made);
         let page = |b: &Book| page_outline(b, PAGE);
         let want = |names: [&str; 2]| {
@@ -1120,8 +1120,13 @@ fn a_table_of_contents_is_made_from_the_chapters() {
             "{opf}"
         );
         assert_eq!(opf.contains("properties=\"nav\""), !two);
-        // Not a chapter itself.
-        assert_eq!(b.chapters().unwrap().len(), 2);
+        // Shown among the chapters, first, as the book has no cover page.
+        let chapters = b.chapters().unwrap();
+        assert_eq!(chapters.len(), 3);
+        assert_eq!(
+            (chapters[0].path.as_str(), chapters[0].label.as_str()),
+            (PAGE, "Table of contents")
+        );
         assert!(b.check().iter().all(|i| !i.text.contains("toc.")));
         // Nothing more to add.
         assert!(b.add_chapters_to_toc().is_err());
@@ -1154,7 +1159,7 @@ fn a_contents_page_is_made_from_the_ncx() {
             .replace("version=\"3.0\"", &format!("version=\"{version}\""));
         b.set_file("OEBPS/content.opf", opf.into_bytes());
         b.files.retain(|(n, _)| *n != path);
-        assert!(!b.has_toc_page());
+        assert!(b.toc_page().is_none());
         assert_eq!(
             b.add_chapters_to_toc().unwrap(),
             added(0, Some("OEBPS/toc.xhtml"))
@@ -1180,9 +1185,53 @@ fn a_contents_page_the_book_came_with_is_left_alone() {
     b.set_file("OEBPS/content.opf", opf.into_bytes());
     let mine = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><ol><li><a href=\"x\">x</a></li></ol></body></html>";
     b.set_file("OEBPS/mine.xhtml", mine.as_bytes().to_vec());
-    assert_eq!(b.add_chapters_to_toc().unwrap(), added(2, None));
+    assert_eq!(
+        b.add_chapters_to_toc().unwrap(),
+        added(2, Some("OEBPS/mine.xhtml"))
+    );
     assert_eq!(b.text("OEBPS/mine.xhtml").unwrap(), mine);
     assert!(b.file("OEBPS/toc.xhtml").is_none());
+    assert_eq!(b.chapters().unwrap()[0].path, "OEBPS/mine.xhtml");
+}
+
+/// A page outside the reading order, with every chapter listed: it's put there, after the cover.
+#[test]
+fn a_contents_page_out_of_sight_goes_after_the_cover() {
+    let mut b = sample();
+    b.add_chapters_to_toc().unwrap();
+    let opf = b.text("OEBPS/content.opf").unwrap();
+    let opf = opf
+        .replace("<itemref idref=\"nav\"/>\n", "")
+        .replace(
+            "</manifest>",
+            "<item id=\"cv\" href=\"Cover.xhtml\" media-type=\"application/xhtml+xml\"/>\n</manifest>",
+        )
+        .replace(
+            "<itemref idref=\"c1\"/>",
+            "<itemref idref=\"cv\"/>\n<itemref idref=\"c1\"/>",
+        );
+    b.set_file("OEBPS/content.opf", opf.into_bytes());
+    let page = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body/></html>";
+    b.set_file("OEBPS/Cover.xhtml", page.as_bytes().to_vec());
+    assert_eq!(b.toc_page().as_deref(), Some("OEBPS/nav.xhtml"));
+    assert!(b
+        .chapters()
+        .unwrap()
+        .iter()
+        .all(|c| c.path != "OEBPS/nav.xhtml"));
+    let done = b.add_chapters_to_toc().unwrap();
+    assert_eq!(done.page.as_deref(), Some("OEBPS/nav.xhtml"));
+    let order: Vec<String> = b.chapters().unwrap().into_iter().map(|c| c.path).collect();
+    assert_eq!(
+        order,
+        [
+            "OEBPS/Cover.xhtml",
+            "OEBPS/nav.xhtml",
+            "OEBPS/text/ch 1.xhtml",
+            "OEBPS/text/ch2.xhtml"
+        ]
+    );
+    assert!(b.add_chapters_to_toc().is_err());
 }
 
 #[test]
@@ -1193,7 +1242,10 @@ fn chapters_missing_from_the_contents_are_added_among_the_others() {
     // chapter one's level.
     b.remove_toc(2).unwrap();
     assert_eq!(outline(&b).len(), 2);
-    assert_eq!(b.add_chapters_to_toc().unwrap(), added(1, None));
+    assert_eq!(
+        b.add_chapters_to_toc().unwrap(),
+        added(1, Some("OEBPS/nav.xhtml"))
+    );
     let mut want = before;
     want.0[2].0 = "2".into();
     want.1[2].0 = "2".into();
@@ -1210,4 +1262,94 @@ fn a_contents_file_without_a_list_is_left_alone() {
     b.set_file("OEBPS/nav.xhtml", nav.as_bytes().to_vec());
     assert!(b.add_chapters_to_toc().unwrap_err().contains("no list"));
     assert_eq!(b.text("OEBPS/nav.xhtml").unwrap(), nav);
+}
+
+#[test]
+fn a_chapter_is_added_after_another() {
+    let mut b = sample();
+    let path = b
+        .add_chapter("OEBPS/text/ch 1.xhtml", " Cats &  <hats> ")
+        .unwrap();
+    assert_eq!(path, "OEBPS/text/chapter-1.xhtml");
+    let b2 = Book::open(&b.to_bytes().unwrap(), String::new(), String::new()).unwrap();
+    let order: Vec<(String, String)> = b2
+        .chapters()
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.path, c.label))
+        .collect();
+    assert_eq!(order.len(), 3);
+    assert_eq!(order[1], (path.clone(), "Cats & <hats>".to_string()));
+    assert_eq!(
+        outline(&b2),
+        pairs(&[("Chapter One", 1), ("Cats & <hats>", 1), ("Two", 1)])
+    );
+    let text = b2.text(&path).unwrap();
+    xml::check(&text).unwrap();
+    assert!(text.contains("<h1>Cats &amp; &lt;hats&gt;</h1>"), "{text}");
+    assert!(text.contains("href=\"../style.css\""), "{text}");
+    // Another, at the end, gets a name of its own.
+    assert_eq!(
+        b.add_chapter("OEBPS/text/ch2.xhtml", "End").unwrap(),
+        "OEBPS/text/chapter-2.xhtml"
+    );
+    assert_eq!(b.chapters().unwrap()[3].label, "End");
+    assert!(b.add_chapter("OEBPS/text/ch2.xhtml", "  ").is_err());
+    assert!(b.add_chapter("OEBPS/nope.xhtml", "x").is_err());
+    // Without contents, it's a chapter all the same.
+    let mut b = without_contents("2.0");
+    b.add_chapter("OEBPS/text/ch2.xhtml", "End").unwrap();
+    assert_eq!(b.chapters().unwrap().len(), 3);
+}
+
+/// Under a part, at the level of the chapters there.
+#[test]
+fn a_chapter_added_after_a_part_is_the_parts() {
+    let mut b = sample();
+    b.shift_toc(1, true).unwrap();
+    b.add_chapter("OEBPS/text/ch 1.xhtml", "New").unwrap();
+    assert_eq!(
+        outline(&b),
+        pairs(&[("Chapter One", 1), ("New", 2), ("Two", 2)])
+    );
+}
+
+#[test]
+fn a_bookmark_is_set_at_a_paragraph() {
+    const CH2: &str = "OEBPS/text/ch2.xhtml";
+    let mut b = with_ncx_and_a_section();
+    b.set_source(
+        CH2,
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>2</title></head><body><div><p>One</p><p>Same <b>words</b></p><p>Same words</p></div>Loose</body></html>",
+    )
+    .unwrap();
+    let was = outline(&b).len();
+    // The second with the same words, then the first, which goes before it.
+    b.add_bookmark_at(CH2, "Same words", (1, 2), "Second")
+        .unwrap();
+    b.add_bookmark_at(CH2, "Same words", (0, 2), "First")
+        .unwrap();
+    b.add_bookmark_at(CH2, "Loose", (0, 1), "Last").unwrap();
+    let text = b.text(CH2).unwrap();
+    assert!(
+        text.contains("<p>One</p><p id=\"toc-2\">Same <b>words</b></p><p id=\"toc-1\">Same words</p></div><a id=\"toc-3\"></a>Loose"),
+        "{text}"
+    );
+    let all = outline(&b);
+    let depth = all[was - 1].1;
+    assert_eq!(
+        all[was..],
+        pairs(&[
+            ("First", depth + 1),
+            ("Second", depth + 1),
+            ("Last", depth + 1)
+        ])
+    );
+    assert_eq!(ncx_outline(&b)[was..], all[was..]);
+    assert_eq!(b.id_offset(CH2, "toc-2"), text.find("<p id=\"toc-2\""));
+    // The chapter's first words: its start, with no id.
+    b.add_bookmark_at(CH2, "One", (0, 1), "Start").unwrap();
+    let start = b.toc().unwrap().into_iter().find(|e| e.label == "Start");
+    assert_eq!(start.unwrap().fragment, None);
+    assert!(b.add_bookmark_at(CH2, "Nowhere", (0, 1), "x").is_err());
 }

@@ -232,7 +232,45 @@ fn contents_are_added_from_the_chapters(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(toc, ["One", "Two"]);
-    assert_eq!(chapters, toc);
+    // The contents page is a row of its own, and there's nothing left to add.
+    assert_eq!(chapters, ["Table of contents", "One", "Two"]);
+    assert!(view.read_with(cx, |v, _| v.toc_page_shown() && v.unlisted() == 0));
+    // A new chapter after One is listed there and shown.
+    view.update(cx, |v, cx| v.add_chapter(1, "New".into(), cx));
+    settle(cx);
+    let (names, at) = view.read_with(cx, |v, _| {
+        let names: Vec<_> = v.chapters.iter().map(|c| c.label.clone()).collect();
+        (names, v.at)
+    });
+    assert_eq!(names, ["Table of contents", "One", "New", "Two"]);
+    assert_eq!(at, 2);
+    // A bookmark in the middle of Two, and back to it from the book's start.
+    view.update(cx, |v, cx| v.show(3, cx));
+    settle(cx);
+    view.update_in(cx, |v, window, cx| v.start_bookmark_at(40, window, cx));
+    settle(cx);
+    let typed = view.read_with(cx, |v, cx| {
+        v.adding.as_ref().map(|a| a.1.read(cx).text().to_string())
+    });
+    assert_eq!(typed.as_deref(), Some("Here is the needle."));
+    view.update(cx, |v, cx| v.add_bookmark_at(40, "Needle".into(), cx));
+    settle(cx);
+    let row = view.read_with(cx, |v, _| {
+        let e = v.toc.last().unwrap();
+        assert_eq!((e.label.as_str(), e.depth), ("Needle", 2));
+        v.row.clone().unwrap()
+    });
+    view.update(cx, |v, cx| v.show(0, cx));
+    settle(cx);
+    view.update(cx, |v, cx| v.go_row(&row, cx));
+    settle(cx);
+    let top = view.read_with(cx, |v, _| (v.at, v.list.logical_scroll_top().item_ix));
+    assert_eq!(top, (3, 40));
+    // The contents page has it a level in.
+    view.update(cx, |v, cx| v.show(0, cx));
+    settle(cx);
+    let deep = view.read_with(cx, |v, _| list_depth(v.text.last().unwrap().0));
+    assert_eq!(deep, 2);
     if let Some((text, bad)) = note {
         assert!(!bad, "{text}");
     }
