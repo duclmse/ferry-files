@@ -11,6 +11,50 @@
 #
 # Each subcommand's options are described above its function below. With no subcommand, or
 # options only, it is crawl. fsd's release build is built first when it is missing.
+#
+# This script has no param() block of its own: every subcommand's raw tokens come through $args,
+# same as `live`'s always did (forwarded untouched to bench-live.py's own, Python-style, "--"
+# flags). That rules out giving this script a single shared top-level param() block the way
+# fsd.ps1 and setup.ps1 have one each - it would have to declare $DataDir/$Iterations as
+# positional for crawl/query's sake, and those would then also swallow live's first two free-form
+# tokens (e.g. "--backends native,usn") before Invoke-Live ever saw them.
+#
+# A plain function call bound by splatting an array (`Invoke-X @rest`) only binds positionally -
+# it never matches a string like "-KeepDb" against a declared switch, unlike a script invoked
+# from the command line (`pwsh bench.ps1 crawl -KeepDb`), which does. ConvertTo-ArgMap below does
+# by hand what a param() block would otherwise do for us: turns crawl/query/windows/drives/
+# everything's raw tokens into a hashtable, which (unlike an array) splats into the right Invoke-*
+# function by name; a flag left out keeps that function's own default.
+function ConvertTo-ArgMap {
+param(
+    [string[]]$Tokens,
+    [string[]]$SwitchNames,     # flags that take no value
+    [string[]]$PositionalNames  # non-flag tokens bind here, in order, before any -Flag appears
+)
+    $map = @{}
+    $i = 0
+    $posIdx = 0
+    while ($i -lt $Tokens.Count) {
+        $t = $Tokens[$i]
+        if ($t -match '^-(.+)$') {
+            $name = $Matches[1]
+            if ($SwitchNames -contains $name) {
+                $map[$name] = $true
+                $i++
+            } else {
+                if ($i + 1 -ge $Tokens.Count) { throw "$t needs a value" }
+                $map[$name] = $Tokens[$i + 1]
+                $i += 2
+            }
+        } else {
+            if ($posIdx -ge $PositionalNames.Count) { throw "unexpected argument: $t" }
+            $map[$PositionalNames[$posIdx]] = $t
+            $posIdx++
+            $i++
+        }
+    }
+    return $map
+}
 
 
 # ----------------------------------------------------- crawl and query
@@ -1903,15 +1947,33 @@ function Invoke-Live {
 }
 
 # ------------------------------------------------------------------ dispatch
+$CrawlQuerySwitches = @("WithContent", "KeepDb")
+$CrawlQueryPositional = @("DataDir", "Iterations")
+
 $all = $args
 $command = if ($all.Count -gt 0) { "$($all[0])" } else { "" }
 $rest = @(if ($all.Count -gt 1) { $all[1..($all.Count - 1)] })
 switch ($command) {
-    "crawl" { Invoke-CrawlOrQuery crawl @rest }
-    "query" { Invoke-CrawlOrQuery query @rest }
-    "windows" { Invoke-Windows @rest }
-    "drives" { Invoke-Drives @rest }
-    "everything" { Invoke-Everything @rest }
+    "crawl" {
+        $m = ConvertTo-ArgMap -Tokens $rest -SwitchNames $CrawlQuerySwitches -PositionalNames $CrawlQueryPositional
+        Invoke-CrawlOrQuery crawl @m
+    }
+    "query" {
+        $m = ConvertTo-ArgMap -Tokens $rest -SwitchNames $CrawlQuerySwitches -PositionalNames $CrawlQueryPositional
+        Invoke-CrawlOrQuery query @m
+    }
+    "windows" {
+        $m = ConvertTo-ArgMap -Tokens $rest -SwitchNames @("UseMft", "NoContent") -PositionalNames @()
+        Invoke-Windows @m
+    }
+    "drives" {
+        $m = ConvertTo-ArgMap -Tokens $rest -SwitchNames @("Content", "PauseService", "OneDiskAtATime") -PositionalNames @()
+        Invoke-Drives @m
+    }
+    "everything" {
+        $m = ConvertTo-ArgMap -Tokens $rest -SwitchNames @() -PositionalNames @()
+        Invoke-Everything @m
+    }
     "live" { Invoke-Live @rest }
     { $_ -in "help", "-h", "--help", "-?" } {
         Get-Content $PSCommandPath -TotalCount 13 | Select-Object -Skip 1 | ForEach-Object { $_ -replace '^# ?', '' }
@@ -1921,6 +1983,7 @@ switch ($command) {
             Write-Error "Unknown subcommand '$command'. Use crawl, query, windows, drives, everything or live."
             exit 1
         }
-        Invoke-CrawlOrQuery crawl @all
+        $m = ConvertTo-ArgMap -Tokens $all -SwitchNames $CrawlQuerySwitches -PositionalNames $CrawlQueryPositional
+        Invoke-CrawlOrQuery crawl @m
     }
 }
