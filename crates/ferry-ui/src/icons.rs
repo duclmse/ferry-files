@@ -46,6 +46,7 @@ icons! {
     Paste => "paste", r#"<rect x="3" y="2.5" width="10" height="12" rx="1.5"/><rect x="5.75" y="1.5" width="4.5" height="2.5" rx=".75"/><path d="M5.5 7.5h5M5.5 10h3.5"/>"#;
     Move => "move", r#"<path d="M2.5 8h10M9 4.5 12.5 8 9 11.5"/>"#;
     Eye => "eye", r#"<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>"#;
+    EyeOff => "eye-off", r#"<path d="M6.2 3.8A6 6 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.4M4 5a11 11 0 0 0-2.5 3S4 12.5 8 12.5a6 6 0 0 0 2.7-.65M6.6 6.6a2 2 0 0 0 2.8 2.8M2.5 2.5l11 11"/>"#;
     Split => "split", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8 2.5v11"/>"#;
     Close => "close", r#"<path d="M4 4l8 8M12 4l-8 8"/>"#;
     Eject => "eject", r#"<path d="M3.5 9.5 8 4.5l4.5 5z"/><path d="M3.5 12.5h9"/>"#;

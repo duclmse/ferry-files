@@ -1,6 +1,6 @@
 //! The form that adds or changes a server connection: its type, address, folder and how it logs in.
 //! The window keeps the list and connects (`app::Ferry`, with ferry-core's `servers::conns`); a
-//! password typed here goes to the system's keychain, never to the list.
+//! password typed here goes to the system's keychain or Ferry's own file, as chosen, never to the list.
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -8,6 +8,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, word_button};
 use ferry_core::servers::conns::{Auth, Conn, ConnKind};
+use ferry_core::servers::secrets::{self, Place};
 use gpui::{
     div, prelude::*, px, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription,
     Window,
@@ -18,6 +19,8 @@ pub enum FormEvent {
     Save {
         conn: Box<Conn>,
         password: String,
+        /// Where its password is kept, one saved before moved there.
+        place: Place,
     },
     Cancel,
 }
@@ -38,6 +41,8 @@ pub struct ServerForm {
     domain: Entity<TextField>,
     key_file: Entity<TextField>,
     password: Entity<TextField>,
+    /// Where its password is kept.
+    place: Place,
     error: Option<String>,
     _subs: Vec<Subscription>,
 }
@@ -118,7 +123,13 @@ impl ServerForm {
             .collect();
         window.focus(&host.focus_handle(cx));
         let [label, host, port, user, share, region, domain, key_file, password] = fields;
+        let place = if conn.saved {
+            secrets::place(&conn.id)
+        } else {
+            default_place(cx)
+        };
         let mut this = ServerForm {
+            place,
             was: (conn.kind, conn.auth),
             conn,
             is_new,
@@ -183,6 +194,12 @@ impl ServerForm {
             _ => "",
         };
         hint(&self.password, secret.into(), cx);
+        // One in Ferry's file isn't encrypted, so it can be seen; the keychain's stays there.
+        let seen = c.saved && !self.other_secret() && secrets::place(&c.id) == Place::Ferry;
+        let id = c.id.clone();
+        self.password.update(cx, |f, _| {
+            f.set_saved(seen.then(|| Box::new(move || secrets::reveal(&id)) as Box<_>))
+        });
     }
 
     /// What's saved was for fsd's other login: a token isn't a password, nor the other way round.
@@ -250,6 +267,7 @@ impl ServerForm {
         cx.emit(FormEvent::Save {
             conn: Box::new(c),
             password,
+            place: self.place,
         });
     }
 
@@ -271,6 +289,52 @@ fn row(words: &'static str, field: Entity<TextField>, t: Theme) -> gpui::Div {
         .gap_1()
         .child(label(words, t))
         .child(field)
+}
+
+/// Where a new connection's password is kept, unless its form says otherwise.
+pub fn default_place(cx: &App) -> Place {
+    if crate::settings::prefs_ref(cx).secrets_in_ferry {
+        Place::Ferry
+    } else {
+        Place::Keychain
+    }
+}
+
+/// The choice of where a connection's password is kept, for its form.
+pub fn place_choice(
+    place: Place,
+    t: Theme,
+    pick: impl Fn(Place, &mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    let button = |id: &'static str, words, p: Place| {
+        let pick = pick.clone();
+        choice(id, words, place == p, t, move |_, w, cx| pick(p, w, cx))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(label("Keep the password in", t))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1()
+                .child(button(
+                    "place-keychain",
+                    "The system's keychain",
+                    Place::Keychain,
+                ))
+                .child(button("place-ferry", "Ferry, not encrypted", Place::Ferry)),
+        )
+        .when(place == Place::Ferry, |d| {
+            d.child(label(
+                "In a file only your account can read. Anyone using your account, or a copy of \
+                 its files, can read the password.",
+                t,
+            ))
+        })
 }
 
 /// A choice among a few, as a row of buttons with the chosen one marked.
@@ -501,7 +565,15 @@ impl Render for ServerForm {
         }
         if c.auth != Auth::System {
             shown.push(self.password.clone());
-            form = form.child(row(secret_label, self.password.clone(), t));
+            let me = cx.entity().downgrade();
+            form = form
+                .child(row(secret_label, self.password.clone(), t))
+                .child(place_choice(self.place, t, move |p, _, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.place = p;
+                        cx.notify();
+                    });
+                }));
         }
         let form = crate::text_field::tab_between(form, shown)
             .when_some(self.error.clone(), |d, e| {
@@ -534,5 +606,56 @@ impl Render for ServerForm {
         // The Kind menu beside the form, not in it: in a form scrolled down GPUI moves what's
         // drawn over everything up by as much.
         div().child(form).children(kind_menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new connection's password goes where Settings says, or where its form is told.
+    #[gpui::test]
+    fn a_new_connection_is_saved_with_the_place_chosen(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                secrets_in_ferry: true,
+                ..Default::default()
+            });
+        });
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            let mut c = Conn::from_address("me@box");
+            c.auth = Auth::Password;
+            ServerForm::new(c, true, window, cx)
+        });
+        let saved = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let got = saved.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&form, move |_, ev: &FormEvent, _| {
+                if let FormEvent::Save {
+                    password, place, ..
+                } = ev
+                {
+                    got.borrow_mut().push((password.clone(), *place));
+                }
+            })
+        });
+        form.update(cx, |f, cx| {
+            f.password.update(cx, |p, cx| p.set_text("pw", cx));
+            f.save(cx);
+            f.place = Place::Keychain;
+            f.save(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            *saved.borrow(),
+            [
+                ("pw".to_string(), Place::Ferry),
+                ("pw".to_string(), Place::Keychain)
+            ]
+        );
     }
 }

@@ -37,8 +37,9 @@ hides the rest. Each column carries its database type name.
 A server can be reached through one of the SFTP connections: `db/tunnel.rs` runs the computer's
 `ssh -L` for the session's life.
 
-Connections are saved with the app's settings; passwords go in the keychain, read only by the
-backend.
+Connections are saved with the app's settings; passwords go in the keychain, or in
+Ferry's own file (not encrypted) when the connection's form says so (`servers/secrets.rs`). Only one
+in that file is given back to the form, for its eye button.
 
 ## Safety
 

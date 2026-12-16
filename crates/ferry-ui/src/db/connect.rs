@@ -1,5 +1,5 @@
 //! Connecting to a database: each driver's form (SQLite, Postgres, the extension drivers that are
-//! on), the password kept in the system's keychain, an optional SSH server to go through, and
+//! on), the password kept in the system's keychain or Ferry's own file, an optional SSH server to go through, and
 //! turning the extension drivers in the app's folder on and off. ferry-core's `db::connect` does
 //! the work.
 //!
@@ -9,7 +9,7 @@
 use super::*;
 use crate::widgets::check_box;
 use ferry_core::db::{ext, DriverInfo, Ssh};
-use ferry_core::servers::secrets;
+use ferry_core::servers::secrets::{self, Place};
 use gpui::{App, SharedString};
 use std::collections::HashMap;
 
@@ -153,16 +153,21 @@ fn unused(ids: impl IntoIterator<Item = String>, list: &[Saved]) -> Vec<String> 
     v
 }
 
-/// Readies the keychain for id `new`: the password typed, else the one kept under `old` (the
-/// entry being changed, when its fields gave it a new id).
-fn ready_secret(new: &str, password: Option<String>, old: Option<String>) -> Result<(), String> {
+/// Readies `place` for id `new`: the password typed, else the one kept under `old` (the
+/// entry being changed, when its fields gave it a new id), else its own, moved there.
+fn ready_secret(
+    new: &str,
+    password: Option<String>,
+    old: Option<String>,
+    place: Place,
+) -> Result<(), String> {
     if let Some(p) = password.filter(|p| !p.is_empty()) {
-        return secrets::set(new, &p);
+        return secrets::set(new, &p, place);
     }
-    if let Some(p) = old.filter(|o| o != new).and_then(|o| secrets::get(&o)) {
-        secrets::set(new, &p)?;
+    match old.filter(|o| o != new).and_then(|o| secrets::get(&o)) {
+        Some(p) => secrets::set(new, &p, place),
+        None => secrets::move_to(new, place).map(|_| ()),
     }
-    Ok(())
 }
 
 /// Puts a copy of kept connection `i` after it, named as a copy. False when there's no `i`.
@@ -245,6 +250,8 @@ pub struct ConnectView {
     /// The SQL scripts' folder typed or chosen; empty for the app's.
     sql_dir: Entity<TextField>,
     allow: bool,
+    /// Where its password is kept.
+    place: Place,
     saved: Vec<Saved>,
     /// The kept connection the form shows, to change: None for a new one.
     editing: Option<usize>,
@@ -284,6 +291,7 @@ impl ConnectView {
             ssh,
             sql_dir,
             allow: false,
+            place: Place::Keychain,
             saved,
             editing: None,
             exts: vec![],
@@ -341,6 +349,14 @@ impl ConnectView {
             return;
         };
         self.driver = i;
+        self.place = match from {
+            Some(s) => secrets::place(&s.secret),
+            None => crate::servers::default_place(cx),
+        };
+        // One in Ferry's file isn't encrypted, so it can be seen; the keychain's stays there.
+        let seen = from
+            .filter(|_| self.place == Place::Ferry)
+            .map(|s| s.secret.clone());
         self.fields = d
             .fields
             .iter()
@@ -368,6 +384,10 @@ impl ConnectView {
                     let mut t = TextField::new(&start, start.len()..start.len(), cx);
                     t.set_hint(hint);
                     if secret {
+                        t.set_saved(
+                            seen.clone()
+                                .map(|id| Box::new(move || secrets::reveal(&id)) as Box<_>),
+                        );
                         t.masked()
                     } else {
                         t
@@ -501,12 +521,13 @@ impl ConnectView {
             return;
         };
         let (id, password, old) = (f.saved.secret.clone(), f.password, self.old_secret());
+        let place = self.place;
         self.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
-                .spawn(async move { ready_secret(&id, password, old) })
+                .spawn(async move { ready_secret(&id, password, old, place) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
@@ -541,6 +562,7 @@ impl ConnectView {
         let (id, old) = (saved.secret.clone(), self.old_secret());
         let ssh_server = saved.ssh.clone();
         let allow = saved.allow;
+        let place = self.place;
         self.busy = true;
         self.note = Some(("Connecting…".into(), false));
         cx.notify();
@@ -552,8 +574,8 @@ impl ConnectView {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    // The password goes to the keychain; the driver reads it from there.
-                    ready_secret(&id, password, old)?;
+                    // The password is saved first; the driver reads it from there.
+                    ready_secret(&id, password, old, place)?;
                     let d = db::find_driver(&info.name)?;
                     let ssh = (!ssh_server.is_empty()).then_some(Ssh {
                         server: ssh_server,
@@ -586,7 +608,7 @@ impl ConnectView {
                     }
                     (Err(e), _) => this.note = Some((e, true)),
                 }
-                // A password put in the keychain for a test or a failed try, under an id no
+                // A password saved for a test or a failed try, under an id no
                 // kept connection has, isn't left there: the form still holds it.
                 forget_secrets(unused([used], &this.saved), cx);
                 cx.notify();
@@ -718,6 +740,19 @@ impl Render for ConnectView {
                             .iter()
                             .map(|(_, _, label, f)| labelled(label.clone().into(), f.clone())),
                     )
+                    .when(self.fields.iter().any(|f| f.1 == "secret"), |d| {
+                        let me = cx.entity().downgrade();
+                        d.child(crate::servers::place_choice(
+                            self.place,
+                            t,
+                            move |p, _, cx| {
+                                let _ = me.update(cx, |this, cx| {
+                                    this.place = p;
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                    })
                     .child(labelled("SSH server".into(), self.ssh.clone()))
                     .child(
                         div()

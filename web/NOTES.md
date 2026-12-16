@@ -128,6 +128,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `ui-input.js`        | Search box, URL param parsing, `readUrlParams()`, `openFolderInApp()`                                                                        |
 | `ui-main.js`         | Main content area: keyboard nav, context menu, click delegation for list/thumb/stack/sort                                                    |
 | `ui-overlays.js`     | Context menu actions, keyboard shortcuts overlay, global hotkeys |
+| `ui/ui-secrets.js`   | The eye button of each password and token field (`.secret` in the page): shows it, and `hideSecrets()` |
 | `ui-settings.js`     | Settings: server address and kind, fsd token, index status, hidden files |
 | **View layer**       |                                                                                                                                              |
 | `view/finder.js`     | Finder column view: `renderFinderView()`, `openFinderFolder()`, `navigateFinderToPath()`, `openArchiveCol()`, `renderAddress()`              |

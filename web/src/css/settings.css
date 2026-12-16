@@ -97,6 +97,31 @@
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
+/* A password or token, with the eye button that shows it (ui/ui-secrets.js) */
+.secret { position: relative; display: flex; }
+.secret > .settings-input { flex: 1; min-width: 0; padding-right: 38px; }
+/* Edge's own button for it */
+.secret > input::-ms-reveal { display: none; }
+.secret-eye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  padding: 5px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text3);
+  cursor: pointer;
+}
+.secret-eye:hover { background: var(--bg2); color: var(--text); }
+.secret-eye:focus-visible { outline: 2px solid var(--accent); }
+.secret-eye .eye-off, .secret-eye.on .eye-open { display: none; }
+.secret-eye.on .eye-off { display: inline; }
+/* Nothing typed: nothing to show */
+.secret > input:placeholder-shown + .secret-eye { opacity: 0.4; pointer-events: none; }
+
 .settings-hint {
   font-size: 11px;
   color: var(--text3);

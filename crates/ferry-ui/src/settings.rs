@@ -102,10 +102,11 @@ pub struct Prefs {
     /// Settings > Keyboard's Keys and When columns' widths, once dragged.
     #[serde(default)]
     pub key_cols: Option<[f32; 2]>,
-    /// Database connections used before (passwords in the keychain).
+    /// Database connections used before (their passwords aren't here).
     #[serde(default)]
     pub db_conns: Vec<crate::db::connect::Saved>,
-    /// Connections' passwords kept in Ferry's own file, not the system's keychain.
+    /// New connections' passwords go in Ferry's own file, not the system's keychain. Each
+    /// connection's form can say otherwise.
     #[serde(default)]
     pub secrets_in_ferry: bool,
     /// The sidebar's width and the preview's, as last dragged (px).

@@ -7,6 +7,7 @@ import { state } from "../state.js";
 import { base, detectServer, fsdHeaders } from "./server.js";
 import { forgetPlaces } from "./fetch.js";
 import { renderPlaces } from "../sidebar.js";
+import { hideSecrets } from "../ui/ui-secrets.js";
 
 const el = {
   screen: id("signin"),
@@ -52,6 +53,7 @@ function hide() {
   document.body.classList.remove("signing-in");
   el.token.value = "";
   el.password.value = "";
+  hideSecrets();
 }
 
 /**

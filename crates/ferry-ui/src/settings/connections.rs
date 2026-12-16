@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
+use ferry_core::servers::secrets::Place;
 use gpui::Focusable;
 
 #[derive(Default)]
@@ -58,7 +59,7 @@ impl SettingsView {
             .collect()
     }
 
-    /// Where passwords are kept: the keychain, or Ferry's own file.
+    /// Where new connections' passwords are kept: the keychain, or Ferry's own file.
     pub(super) fn secrets_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let on = prefs_ref(cx).secrets_in_ferry;
@@ -66,10 +67,12 @@ impl SettingsView {
         let tip: SharedString = if on {
             "Kept in a file in Ferry's data that only your account can read. It isn't \
              encrypted: anyone using your account, or a copy of its files, can read them. \
-             Unticked, they move back to the keychain."
+             Unticked, all passwords saved move to the keychain. Each connection's form can \
+             choose its own."
         } else {
-            "Ticked, the passwords saved move to a file in Ferry's data that only your account \
-             can read, and the keychain isn't asked for them again. The file isn't encrypted."
+            "Ticked, all passwords saved move to a file in Ferry's data that only your account \
+             can read, and the keychain isn't asked for them again. The file isn't encrypted. \
+             Each connection's form can choose its own."
         }
         .into();
         div().pb_3().child(
@@ -102,12 +105,16 @@ impl SettingsView {
             .collect();
         ids.sort();
         ids.dedup();
-        ferry_core::servers::secrets::keep_in_ferry(to_ferry);
+        let to = if to_ferry {
+            Place::Ferry
+        } else {
+            Place::Keychain
+        };
         self.set(move |p| p.secrets_in_ferry = to_ferry, cx);
         cx.spawn(async move |this, cx| {
             let (moved, problem) = cx
                 .background_executor()
-                .spawn(async move { ferry_core::servers::secrets::move_all(&ids) })
+                .spawn(async move { ferry_core::servers::secrets::move_all(&ids, to) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let to = if to_ferry { "Ferry" } else { "the keychain" };

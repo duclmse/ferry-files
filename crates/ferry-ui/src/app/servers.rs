@@ -93,21 +93,24 @@ impl Ferry {
                 this.form = None;
                 cx.notify();
             }
-            FormEvent::Save { conn, password } => {
-                this.save_server(form, (**conn).clone(), password.clone(), cx)
-            }
+            FormEvent::Save {
+                conn,
+                password,
+                place,
+            } => this.save_server(form, (**conn).clone(), (password.clone(), *place), cx),
         });
         self.form = Some((form, id, sub));
         cx.notify();
     }
 
-    /// Keeps `c` (new or changed), with `password` saved in the keychain when one was typed, and
+    /// Keeps `c` (new or changed), with `password` saved in `place` when one was typed (else the
+    /// one saved before moved there), and
     /// connects it.
     pub(super) fn save_server(
         &mut self,
         form: Entity<ServerForm>,
         mut c: Conn,
-        password: String,
+        (password, place): (String, secrets::Place),
         cx: &mut Context<Self>,
     ) {
         if self
@@ -129,9 +132,11 @@ impl Ferry {
                 .background_executor()
                 .spawn(async move {
                     if !pw.is_empty() && auth != conns::Auth::System {
-                        secrets::set(&id, &pw).map(|_| Some(true))
+                        secrets::set(&id, &pw, place).map(|_| Some(true))
                     } else if auth == conns::Auth::System && saved {
                         secrets::clear(&id).map(|_| Some(false))
+                    } else if saved {
+                        secrets::move_to(&id, place).map(|_| None)
                     } else {
                         Ok(None)
                     }

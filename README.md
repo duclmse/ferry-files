@@ -20,7 +20,8 @@ and finds any file on the computer as you type.
   USB. They connect when plugged in.
 - **Servers**: SFTP, SMB, NFS, WebDAV, FTP and FTPS, S3 (AWS, R2, B2, MinIO),
   Everything (voidtools) over HTTP, and fsd on another computer. Passwords,
-  keys and tokens stay in the system keychain.
+  keys and tokens stay in the system keychain, or, for the connections you choose,
+  in a file of Ferry's only your account can read (not encrypted).
 - **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar and gzip, read
   without unpacking. A locked one asks for its password, kept until Ferry quits.
   Convert to ZIP makes a ZIP of the others.
@@ -75,7 +76,7 @@ large files 1.16 s (`cp -R`: 1.75 s).
 - **Terminal** on this computer, an adb phone or an SFTP server.
 - **Books**: read, check and edit EPUBs; the editor changes only what
   you edit and keeps every other byte.
-- **Scripts**: Lua 5.4 on the files picked, books (EPUB) and databases included, writing only through the app
+- **Scripts**: Lua 5.4 on the files picked, books (EPUB), databases and searches included, writing only through the app
   ([docs/scripting.md](docs/scripting.md)).
 
 Press ? for every keyboard shortcut.

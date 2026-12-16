@@ -3,6 +3,7 @@
 //! GPUI's examples (`examples/input.rs`). Enter and Escape are told to the field's owner
 //! (`FieldEvent`).
 
+use crate::icons::Icon;
 use crate::theme::theme;
 use gpui::{
     actions, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, ContentMask,
@@ -161,8 +162,12 @@ pub struct TextField {
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left, so the caret stays in the box.
     scroll_x: Pixels,
-    /// A password: shown as dots, and never copied.
+    /// A password: shown as dots, with a button at its end to see it.
     masked: bool,
+    /// The password is seen, as its button was clicked.
+    revealed: bool,
+    /// Gives the password saved, when it may be shown, for the button while nothing is typed.
+    saved: Option<Saved>,
     /// Shown, muted, while it's empty: an example of what goes in it.
     placeholder: SharedString,
     /// Drawn without its own box, inside one its owner draws (with buttons in it).
@@ -172,6 +177,8 @@ pub struct TextField {
     /// The word a double click selected: dragging on from it goes by words.
     word_drag: Option<Range<usize>>,
 }
+
+type Saved = Box<dyn Fn() -> Option<String>>;
 
 /// What a password's characters are shown as.
 const DOT: char = '•';
@@ -198,6 +205,8 @@ impl TextField {
             last_bounds: None,
             scroll_x: px(0.),
             masked: false,
+            revealed: false,
+            saved: None,
             placeholder: SharedString::default(),
             bare: false,
             dragging: false,
@@ -220,10 +229,73 @@ impl TextField {
         self.focus.is_focused(window)
     }
 
-    /// The same, for a password: shown as dots, and never copied out.
+    /// The same, for a password: shown as dots, and not copied out, until its button shows it.
     pub fn masked(mut self) -> Self {
         self.masked = true;
         self
+    }
+
+    /// Where the button gets the password saved, while nothing is typed. None: it can't be shown.
+    pub fn set_saved(&mut self, saved: Option<Saved>) {
+        self.saved = saved;
+    }
+
+    /// Whether the text is drawn as dots.
+    fn dotted(&self) -> bool {
+        self.masked && !self.revealed
+    }
+
+    /// Shows the password, the one saved when nothing is typed, or hides it again.
+    fn reveal(&mut self, cx: &mut Context<Self>) {
+        self.revealed = !self.revealed;
+        if self.revealed && self.content.is_empty() {
+            match self.saved.as_ref().and_then(|s| s()) {
+                Some(p) => self.set_text(&p, cx),
+                None => self.revealed = false,
+            }
+        }
+        cx.notify();
+    }
+
+    /// The button at a password's end.
+    fn eye(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let on = !self.content.is_empty() || self.saved.is_some();
+        let tip = match (on, self.revealed) {
+            (false, _) => "Shows what you type here",
+            (true, true) => "Hide it",
+            (true, false) => "Show it",
+        };
+        div()
+            .id("reveal")
+            .flex_none()
+            .ml_1()
+            .size(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(crate::theme::size::r4())
+            .cursor(gpui::CursorStyle::Arrow)
+            .child(crate::widgets::sized_icon(
+                if self.revealed && on {
+                    Icon::EyeOff
+                } else {
+                    Icon::Eye
+                },
+                16.,
+                t.muted,
+            ))
+            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+            // Not a press in the text: the caret stays where it is.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation()
+            })
+            .when(!on, |d| d.opacity(0.4))
+            .when(on, |d| {
+                d.hover(|s| s.bg(t.hover_strong))
+                    .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
+            })
     }
 
     pub fn text(&self) -> &str {
@@ -247,7 +319,7 @@ impl TextField {
 
     /// The text as drawn: dots for a password.
     fn shown(&self) -> String {
-        if self.masked {
+        if self.dotted() {
             self.content.chars().map(|_| DOT).collect()
         } else {
             self.content.clone()
@@ -256,7 +328,7 @@ impl TextField {
 
     /// Where byte `at` of the text is in what's drawn.
     fn to_shown(&self, at: usize) -> usize {
-        if self.masked {
+        if self.dotted() {
             self.content[..at.min(self.content.len())].chars().count() * DOT.len_utf8()
         } else {
             at
@@ -265,7 +337,7 @@ impl TextField {
 
     /// Where byte `at` of what's drawn is in the text.
     fn text_at(&self, at: usize) -> usize {
-        if !self.masked {
+        if !self.dotted() {
             return at;
         }
         let n = at / DOT.len_utf8();
@@ -372,7 +444,7 @@ impl TextField {
     /// Where a move by words from `at` stops: past any spaces and signs, then past the word's
     /// letters and digits. A password's words aren't shown, so it goes to the end.
     fn word_edge(&self, at: usize, forward: bool) -> usize {
-        if self.masked {
+        if self.dotted() {
             return if forward { self.content.len() } else { 0 };
         }
         word_edge(&self.content, at, forward)
@@ -451,7 +523,7 @@ impl TextField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() && !self.masked {
+        if !self.selected.is_empty() && !self.dotted() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected.clone()].to_string(),
             ));
@@ -459,7 +531,7 @@ impl TextField {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() && !self.masked {
+        if !self.selected.is_empty() && !self.dotted() {
             self.copy(&Copy, window, cx);
             self.replace_text_in_range(None, "", window, cx);
         }
@@ -480,7 +552,7 @@ impl TextField {
         self.word_drag = None;
         if ev.modifiers.shift {
             self.select_to(at, cx);
-        } else if ev.click_count >= 3 || (ev.click_count == 2 && self.masked) {
+        } else if ev.click_count >= 3 || (ev.click_count == 2 && self.dotted()) {
             self.selected = 0..self.content.len();
             self.reversed = false;
             self.dragging = false;
@@ -608,6 +680,10 @@ impl EntityInputHandler for TextField {
         self.selected = at..at;
         self.reversed = false;
         self.marked = None;
+        if self.content.is_empty() {
+            // The next password typed starts as dots again.
+            self.revealed = false;
+        }
         cx.emit(FieldEvent::Changed(self.content.clone()));
         cx.notify();
     }
@@ -715,6 +791,7 @@ impl Render for TextField {
                     .rounded(crate::theme::size::r8())
             })
             .child(Line { field: cx.entity() })
+            .when(self.masked, |d| d.items_center().child(self.eye(cx)))
     }
 }
 
@@ -1075,6 +1152,48 @@ pub(crate) fn composing_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_password_is_dots_until_its_button_shows_it(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ))
+        });
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", 0..0, cx).masked());
+        field.update_in(cx, |f, window, cx| {
+            // Nothing typed, and none saved that may be shown.
+            f.reveal(cx);
+            assert!(f.dotted());
+            f.replace_text_in_range(None, "pä", window, cx);
+            assert_eq!(f.shown(), "••");
+            f.choose_all(cx);
+            f.copy(&Copy, window, cx);
+            assert!(cx.read_from_clipboard().is_none());
+            f.reveal(cx);
+            assert_eq!(f.shown(), "pä");
+            f.copy(&Copy, window, cx);
+            let copied = cx.read_from_clipboard().and_then(|c| c.text());
+            assert_eq!(copied.as_deref(), Some("pä"));
+            f.reveal(cx);
+            assert_eq!(f.shown(), "••");
+            // Emptied while it's seen, the next one starts as dots.
+            f.reveal(cx);
+            f.choose_all(cx);
+            f.replace_text_in_range(None, "", window, cx);
+            f.replace_text_in_range(None, "x", window, cx);
+            assert_eq!(f.shown(), "•");
+            // The saved one, only when nothing is typed.
+            f.set_saved(Some(Box::new(|| Some("kept".into()))));
+            f.reveal(cx);
+            assert_eq!(f.shown(), "x");
+            f.reveal(cx);
+            f.set_text("", cx);
+            f.reveal(cx);
+            assert_eq!((f.shown().as_str(), f.text()), ("kept", "kept"));
+        });
+    }
 
     #[test]
     fn a_double_click_picks_the_word_under_it() {
