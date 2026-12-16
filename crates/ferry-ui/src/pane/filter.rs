@@ -37,6 +37,7 @@ impl Pane {
                 // A Search tab from the start, empty while fsd answers.
                 self.found = Some((q.clone(), false));
                 self.global = Some(q.clone());
+                self.found_all.clear();
                 self.place(vec![]);
                 self.searching = true;
                 cx.spawn(async move |this, cx| {
@@ -62,6 +63,49 @@ impl Pane {
                             Err(e) => {
                                 this.notice = Some(Notice::Error(format!(
                                     "Couldn't search for {q} again: {e}"
+                                )))
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Reopen::Listed(l) => {
+                // What's still there of it, as it is now; the same list stays shown until then.
+                if self.listed.is_none() {
+                    self.found_all.clear();
+                    self.place(vec![]);
+                }
+                self.found = Some((l.title.to_string(), true));
+                self.listed = Some(l.clone());
+                self.searching = true;
+                let dev = self.dev.clone();
+                cx.spawn(async move |this, cx| {
+                    let paths = l.paths.clone();
+                    let got = cx
+                        .background_executor()
+                        .spawn(async move {
+                            paths
+                                .iter()
+                                .filter_map(|p| dev.stat(p).transpose())
+                                .collect::<Result<Vec<_>, _>>()
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.asked != asked {
+                            return;
+                        }
+                        this.searching = false;
+                        match got {
+                            Ok(found) => {
+                                this.found_all = found;
+                                this.rearrange();
+                            }
+                            Err(e) => {
+                                this.notice = Some(Notice::Error(format!(
+                                    "Couldn't list “{}” again: {e}",
+                                    l.title
                                 )))
                             }
                         }
@@ -134,6 +178,9 @@ impl Pane {
     pub(super) fn put_found(&mut self, query: String, found: Vec<Entry>, complete: bool) {
         let n = found.len();
         self.found = Some((query.clone(), complete));
+        self.in_folder = None;
+        self.listed = None;
+        self.global = Some(query.clone());
         // Rows too, or the list would index past a shorter result.
         self.found_all = found;
         self.place_found();
@@ -143,8 +190,29 @@ impl Pane {
             "{n} found on this computer for {query}{}.",
             if complete { "" } else { " (the first ones)" }
         )));
+    }
+
+    /// Shows what a script listed (`ferry.show`) in place of the folder, which needn't have been
+    /// read first: none of it is seen.
+    pub fn show_listed(&mut self, list: ferry_core::scripts::Shown, cx: &mut Context<Self>) {
+        // The listing this overtakes is dropped.
+        self.asked += 1;
+        self.loading = false;
+        self.loading_more = false;
+        self.searching = false;
+        self.global = None;
         self.in_folder = None;
-        self.global = Some(query);
+        self.found = Some((list.title.clone(), true));
+        self.listed = Some(Listed {
+            title: list.title.into(),
+            paths: Arc::new(list.entries.iter().map(|e| e.path.clone()).collect()),
+        });
+        self.found_all = list.entries;
+        self.place_found();
+        self.selected.clear();
+        self.cursor = None;
+        cx.emit(PaneEvent::Moved);
+        cx.notify();
     }
 
     /// Writes everything fsd finds for the search shown (not only the first ones listed) to an
@@ -201,14 +269,28 @@ impl Pane {
         self.place(v);
     }
 
-    /// Shows what the search found, narrowed by the kind, size and time chosen.
-    pub(super) fn place_found(&mut self) {
-        let mut v = self.found_all.clone();
+    /// What the search found, narrowed by the kind, size and time chosen, and by the filter's
+    /// words when those aren't what was searched for.
+    pub(super) fn found_shown(&self) -> Vec<Entry> {
+        let mut v = if self.is_from_anywhere() {
+            filtered(&self.found_all, &self.filter_text, self.filter_opts).0
+        } else {
+            self.found_all.clone()
+        };
         folder::sort(&mut v, self.sort);
         if self.narrow != (0, 0, 0) {
             let now = chrono::Utc::now().timestamp();
             v.retain(|e| ferry_core::files::find::narrowed_to(e, self.narrow, now));
         }
+        v
+    }
+
+    /// Shows what the search found (`found_shown`).
+    pub(super) fn place_found(&mut self) {
+        if self.is_from_anywhere() {
+            self.bad_filter = filtered(&[], &self.filter_text, self.filter_opts).1;
+        }
+        let v = self.found_shown();
         self.place(v);
     }
 
@@ -466,12 +548,12 @@ impl Pane {
         self.filter_edits += 1;
         let edit = self.filter_edits;
         // A search running is for the words before: its answer is dropped.
-        if self.searching {
+        if self.searching && !self.is_from_anywhere() {
             self.asked += 1;
             self.searching = false;
         }
         let blank = self.filter_text.trim().is_empty();
-        let indexed = matches!(self.dev.kind(), "everything" | "fsd") && self.global.is_none();
+        let indexed = matches!(self.dev.kind(), "everything" | "fsd") && !self.is_from_anywhere();
         if blank || self.all.len() <= FILTER_AT_ONCE {
             self.apply_filter(cx);
         }
@@ -507,15 +589,25 @@ impl Pane {
     }
 
     /// Shows what the filter box's text matches in the folder, from the top.
-    fn apply_filter(&mut self, cx: &mut Context<Self>) {
-        self.found = None;
-        self.in_folder = None;
-        self.refilter();
+    pub(super) fn apply_filter(&mut self, cx: &mut Context<Self>) {
+        self.filter_results_or_folder();
         self.selected.clear();
         self.cursor = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.show_preview(cx);
         cx.notify();
+    }
+
+    /// The filter's words on results from anywhere, which stay; else on the folder, its search
+    /// ended.
+    fn filter_results_or_folder(&mut self) {
+        if self.is_from_anywhere() && self.found.is_some() {
+            self.place_found();
+            return;
+        }
+        self.found = None;
+        self.in_folder = None;
+        self.refilter();
     }
 
     /// Takes the filter away: the whole folder shows again.
@@ -526,9 +618,7 @@ impl Pane {
         self.narrow = (0, 0, 0);
         self.filter_text.clear();
         self.bad_filter = None;
-        self.found = None;
-        self.in_folder = None;
-        self.refilter();
+        self.filter_results_or_folder();
         self.selected.clear();
         self.cursor = None;
         cx.notify();
@@ -541,6 +631,7 @@ impl Pane {
         self.back.push(was);
         self.forward.clear();
         self.global = None;
+        self.listed = None;
         self.search_here_for(q, cx);
         // The tab is kept with its search.
         cx.emit(PaneEvent::Moved);
@@ -564,6 +655,11 @@ impl Pane {
     /// of characters and any one): an Everything server's own index when it has one, else by
     /// walking the folders (ferry-core's `files::find`).
     pub(super) fn search(&mut self, text: String, cx: &mut Context<Self>) {
+        // These aren't the folder's, so its subfolders aren't where to look: they're narrowed.
+        if self.is_from_anywhere() {
+            self.apply_filter(cx);
+            return;
+        }
         // With a kind, size or date chosen, no name is needed: everything of it is looked for.
         if text.is_empty() && self.narrow == (0, 0, 0) {
             return;
@@ -647,7 +743,9 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         flip(&mut self.filter_opts);
-        if self.found.is_some() && self.global.is_none() {
+        if self.is_from_anywhere() {
+            self.filter_results_or_folder();
+        } else if self.found.is_some() {
             let q = self.filter_text.trim().to_string();
             self.search(q, cx);
         } else {
@@ -953,7 +1051,7 @@ impl Pane {
             self.refilter();
         } else if let Some(q) = q {
             self.place_found();
-            if self.global.is_none() {
+            if !self.is_from_anywhere() {
                 self.search(q, cx);
             }
         } else {

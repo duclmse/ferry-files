@@ -8,22 +8,18 @@ use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
-use ferry_core::device::Device;
 use ferry_core::scripts::{self, Question, ScriptProgress, ScriptReport};
 use futures::channel::mpsc::unbounded;
 use futures::StreamExt;
 use gpui::{
     div, prelude::*, px, Context, Entity, EventEmitter, SharedString, Subscription, Window,
 };
-use std::sync::Arc;
 
-/// What a script runs on: the folder on a device, and the items picked in it.
+/// What a script runs on, and the device's id for the panes.
 #[derive(Clone)]
 pub struct RunOn {
     pub src: String,
-    pub dev: Arc<Device>,
-    pub dir: String,
-    pub items: Vec<String>,
+    pub on: scripts::On,
 }
 
 pub enum ScriptRunEvent {
@@ -31,6 +27,12 @@ pub enum ScriptRunEvent {
     Close,
     /// Files in this folder on this device may have changed: panes showing it list it again.
     Changed { src: String, dir: String },
+    /// It listed these, to show in a tab of their own.
+    Show {
+        src: String,
+        dir: String,
+        list: scripts::Shown,
+    },
 }
 
 enum Msg {
@@ -108,13 +110,7 @@ impl ScriptRun {
         self.shown = 0;
         self.log.update(cx, |l, cx| l.set_lines(&[], cx));
         let (tx, mut rx) = unbounded::<Msg>();
-        let (dev, dir, items, path, trial) = (
-            self.on.dev.clone(),
-            self.on.dir.clone(),
-            self.on.items.clone(),
-            self.path.clone(),
-            self.trial,
-        );
+        let (on, path, trial) = (self.on.on.clone(), self.path.clone(), self.trial);
         let (t1, t2) = (tx.clone(), tx.clone());
         cx.background_executor()
             .spawn(async move {
@@ -124,7 +120,7 @@ impl ScriptRun {
                 let tick = move |p: ScriptProgress| {
                     let _ = t2.unbounded_send(Msg::Tick(p));
                 };
-                let r = scripts::run_file(dev, &dir, &items, &path, trial, &tick, ask);
+                let r = scripts::run_file(&on, &path, trial, &tick, ask);
                 let _ = tx.unbounded_send(Msg::Done(r));
             })
             .detach();
@@ -178,7 +174,14 @@ impl ScriptRun {
                     if rep.changed > 0 {
                         cx.emit(ScriptRunEvent::Changed {
                             src: self.on.src.clone(),
-                            dir: self.on.dir.clone(),
+                            dir: self.on.on.dir.clone(),
+                        });
+                    }
+                    for list in &rep.shows {
+                        cx.emit(ScriptRunEvent::Show {
+                            src: self.on.src.clone(),
+                            dir: self.on.on.dir.clone(),
+                            list: list.clone(),
                         });
                     }
                 }

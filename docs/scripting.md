@@ -12,7 +12,8 @@ elsewhere.
 
 ## Running a script
 
-1. Pick files or folders in a pane, or pick nothing to run on the folder itself.
+1. Pick files or folders in a pane, or pick nothing to run on the folder itself (in a Search tab,
+   on everything it lists).
 2. Right-click, then **Run script ▸** and the script's name.
 3. A notice at the bottom of the pane says the script is running, with **Stop**,
    and shows what it prints as it goes and how many items it has changed. When
@@ -85,8 +86,9 @@ adding `/` by hand.
 
 | Name           | What it is                                                             |
 | -------------- | ---------------------------------------------------------------------- |
-| `ferry.dir`    | The pane's folder, or the folder right-clicked when it was the only one. |
-| `ferry.items`  | The paths picked, in the pane's order. Empty when nothing was picked, or when run on a folder right-clicked alone. |
+| `ferry.dir`    | The pane's folder, or the folder right-clicked when it was the only one. Using it is an error on results from any folder (see "Searching", below). |
+| `ferry.items`  | The paths picked, in the pane's order. Empty when nothing was picked, or when run on a folder right-clicked alone. On a search's results with none picked, all those listed. |
+| `ferry.searched` | The search `ferry.items` are results of (see "Searching", below); `nil` when there was none. |
 | `ferry.device` | Where the files are: the computer's name, the phone's or the server's. |
 | `ferry.trial`  | `true` when tried (the eye button in **Run script ▸**): nothing changes. |
 
@@ -125,6 +127,64 @@ An item is a table:
 | `dir`   | `true` for a folder.                                   |
 | `size`  | Bytes (0 for a folder).                                |
 | `mtime` | When it was last changed, in seconds since 1970 (UTC). |
+
+### Searching
+
+| Function                          | What it does |
+| --------------------------------- | ------------ |
+| `ferry.find(dir, name, options)`  | The items in folder `dir` and in the folders inside it, the nearest first, with `name` in their names. `*` and `?` in it match any characters and any one (`"*.jpg"`); `nil` is any name. Works on any device. |
+| `ferry.search(query, options)`    | What the index has anywhere on the computer, in the same words as the search in the app: `"ext:pdf size:>10mb"`. It needs Ferry Service (**Settings > Search**). On an Everything or fsd server, it searches that server's index. On a phone or another server it's an error: use `ferry.find`. `max` is its only option. |
+| `ferry.show(list, title)`         | Shows `list` (paths, or items) in a Search tab named `title`, when the script ends. What isn't there is left out; gives how many are. Up to 10,000 in a list, and 10 lists. Nothing is changed. |
+
+`ferry.find` and `ferry.search` give a list of items, then `true` when that's all of them. It's
+`false` when there were more than `max`, or when `ferry.find` couldn't read one of the folders.
+Check it before deleting what a script *didn't* find:
+
+```lua
+local found, all = ferry.find(ferry.dir, "*.part")
+if not all then print("There are more than these.") end
+```
+
+The options of `ferry.find`, which must all fit. An option that's misspelt is an error.
+
+| Option                 | What it does |
+| ---------------------- | ------------ |
+| `kind`                 | `"file"`, `"folder"`, `"picture"`, `"video"`, `"sound"`, `"document"`, `"book"` or `"archive"`, by its extension. |
+| `ext`                  | An extension, or a list of them: `{"jpg", "png"}`. |
+| `min_size`, `max_size` | Bytes, at least and at most. Files only, as are the next two. |
+| `newer`, `older`       | Changed in the last so many days, or not changed for so many: `older = 365`. |
+| `case`                 | `true` when capitals must match. |
+| `regex`                | `true` when `name` is a regular expression: `"^IMG_\\d+"`. |
+| `hidden`               | `true` to find hidden items too, and look in hidden folders. |
+| `depth`                | How many folders down to look: 1 is `dir` alone. |
+| `max`                  | The most items to give: 10,000 when left out, up to 100,000. |
+
+Folders that are links on the computer are found but not looked in. An index can be a moment
+behind the files, so `ferry.stat` a file `ferry.search` gave before relying on its size or date.
+
+```lua
+-- Shows the pictures over 20 MB that haven't changed for a year.
+local found = ferry.find(ferry.dir, nil, {kind = "picture", min_size = 20 * 1024 * 1024, older = 365})
+ferry.show(found, "Big old pictures")
+```
+
+**Running on a search's results.** Run a script in a Search tab, or on what the filter box found
+in the subfolders, and `ferry.items` is what's picked there, or everything listed when nothing is.
+`ferry.searched` then says what was searched for:
+
+| Field      | What it is |
+| ---------- | ---------- |
+| `text`     | The words searched for, or the title of a script's list. |
+| `dir`      | The folder searched, with those inside it. `nil` when the results are from any folder: a search of the whole computer, or a script's list. |
+| `complete` | `false` when only the first results are listed. |
+
+Results from any folder have no folder of their own, so using `ferry.dir` there is an error, and
+the script stops rather than change a folder you don't see. A script isn't run while the search is
+still going, or when it found nothing.
+
+`docs/scripts/list duplicate names.lua` in the app's source works on a folder or on a search's
+results, and shows the files that share a name. The tab a script's list is in can be sorted,
+filtered and picked from like any search's; it isn't kept when the app restarts.
 
 ### Inside a ZIP
 

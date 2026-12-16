@@ -32,6 +32,11 @@ impl Pane {
     ) {
         use crate::script_run::ScriptRunEvent;
         let sub = cx.subscribe(&run, |this, _, ev: &ScriptRunEvent, cx| match ev {
+            ScriptRunEvent::Show { src, dir, list } => cx.emit(PaneEvent::ShowList {
+                src: src.clone(),
+                dir: dir.clone(),
+                list: list.clone(),
+            }),
             ScriptRunEvent::Close => {
                 this.script_run = None;
                 this.focus_next = true;

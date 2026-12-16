@@ -96,6 +96,15 @@ impl Ferry {
                 );
             }
             PaneEvent::DbOpened(v, from) => self.track_db(from.clone(), v.clone(), cx),
+            PaneEvent::ShowList { src, dir, list } => {
+                let tab = self.add_tab_at(i, src.clone(), dir.clone(), cx);
+                tab.update(cx, |p, cx| {
+                    // The files are on the script's device, which may have gone meanwhile.
+                    if p.src == *src {
+                        p.show_listed(list.clone(), cx);
+                    }
+                });
+            }
             PaneEvent::Retry(a) => {
                 let a = a.clone();
                 self.transfer_with(

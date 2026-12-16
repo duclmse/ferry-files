@@ -49,8 +49,23 @@ pub(super) fn fail(e: impl std::fmt::Display) -> mlua::Error {
     mlua::Error::runtime(e.to_string())
 }
 
+/// Refuses an option not in `known`: a misspelt one would otherwise change what the script does
+/// without a word.
+pub(super) fn only(opts: &Table, known: &[&str]) -> mlua::Result<()> {
+    for pair in opts.pairs::<Value, Value>() {
+        let name = show(&pair?.0);
+        if !known.contains(&name.as_str()) {
+            return Err(fail(format!(
+                "There's no option “{name}” here, only {}.",
+                known.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A path, or a list of them, as paths.
-fn paths(v: Value, what: &str) -> mlua::Result<Vec<String>> {
+pub(super) fn paths(v: Value, what: &str) -> mlua::Result<Vec<String>> {
     match v {
         Value::String(s) => Ok(vec![s.to_str()?.to_string()]),
         Value::Table(t) => t.sequence_values::<String>().collect(),
@@ -62,26 +77,27 @@ fn paths(v: Value, what: &str) -> mlua::Result<Vec<String>> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn api(
     lua: &Lua,
-    dev: Arc<Device>,
-    dir: &str,
-    items: &[String],
+    on: &On,
     changed: &Changed,
     stop: &'static AtomicBool,
     pretend: Option<Arc<Pretend>>,
     ask: Asker,
     dbs: Arc<db::Ctx>,
     books: Arc<epub::Ctx>,
+    shows: &search::Shows,
 ) -> mlua::Result<Table> {
+    let dev = on.dev.clone();
     let t = lua.create_table()?;
-    t.set("dir", dir)?;
+    t.set("dir", on.folder())?;
     t.set(
         "items",
-        lua.create_sequence_from(items.iter().map(String::as_str))?,
+        lua.create_sequence_from(on.items.iter().map(String::as_str))?,
     )?;
     t.set("device", dev.label())?;
     t.set("trial", pretend.is_some())?;
     t.set("db", db::open_fn(lua, dbs)?)?;
     t.set("epub", epub::open_fn(lua, books)?)?;
+    search::add(lua, &t, on, stop, shows)?;
     let d = dev.clone();
     t.set(
         "list",
@@ -443,8 +459,22 @@ pub(super) fn api(
     )?;
     // Failures come back as (false, message), which LIFT turns into errors that are plain
     // strings, raised where the script called: printable, and joinable with `..`.
-    lua.load(LIFT).set_name("ferry").call(t)
+    let t: Table = lua.load(LIFT).set_name("ferry").call(t)?;
+    if on.folder().is_none() {
+        lua.load(NO_DIR).set_name("ferry").call::<()>(&t)?;
+    }
+    Ok(t)
 }
+
+/// Has `ferry.dir` say why there's none, rather than be nil: a script that joined names to it, or
+/// listed it, would otherwise stop on an error that says nothing of the search.
+const NO_DIR: &str = r#"
+setmetatable(..., {__index = function(_, k)
+  if k == "dir" then
+    error("There's no ferry.dir here: these are a search's results, from any folder. Use ferry.items.", 2)
+  end
+end})
+"#;
 
 /// Wraps each function of the table it's given so that (true, ...) returns `...` and
 /// (false, message) raises `message` at the caller's line.

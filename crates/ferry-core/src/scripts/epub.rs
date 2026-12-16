@@ -133,21 +133,6 @@ fn entry_at(b: &Book, n: i64) -> mlua::Result<usize> {
         })
 }
 
-/// Refuses an option not in `known`: a misspelt one would otherwise change what the script does
-/// without a word.
-fn only(opts: &Table, known: &[&str]) -> mlua::Result<()> {
-    for pair in opts.pairs::<Value, Value>() {
-        let name = show(&pair?.0);
-        if !known.contains(&name.as_str()) {
-            return Err(fail(format!(
-                "There's no option “{name}” here, only {}.",
-                known.join(", ")
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// `find` and the options of `book:find` and `book:replace`; and the one chapter to look in.
 fn query(
     b: &Book,

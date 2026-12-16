@@ -11,7 +11,29 @@ fn run(
     code: &str,
     stop: &'static AtomicBool,
 ) -> ScriptReport {
-    super::run(dev, dir, items, name, code, stop, false, &|_| {}, quiet())
+    run_with(dev, dir, items, name, code, stop, false, &|_| {}, quiet())
+}
+
+/// `super::run` on a folder and what's picked in it.
+#[allow(clippy::too_many_arguments)]
+fn run_with(
+    dev: Arc<Device>,
+    dir: &str,
+    items: &[String],
+    name: &str,
+    code: &str,
+    stop: &'static AtomicBool,
+    trial: bool,
+    tick: &(dyn Fn(ScriptProgress) + Sync),
+    ask: Asker,
+) -> ScriptReport {
+    let on = On {
+        dev,
+        dir: dir.into(),
+        items: items.to_vec(),
+        searched: None,
+    };
+    super::run(&on, name, code, stop, trial, tick, ask)
 }
 
 /// No one to ask: every question is cancelled.
@@ -309,7 +331,7 @@ fn the_grayscale_script_moves_gray_pictures_three_levels_down() {
         .unwrap();
     let code = include_str!("../../../../docs/scripts/move grayscale pictures.lua");
     // Tried first: it says what it would move, and moves nothing.
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         &[],
@@ -468,7 +490,7 @@ fn a_trial_tells_its_changes_and_makes_none() {
         print(pcall(ferry.create, ferry.join(ferry.dir, "sub/a.txt")))
         ferry.remove(ferry.join(ferry.dir, "sub"), true)
     "#;
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         std::slice::from_ref(&a),
@@ -525,7 +547,7 @@ fn what_a_script_prints_comes_while_it_runs() {
         end
         print("second")
     "#;
-    let r = super::run(dev, &dir, &[], "t", code, &NEVER, false, &tick, quiet());
+    let r = run_with(dev, &dir, &[], "t", code, &NEVER, false, &tick, quiet());
     assert_eq!(r.error, None);
     assert_eq!(r.output, ["first", "second"]);
     let got = got.into_inner().unwrap();
@@ -651,7 +673,7 @@ fn the_cbz_script_names_each_from_its_info_yaml() {
     cbz("f.cbz", Some(("info.yaml", "title: Alone\n")));
     let code = include_str!("../../../../docs/scripts/rename cbz from info.yaml.lua");
     // Tried first: the names it would give, and nothing renamed.
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         &[],
@@ -711,7 +733,7 @@ fn scripts_ask_and_confirm_and_wait_for_the_answer() {
         print(ferry.ask("Again?"))
     "#;
     let ask = answering(&[Some("y.txt"), Some("yes"), None], asked.clone());
-    let r = super::run(dev, &dir, &[], "t", code, &NEVER, false, &|_| {}, ask);
+    let r = run_with(dev, &dir, &[], "t", code, &NEVER, false, &|_| {}, ask);
     assert_eq!(r.error, None);
     assert_eq!(r.output, ["y.txt", "true", "false", "nil"]);
     assert_eq!(
@@ -759,7 +781,7 @@ fn the_zip_folders_script_packs_then_deletes_each_folder() {
     // Tried: it asks the same, says what it would do, and changes nothing.
     let asked = Arc::new(Mutex::new(vec![]));
     let ask = answering(&[Some("yes"), Some("b packed")], asked.clone());
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         &items,
@@ -786,7 +808,7 @@ fn the_zip_folders_script_packs_then_deletes_each_folder() {
 
     let asked = Arc::new(Mutex::new(vec![]));
     let ask = answering(&[Some("yes"), Some("b packed")], asked.clone());
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         &items,
@@ -844,7 +866,7 @@ fn zip_folders_keeps_the_folders_when_told_no() {
     dev.write(&at("a/one.txt"), b"1", None, true).unwrap();
     let code = include_str!("../../../../docs/scripts/zip folders.lua");
     let ask = answering(&[None], Arc::new(Mutex::new(vec![])));
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         &[at("a")],
@@ -1051,7 +1073,7 @@ fn scripts_change_a_database_on_the_computer_with_a_backup() {
         print(db:exec("DELETE FROM tags"))
     "#;
     let asked = Arc::new(Mutex::new(vec![]));
-    let r = super::run(
+    let r = run_with(
         dev,
         &dir,
         std::slice::from_ref(&path),
@@ -1103,7 +1125,7 @@ fn a_trial_says_what_it_would_run_and_changes_no_database() {
         print(db:exec("DELETE   FROM notes\n WHERE id > 3"))
         print(#db:query("SELECT * FROM notes"))
     "#;
-    let r = super::run(
+    let r = run_with(
         dev,
         &dir,
         std::slice::from_ref(&path),
@@ -1268,7 +1290,7 @@ fn a_book_not_saved_or_only_tried_stays_as_it_was() {
             "{name} was changed but not saved: book:save() writes it."
         )]
     );
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         items,
@@ -1315,7 +1337,7 @@ fn the_example_replaces_in_the_books_agreed_to() {
     let path = scratch_book(&dir, "ferry-script-epub-example");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
     let asked = Arc::new(Mutex::new(vec![]));
-    let r = super::run(
+    let r = run_with(
         dev.clone(),
         &dir,
         &[],
@@ -1366,4 +1388,360 @@ fn the_guides_book_examples_run() {
     }
     let named = device::join(&dir, "Ann - Old & Tired.epub");
     assert!(dev.stat(&named).unwrap().is_some());
+}
+
+/// A script run on a search's results.
+fn run_on_results(
+    dev: Arc<Device>,
+    dir: &str,
+    items: &[&str],
+    searched: Option<Searched>,
+    code: &str,
+) -> ScriptReport {
+    let on = On {
+        dev,
+        dir: dir.into(),
+        items: items.iter().map(|s| s.to_string()).collect(),
+        searched,
+    };
+    super::run(&on, "t", code, &NEVER, false, &|_| {}, quiet())
+}
+
+#[test]
+fn scripts_know_the_search_they_run_on_and_not_the_folder_behind_it() {
+    let (_s, dir) = scratch("searched");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        print(#ferry.items, ferry.searched.text, ferry.searched.dir, ferry.searched.complete)
+        print(pcall(function() return ferry.dir end))
+        ferry.mkdir(ferry.join(ferry.dir, "x"))
+    "#;
+    let everywhere = Searched {
+        text: "ext:pdf".into(),
+        dir: None,
+        complete: false,
+    };
+    let r = run_on_results(
+        dev.clone(),
+        &dir,
+        &["/a.pdf", "/b.pdf"],
+        Some(everywhere),
+        code,
+    );
+    assert_eq!(r.output[0], "2\text:pdf\tnil\tfalse");
+    assert!(
+        r.output[1].starts_with("false\t") && r.output[1].contains("There's no ferry.dir here"),
+        "{}",
+        r.output[1]
+    );
+    assert!(
+        r.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("t.lua:4: There's no ferry.dir here")),
+        "{:?}",
+        r.error
+    );
+    assert_eq!(r.changed, 0);
+    // A folder that was searched is one the user sees.
+    let here = Searched {
+        text: "a".into(),
+        dir: Some(dir.clone()),
+        complete: true,
+    };
+    let code = "print(ferry.dir == ferry.searched.dir)";
+    let r = run_on_results(dev.clone(), &dir, &["/a"], Some(here), code);
+    assert_eq!((r.output, r.error), (vec!["true".to_string()], None));
+    // No search: nothing says there was.
+    let r = run_on_results(dev, &dir, &[], None, "print(ferry.searched, ferry.dir)");
+    assert_eq!(r.output, [format!("nil\t{dir}")]);
+}
+
+#[test]
+fn scripts_find_by_name_kind_size_and_date_in_the_folders_inside() {
+    let (_s, dir) = scratch("find");
+    let root = crate::platform::native(&dir);
+    std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+    std::fs::create_dir_all(root.join(".secret")).unwrap();
+    for (name, size) in [
+        ("one.jpg", 10),
+        ("sub/Two.JPG", 2000),
+        ("sub/notes.txt", 5),
+        ("sub/deep/three.png", 30),
+        (".secret/four.jpg", 1),
+    ] {
+        std::fs::write(root.join(name), vec![0; size]).unwrap();
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+    std::fs::File::options()
+        .write(true)
+        .open(root.join("sub/notes.txt"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    // A link back up: gone into, the walk would find everything again and again.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&root, root.join("sub/loop")).unwrap();
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        local function show(...)
+          local found, all = ferry.find(ferry.dir, ...)
+          local names = {}
+          for _, e in ipairs(found) do names[#names + 1] = e.name end
+          print(table.concat(names, " ") .. " " .. tostring(all))
+        end
+        show("*.jpg")
+        show("T")
+        show(nil, {kind = "picture"})
+        show(nil, {kind = "folder", depth = 1})
+        show("^t", {regex = true, case = true})
+        show(nil, {ext = {"jpg", ".TXT"}, max_size = 10})
+        show(nil, {kind = "file", min_size = 1000})
+        show(nil, {older = 30})
+        show(nil, {kind = "file", newer = 1, hidden = true, ext = "jpg"})
+        show(nil, {kind = "picture", max = 2})
+        show(nil, {kind = "picture", max = 3})
+        show(nil, {kind = "picture", depth = 1})
+        show("none")
+    "#;
+    let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
+    assert_eq!(r.error, None);
+    assert_eq!(
+        r.output,
+        [
+            "one.jpg Two.JPG true",
+            "notes.txt Two.JPG three.png true",
+            "one.jpg Two.JPG three.png true",
+            "sub true",
+            "three.png true",
+            "one.jpg notes.txt true",
+            "Two.JPG true",
+            "notes.txt true",
+            "one.jpg four.jpg Two.JPG true",
+            "one.jpg Two.JPG false",
+            "one.jpg Two.JPG three.png true",
+            "one.jpg true",
+            " true",
+        ]
+    );
+    for (code, says) in [
+        ("ferry.find(ferry.dir, 'a', {kinds = 'file'})", "kinds"),
+        ("ferry.find(ferry.dir, 'a', {kind = 'photo'})", "picture"),
+        ("ferry.find(ferry.dir, '(', {regex = true})", "pattern"),
+        ("ferry.find(ferry.dir, nil, {newer = 'x'})", "newer"),
+        ("ferry.find(ferry.join(ferry.dir, 'gone'))", "No such"),
+        ("ferry.find(ferry.join(ferry.dir, 'one.jpg'))", "a folder"),
+        ("ferry.search('  ')", "something to search for"),
+    ] {
+        let e = run(dev.clone(), &dir, &[], "t", code, &NEVER).error;
+        assert!(
+            e.as_deref()
+                .is_some_and(|e| e.starts_with("t.lua:1: ") && e.contains(says)),
+            "{code}: {e:?}"
+        );
+    }
+}
+
+#[test]
+fn a_phone_has_no_index_to_search() {
+    let (_s, dir) = scratch("noindex");
+    let dev = Arc::new(Device::new(Box::new(Phone)));
+    let r = run(dev, &dir, &[], "t", "ferry.search('a')", &NEVER);
+    // Never the computer's files, which the script couldn't reach from there.
+    assert!(
+        r.error
+            .as_deref()
+            .is_some_and(|e| e.contains("Test phone has no index") && e.contains("ferry.find")),
+        "{:?}",
+        r.error
+    );
+}
+
+/// The files of a server with an index: it answers a search itself, all of it or only a part.
+struct Indexed(bool);
+
+impl crate::device::Transport for Indexed {
+    fn kind(&self) -> &'static str {
+        "test-index"
+    }
+    fn label(&self) -> String {
+        "Indexed".into()
+    }
+    fn default_dir(&self) -> String {
+        "/".into()
+    }
+    fn quick_dirs(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn listdir(&self, path: &str) -> crate::device::Result<Vec<Entry>> {
+        crate::local::Local.listdir(path)
+    }
+    fn stat(&self, path: &str) -> crate::device::Result<Option<Entry>> {
+        crate::local::Local.stat(path)
+    }
+    fn read(&self, path: &str) -> crate::device::Result<(Vec<u8>, String)> {
+        crate::local::Local.read(path)
+    }
+    fn read_range(&self, path: &str, start: u64, len: u64) -> crate::device::Result<Vec<u8>> {
+        crate::local::Local.read_range(path, start, len)
+    }
+    fn version(&self, path: &str) -> crate::device::Result<Option<String>> {
+        crate::local::Local.version(path)
+    }
+    fn replace(&self, _: &str, _: &[u8], _: bool) -> crate::device::Result<String> {
+        unreachable!()
+    }
+    fn delete(&self, _: &str, _: bool) -> crate::device::Result<()> {
+        unreachable!()
+    }
+    fn make_dir(&self, _: &str) -> crate::device::Result<()> {
+        unreachable!()
+    }
+    fn rename(&self, _: &str, _: &str) -> crate::device::Result<()> {
+        unreachable!()
+    }
+    fn search(
+        &self,
+        dir: &str,
+        text: &str,
+        _: bool,
+        _: bool,
+        typed: bool,
+        _: usize,
+    ) -> Option<crate::device::Result<(Vec<Entry>, bool)>> {
+        let hit = |path: String| Entry {
+            name: device::basename(&path).to_string(),
+            path,
+            ..Default::default()
+        };
+        let dir = dir.trim_end_matches('/');
+        Some(Ok((
+            vec![
+                hit(format!("{dir}/indexed-{text}.txt")),
+                hit(format!("{dir}/.git/{text}.txt")),
+                hit(format!("{dir}/typed-{typed}.md")),
+            ],
+            self.0,
+        )))
+    }
+}
+
+#[test]
+fn an_index_answers_unless_it_gives_only_a_part() {
+    let (_s, dir) = scratch("index");
+    std::fs::write(crate::platform::native(&dir).join("walked-a.txt"), "x").unwrap();
+    let code = r#"
+        local found, all = ferry.find(ferry.dir, "a", {ext = "txt"})
+        print(#found, found[1].name, all)
+        found, all = ferry.search("size:>1")
+        print(#found, found[3].name, all)
+    "#;
+    let dev = |all| Arc::new(Device::new(Box::new(Indexed(all))));
+    let r = run(dev(true), &dir, &[], "t", code, &NEVER);
+    assert_eq!(
+        (r.output.as_slice(), r.error),
+        (
+            &[
+                "1\tindexed-a.txt\ttrue".to_string(),
+                "3\ttyped-true.md\ttrue".into()
+            ][..],
+            None
+        )
+    );
+    let r = run(dev(false), &dir, &[], "t", code, &NEVER);
+    assert_eq!(r.output[0], "1\twalked-a.txt\ttrue");
+    assert!(r.output[1].ends_with("false"));
+}
+
+#[test]
+fn a_script_shows_lists_of_whats_there() {
+    let (_s, dir) = scratch("show");
+    let root = crate::platform::native(&dir);
+    std::fs::write(root.join("a.txt"), "aa").unwrap();
+    std::fs::write(root.join("b.txt"), "b").unwrap();
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        local a, b = ferry.join(ferry.dir, "a.txt"), ferry.join(ferry.dir, "b.txt")
+        print(ferry.show({a, ferry.stat(b), a, ferry.join(ferry.dir, "gone")}, "Two\nfiles"))
+        print(ferry.show({}))
+        error("after")
+    "#;
+    let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
+    assert_eq!(r.output, ["2", "0"]);
+    // Shown though it stopped, and nothing counts as changed.
+    assert!(r.error.is_some());
+    assert_eq!(r.changed, 0);
+    let names: Vec<_> = r.shows[0].entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        (r.shows[0].title.as_str(), names),
+        ("Two files", vec!["a.txt", "b.txt"])
+    );
+    assert_eq!(
+        (r.shows[1].title.as_str(), r.shows[1].entries.len()),
+        ("Found by a script", 0)
+    );
+    for code in [
+        "ferry.show({1.5})",
+        "ferry.show({{name = 'a'}})",
+        "for i = 1, 11 do ferry.show({}) end",
+    ] {
+        let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
+        assert!(
+            r.error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("t.lua:1: ")),
+            "{code}: {:?}",
+            r.error
+        );
+    }
+}
+
+#[test]
+fn the_duplicate_names_script_shows_a_folders_or_a_searchs() {
+    let (_s, dir) = scratch("same-names");
+    let root = crate::platform::native(&dir);
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    for f in ["a.txt", "b.txt", "sub/A.txt", "sub/c.txt"] {
+        std::fs::write(root.join(f), "x").unwrap();
+    }
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = include_str!("../../../../docs/scripts/list duplicate names.lua");
+    let shown = |r: &ScriptReport| -> Vec<String> {
+        assert_eq!(r.error, None);
+        let of = r.shows.iter().flat_map(|s| &s.entries);
+        of.map(|e| e.name.clone()).collect()
+    };
+    let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
+    assert_eq!(shown(&r), ["a.txt", "A.txt"]);
+    let everywhere = Searched {
+        text: "txt".into(),
+        dir: None,
+        complete: false,
+    };
+    let (a, b) = (format!("{dir}/a.txt"), format!("{dir}/b.txt"));
+    let r = run_on_results(dev, &dir, &[&a, &b], Some(everywhere), code);
+    assert!(shown(&r).is_empty());
+    assert_eq!(r.output.len(), 2);
+}
+
+/// The examples under "Searching" in the guide run as written.
+#[test]
+fn the_guides_search_examples_run() {
+    let (_s, dir) = scratch("guide-search");
+    let root = crate::platform::native(&dir);
+    std::fs::write(root.join("x.part"), "x").unwrap();
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let section = GUIDE
+        .split("\n### ")
+        .find(|s| s.starts_with("Searching"))
+        .unwrap();
+    let examples: Vec<&str> = section
+        .split("```lua\n")
+        .skip(1)
+        .map(|s| s.split("```").next().unwrap())
+        .collect();
+    assert_eq!(examples.len(), 2);
+    for code in examples {
+        let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
+        assert_eq!(r.error, None, "{code}");
+    }
 }

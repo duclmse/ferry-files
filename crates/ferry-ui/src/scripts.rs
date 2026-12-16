@@ -8,10 +8,8 @@ use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
-use ferry_core::device::Device;
 use ferry_core::scripts::{self, ScriptInfo};
 use gpui::{div, prelude::*, px, Context, Entity, EventEmitter, Subscription, Window};
-use std::sync::Arc;
 
 /// The scripts found last (the scripts folder and the places added), for the menus and the
 /// Developer view; found again in the background each time one of them is shown.
@@ -86,13 +84,7 @@ pub struct ScriptsView {
 impl EventEmitter<ScriptsEvent> for ScriptsView {}
 
 impl ScriptsView {
-    pub fn new(
-        src: String,
-        dev: Arc<Device>,
-        dir: String,
-        items: Vec<String>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(on: RunOn, cx: &mut Context<Self>) -> Self {
         let p = crate::settings::prefs(cx);
         let (places, folder) = (p.script_places, p.script_folder);
         let name = cx.new(|cx| {
@@ -105,17 +97,9 @@ impl ScriptsView {
                 this.new_script(cx)
             }
         });
-        let label = dev.label();
+        let label = on.on.dev.label();
         let mut this = ScriptsView {
-            target: Target {
-                on: RunOn {
-                    src,
-                    dev,
-                    dir,
-                    items,
-                },
-                label,
-            },
+            target: Target { on, label },
             places,
             folder,
             found: None,
@@ -182,8 +166,8 @@ impl ScriptsView {
             cx.notify();
             return;
         }
-        if !self.places.contains(&self.target.on.dir) {
-            self.places.push(self.target.on.dir.clone());
+        if !self.places.contains(&self.target.on.on.dir) {
+            self.places.push(self.target.on.on.dir.clone());
             cx.emit(ScriptsEvent::Places(self.places.clone()));
             self.load(cx);
         }
@@ -221,17 +205,25 @@ impl ScriptsView {
             }
             Some(Ok(v)) => v.clone(),
         };
-        let n = self.target.on.items.len();
-        let on = if n == 0 {
+        let what = &self.target.on.on;
+        let n = what.items.len();
+        let on = if let Some(s) = &what.searched {
+            format!(
+                "Runs on {n} result{} of “{}” ({}).",
+                if n == 1 { "" } else { "s" },
+                s.text,
+                self.target.label
+            )
+        } else if n == 0 {
             format!(
                 "Runs on {} ({}); no items picked.",
-                self.target.on.dir, self.target.label
+                what.dir, self.target.label
             )
         } else {
             format!(
                 "Runs on the {n} item{} picked in {} ({}).",
                 if n == 1 { "" } else { "s" },
-                self.target.on.dir,
+                what.dir,
                 self.target.label
             )
         };

@@ -421,3 +421,122 @@ fn a_folder_opened_from_elsewhere_starts_the_columns(cx: &mut gpui::TestAppConte
     pane.read_with(cx, |p, _| assert_eq!(at(p), (a.clone(), a.clone(), 0)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A script runs on what's picked, else on all of a search's results, never on the folder
+/// under them; and what it lists is a Search tab.
+#[gpui::test]
+fn a_script_runs_on_a_searchs_results_and_lists_its_own(cx: &mut gpui::TestAppContext) {
+    use super::{Reopen, TabKind};
+    let dir = std::env::temp_dir().join(format!("ferry-script-items-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("under.txt"), "x").unwrap();
+    std::fs::write(dir.join("sub/one.txt"), "x").unwrap();
+    std::fs::write(dir.join("sub/two.txt"), "x").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), path.clone(), cx));
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    let entry = |name: &str| super::Entry {
+        name: name.into(),
+        path: format!("{path}/sub/{name}"),
+        ..Default::default()
+    };
+    let (one, two) = (entry("one.txt"), entry("two.txt"));
+    let names =
+        |p: &super::Pane| -> Vec<String> { p.entries.iter().map(|e| e.name.clone()).collect() };
+    // A folder with nothing picked: the folder.
+    pane.read_with(cx, |p, _| {
+        let (items, searched) = p.script_items().unwrap();
+        assert!(items.is_empty() && searched.is_none());
+    });
+    pane.update(cx, |p, cx| {
+        p.put_found("ext:txt".into(), vec![one.clone(), two.clone()], false);
+        let (items, searched) = p.script_items().unwrap();
+        assert_eq!(items, [one.path.clone(), two.path.clone()]);
+        let s = searched.unwrap();
+        assert_eq!(
+            (s.text.as_str(), s.dir, s.complete),
+            ("ext:txt", None, false)
+        );
+        p.selected = [1].into();
+        assert_eq!(p.script_items().unwrap().0, std::slice::from_ref(&two.path));
+        // The filter box narrows the results: the folder under them isn't shown.
+        p.filter_text = "two".into();
+        p.apply_filter(cx);
+        assert_eq!(names(p), ["two.txt"]);
+        assert_eq!(p.script_items().unwrap().0, std::slice::from_ref(&two.path));
+        // Enter in the box as well, with nothing to search the subfolders of.
+        p.search("under".into(), cx);
+        assert!(!p.searching && p.kind() == TabKind::Search);
+        p.filter_text = "under".into();
+        p.apply_filter(cx);
+        assert!(names(p).is_empty());
+        assert!(p.script_items().is_err());
+        p.close_filter(cx);
+        assert_eq!(names(p), ["one.txt", "two.txt"]);
+        // Until the results are in, there's nothing to run on.
+        p.searching = true;
+        assert!(p.script_items().is_err());
+        p.searching = false;
+        p.put_found("none".into(), vec![], true);
+        assert!(p.script_items().is_err());
+    });
+    // A search from the path bar is of the folder shown.
+    pane.update(cx, |p, cx| {
+        p.go("pc", path.clone(), cx);
+        p.search_typed("one".into(), cx);
+        assert!(p.script_items().is_err());
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        let (items, searched) = p.script_items().unwrap();
+        assert_eq!(items, std::slice::from_ref(&one.path));
+        assert_eq!(searched.unwrap().dir, Some(path.clone()));
+        // What a script lists, before the folder is read.
+        p.go("pc", path.clone(), cx);
+        p.show_listed(
+            ferry_core::scripts::Shown {
+                title: "Picked out".into(),
+                entries: vec![one.clone(), two.clone()],
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        assert!(p.kind() == TabKind::Search);
+        assert_eq!(p.tab_name(cx).as_ref(), "Picked out");
+        assert_eq!(names(p), ["one.txt", "two.txt"]);
+        assert_eq!(p.script_items().unwrap().1.unwrap().dir, None);
+    });
+    // Listed again, what's gone is left out; Back and Forward go from it and to it.
+    std::fs::remove_file(dir.join("sub/two.txt")).unwrap();
+    pane.update(cx, |p, cx| p.load(cx));
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        assert_eq!(names(p), ["one.txt"]);
+        p.go("pc", path.clone(), cx);
+    });
+    cx.run_until_parked();
+    pane.update_in(cx, |p, window, cx| {
+        assert!(p.kind() == TabKind::Files);
+        assert_eq!(names(p), ["sub", "under.txt"]);
+        p.back(&super::Back, window, cx);
+        assert!(matches!(&p.reopen, Some(Reopen::Listed(_))));
+        assert!(p.script_items().is_err());
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| {
+        assert!(p.kind() == TabKind::Search);
+        assert_eq!(names(p), ["one.txt"]);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

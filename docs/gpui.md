@@ -18,6 +18,9 @@ The root `README.md` lists what the app does. A few things that aren't obvious f
   and a preview filling the pane as they are. A folder opened from a search's results takes the
   Search tab's place, and Back runs the search again (`Past`). Words searched for from the path bar
   make the tab a Search tab of that folder (`Pane::in_folder`); the filter box's searches don't.
+  A script's list (`ferry.show`) is a Search tab too (`Pane::listed`). Results from any folder
+  (`Pane::is_from_anywhere`) stay when the filter box narrows them, and a script gets them, never the
+  folder under them (`Pane::script_items`).
   Closing a tab, side, workspace or the window with unsaved edits stops at the tab that has them.
   Dragging a tab out of a pane's last tab closes that pane (`move_between` in `app.rs`).
 - **Columns** start at a folder opened from elsewhere (`Pane::open_place`, `show_file`, a new tab);

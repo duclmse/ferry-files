@@ -914,6 +914,28 @@ mod tests {
             [app_path(&root.join("inner").join("ferry-real-fsd-b.md"))]
         );
 
+        // From a script, all of it or the first ones.
+        let on = crate::scripts::On {
+            dev: std::sync::Arc::new(crate::device::Device::new(Box::new(crate::local::Local))),
+            dir: app_path(&root),
+            items: vec![],
+            searched: None,
+        };
+        let lua = scratch.path().join("search.lua");
+        std::fs::write(
+            &lua,
+            "local f, all = ferry.search('ext:txt ferry-real')\n\
+             print(#f, all, f[1].name, f[1].size)\n\
+             print(select(2, ferry.search('ferry-real', {max = 1})))\n\
+             print(pcall(ferry.search, '<'))",
+        )
+        .unwrap();
+        let ask: crate::scripts::Asker = std::sync::Arc::new(|_, _, _| Ok(None));
+        let r = crate::scripts::run_file(&on, &app_path(&lua), false, &|_| {}, ask).unwrap();
+        assert_eq!(r.error, None);
+        assert_eq!(r.output[..2], ["1\ttrue\tferry-real-fsd-a.txt\t1", "false"]);
+        println!("a search fsd can't read: {}", r.output[2]);
+
         let index = index().unwrap().expect("fsd is running");
         assert!(index.crawled);
         assert_eq!(index.roots, [app_path(&root)]);

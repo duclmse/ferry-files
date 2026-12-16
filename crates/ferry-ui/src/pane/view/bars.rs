@@ -47,6 +47,9 @@ impl Pane {
                 (None, Some(Reopen::Search(q))) => self
                     .search_crumb(q, format!("on this {}", platform::COMPUTER), cx)
                     .into_any_element(),
+                (None, Some(Reopen::Listed(l))) => self
+                    .search_crumb(l.title.to_string(), "listed by a script".into(), cx)
+                    .into_any_element(),
                 (None, Some(Reopen::SearchHere(q))) => self
                     .search_crumb(
                         q,
@@ -84,7 +87,9 @@ impl Pane {
             .child(icon_button(
                 "refresh",
                 Icon::Refresh,
-                if self.is_search() {
+                if self.listed.is_some() {
+                    "List these files again"
+                } else if self.is_search() {
                     "Search again"
                 } else {
                     "List this folder again"

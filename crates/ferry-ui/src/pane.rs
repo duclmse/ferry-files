@@ -132,6 +132,15 @@ pub enum Reopen {
     SearchHere(String),
     DbFile(String),
     DbConn(crate::db::connect::Saved),
+    /// What a script listed (`ferry.show`), looked up again. Not kept for the next run.
+    Listed(Listed),
+}
+
+/// What a script listed: the list's title, and its files on the tab's device.
+#[derive(Clone, Debug)]
+pub struct Listed {
+    pub title: SharedString,
+    pub paths: Arc<Vec<String>>,
 }
 
 /// Where a tab was, for Back and Forward: its device and folder, and the search shown there.
@@ -203,6 +212,12 @@ pub enum PaneEvent {
         path: Option<String>,
         trial: bool,
         at: Option<String>,
+    },
+    /// Show what a script run on `src` in `dir` listed, in a tab of its own.
+    ShowList {
+        src: String,
+        dir: String,
+        list: ferry_core::scripts::Shown,
     },
     /// Run a stopped or failed copy or move again.
     Retry(Again),
@@ -504,6 +519,8 @@ pub struct Pane {
     /// What was searched for from the path bar, in the folder shown and its subfolders (a Search
     /// tab too). The filter box's searches aren't this: they're the folder's, narrowed.
     pub in_folder: Option<String>,
+    /// What a script listed, shown as a search's results are (a Search tab too).
+    listed: Option<Listed>,
     /// What to open again once the folder is listed: a tab put back from the last run.
     pub reopen: Option<Reopen>,
     /// Results waiting for the folder being listed, to be shown in its place.
@@ -712,6 +729,7 @@ impl Pane {
             pending_select: None,
             global: None,
             in_folder: None,
+            listed: None,
             reopen: None,
             pending_found: None,
             pending_act: None,
@@ -795,8 +813,12 @@ impl Pane {
         }
     }
 
-    /// The search a Search tab shows: anywhere on the computer, or from its path bar.
+    /// The search a Search tab shows: anywhere on the computer, or from its path bar; or a
+    /// script's list.
     pub fn search_shown(&self) -> Option<Reopen> {
+        if let Some(l) = &self.listed {
+            return Some(Reopen::Listed(l.clone()));
+        }
         match (&self.global, &self.in_folder) {
             (Some(q), _) => Some(Reopen::Search(q.clone())),
             (None, Some(q)) => Some(Reopen::SearchHere(q.clone())),
@@ -806,12 +828,63 @@ impl Pane {
 
     /// Whether this is a Search tab.
     pub(crate) fn is_search(&self) -> bool {
-        self.global.is_some() || self.in_folder.is_some()
+        self.is_from_anywhere() || self.in_folder.is_some()
+    }
+
+    /// Whether the results shown are from any folder, not the one under them: a search of the
+    /// computer's, or a script's list. The filter box then narrows them.
+    pub(crate) fn is_from_anywhere(&self) -> bool {
+        self.global.is_some() || self.listed.is_some()
+    }
+
+    /// What a script runs on here: what's picked, else all of a search's results; and the
+    /// search. Err while there's no telling what that is, rather than the folder under the
+    /// results, which nobody sees.
+    pub fn script_items(
+        &self,
+    ) -> Result<(Vec<String>, Option<ferry_core::scripts::Searched>), String> {
+        let searched = self
+            .found
+            .as_ref()
+            .map(|(text, complete)| ferry_core::scripts::Searched {
+                text: text.clone(),
+                dir: (!self.is_from_anywhere()).then(|| self.path.clone()),
+                complete: *complete,
+            });
+        let picked = self.chosen_paths();
+        if !picked.is_empty() {
+            return Ok((picked, searched));
+        }
+        let coming = self.searching
+            || self.pending_found.is_some()
+            || matches!(
+                self.reopen,
+                Some(Reopen::Search(_) | Reopen::SearchHere(_) | Reopen::Listed(_))
+            );
+        if coming {
+            return Err("Still searching: run the script once the results are in.".into());
+        }
+        if searched.is_none() && !self.is_search() {
+            return Ok((vec![], None));
+        }
+        let all: Vec<String> = match &self.found {
+            Some(_) => self.found_shown().into_iter().map(|e| e.path).collect(),
+            None => vec![],
+        };
+        if all.is_empty() {
+            return Err("There are no results here to run the script on.".into());
+        }
+        Ok((all, searched))
     }
 
     /// A Search tab is a folder's again.
     fn end_search(&mut self, cx: &mut Context<Self>) {
+        if self.is_from_anywhere() && !self.filter_text.is_empty() {
+            // It narrowed the results, not the folder.
+            self.set_filter_text("", cx);
+        }
         self.global = None;
+        self.listed = None;
         if self.in_folder.take().is_some() {
             // Or the folder would be filtered by the words searched for.
             self.set_filter_text("", cx);
@@ -1059,6 +1132,10 @@ impl Pane {
     pub fn tab_name(&self, cx: &App) -> SharedString {
         match (&self.dbv, self.global.as_ref().or(self.in_folder.as_ref())) {
             (Some((v, _)), _) => v.read(cx).name().into(),
+            _ if self.listed.is_some() => self
+                .listed
+                .as_ref()
+                .map_or_else(Default::default, |l| l.title.clone()),
             (None, Some(q)) => format!("`{q}`").into(),
             _ => folder_name(&self.label, &self.path),
         }
@@ -1070,7 +1147,7 @@ impl Pane {
         match self.kind() {
             TabKind::Files if self.src == "pc" => self.shown_path(&self.path).into(),
             TabKind::Files => format!("{}: {}", self.label, self.path).into(),
-            TabKind::Search if self.global.is_none() => format!(
+            TabKind::Search if !self.is_from_anywhere() => format!(
                 "{} in {}",
                 self.tab_name(cx),
                 folder_name(&self.label, &self.path)

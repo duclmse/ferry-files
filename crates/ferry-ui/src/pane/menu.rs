@@ -5,7 +5,7 @@ use super::*;
 impl Pane {
     /// Upload: files picked on the computer are copied into this folder on the device.
     pub(super) fn upload(&mut self, _: &Upload, _: &mut Window, cx: &mut Context<Self>) {
-        if self.src == "pc" || self.global.is_some() {
+        if self.src == "pc" || self.is_from_anywhere() {
             return;
         }
         let picked = crate::browse::paths(
@@ -925,7 +925,9 @@ impl Pane {
                 .child(item(
                     "m-refresh",
                     Icon::Refresh,
-                    if self.is_search() {
+                    if self.listed.is_some() {
+                        "List these files again"
+                    } else if self.is_search() {
                         "Search again"
                     } else {
                         "List again"

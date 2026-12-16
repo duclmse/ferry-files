@@ -7,7 +7,7 @@
 //! goes through `Device::write`, `Device::remove` and the rest, and is checked and backed up like
 //! any other. A database it opens to change goes through the Databases view's session, backed up
 //! first (`scripts/db.rs`). A book is changed in memory, and written when the script saves it
-//! (`scripts/epub.rs`). It runs on a thread of its own, and Stop ends it at its next few instructions.
+//! (`scripts/epub.rs`). It searches through `scripts/search.rs`. It runs on a thread of its own, and Stop ends it at its next few instructions.
 
 use crate::device::{self, Device, Entry};
 use mlua::{HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Table, Value, VmState};
@@ -21,12 +21,14 @@ mod config;
 mod db;
 mod epub;
 mod files;
+mod search;
 #[cfg(test)]
 mod tests;
 mod trial;
 
 use api::*;
 use files::*;
+pub use search::{Searched, Shown};
 use trial::*;
 
 /// Set to stop the script running.
@@ -201,6 +203,31 @@ pub struct ScriptReport {
     pub error: Option<String>,
     /// How many files and folders it wrote, made, renamed or removed.
     pub changed: u32,
+    /// The lists it asked to show (`ferry.show`), each for a tab of its own.
+    pub shows: Vec<Shown>,
+}
+
+/// What a script runs on.
+#[derive(Clone)]
+pub struct On {
+    pub dev: Arc<Device>,
+    /// The pane's folder.
+    pub dir: String,
+    /// The paths picked in it; all of a search's results when none of them was.
+    pub items: Vec<String>,
+    /// The search `items` are results of.
+    pub searched: Option<Searched>,
+}
+
+impl On {
+    /// The folder the script is told of: none for results from anywhere, as the pane's folder is
+    /// then one nobody sees.
+    fn folder(&self) -> Option<&str> {
+        match &self.searched {
+            Some(s) => s.dir.as_deref(),
+            None => Some(&self.dir),
+        }
+    }
 }
 
 /// What a script printed since the last of these, and how much it has changed so far: sent as
@@ -273,13 +300,10 @@ pub fn asker(put: impl Fn(Question) + Send + Sync + 'static) -> Asker {
 /// How often a running script's new lines are sent.
 const TICK: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Runs the script at `script` (an app path of a .lua file on this computer) on `items` (paths on
-/// `dev`) in folder `dir`. With `trial`, nothing is changed: each change it would make is a line
+/// Runs the script at `script` (an app path of a .lua file on this computer) on `on`. With `trial`, nothing is changed: each change it would make is a line
 /// of its output instead. `tick` gets what it prints while it runs. Slow: on a thread of its own.
 pub fn run_file(
-    dev: Arc<Device>,
-    dir: &str,
-    items: &[String],
+    on: &On,
     script: &str,
     trial: bool,
     tick: &(dyn Fn(ScriptProgress) + Sync),
@@ -299,7 +323,7 @@ pub fn run_file(
         return Err("A script is already running. Stop it first.".into());
     }
     STOP.store(false, Ordering::SeqCst);
-    let r = run(dev, dir, items, &name, &code, &STOP, trial, tick, ask);
+    let r = run(on, &name, &code, &STOP, trial, tick, ask);
     RUNNING.store(false, Ordering::SeqCst);
     Ok(r)
 }
@@ -335,13 +359,11 @@ impl Out {
     }
 }
 
-/// Runs `code` with `ferry` set up for `dev`, until it ends or `stop` is set; with `trial`,
+/// Runs `code` with `ferry` set up for `on`, until it ends or `stop` is set; with `trial`,
 /// without changing anything. `tick` gets what it prints as it goes, every TICK.
 #[allow(clippy::too_many_arguments)]
 fn run(
-    dev: Arc<Device>,
-    dir: &str,
-    items: &[String],
+    on: &On,
     name: &str,
     code: &str,
     stop: &'static AtomicBool,
@@ -351,6 +373,7 @@ fn run(
 ) -> ScriptReport {
     let output = Arc::new(Out::default());
     let changed = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let shows = search::Shows::default();
     let done = AtomicBool::new(false);
     let result = std::thread::scope(|s| {
         s.spawn(|| {
@@ -369,25 +392,23 @@ fn run(
                 }
             }
         });
-        let r = lua_run(
-            dev, dir, items, name, code, stop, trial, &output, &changed, ask,
-        );
+        let r = lua_run(on, name, code, stop, trial, &output, &changed, ask, &shows);
         done.store(true, Ordering::Relaxed);
         r
     });
     let output = std::mem::take(&mut *output.lines.lock().unwrap_or_else(|e| e.into_inner()));
+    let shows = std::mem::take(&mut *shows.lock().unwrap_or_else(|e| e.into_inner()));
     ScriptReport {
         output: output.into(),
         error: result.err().map(|e| plain_error(&e)),
         changed: changed.load(Ordering::Relaxed),
+        shows,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn lua_run(
-    dev: Arc<Device>,
-    dir: &str,
-    items: &[String],
+    on: &On,
     name: &str,
     code: &str,
     stop: &'static AtomicBool,
@@ -395,8 +416,10 @@ fn lua_run(
     output: &Arc<Out>,
     changed: &Changed,
     ask: Asker,
+    shows: &search::Shows,
 ) -> mlua::Result<()> {
     {
+        let dev = &on.dev;
         let libs = StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         lua.set_memory_limit(MEMORY)?;
@@ -413,7 +436,7 @@ fn lua_run(
         let pretend = trial.then(|| {
             Arc::new(Pretend {
                 dev: dev.clone(),
-                dir: dir.to_string(),
+                dir: on.dir.clone(),
                 t: Mutex::default(),
                 out: output.clone(),
                 changed: changed.clone(),
@@ -435,15 +458,14 @@ fn lua_run(
         });
         let ferry = api(
             &lua,
-            dev,
-            dir,
-            items,
+            on,
             changed,
             stop,
             pretend,
             ask,
             dbs.clone(),
             books.clone(),
+            shows,
         )?;
         let g = lua.globals();
         g.set("ferry", ferry)?;

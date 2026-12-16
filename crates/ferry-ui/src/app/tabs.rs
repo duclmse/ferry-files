@@ -787,6 +787,27 @@ impl Ferry {
             let p = self.panes[side].read(cx);
             (p.src.clone(), p.path.clone(), p.view)
         };
+        self.add_tab_as(side, (src, path, view), cx)
+    }
+
+    /// As `add_tab`, on `side`, at `path` of `src`.
+    pub(super) fn add_tab_at(
+        &mut self,
+        side: usize,
+        src: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        let view = self.panes[side].read(cx).view;
+        self.add_tab_as(side, (src, path, view), cx)
+    }
+
+    fn add_tab_as(
+        &mut self,
+        side: usize,
+        (src, path, view): (String, String, crate::pane::View),
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
         let tab = self.pane_at(src, path, view, cx);
         self.watch(&tab, cx);
         let at = self.tab_on[side] + 1;

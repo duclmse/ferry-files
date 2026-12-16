@@ -124,6 +124,84 @@ pub fn narrowed_to(e: &Entry, (k, s, t): (usize, usize, usize), now: i64) -> boo
         && (days >= 0 || e.mtime < now + days * day)
 }
 
+/// How `walk` goes through a folder.
+pub struct Walk {
+    /// Takes hidden items, and goes into hidden folders.
+    pub hidden: bool,
+    /// Goes into folders that are links on the computer: one may lead back to a folder above it,
+    /// so only a walk that stops by itself should.
+    pub links: bool,
+    /// How many folders down: 1 for `dir`'s own items alone. None for all the way.
+    pub depth: Option<usize>,
+    /// How many items to find.
+    pub max: usize,
+}
+
+/// What `walk` found, and what it left out.
+pub struct Walked {
+    pub entries: Vec<Entry>,
+    /// Stopped early: there were more than `max`, or it was told to stop.
+    pub stopped: bool,
+    /// Folders that couldn't be listed.
+    pub unread: usize,
+}
+
+/// The items under `dir` that `keep` takes, the nearest first, until `stop` says so. Err when
+/// `dir` itself can't be listed. Slow: it walks the folder.
+pub fn walk(
+    dev: &Device,
+    dir: &str,
+    how: &Walk,
+    keep: impl Fn(&Entry) -> bool,
+    stop: impl Fn() -> bool,
+) -> crate::device::Result<Walked> {
+    let mut out = Walked {
+        entries: vec![],
+        stopped: false,
+        unread: 0,
+    };
+    let mut queue = std::collections::VecDeque::from([(dir.to_string(), 1)]);
+    while let Some((d, depth)) = queue.pop_front() {
+        if stop() {
+            out.stopped = true;
+            break;
+        }
+        let mut items = match dev.listdir(&d) {
+            Ok(items) => items,
+            Err(e) if depth == 1 => return Err(e),
+            Err(_) => {
+                out.unread += 1;
+                continue;
+            }
+        };
+        items.sort_by(|a, b| crate::device::name_order(&a.name, &b.name));
+        for e in items {
+            if !how.hidden && e.is_hidden() {
+                continue;
+            }
+            if e.dir && how.depth.is_none_or(|n| depth < n) && (how.links || !is_link(dev, &e.path))
+            {
+                queue.push_back((e.path.clone(), depth + 1));
+            }
+            if keep(&e) {
+                if out.entries.len() >= how.max {
+                    out.stopped = true;
+                    return Ok(out);
+                }
+                out.entries.push(e);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the folder at `path` is a link to it, which only the computer can say.
+fn is_link(dev: &Device, path: &str) -> bool {
+    dev.kind() == "pc"
+        && !crate::inside::is_inside(path)
+        && std::fs::symlink_metadata(crate::platform::native(path)).is_ok_and(|m| m.is_symlink())
+}
+
 /// The items under `dir` that `keep` takes, the nearest first: a name and a kind, size or date
 /// together, say, so the first `max` found all fit every one of them. Slow: it walks the folder.
 pub fn find_where(
@@ -135,33 +213,20 @@ pub fn find_where(
     time: std::time::Duration,
 ) -> Matches {
     let start = std::time::Instant::now();
-    let mut out = vec![];
-    let mut queue = std::collections::VecDeque::from([dir.to_string()]);
-    while let Some(d) = queue.pop_front() {
-        if out.len() >= max || start.elapsed() > time {
-            return Matches {
-                entries: out,
-                complete: false,
-            };
-        }
-        let Ok(mut items) = dev.listdir(&d) else {
-            continue;
-        };
-        items.sort_by(|a, b| crate::device::name_order(&a.name, &b.name));
-        for e in items {
-            if !hidden && e.is_hidden() {
-                continue;
-            }
-            if e.dir {
-                queue.push_back(e.path.clone());
-            }
-            if out.len() < max && keep(&e) {
-                out.push(e);
-            }
-        }
-    }
-    Matches {
-        entries: out,
-        complete: true,
+    let how = Walk {
+        hidden,
+        links: true,
+        depth: None,
+        max,
+    };
+    match walk(dev, dir, &how, keep, || start.elapsed() > time) {
+        Ok(w) => Matches {
+            entries: w.entries,
+            complete: !w.stopped,
+        },
+        Err(_) => Matches {
+            entries: vec![],
+            complete: true,
+        },
     }
 }

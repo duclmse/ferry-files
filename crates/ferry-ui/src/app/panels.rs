@@ -139,7 +139,7 @@ impl Ferry {
     }
 
     /// As `open_scripts_running`, in the folder `at` (a folder right-clicked alone) with nothing
-    /// picked, when given.
+    /// picked, when given. In a Search tab with nothing picked, on its results.
     pub(super) fn open_scripts_in(
         &mut self,
         run: Option<(String, bool)>,
@@ -147,11 +147,18 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         let act = self.active_pane();
-        let (src, dir, items) = {
+        let (src, dir, what) = {
             let p = act.read(cx);
             match at {
-                Some(at) => (p.src.clone(), at, vec![]),
-                None => (p.src.clone(), p.path.clone(), p.chosen_paths()),
+                Some(at) => (p.src.clone(), at, Ok((vec![], None))),
+                None => (p.src.clone(), p.path.clone(), p.script_items()),
+            }
+        };
+        let (items, searched) = match what {
+            Ok(w) => w,
+            Err(e) => {
+                act.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
             }
         };
         let dev = match self.st.source(Some(&src)) {
@@ -161,18 +168,21 @@ impl Ferry {
                 return;
             }
         };
-        // A script asked for runs straight away, in the pane; else the panel picks one.
-        if let Some((path, trial)) = run {
-            let on = crate::script_run::RunOn {
-                src,
+        let on = crate::script_run::RunOn {
+            src,
+            on: ferry_core::scripts::On {
                 dev,
                 dir,
                 items,
-            };
+                searched,
+            },
+        };
+        // A script asked for runs straight away, in the pane; else the panel picks one.
+        if let Some((path, trial)) = run {
             self.run_script(path, trial, on, cx);
             return;
         }
-        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, cx));
+        let v = cx.new(|cx| ScriptsView::new(on, cx));
         let sub = cx.subscribe(&v, |this, _, ev: &ScriptsEvent, cx| match ev {
             ScriptsEvent::Close => {
                 this.panel = None;
