@@ -178,6 +178,34 @@ impl Ferry {
             .on_click(on_click)
     }
 
+    /// The arrow before a phone or server that folds its places away under its name, remembered as
+    /// `key` (or as `old`, a key it was kept by before).
+    pub(in crate::app) fn places_twisty(
+        id: SharedString,
+        key: String,
+        old: Option<String>,
+        folded: bool,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        Self::twisty(
+            id,
+            !folded,
+            t,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let mut p = prefs(cx);
+                let was = old.as_ref().is_some_and(|o| p.side_folded.remove(o));
+                if !p.side_folded.remove(&key) && !was {
+                    p.side_folded.insert(key.clone());
+                }
+                cx.set_global(p);
+                this.remember(cx);
+                cx.notify();
+            }),
+        )
+    }
+
     /// Items dropped on a sidebar folder: moved on the same device, else copied, with the
     /// list's keys for copying or moving instead.
     pub(in crate::app) fn side_drop(

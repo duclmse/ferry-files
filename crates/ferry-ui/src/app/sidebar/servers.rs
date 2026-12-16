@@ -63,18 +63,35 @@ impl Ferry {
                 } else {
                     buttons
                 };
-                let row = self.side_item(
-                    format!("srv-{id}").into(),
+                // Its places fold away under its name, remembered for the connection, also while
+                // the active pane is in one: a place can be the whole server ("/"). A server with
+                // no places opens out into its folders instead.
+                let key = format!("srv:{id}");
+                let folded = crate::settings::prefs_ref(cx).side_folded.contains(&key);
+                let no_places = info.quick_dirs.is_empty();
+                let fold = (!no_places).then(|| {
+                    Self::places_twisty(format!("fold-srv-{id}").into(), key, None, folded, t, cx)
+                        .into_any_element()
+                });
+                let row_id = format!("srv-{id}");
+                let row = self.side_item_with(
+                    row_id.clone().into(),
                     Icon::Server,
                     name,
                     info.id.clone(),
                     info.default_dir.clone(),
                     0,
-                    false,
+                    no_places,
+                    fold,
+                    None,
                     cx,
                 );
                 srv = srv.child(super::row_buttons(row, group, buttons, t));
-                for (j, (qname, path)) in info.quick_dirs.iter().enumerate() {
+                if no_places {
+                    let kids = self.side_kids(&row_id, &info.id, &info.default_dir, 0, cx);
+                    srv = srv.children(kids);
+                }
+                for (j, (qname, path)) in info.quick_dirs.iter().enumerate().filter(|_| !folded) {
                     let row = format!("srv-{id}-{j}");
                     srv = srv.child(self.side_item(
                         row.clone().into(),
@@ -92,6 +109,7 @@ impl Ferry {
             }
             if let Some(m) = self.mount_of(c) {
                 let path = m.path.clone();
+                let kids = self.side_kids(&format!("srv-{id}"), "pc", &path, 0, cx);
                 let row = self.side_item(
                     format!("srv-{id}").into(),
                     Icon::Server,
@@ -99,7 +117,7 @@ impl Ferry {
                     "pc".into(),
                     m.path.clone(),
                     0,
-                    false,
+                    true,
                     cx,
                 );
                 let buttons = div()
@@ -114,7 +132,9 @@ impl Ferry {
                         cx.listener(move |this, _, _, cx| this.unmount(path.clone(), cx)),
                     ))
                     .child(buttons);
-                srv = srv.child(super::row_buttons(row, group, buttons, t));
+                srv = srv
+                    .child(super::row_buttons(row, group, buttons, t))
+                    .children(kids);
                 continue;
             }
             // Not connected: no folders open under it, so no twisty, and its icon under the

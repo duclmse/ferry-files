@@ -99,6 +99,30 @@ struct Drive {
     letter: String,
 }
 
+/// The places to show, named: the drives, then the folders indexed that aren't one of them. The
+/// root has no name of its own, so it's "/".
+fn places_of(drives: Vec<Drive>, roots: &[String]) -> Vec<(String, String)> {
+    let mut places: Vec<(String, String)> = drives
+        .into_iter()
+        .map(|d| {
+            let letter = d.letter.trim_end_matches(['\\', '/']).to_string();
+            (letter.clone(), format!("/{letter}"))
+        })
+        .collect();
+    places.sort();
+    for r in roots {
+        let path = app_path_of(r);
+        if !places.iter().any(|(_, p)| *p == path) {
+            let name = match basename(&path) {
+                "" => "/",
+                name => name,
+            };
+            places.push((name.to_string(), path));
+        }
+    }
+    places
+}
+
 /// What `/watch_paths` says.
 #[derive(Deserialize)]
 struct Roots {
@@ -279,21 +303,7 @@ impl FsdRemote {
     fn find_places(&self) -> std::result::Result<Vec<(String, String)>, String> {
         let drives: Vec<Drive> = self.json("/fs/drives")?;
         let roots: Roots = self.json("/watch_paths")?;
-        let mut places: Vec<(String, String)> = drives
-            .into_iter()
-            .map(|d| {
-                let letter = d.letter.trim_end_matches(['\\', '/']).to_string();
-                (letter.clone(), format!("/{letter}"))
-            })
-            .collect();
-        places.sort();
-        for r in roots.watch_paths {
-            let path = app_path_of(&r);
-            if !places.iter().any(|(_, p)| *p == path) {
-                places.push((basename(&path).to_string(), path));
-            }
-        }
-        Ok(places)
+        Ok(places_of(drives, &roots.watch_paths))
     }
 
     fn places(&self) -> Vec<(String, String)> {
@@ -638,6 +648,24 @@ mod tests {
         assert_eq!(app_path_of("C:\\"), "/C:");
         assert_eq!(app_path_of("/home/me/"), "/home/me");
         assert_eq!(app_path_of("/"), "/");
+    }
+
+    #[test]
+    fn every_place_has_a_name() {
+        let pair = |n: &str, p: &str| (n.to_string(), p.to_string());
+        assert_eq!(
+            places_of(vec![], &["/".into(), "/home/me/".into()]),
+            [pair("/", "/"), pair("me", "/home/me")]
+        );
+        let drives = ["D:\\", "C:\\"].map(|l| Drive { letter: l.into() });
+        assert_eq!(
+            places_of(drives.into(), &["C:\\".into(), "D:\\Photos".into()]),
+            [
+                pair("C:", "/C:"),
+                pair("D:", "/D:"),
+                pair("Photos", "/D:/Photos")
+            ]
+        );
     }
 
     #[test]

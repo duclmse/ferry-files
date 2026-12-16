@@ -234,6 +234,13 @@ impl Ferry {
         };
         self.servers.retain(|x| x.id != id);
         self.server_state.remove(&id);
+        let fold = format!("srv:{id}");
+        if crate::settings::prefs_ref(cx).side_folded.contains(&fold) {
+            let mut p = prefs(cx);
+            p.side_folded.remove(&fold);
+            cx.set_global(p);
+            self.remember(cx);
+        }
         if let Err(e) = conns::save(&conns::file(), &self.servers) {
             self.note = Some((e, true));
         }

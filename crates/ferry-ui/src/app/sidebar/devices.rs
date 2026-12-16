@@ -58,21 +58,13 @@ impl Ferry {
                 p.side_folded.contains(&fold) || p.side_folded.contains(&named)
             } && !(follow && in_one);
             let fold_button = (!c.quick_dirs.is_empty()).then(|| {
-                Self::twisty(
-                    SharedString::from(format!("fold-{}", c.id)),
-                    !folded,
+                Self::places_twisty(
+                    format!("fold-{}", c.id).into(),
+                    fold,
+                    Some(named),
+                    folded,
                     t,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let mut p = prefs(cx);
-                        let was = p.side_folded.remove(&named);
-                        if !p.side_folded.remove(&fold) && !was {
-                            p.side_folded.insert(fold.clone());
-                        }
-                        cx.set_global(p);
-                        this.remember(cx);
-                        cx.notify();
-                    }),
+                    cx,
                 )
                 .into_any_element()
             });
