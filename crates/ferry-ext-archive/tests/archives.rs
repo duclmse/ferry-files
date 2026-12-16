@@ -69,7 +69,7 @@ fn make(dir: &Path, format: Format) -> PathBuf {
             sevenz_rust::compress_to_path(&src, &p).unwrap();
             p
         }
-        Format::Rar => unreachable!(),
+        Format::Rar | Format::Gz => unreachable!(),
     }
 }
 

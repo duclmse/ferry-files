@@ -1,4 +1,4 @@
-//! Archives other than ZIP (RAR, 7z and tar, plain or compressed), read with `ferry-ext-archive`
+//! Archives other than ZIP (RAR, 7z and tar, plain or compressed, and a file in a `.gz`), read with `ferry-ext-archive`
 //! (feature `archive`) so that the preview, the column view and scripts show and read them as
 //! they do a ZIP (`zipped`), and made ZIPs (`to_zip`). Which is which goes by the archive's name
 //! (`is_packed`).
@@ -6,7 +6,7 @@
 //! A phone's or server's archive is read where it is, a range at a time (`DeviceReader`): a 7z's
 //! header at its end, a tar's or RAR's header before each file, and a file held as it is (a plain
 //! tar's, a RAR's stored one) in place, as a ZIP's stored file is (`span`). A compressed tar is
-//! unpacked from its start up to the file. Only a RAR's compressed file needs the archive on the
+//! unpacked from its start up to the file, and a `.gz` whole, to know its size. Only a RAR's compressed file needs the archive on the
 //! computer, as UnRAR reads nothing else: it's copied to this run's scratch folder, whole, and
 //! the copy is used again while the file keeps its size. A few copies are kept; older ones go. A
 //! RAR in parts is read whole only on the computer, where its other parts lie beside it.
@@ -27,10 +27,10 @@ use {
 const KEPT: usize = 3;
 
 #[cfg(not(feature = "archive"))]
-const NOT_BUILT: &str = "This copy of Ferry was built without RAR, 7z and tar archives.";
+const NOT_BUILT: &str = "This copy of Ferry was built without RAR, 7z, tar and gzip archives.";
 
 /// Whether a file of this name is an archive read here: `.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`,
-/// `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`… False for all when built without them.
+/// `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.gz`… False for all when built without them.
 pub fn is_packed(name: &str) -> bool {
     #[cfg(feature = "archive")]
     {
@@ -47,7 +47,7 @@ pub fn is_packed(name: &str) -> bool {
 fn format_of(path: &str) -> Result<ferry_ext_archive::Format, String> {
     let name = device::basename(path);
     ferry_ext_archive::Format::of(name)
-        .ok_or_else(|| format!("{name} isn't a RAR, 7z or tar archive."))
+        .ok_or_else(|| format!("{name} isn't a RAR, 7z, tar or gzip archive."))
 }
 
 /// The scratch folder for other devices' archives: this run's own.
@@ -498,6 +498,33 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(dir.join("a.zip")).unwrap(), b"mine");
         let z = std::fs::File::open(dir.join("a (2).zip")).unwrap();
         assert!(zip::ZipArchive::new(z).unwrap().by_name("hi.txt").is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn a_gz_opens_as_a_folder_of_its_file() {
+        // "hello gzip\n", as gzip writes it.
+        const GZ: &[u8] = &[
+            31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 203, 72, 205, 201, 201, 87, 72, 175, 202, 44, 224,
+            2, 0, 57, 124, 99, 86, 11, 0, 0, 0,
+        ];
+        let dir = std::env::temp_dir().join(format!("ferry-packed-gz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("app.log.gz");
+        std::fs::write(&file, GZ).unwrap();
+        let p = crate::platform::app_path(&file);
+        for dev in [
+            Device::new(Box::new(crate::local::Local)),
+            Device::new(Box::new(Far)),
+        ] {
+            let inside = dev.listdir(&crate::inside::folder_of(&p)).unwrap();
+            assert_eq!(inside.len(), 1);
+            assert_eq!((inside[0].name.as_str(), inside[0].size), ("app.log", 11));
+            let at = &inside[0].path;
+            assert_eq!(dev.read_range(at, 6, 100).unwrap(), b"gzip\n");
+            assert_eq!(dev.read(at).unwrap().0, b"hello gzip\n");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

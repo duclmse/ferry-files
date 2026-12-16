@@ -178,15 +178,21 @@ impl Mtp {
         // Opening fails for a moment after the phone is plugged in, or switched to File transfer,
         // while macOS (ptpcamerad) looks at it; so it's tried a few times.
         let mut tries = 0;
+        // The device tried, as (bus, vendor, product): resetting it can move it to another address.
+        let mut tried = None;
         let (dev, _lib) = loop {
             let lock = lib_lock();
             let raws = raw_devices(lib)?;
-            let found = match location {
-                Some(loc) => raws.iter().copied().find(|&r| self::location(r) == loc),
-                None => raws.first().copied(),
-            };
-            let Some(raw) = found else {
-                return err("No MTP device found".to_string());
+            let seen: Vec<Seen> = raws.iter().map(|&r| Seen::of(r)).collect();
+            let Some(raw) = pick(&seen, location, tried).map(|i| raws[i]) else {
+                // Tried and gone: it may be on its way back from a reset.
+                tries += 1;
+                if tried.is_none() || tries >= 4 {
+                    return err("No MTP device found".to_string());
+                }
+                drop(lock);
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                continue;
             };
             let (bus, address, vendor, product) = unsafe {
                 (
@@ -199,13 +205,15 @@ impl Mtp {
             // libmtp doesn't let go of the USB device when claiming it fails (as it does while
             // another program has it), so this process would hold the phone without using it.
             make_way(bus, address, vendor, product)?;
+            tried = Some((bus, vendor, product));
+            unsafe { close_safely(raw) };
             // Uncached: don't enumerate the whole phone on connect (slow on Android).
             let dev = unsafe { (lib.open_uncached)(raw) };
             if !dev.is_null() {
                 break (dev, lock);
             }
             tries += 1;
-            if tries == 4 {
+            if tries >= 4 {
                 return err(why_not_open(bus, address, vendor, product)
                     .unwrap_or_else(|| "Couldn't open the MTP device".to_string()));
             }

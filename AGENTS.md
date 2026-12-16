@@ -167,7 +167,9 @@ isn't the user's own session.
   layouts for libmtp 1.1.x on 64-bit macOS and Linux. Check the libmtp headers
   before changing them. On Windows, `devices/wpd.rs` is compiled as the `mtp`
   module instead and must keep the same API (`detect`, `Detected`, `Mtp::open`,
-  `stop_copies`, `MTP_HINT`).
+  `stop_copies`, `MTP_HINT`). On macOS a phone is opened with libmtp's
+  `NO_RELEASE_INTERFACE` flag (`ffi::close_safely`): without it, a phone that
+  doesn't answer crashes the app inside libusb. Keep it.
 - **PDFium** is loaded at runtime (`preview/pdfium.rs`, `pdfium-render` with the
   `pdfium_8125` bindings), from the bundle or `libs/pdfium`
   (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Keep the scripts' version and

@@ -262,6 +262,76 @@ pub fn location(r: *mut RawDevice) -> String {
     unsafe { format!("{}-{}", (*r).bus_location, (*r).devnum) }
 }
 
+/// Where a raw device is on USB, and what it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub location: String,
+    pub bus: u32,
+    pub vendor: u16,
+    pub product: u16,
+}
+
+impl Seen {
+    pub fn of(r: *mut RawDevice) -> Seen {
+        let (bus, vendor, product) = unsafe {
+            (
+                (*r).bus_location,
+                (*r).device_entry.vendor_id,
+                (*r).device_entry.product_id,
+            )
+        };
+        Seen {
+            location: location(r),
+            bus,
+            vendor,
+            product,
+        }
+    }
+}
+
+/// Which of `seen` to open: the one at `location`, or the first when none is asked for. Once one
+/// was `tried` (its bus, vendor and product), it's looked for at another address too, as a reset
+/// gives it one, unless two are alike: then there's no telling which it was.
+pub fn pick(
+    seen: &[Seen],
+    location: Option<&str>,
+    tried: Option<(u32, u16, u16)>,
+) -> Option<usize> {
+    let Some(loc) = location else {
+        return (!seen.is_empty()).then_some(0);
+    };
+    if let Some(i) = seen.iter().position(|s| s.location == loc) {
+        return Some(i);
+    }
+    let tried = tried?;
+    let mut alike = seen
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| (s.bus, s.vendor, s.product) == tried);
+    let (i, _) = alike.next()?;
+    alike.next().is_none().then_some(i)
+}
+
+/// Keeps libmtp from crashing when the phone doesn't answer as it's opened. libmtp then resets it
+/// and closes it, asking it about its endpoints first; on macOS the reset can leave libusb
+/// (1.0.30) without the device, and that question reads a null pointer. With this flag libmtp
+/// closes it without asking, nor releasing its interface, which libusb does itself as it closes.
+///
+/// # Safety
+/// `raw` is a device from `raw_devices`.
+pub unsafe fn close_safely(raw: *mut RawDevice) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        (*raw).device_entry.device_flags |= NO_RELEASE_INTERFACE;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = raw;
+}
+
+/// libmtp's `DEVICE_FLAG_NO_RELEASE_INTERFACE` (device-flags.h, 1.1.23).
+#[cfg(target_os = "macos")]
+const NO_RELEASE_INTERFACE: u32 = 0x0000_0040;
+
 /// An MTP device on USB, not opened.
 #[derive(Clone)]
 pub struct Detected {
@@ -307,4 +377,33 @@ pub fn detect() -> Result<Vec<Detected>> {
             }
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(location: &str, product: u16) -> Seen {
+        Seen {
+            location: location.into(),
+            bus: 1,
+            vendor: 0x04e8,
+            product,
+        }
+    }
+
+    #[test]
+    fn a_phone_reset_is_found_at_its_new_address() {
+        let tried = Some((1, 0x04e8, 0x6860));
+        let one = [seen("1-9", 0x1234), seen("1-7", 0x6860)];
+        // Not tried yet: only where it was said to be.
+        assert_eq!(pick(&one, Some("1-5"), None), None);
+        assert_eq!(pick(&one, Some("1-5"), tried), Some(1));
+        assert_eq!(pick(&one, Some("1-9"), tried), Some(0));
+        assert_eq!(pick(&one, None, None), Some(0));
+        assert_eq!(pick(&[], None, tried), None);
+        // Two alike: never a guess.
+        let two = [seen("1-7", 0x6860), seen("1-8", 0x6860)];
+        assert_eq!(pick(&two, Some("1-5"), tried), None);
+    }
 }

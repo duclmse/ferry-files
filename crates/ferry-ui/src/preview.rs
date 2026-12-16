@@ -121,7 +121,7 @@ pub(crate) fn is_media(name: &str) -> bool {
         )
 }
 
-/// Whether a file of this name is shown as a ZIP's contents: a ZIP, or a RAR, 7z or tar
+/// Whether a file of this name is shown as a ZIP's contents: a ZIP, or a RAR, 7z, tar or gz
 /// (`packed`).
 pub(crate) fn is_zip(name: &str) -> bool {
     ferry_core::inside::is_archive(name)

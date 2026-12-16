@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
-use crate::{clean, file_name, rar_error, scratch, seven_error, tar_error, tar_reader};
+use crate::{
+    clean, file_name, gz_name, gz_reader, rar_error, scratch, seven_error, tar_error, tar_reader,
+};
 use crate::{length, open, Format, ReadSeek, IN_MEMORY};
 
 /// RAR's method number for a file held as it is.
@@ -23,7 +25,7 @@ pub fn zip_name(name: &str) -> String {
     let comic = [".cbr", ".cb7", ".cbt"].iter().any(|x| lower.ends_with(x));
     let cut = [
         ".tar.gz", ".tar.bz2", ".tgz", ".tbz2", ".tbz", ".tar", ".7z", ".cbr", ".cb7", ".cbt",
-        ".rar",
+        ".rar", ".gz",
     ]
     .iter()
     .find(|x| lower.ends_with(*x))
@@ -78,6 +80,12 @@ pub fn to_zip_in(
             r.seek(SeekFrom::Start(0))
                 .map_err(|e| format!("Couldn't read {archive}: {e}"))?;
             from_tar(archive, tar_reader(r, format), zip, stop)
+        }
+        Format::Gz => {
+            let name = gz_name(archive);
+            start(zip, &name, false, false)?;
+            copy(&mut gz_reader(r, archive)?, zip, &name)?;
+            Ok(1)
         }
     })
 }
@@ -250,6 +258,7 @@ mod tests {
         assert_eq!(zip_name("archive.tar.gz"), "archive.zip");
         assert_eq!(zip_name("archive.TAR.BZ2"), "archive.zip");
         assert_eq!(zip_name("a.tgz"), "a.zip");
+        assert_eq!(zip_name("app.log.gz"), "app.log.zip");
         assert_eq!(zip_name("movie.part1.rar"), "movie.zip");
         assert_eq!(zip_name("movie.part01.rar"), "movie.zip");
         assert_eq!(zip_name("my.party.rar"), "my.party.zip");

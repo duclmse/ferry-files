@@ -136,7 +136,8 @@ changed: to change a ZIP, `ferry.read` it and `ferry.write` a new one. `ferry.pa
 A RAR, 7z or tar (`.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`, `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tbz2`) is read with the same `ferry.zip` and `ferry.unzip`, by its name. Nothing in one is
 `stored`, so each file is unpacked to be read, and a RAR's compressed file needs the whole RAR
-copied to the computer first when it's on a phone or a server. An archive locked with a password
+copied to the computer first when it's on a phone or a server. Any other `.gz` (`app.log.gz`) is
+read as an archive of its one file, named without the `.gz` (`app.log`). An archive locked with a password
 is read once its password has been typed in the app (open it in the preview); until then it
 fails, saying it's locked.
 

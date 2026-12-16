@@ -1,4 +1,4 @@
-//! Archives opened as folders. A ZIP (or APK, JAR…, RAR, 7z, tar) at `/a/b.zip` is the folder
+//! Archives opened as folders. A ZIP (or APK, JAR…, RAR, 7z, tar, gz) at `/a/b.zip` is the folder
 //! `/a/b.zip!`, and a file in it `/a/b.zip!/docs/c.txt`, as fsd names files in a ZIP. `Device`
 //! lists, stats and reads such paths through here, so every view, the preview and copies work
 //! in an archive as in a folder; changing one is refused.
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Packed files' names that open as folders (with `packed::is_packed`'s RAR, 7z and tar).
+/// Packed files' names that open as folders (with `packed::is_packed`'s RAR, 7z, tar and gz).
 const ZIP_EXTS: &[&str] = &[
     "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg",
 ];

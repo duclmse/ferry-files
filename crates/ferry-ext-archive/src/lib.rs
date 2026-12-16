@@ -1,5 +1,5 @@
-//! RAR, 7z and tar archives (plain, gzip or bzip2), for Ferry: what's in one (`list`), a file read
-//! out of it (`read`, `read_part`, `extract`), and the whole made a ZIP (`to_zip`).
+//! RAR, 7z and tar archives (plain, gzip or bzip2) and files packed with gzip alone (`app.log.gz`),
+//! for Ferry: what's in one (`list`), a file read out of it (`read`, `read_part`, `extract`), and the whole made a ZIP (`to_zip`).
 //!
 //! Each reads the archive through any `Read + Seek` (the `_in` functions), so a phone's or
 //! server's archive is read a range at a time without being copied, with one exception: a RAR's
@@ -11,6 +11,9 @@
 //! - a tar's names are each before its file: listing it reads a header a file, and a file's bytes
 //!   lie as they are (`Item::at`), read in place. A `.tar.gz` or `.tar.bz2` is unpacked from its
 //!   start, as it goes, up to what's wanted: never held whole, but all read.
+//! - a `.gz` holds one file, named as it is without the `.gz`. Gzip doesn't say how big it is
+//!   unpacked (only the last part's size, and that in 32 bits), so listing it unpacks it all, kept
+//!   nowhere.
 //! - a RAR's names are each before its file (`rar`): listed a header a file, and a file held as it
 //!   is (`Item::at`) read in place. Others need the file on the computer.
 //!
@@ -41,11 +44,13 @@ pub enum Format {
     Tar,
     TarGz,
     TarBz2,
+    /// One file packed with gzip, not a tar.
+    Gz,
 }
 
 impl Format {
     /// The format of a file by its name: `.rar` and `.cbr`, `.7z` and `.cb7`, `.tar` and `.cbt`,
-    /// `.tar.gz` and `.tgz`, `.tar.bz2`, `.tbz2` and `.tbz`. None for any other.
+    /// `.tar.gz` and `.tgz`, `.tar.bz2`, `.tbz2` and `.tbz`, any other `.gz`. None for any other.
     pub fn of(name: &str) -> Option<Format> {
         let n = name.to_ascii_lowercase();
         let ends = |xs: &[&str]| xs.iter().any(|x| n.ends_with(x));
@@ -59,17 +64,20 @@ impl Format {
             Some(Format::Rar)
         } else if ends(&[".7z", ".cb7"]) {
             Some(Format::SevenZ)
+        } else if n.ends_with(".gz") && n != ".gz" && !n.ends_with("/.gz") {
+            Some(Format::Gz)
         } else {
             None
         }
     }
 
-    /// The format's name in a message: "RAR", "7z" or "tar".
+    /// The format's name in a message: "RAR", "7z", "tar" or "gzip".
     pub fn label(self) -> &'static str {
         match self {
             Format::Rar => "RAR",
             Format::SevenZ => "7z",
             Format::Tar | Format::TarGz | Format::TarBz2 => "tar",
+            Format::Gz => "gzip",
         }
     }
 }
@@ -203,6 +211,32 @@ fn tar_error(name: &str, e: std::io::Error) -> String {
     format!("Couldn't read {name}: it isn't a tar archive, or it's damaged ({e}).")
 }
 
+fn gz_error(name: &str, e: std::io::Error) -> String {
+    format!("Couldn't read {name}: it isn't a gzip file, or it's damaged ({e}).")
+}
+
+/// The name of the file in the `.gz` called `archive`: the same without `.gz`.
+pub(crate) fn gz_name(archive: &str) -> String {
+    let base = archive.rsplit(['/', '\\']).next().unwrap_or(archive);
+    base[..base.len().saturating_sub(3)].to_string()
+}
+
+/// The file in the `.gz` `r` (named `archive`), unpacked as it's read, from its start.
+pub(crate) fn gz_reader<'a>(
+    r: &'a mut dyn ReadSeek,
+    archive: &str,
+) -> Result<flate2::read::MultiGzDecoder<&'a mut dyn ReadSeek>, String> {
+    r.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Couldn't read {archive}: {e}"))?;
+    Ok(flate2::read::MultiGzDecoder::new(r))
+}
+
+/// How big the file in the `.gz` `r` is: counted by unpacking it.
+fn gz_size(r: &mut dyn ReadSeek, archive: &str) -> Result<u64, String> {
+    std::io::copy(&mut gz_reader(r, archive)?, &mut std::io::sink())
+        .map_err(|e| gz_error(archive, e))
+}
+
 fn open(path: &Path) -> Result<std::io::BufReader<File>, String> {
     let f = File::open(path).map_err(|e| format!("Couldn't open {}: {e}", file_name(path)))?;
     Ok(std::io::BufReader::with_capacity(256 * 1024, f))
@@ -324,6 +358,12 @@ pub fn list_in(
                 Ok(true)
             })?;
         }
+        Format::Gz => add(Item {
+            name: gz_name(name),
+            size: gz_size(r, name)?,
+            dir: false,
+            at: None,
+        }),
     }
     Ok(l)
 }
@@ -548,6 +588,14 @@ fn with_entry_in<T>(
             })?;
             out.unwrap_or_else(|| Err(not_in(&want, format)))
         }
+        Format::Gz => {
+            if want != gz_name(archive) {
+                return Err(not_in(&want, format));
+            }
+            let size = gz_size(r, archive)?;
+            check(size)?;
+            with(size, &mut gz_reader(r, archive)?)
+        }
     }
 }
 
@@ -690,6 +738,15 @@ fn write_to<'a>(
     }
 }
 
+/// The file `name` in the `.gz` `r` unpacked into `to`, read once: its size isn't needed first.
+fn gz_extract(r: &mut dyn ReadSeek, archive: &str, name: &str, to: &Path) -> Result<u64, String> {
+    let want = clean(name, false);
+    if want != gz_name(archive) {
+        return Err(not_in(&want, Format::Gz));
+    }
+    write_to(name, to)(0, &mut gz_reader(r, archive)?)
+}
+
 /// The file `name` in the archive unpacked into the file `to`, made or replaced. How many bytes
 /// were written. Nothing is left at `to` when it fails.
 pub fn extract(path: &Path, format: Format, name: &str, to: &Path) -> Result<u64, String> {
@@ -701,6 +758,8 @@ pub fn extract(path: &Path, format: Format, name: &str, to: &Path) -> Result<u64
                 .map_err(|e| rar_error(&file_name(path), e))?;
             Ok(size)
         })
+    } else if format == Format::Gz {
+        open(path).and_then(|mut f| gz_extract(&mut f, &file_name(path), name, to))
     } else {
         with_entry(path, format, name, &mut |_| Ok(()), &mut write_to(name, to))
     };
@@ -718,14 +777,18 @@ pub fn extract_in(
     name: &str,
     to: &Path,
 ) -> Result<u64, String> {
-    let made = with_entry_in(
-        r,
-        archive,
-        format,
-        name,
-        &mut |_| Ok(()),
-        &mut write_to(name, to),
-    );
+    let made = if format == Format::Gz {
+        gz_extract(r, archive, name, to)
+    } else {
+        with_entry_in(
+            r,
+            archive,
+            format,
+            name,
+            &mut |_| Ok(()),
+            &mut write_to(name, to),
+        )
+    };
     if made.is_err() {
         let _ = std::fs::remove_file(to);
     }
@@ -747,9 +810,67 @@ mod tests {
         assert_eq!(Format::of("x.tar.gz"), Some(Format::TarGz));
         assert_eq!(Format::of("x.tgz"), Some(Format::TarGz));
         assert_eq!(Format::of("x.tar.bz2"), Some(Format::TarBz2));
-        assert_eq!(Format::of("x.gz"), None);
+        assert_eq!(Format::of("x.gz"), Some(Format::Gz));
+        assert_eq!(Format::of("App.log.GZ"), Some(Format::Gz));
+        assert_eq!(Format::of(".gz"), None);
+        assert_eq!(Format::of("a/.gz"), None);
         assert_eq!(Format::of("x.zip"), None);
         assert_eq!(Format::of("rar"), None);
+    }
+
+    /// `data` as a gzip file's bytes.
+    fn gz(data: &[u8]) -> Vec<u8> {
+        let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        w.write_all(data).unwrap();
+        w.finish().unwrap()
+    }
+
+    #[test]
+    fn a_gz_is_an_archive_of_its_one_file() {
+        let dir = std::env::temp_dir().join(format!("ferry-ext-gz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.log.gz");
+        // Two parts one after the other, as appending to a .gz makes: one file, of both.
+        std::fs::write(&path, [gz(b"hello "), gz(b"world")].concat()).unwrap();
+        let f = Format::Gz;
+        let l = list(&path, f, 10).unwrap();
+        assert_eq!(l.total, 1);
+        assert_eq!((l.items[0].name.as_str(), l.items[0].size), ("app.log", 11));
+        assert_eq!(read(&path, f, "app.log", 11).unwrap(), b"hello world");
+        assert!(read(&path, f, "app.log", 10)
+            .unwrap_err()
+            .contains("Too big"));
+        assert!(read(&path, f, "other", 99)
+            .unwrap_err()
+            .contains("isn't in"));
+        assert_eq!(
+            read_part(&path, f, "app.log", 4, 4, 99).unwrap(),
+            (b"o wo".to_vec(), 11)
+        );
+        let out = dir.join("out");
+        assert_eq!(extract(&path, f, "app.log", &out).unwrap(), 11);
+        assert_eq!(std::fs::read(&out).unwrap(), b"hello world");
+
+        let zip = dir.join(zip_name("app.log.gz"));
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        assert_eq!(to_zip(&path, f, &zip, &stop).unwrap(), 1);
+        let mut z = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        let mut got = String::new();
+        z.by_name("app.log")
+            .unwrap()
+            .read_to_string(&mut got)
+            .unwrap();
+        assert_eq!(got, "hello world");
+
+        // Cut short, or not gzip at all: said, and nothing half-unpacked left.
+        let whole = gz(&vec![7; 100_000]);
+        for bad in [&whole[..whole.len() - 9], b"plain text, not gzip"] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(list(&path, f, 10).unwrap_err().contains("app.log.gz"));
+            assert!(extract(&path, f, "app.log", &out).is_err());
+            assert!(!out.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

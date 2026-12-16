@@ -1,7 +1,8 @@
 # ferry-ext-archive
 
-Reads RAR, 7z and tar archives (plain, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`) and
-the comic books packed that way (`.cbr`, `.cb7`, `.cbt`) for Ferry:
+Reads RAR, 7z and tar archives (plain, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`),
+the comic books packed that way (`.cbr`, `.cb7`, `.cbt`) and files packed with
+gzip alone (`app.log.gz`, an archive of the one file `app.log`) for Ferry:
 
 - `list`: the contents, named as Ferry's ZIP listing names them (`/` between
   folders, a folder's name ending in `/`).
@@ -24,6 +25,8 @@ copied:
 - tar: one header per file, the data between skipped; a file's bytes are read in
   place (`Item::at`). A `.tar.gz` or `.tar.bz2` is unpacked from its start up to
   the file.
+- `.gz`: gzip doesn't say how big its file is unpacked, so listing it unpacks it
+  all, keeping nothing.
 - RAR: one header per file (`rar.rs`, RAR 4 and 5); a stored file is read in
   place. A compressed one needs UnRAR, which opens only files on the computer
   (and finds a multi-part RAR's other parts beside it), so ferry-core copies the
