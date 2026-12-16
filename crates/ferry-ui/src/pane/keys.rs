@@ -66,6 +66,7 @@ actions!(
         OpenAsZip,
         OpenAsVideo,
         ConvertToZip,
+        ArchiveAsZip,
         OpenLocation,
     ]
 );

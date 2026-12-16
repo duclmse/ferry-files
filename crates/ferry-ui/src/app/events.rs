@@ -105,19 +105,6 @@ impl Ferry {
                     }
                 });
             }
-            PaneEvent::Retry(a) => {
-                let a = a.clone();
-                self.transfer_with(
-                    a.src,
-                    a.paths,
-                    pane.clone(),
-                    Some(a.to),
-                    a.moving,
-                    a.replace,
-                    true,
-                    cx,
-                );
-            }
             PaneEvent::RenameMany(items, names, find) => {
                 let src = pane.read(cx).src.clone();
                 self.open_batch(src, items.clone(), names.clone(), find, cx);
@@ -184,8 +171,7 @@ impl Ferry {
                 });
             }
             PaneEvent::ToggleNotifications => {
-                self.history_open = !self.history_open;
-                cx.notify();
+                self.notes.update(cx, |n, cx| n.toggle(cx));
             }
             PaneEvent::OpenTab(path) => {
                 let src = pane.read(cx).src.clone();

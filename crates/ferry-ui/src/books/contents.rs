@@ -1344,7 +1344,7 @@ impl BookView {
                     ))
             })
             .when(only_entries, |d| {
-                d.child(item(
+                d.child(separator(t)).child(item(
                     "toc-remove",
                     Icon::Close,
                     "Take out of the contents".into(),

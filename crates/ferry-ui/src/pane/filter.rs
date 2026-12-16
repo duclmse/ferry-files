@@ -186,10 +186,13 @@ impl Pane {
         self.place_found();
         self.selected.clear();
         self.cursor = None;
-        self.notice = Some(Notice::Done(format!(
-            "{n} found on this computer for {query}{}.",
-            if complete { "" } else { " (the first ones)" }
-        )));
+        self.notice = Some(Notice::Found(
+            format!(
+                "{n} found on this computer for {query}{}.",
+                if complete { "" } else { " (the first ones)" }
+            ),
+            query.clone(),
+        ));
     }
 
     /// Shows what a script listed (`ferry.show`) in place of the folder, which needn't have been
@@ -218,7 +221,7 @@ impl Pane {
     /// Writes everything fsd finds for the search shown (not only the first ones listed) to an
     /// Everything file list (.efu), where the user picks.
     #[cfg(feature = "fsd")]
-    pub(super) fn save_found(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_found(&mut self, cx: &mut Context<Self>) {
         let Some(text) = self.global.clone() else {
             return;
         };

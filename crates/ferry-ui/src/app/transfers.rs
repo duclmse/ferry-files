@@ -1,5 +1,6 @@
 //! Copies, moves and imports, run in the background with their progress and Stop.
 
+use super::notes::{row, Notes};
 use super::*;
 use std::time::Instant;
 
@@ -230,7 +231,7 @@ impl Ferry {
                     if a.moving { "Moving" } else { "Copying" },
                     crate::pane::folder_name(ferry_core::platform::COMPUTER, &a.to.1)
                 );
-                card(t)
+                row(t)
                     .id(("paused", i))
                     .flex()
                     .flex_row()
@@ -314,305 +315,48 @@ impl Ferry {
         .detach();
     }
 
-    /// Pane `pane` drew itself again: when its notice changed, the notifications are drawn
-    /// again, and one that's done, an error or has Retry goes in the list of them.
+    /// Pane `pane` changed: what it said goes in the notifications, and they're drawn again when
+    /// the work it has going on changed. Shown or not, a pane tells this.
     pub(super) fn notice_changed(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
-        let id = pane.entity_id();
-        let state = pane.read(cx).notice_state();
-        let key = state.as_ref().map(|s| s.0.clone()).unwrap_or_default();
-        if self.notices_seen.get(&id) == Some(&key) {
-            return;
-        }
-        if let Some((_, Some((words, error)))) = state {
+        if let Some(said) = pane.update(cx, |p, _| p.take_said()) {
             let place = pane.read(cx).label.clone();
-            self.log(words, error, place);
+            let from = pane.downgrade();
+            self.notes
+                .update(cx, |n, cx| n.say(said, place, Some(from), cx));
         }
-        if key.is_empty() {
-            self.notices_seen.remove(&id);
-        } else {
-            self.notices_seen.insert(id, key);
-        }
-        cx.notify();
-    }
-
-    /// Takes what views told (`told.rs`): a card for each, and the list of notifications gets
-    /// what's done or an error. A view's new note takes the place of its card before.
-    pub(super) fn take_told(&mut self, cx: &mut Context<Self>) {
-        // Taking them out tells this again: only take them when there are some.
-        if cx.global::<crate::told::Told>().queue.is_empty() {
-            return;
-        }
-        let queue = std::mem::take(&mut cx.global_mut::<crate::told::Told>().queue);
-        for (from, note, place) in queue {
-            self.told.retain(|c| c.0 != from);
-            let Some(note) = note else {
-                continue;
+        let id = pane.entity_id();
+        let key = pane.read(cx).doing_now();
+        if self.doing_seen.get(&id) != key.as_ref() {
+            match key {
+                Some(k) => self.doing_seen.insert(id, k),
+                None => self.doing_seen.remove(&id),
             };
-            let working = crate::told::working(&note);
-            if !working {
-                self.log(note.0.clone(), note.1, place);
-            }
-            self.told_n += 1;
-            let n = self.told_n;
-            self.told.push((from, note, working, n));
-            if !working {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(TOLD_FADES).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.told.retain(|c| c.3 != n);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-        }
-        cx.notify();
-    }
-
-    /// The cards for what views told: work going on, what's done and errors, each with Dismiss.
-    fn told_cards(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let t = theme(cx);
-        self.told
-            .iter()
-            .filter(|c| !self.history_open || c.2)
-            .map(|(_, (words, error), working, n)| {
-                let color = if *error {
-                    t.danger
-                } else if *working {
-                    t.muted
-                } else {
-                    t.ok
-                };
-                let n = *n;
-                card(t)
-                    .id(("told", n as usize))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .border_color(gpui::Rgba { a: 0.45, ..color })
-                    .text_color(color)
-                    .child(div().flex_1().min_w_0().child(words.clone()))
-                    .child(crate::widgets::icon_button(
-                        ("told-dismiss", n as usize),
-                        Icon::Close,
-                        "Dismiss",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.told.retain(|c| c.3 != n);
-                            cx.notify();
-                        }),
-                    ))
-                    .into_any_element()
-            })
-            .collect()
-    }
-
-    /// Adds a notification to the list.
-    fn log(&mut self, words: String, error: bool, place: String) {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        self.history.push_back(Logged {
-            at,
-            words,
-            error,
-            place,
-        });
-        while self.history.len() > HISTORY_MAX {
-            self.history.pop_front();
+            cx.notify();
         }
     }
 
-    /// The list of notifications so far, newest first, with Clear and Close.
-    fn history_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::scrollbar::Scrollbars;
-        let t = theme(cx);
-        let n = self.history.len();
-        let rows: Vec<gpui::AnyElement> = self
-            .history
-            .iter()
-            .rev()
-            .enumerate()
-            .map(|(i, l)| {
-                // Its place in the list, oldest first, for its × to take it out.
-                let at = n - 1 - i;
-                let group = SharedString::from(format!("logged-{i}"));
-                let says = div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .text_xs()
-                            .text_color(t.subtle)
-                            .child(crate::folder::date(l.at))
-                            .child(div().min_w_0().truncate().child(l.place.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_color(if l.error { t.danger } else { t.text })
-                            .child(l.words.clone()),
-                    );
-                div()
-                    .id(("logged", i))
-                    .group(group.clone())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(says)
-                    // Shown on hovering the row.
-                    .child(
-                        div()
-                            .flex_none()
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
-                            .child(icon_button(
-                                ("logged-drop", i),
-                                Icon::Close,
-                                "Remove",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    if let Some(l) = this.history.remove(at) {
-                                        let tabs: Vec<Entity<Pane>> =
-                                            this.tabs.iter().flatten().cloned().collect();
-                                        for tab in tabs {
-                                            tab.update(cx, |p, cx| p.forget_notice(&l.words, cx));
-                                        }
-                                    }
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-                    .into_any_element()
-            })
+    /// The notifications, with a row for each work going on: the copies left unfinished at the
+    /// last quit, each transfer running, and each tab's work (a tab not shown's too, so it isn't
+    /// lost from view).
+    pub(super) fn notifications(&mut self, cx: &mut Context<Self>) -> Entity<Notes> {
+        let mut rows: Vec<gpui::AnyElement> = self
+            .paused_rows(cx)
+            .into_iter()
+            .map(|r| r.into_any_element())
             .collect();
-        let empty = rows.is_empty();
-        card(t)
-            .id("history")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Notifications"),
-                    )
-                    .child(icon_button(
-                        "history-clear",
-                        Icon::Clear,
-                        "Clear the list",
-                        !empty,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            this.history.clear();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(icon_button(
-                        "history-close",
-                        Icon::Close,
-                        "Close",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            this.history_open = false;
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(if empty {
-                div()
-                    .py_2()
-                    .text_color(t.muted)
-                    .child("No notifications yet.")
-                    .into_any_element()
-            } else {
-                div()
-                    .id("history-rows")
-                    .max_h(px(260.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(rows)
-                    .scrollbars()
-                    .into_any_element()
-            })
-            .into_any_element()
-    }
-
-    /// The notifications, a stack at the window's bottom right, newest at the bottom, scrolled
-    /// when there are more than fit: the copies left unfinished at the last quit, each transfer
-    /// running, and each tab's notice (a tab not shown's too, so its work isn't lost from view).
-    pub(super) fn notifications(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use crate::scrollbar::Scrollbars;
-        let mut cards: Vec<gpui::AnyElement> = vec![];
-        if self.history_open {
-            cards.push(self.history_card(cx));
-        }
-        cards.extend(
-            self.paused_rows(cx)
-                .into_iter()
-                .map(|r| r.into_any_element()),
-        );
-        cards.extend(self.progress(cx));
-        cards.extend(self.told_cards(cx));
+        rows.extend(self.progress(cx));
         let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
         for (k, tab) in tabs.into_iter().enumerate() {
-            // The list open shows what a notice says: only those with more get a card.
-            if self.history_open && tab.read(cx).notice_only_says() {
-                continue;
-            }
-            if let Some(note) = tab.update(cx, |p, cx| p.notice_line(cx)) {
+            if let Some(doing) = tab.read(cx).doing_line(theme(cx)) {
                 // Each in its own id, as the panes' buttons are named alike.
-                cards.push(div().id(("note", k)).child(note).into_any_element());
+                rows.push(div().id(("doing", k)).child(doing).into_any_element());
             }
         }
-        if cards.is_empty() {
-            return None;
-        }
-        Some(
-            div()
-                .absolute()
-                .right(px(12.))
-                .bottom(px(36.))
-                .w(px(380.))
-                .max_w(gpui::relative(0.9))
-                .child(
-                    div()
-                        .id("notifications")
-                        .max_h(px(360.))
-                        .overflow_y_scroll()
-                        .occlude()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_1()
-                        .children(cards)
-                        .scrollbars(),
-                )
-                .into_any_element(),
-        )
+        self.notes.update(cx, |n, _| n.set_live(rows));
+        self.notes.clone()
     }
 
-    /// A card for each transfer running: what it does, how far it is, its speed and the time
+    /// A row for each transfer running: what it does, how far it is, its speed and the time
     /// left, and Stop.
     pub(super) fn progress(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let t = theme(cx);
@@ -646,7 +390,7 @@ impl Ferry {
                     _ => ("Looking at what to copy…".to_string(), 0.0, None),
                 };
                 let stop = job.stop.clone();
-                card(t)
+                row(t)
                     .id(("job", job.id as usize))
                     .flex()
                     .flex_col()
@@ -836,35 +580,6 @@ impl Ferry {
             Self::tick(cx);
         }
     }
-}
-
-/// How long a card for what a view told stays, as a pane's notice does.
-const TOLD_FADES: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// The notifications kept in the list, the oldest going first.
-pub(super) const HISTORY_MAX: usize = 200;
-
-/// A notification kept in the list: when (Unix seconds), what it said, whether it was an error,
-/// and the device it was on.
-pub(super) struct Logged {
-    at: i64,
-    words: String,
-    error: bool,
-    place: String,
-}
-
-/// A notification's card in the stack at the window's bottom right.
-pub(super) fn card(t: crate::theme::Theme) -> gpui::Div {
-    div()
-        .w_full()
-        .px_3()
-        .py_2()
-        .rounded(crate::theme::size::r8())
-        .border_1()
-        .border_color(t.line)
-        .bg(t.overlay)
-        .shadow(t.floating())
-        .text_sm()
 }
 
 /// The bytes a transfer had done at the moments it was shown lately: its speed is over these.

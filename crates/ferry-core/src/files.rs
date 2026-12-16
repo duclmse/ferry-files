@@ -1,7 +1,8 @@
 //! Files on any device, as the UIs work on them: copies of phone files for the computer's apps,
-//! removing a whole folder (each file backed up) and finding files by name.
+//! removing a whole folder (each file backed up), finding files by name and packing them in a ZIP.
 
 pub mod find;
+pub mod pack;
 
 use crate::device::{self, Device};
 

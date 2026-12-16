@@ -1,6 +1,7 @@
 //! Tests for the pane's helpers: columns, counts, steps and typed names.
 
 use super::{col_w, list_order, ListWidths, COL_MAX, COL_MIN};
+use gpui::AppContext;
 
 #[test]
 fn columns_keep_the_order_dragged_to() {
@@ -539,4 +540,159 @@ fn a_script_runs_on_a_searchs_results_and_lists_its_own(cx: &mut gpui::TestAppCo
         assert_eq!(names(p), ["one.txt"]);
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a pane says is handed over once, though it's never drawn (a tab not shown), the same words
+/// again too; work going on stays with it.
+#[gpui::test]
+fn a_pane_hands_over_what_it_says(cx: &mut gpui::TestAppContext) {
+    use super::{Again, Notice};
+    cx.update(|cx| cx.set_global(crate::settings::Prefs::default()));
+    let pane = cx.update(|cx| cx.new(|cx| super::Pane::new(Default::default(), "/".into(), cx)));
+    pane.update(cx, |p, cx| {
+        p.notice = None;
+        for _ in 0..2 {
+            p.tell("Copied 1 file.".into(), false, cx);
+            let said = p.take_said().unwrap();
+            assert_eq!((said.words.as_str(), said.error), ("Copied 1 file.", false));
+            assert!(p.take_said().is_none());
+        }
+        p.notice = Some(Notice::Working("Making a".into()));
+        assert!(p.take_said().is_none());
+        assert_eq!(p.doing_now().as_deref(), Some("Making a"));
+        // A stopped copy comes with what Retry runs.
+        let again = Again {
+            src: "pc".into(),
+            paths: vec!["/a".into()],
+            to: ("pc".into(), "/b".into()),
+            moving: false,
+            replace: false,
+        };
+        p.tell_again("Stopped.".into(), true, Some(again.clone()), cx);
+        assert_eq!(p.take_said().unwrap().again, Some(again));
+        assert!(p.doing_now().is_none());
+    });
+}
+
+/// What a search found comes with its query, to save the list while that search is shown.
+#[cfg(feature = "fsd")]
+#[gpui::test]
+fn what_a_search_found_can_be_saved_from_its_notification(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Prefs::default()));
+    let pane = cx.update(|cx| cx.new(|cx| super::Pane::new(Default::default(), "/".into(), cx)));
+    pane.update(cx, |p, _| {
+        p.put_found("one".into(), vec![], true);
+        let said = p.take_said().unwrap();
+        assert_eq!(said.found.as_deref(), Some("one"));
+        assert!(p.shows_search(said.found.as_deref()));
+        p.put_found("two".into(), vec![], true);
+        assert!(!p.shows_search(said.found.as_deref()));
+        // A message without a search has nothing to save.
+        assert!(!p.shows_search(None));
+    });
+}
+
+/// A pane with the dialog that asks for a name over it, as the window draws it.
+struct Asked(gpui::Entity<super::Pane>);
+
+impl gpui::Render for Asked {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let naming = crate::name_ask::layer(window, cx);
+        gpui::div()
+            .size_full()
+            .child(self.0.clone())
+            .children(naming)
+    }
+}
+
+#[gpui::test]
+fn what_is_picked_is_archived_under_the_name_typed(cx: &mut gpui::TestAppContext) {
+    let top = std::env::temp_dir().join(format!("ferry-archive-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    let dir = top.join("Trip");
+    std::fs::create_dir_all(dir.join("photos")).unwrap();
+    std::fs::write(dir.join("photos/a.txt"), "x").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        crate::text_field::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| {
+            let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+            p.view = super::View::List;
+            p.preview_on = false;
+            p
+        }))
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    cx.executor().allow_parking();
+    pane.update(cx, |p, cx| p.load(cx));
+    cx.run_until_parked();
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear()
+            });
+        }
+    };
+    let ask = |cx: &mut gpui::VisualTestContext| {
+        pane.update_in(cx, |p, window, cx| {
+            p.select_all(&super::SelectAll, window, cx);
+            p.archive_as_zip(&super::ArchiveAsZip, window, cx);
+        });
+        draw(cx);
+    };
+    let said = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| match &p.notice {
+            Some(super::Notice::Done(m)) => m.clone(),
+            _ => String::new(),
+        })
+    };
+    // Escape makes nothing; Enter takes the name offered, the folder's own.
+    ask(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    ask(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(said(cx), "Made photos.zip from photos: 1 file.");
+    // Two picked: a name that's taken keeps the dialog open, to type another over it.
+    ask(cx);
+    cx.simulate_input("photos");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    cx.simulate_input("2");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(said(cx), "Made photos2.zip from 2 items: 2 files.");
+    // The name offered for several is that of the folder they're in.
+    ask(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(said(cx), "Made Trip.zip from 3 items: 3 files.");
+    pane.update(cx, |p, _| {
+        // Not for one file, nor for several a search found.
+        p.selected = p.entries.iter().position(|e| !e.dir).into_iter().collect();
+        assert!(!p.can_archive());
+        p.selected = (0..p.entries.len()).collect();
+        assert!(p.can_archive());
+        p.found = Some(("words".into(), true));
+        assert!(!p.can_archive());
+    });
+    assert!(dir.join("photos/a.txt").exists());
+    let _ = std::fs::remove_dir_all(&top);
 }

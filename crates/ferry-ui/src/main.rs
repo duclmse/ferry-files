@@ -23,6 +23,7 @@ mod hex;
 mod icons;
 mod import;
 mod keys;
+mod name_ask;
 mod palette;
 mod pane;
 mod password_ask;

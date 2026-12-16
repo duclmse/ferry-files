@@ -1,6 +1,6 @@
 //! What views tell, for the window's notifications: a view hands its note on with
-//! `Teller::hand_on` as it's drawn, and the window shows it as a card at the bottom right and
-//! keeps it in the list of notifications (`app/transfers.rs`).
+//! `Teller::hand_on` as it's drawn, and the notifications panel at the bottom right shows it and
+//! keeps it in its list (`app/notes.rs`).
 
 use gpui::{App, EntityId, Global};
 

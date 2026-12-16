@@ -511,6 +511,13 @@ impl DbView {
                     cx,
                 ));
         }
+        m = m.child(item(
+            "db-script-m-reveal",
+            Icon::OpenOut,
+            "Show in Ferry".into(),
+            Box::new(move |_, _, cx| cx.emit(super::DbEvent::Show(path.clone()))),
+            cx,
+        ));
         m = m.child(separator(t));
         match &on {
             None => {
@@ -543,13 +550,6 @@ impl DbView {
                 ));
             }
         }
-        m = m.child(item(
-            "db-script-m-reveal",
-            Icon::OpenOut,
-            "Show in Ferry".into(),
-            Box::new(move |_, _, cx| cx.emit(super::DbEvent::Show(path.clone()))),
-            cx,
-        ));
         if let Some((p, is_dir)) = &on {
             let (p, is_dir) = (p.clone(), *is_dir);
             m = m

@@ -219,8 +219,6 @@ pub enum PaneEvent {
         dir: String,
         list: ferry_core::scripts::Shown,
     },
-    /// Run a stopped or failed copy or move again.
-    Retry(Again),
     /// A database was opened here (a file, or a kept connection connected again): the Developer
     /// view shows its tree.
     DbOpened(Entity<crate::db::DbView>, Option<crate::db::connect::Saved>),
@@ -246,6 +244,8 @@ enum Edit {
 enum Notice {
     Error(String),
     Done(String),
+    /// What a search of the computer found, and its query: the list can be saved.
+    Found(String, String),
     /// A copy or move that stopped or failed (an error when `.1`), with Retry.
     Again(String, bool, Again),
     Working(String),
@@ -253,34 +253,27 @@ enum Notice {
     Counting(String, Arc<Meter>),
 }
 
-impl Notice {
-    /// What it says, changing as it does (a count going up too), and, for one that's kept in
-    /// the list of notifications (done, an error, one with Retry), its words and whether it's
-    /// an error.
-    fn state(&self) -> (String, Option<(String, bool)>) {
-        match self {
-            Notice::Working(w) => (format!("working {w}"), None),
-            Notice::Counting(w, m) => (format!("counting {w} {} {}", m.done(), m.stopped()), None),
-            Notice::Done(m) => (format!("done {m}"), Some((m.clone(), false))),
-            Notice::Error(e) => (format!("error {e}"), Some((e.clone(), true))),
-            Notice::Again(m, e, _) => (format!("again {e} {m}"), Some((m.clone(), *e))),
-        }
-    }
+/// What a pane said, handed to the notifications: its words, whether it's an error, and what its
+/// buttons act on (the copy to run again, the query whose results can be saved).
+pub struct Said {
+    pub words: String,
+    pub error: bool,
+    pub again: Option<Again>,
+    // Only fsd's searches have results to save.
+    #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
+    pub found: Option<String>,
+}
 
-    /// What says this one is still on show, for a notice that goes by itself after
-    /// `NOTICE_FADES`: done, an error or one with Retry. Work going on and questions stay.
-    fn fades(&self) -> Option<String> {
-        match self {
-            Notice::Done(m) => Some(format!("done {m}")),
-            Notice::Error(m) => Some(format!("error {m}")),
-            Notice::Again(m, e, _) => Some(format!("again {e} {m}")),
-            _ => None,
+impl Said {
+    pub fn new(words: String, error: bool) -> Self {
+        Said {
+            words,
+            error,
+            again: None,
+            found: None,
         }
     }
 }
-
-/// How long a notice that goes by itself stays.
-const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A copy or move to run again: its items on `src`, into the folder `to` (device, folder). Kept
 /// in `ferry.settings.json` when it wasn't finished at a quit (`Saved::unfinished`).
@@ -299,6 +292,7 @@ pub struct Again {
 struct Meter {
     done: std::sync::atomic::AtomicUsize,
     total: usize,
+    percent: bool,
     stop: std::sync::atomic::AtomicBool,
 }
 
@@ -308,6 +302,20 @@ impl Meter {
             total,
             ..Default::default()
         })
+    }
+
+    fn percent() -> Arc<Self> {
+        Arc::new(Meter {
+            total: 100,
+            percent: true,
+            ..Default::default()
+        })
+    }
+
+    /// How far it is, from 0 to 1.
+    fn far(&self, far: f64) {
+        let done = (far * self.total as f64) as usize;
+        self.done.store(done, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn done(&self) -> usize {
@@ -532,10 +540,6 @@ pub struct Pane {
     /// Set when that listing is in, so the next draw (which has the window) does it.
     act_now: Option<FolderAct>,
     notice: Option<Notice>,
-    /// The notice that goes by itself (`Notice::fades`) on show, and when it goes.
-    notice_fading: Option<String>,
-    /// Counts the notices told (`tell`), so the same words told again go in the list again.
-    notice_n: u64,
     /// While comparing: the folder compared and its items' marks against the other pane's.
     cmp: Option<(String, HashMap<String, &'static str>)>,
     /// Files were compared by content too.
@@ -736,8 +740,6 @@ impl Pane {
             act_now: None,
 
             notice: None,
-            notice_fading: None,
-            notice_n: 0,
             cmp: None,
             cmp_content: false,
             diff_only: false,
@@ -1190,7 +1192,7 @@ impl Pane {
         }
     }
 
-    /// Says something in the pane's notice line: a transfer's result, an error.
+    /// Says something in the notifications: a transfer's result, an error.
     /// As `tell`, with Retry for a copy or move that stopped or failed.
     pub fn tell_again(
         &mut self,
@@ -1201,7 +1203,6 @@ impl Pane {
     ) {
         match again {
             Some(a) => {
-                self.notice_n += 1;
                 self.notice = Some(Notice::Again(words, error, a));
                 cx.notify();
             }
@@ -1209,58 +1210,44 @@ impl Pane {
         }
     }
 
-    /// A new notice that goes by itself is taken away after `NOTICE_FADES`, unless another
-    /// has taken its place by then.
-    fn fade_notice(&mut self, cx: &mut Context<Self>) {
-        let now = self.notice.as_ref().and_then(Notice::fades);
-        if now == self.notice_fading {
-            return;
-        }
-        self.notice_fading = now.clone();
-        let Some(key) = now else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_FADES).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.notice.as_ref().and_then(Notice::fades).as_ref() == Some(&key) {
-                    this.notice = None;
-                    this.notice_fading = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// The notice's state, as `Notice::state` gives it; None without one.
-    pub(crate) fn notice_state(&self) -> Option<(String, Option<(String, bool)>)> {
-        let n = self.notice_n;
-        self.notice
-            .as_ref()
-            .map(Notice::state)
-            .map(|(key, said)| (format!("{n} {key}"), said))
-    }
-
-    /// Whether the notice only says something (done, or an error), with nothing to press or
-    /// watch: the list of notifications has it, so it needn't be a card of its own.
-    pub(crate) fn notice_only_says(&self) -> bool {
-        matches!(self.notice, Some(Notice::Done(_) | Notice::Error(_)))
-    }
-
-    /// Drops a notice that only says `words`: taken out of the list of notifications, it
-    /// isn't shown again as a card.
-    pub(crate) fn forget_notice(&mut self, words: &str, cx: &mut Context<Self>) {
-        if let Some(Notice::Done(w) | Notice::Error(w)) = &self.notice {
-            if w == words {
-                self.notice = None;
-                cx.notify();
+    /// What was said last (done, an error), handed over once: the window's notifications keep it
+    /// from then on. Work going on stays here.
+    pub(crate) fn take_said(&mut self) -> Option<Said> {
+        let said = match self.notice.take()? {
+            Notice::Done(w) => Said::new(w, false),
+            Notice::Error(w) => Said::new(w, true),
+            Notice::Found(w, query) => Said {
+                found: Some(query),
+                ..Said::new(w, false)
+            },
+            Notice::Again(w, error, again) => Said {
+                again: Some(again),
+                ..Said::new(w, error)
+            },
+            doing => {
+                self.notice = Some(doing);
+                return None;
             }
+        };
+        Some(said)
+    }
+
+    /// The work going on, changing as it does (a count going up too).
+    pub(crate) fn doing_now(&self) -> Option<String> {
+        match self.notice.as_ref()? {
+            Notice::Working(w) => Some(w.clone()),
+            Notice::Counting(w, m) => Some(format!("{w} {} {}", m.done(), m.stopped())),
+            _ => None,
         }
+    }
+
+    /// Whether what `query` found on the computer is what's shown.
+    #[cfg(feature = "fsd")]
+    pub(crate) fn shows_search(&self, query: Option<&str>) -> bool {
+        query.is_some() && self.global.as_deref() == query
     }
 
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
-        self.notice_n += 1;
         self.notice = Some(if error {
             Notice::Error(words)
         } else {
@@ -1274,7 +1261,6 @@ impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         measure_list(window, cx);
-        self.fade_notice(cx);
         // The path gets about what's left of half the window after the toolbar's buttons.
         self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);
         // What a sidebar folder's menu asked for, once the folder is picked (only that one).
@@ -1450,6 +1436,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::open_as_video))
             .on_action(cx.listener(Self::open_location))
             .on_action(cx.listener(Self::convert_to_zip))
+            .on_action(cx.listener(Self::archive_as_zip))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))
             .on_action(cx.listener(Self::type_path))

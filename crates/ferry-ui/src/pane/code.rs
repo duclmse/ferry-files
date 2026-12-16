@@ -886,56 +886,66 @@ impl Pane {
         let t = theme(cx);
         let mac = self.on_disk();
         let show_in = format!("Show in {}", platform::FILE_MANAGER);
-        let mut m = menu_box(t);
+        // `None` is a line between groups.
+        let mut parts: Vec<Option<gpui::AnyElement>> = Vec::new();
         match on {
             Some(e) => {
                 let p = e.path.clone();
                 // An item inside an archive opened as a folder: not on disk, not to be changed.
                 let real = !ferry_core::inside::is_inside(&p);
                 let mac = mac && real;
+                // Its place in the tree, opening it, copying its name, changing it, the rest.
                 if e.dir {
                     let open = self.code_open.contains_key(&p);
-                    m = m
-                        .child(self.tree_item(
-                            "t-root",
-                            Icon::Folder,
-                            "Set root here",
-                            true,
-                            {
-                                let p = p.clone();
-                                move |this, _, cx| {
-                                    let src = this.src.clone();
-                                    this.go(&src, p.clone(), cx)
-                                }
-                            },
-                            cx,
-                        ))
-                        .child(self.tree_item(
-                            "t-toggle",
-                            if open { Icon::Down } else { Icon::Right },
-                            if open { "Collapse" } else { "Expand" },
-                            true,
-                            {
-                                let p = p.clone();
-                                move |this, _, cx| this.toggle_code_dir(p.clone(), cx)
-                            },
-                            cx,
-                        ))
-                        .child(self.tree_item(
-                            "t-tab",
-                            Icon::NewTab,
-                            "Open in new tab",
-                            true,
-                            {
-                                let p = p.clone();
-                                move |_, _, cx| cx.emit(PaneEvent::OpenTab(p.clone()))
-                            },
-                            cx,
-                        ));
+                    parts.push(Some(self.tree_item(
+                        "t-toggle",
+                        if open { Icon::Down } else { Icon::Right },
+                        if open { "Collapse" } else { "Expand" },
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, _, cx| this.toggle_code_dir(p.clone(), cx)
+                        },
+                        cx,
+                    )));
+                    parts.push(Some(self.tree_item(
+                        "t-root",
+                        Icon::Folder,
+                        "Set root here",
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, _, cx| {
+                                let src = this.src.clone();
+                                this.go(&src, p.clone(), cx)
+                            }
+                        },
+                        cx,
+                    )));
+                    parts.push(Some(self.tree_item(
+                        "t-refresh",
+                        Icon::Refresh,
+                        "Refresh",
+                        true,
+                        |this, _, cx| this.changed(cx),
+                        cx,
+                    )));
+                    parts.push(None);
+                    parts.push(Some(self.tree_item(
+                        "t-tab",
+                        Icon::NewTab,
+                        "Open in new tab",
+                        true,
+                        {
+                            let p = p.clone();
+                            move |_, _, cx| cx.emit(PaneEvent::OpenTab(p.clone()))
+                        },
+                        cx,
+                    )));
                 } else {
                     let text = Self::edits_as_text(&e.name);
                     if text {
-                        m = m.child(self.tree_item(
+                        parts.push(Some(self.tree_item(
                             "t-open",
                             Icon::FileText,
                             "Open",
@@ -945,10 +955,10 @@ impl Pane {
                                 move |this, _, cx| this.open_editor(p.clone(), cx)
                             },
                             cx,
-                        ));
+                        )));
                     }
                     if !text || mac {
-                        m = m.child(self.tree_item(
+                        parts.push(Some(self.tree_item(
                             "t-app",
                             Icon::OpenOut,
                             "Open in default app",
@@ -960,34 +970,11 @@ impl Pane {
                                 }
                             },
                             cx,
-                        ));
+                        )));
                     }
                 }
-                m = m
-                    .child(separator(t))
-                    .when(real, |m| {
-                        m.child(self.tree_item(
-                            "t-rename",
-                            Icon::Rename,
-                            "Rename…",
-                            true,
-                            {
-                                let e = e.clone();
-                                move |this, window, cx| this.rename_entry(&e, window, cx)
-                            },
-                            cx,
-                        ))
-                    })
-                    .child(self.tree_item(
-                        "t-refresh",
-                        Icon::Refresh,
-                        "Refresh",
-                        true,
-                        |this, _, cx| this.changed(cx),
-                        cx,
-                    ));
                 if mac {
-                    m = m.child(self.tree_item(
+                    parts.push(Some(self.tree_item(
                         "t-reveal",
                         Icon::OpenOut,
                         show_in,
@@ -997,10 +984,10 @@ impl Pane {
                             move |_, _, cx| cx.reveal_path(&platform::native(&p))
                         },
                         cx,
-                    ));
+                    )));
                 }
                 if e.dir && real {
-                    m = m.child(self.tree_item(
+                    parts.push(Some(self.tree_item(
                         "t-term",
                         Icon::Terminal,
                         "Open in terminal",
@@ -1013,47 +1000,84 @@ impl Pane {
                             }
                         },
                         cx,
-                    ));
+                    )));
                 }
+                parts.push(None);
                 let rel = self.relative(&p);
-                m = m
-                    .child(separator(t))
-                    .child(self.tree_item(
-                        "t-copy-name",
-                        Icon::Copy,
-                        "Copy name",
-                        true,
-                        {
-                            let name = e.name.clone();
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(name.clone()))
-                            }
-                        },
-                        cx,
-                    ))
-                    .child(self.tree_item(
-                        "t-copy-path",
-                        Icon::Path,
-                        "Copy path",
-                        true,
-                        {
-                            let p = p.clone();
-                            move |this, _, cx| this.copy_paths(std::slice::from_ref(&p), cx)
-                        },
-                        cx,
-                    ))
-                    .child(self.tree_item(
-                        "t-copy-rel",
-                        Icon::Path,
-                        "Copy relative path",
-                        true,
+                parts.push(Some(self.tree_item(
+                    "t-copy-name",
+                    Icon::Copy,
+                    "Copy name",
+                    true,
+                    {
+                        let name = e.name.clone();
                         move |_, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(rel.clone()))
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(name.clone()))
+                        }
+                    },
+                    cx,
+                )));
+                parts.push(Some(self.tree_item(
+                    "t-copy-path",
+                    Icon::Path,
+                    "Copy path",
+                    true,
+                    {
+                        let p = p.clone();
+                        move |this, _, cx| this.copy_paths(std::slice::from_ref(&p), cx)
+                    },
+                    cx,
+                )));
+                parts.push(Some(self.tree_item(
+                    "t-copy-rel",
+                    Icon::Path,
+                    "Copy relative path",
+                    true,
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(rel.clone()))
+                    },
+                    cx,
+                )));
+                parts.push(None);
+                if real {
+                    parts.push(Some(self.tree_item(
+                        "t-rename",
+                        Icon::Rename,
+                        "Rename…",
+                        true,
+                        {
+                            let e = e.clone();
+                            move |this, window, cx| this.rename_entry(&e, window, cx)
                         },
                         cx,
-                    ));
+                    )));
+                }
+                if !e.dir {
+                    parts.push(Some(self.tree_item(
+                        "t-refresh",
+                        Icon::Refresh,
+                        "Refresh",
+                        true,
+                        |this, _, cx| this.changed(cx),
+                        cx,
+                    )));
+                }
+                parts.push(None);
                 if mac {
-                    m = m.child(self.tree_item(
+                    if e.dir {
+                        parts.push(Some(self.tree_item(
+                            "t-fav",
+                            Icon::Star,
+                            "Add to Favourites",
+                            true,
+                            {
+                                let p = p.clone();
+                                move |_, _, cx| cx.emit(PaneEvent::AddFav(p.clone()))
+                            },
+                            cx,
+                        )));
+                    }
+                    parts.push(Some(self.tree_item(
                         "t-info",
                         Icon::Info,
                         PROPERTIES,
@@ -1063,75 +1087,64 @@ impl Pane {
                             move |this, _, cx| this.show_info(p.clone(), cx)
                         },
                         cx,
-                    ));
-                    if e.dir {
-                        m = m.child(self.tree_item(
-                            "t-fav",
-                            Icon::Star,
-                            "Add to Favourites",
-                            true,
-                            move |_, _, cx| cx.emit(PaneEvent::AddFav(p.clone())),
-                            cx,
-                        ));
-                    }
+                    )));
                 }
             }
             None => {
                 let p = self.path.clone();
                 let real = !ferry_core::inside::is_inside(&p);
-                m = m
-                    .child(self.tree_item(
-                        "t-up",
-                        Icon::ArrowUp,
-                        "Set root to the folder above",
-                        p != "/",
-                        |this, _, cx| {
-                            let (src, up) = (this.src.clone(), dirname(&this.path));
-                            this.go(&src, up, cx)
-                        },
-                        cx,
-                    ))
-                    .child(self.tree_item(
-                        "t-collapse",
-                        Icon::Down,
-                        "Collapse all folders",
-                        !self.code_open.is_empty(),
-                        |this, _, _| {
-                            this.code_open.clear();
-                            this.code_rows = None;
-                        },
-                        cx,
-                    ))
-                    .child(self.tree_item(
-                        "t-refresh",
-                        Icon::Refresh,
-                        "Refresh",
+                parts.push(Some(self.tree_item(
+                    "t-up",
+                    Icon::ArrowUp,
+                    "Set root to the folder above",
+                    p != "/",
+                    |this, _, cx| {
+                        let (src, up) = (this.src.clone(), dirname(&this.path));
+                        this.go(&src, up, cx)
+                    },
+                    cx,
+                )));
+                parts.push(Some(self.tree_item(
+                    "t-collapse",
+                    Icon::Down,
+                    "Collapse all folders",
+                    !self.code_open.is_empty(),
+                    |this, _, _| {
+                        this.code_open.clear();
+                        this.code_rows = None;
+                    },
+                    cx,
+                )));
+                parts.push(Some(self.tree_item(
+                    "t-refresh",
+                    Icon::Refresh,
+                    "Refresh",
+                    true,
+                    |this, _, cx| this.changed(cx),
+                    cx,
+                )));
+                parts.push(None);
+                if real {
+                    parts.push(Some(self.tree_item(
+                        "t-new-folder",
+                        Icon::FolderPlus,
+                        "New folder…",
                         true,
-                        |this, _, cx| this.changed(cx),
+                        |this, window, cx| this.new_folder(&NewFolder, window, cx),
                         cx,
-                    ))
-                    .child(separator(t))
-                    .when(real, |m| {
-                        m.child(self.tree_item(
-                            "t-new-file",
-                            Icon::FileText,
-                            "New text file…",
-                            true,
-                            |this, window, cx| this.new_text_file(&NewTextFile, window, cx),
-                            cx,
-                        ))
-                        .child(self.tree_item(
-                            "t-new-folder",
-                            Icon::FolderPlus,
-                            "New folder…",
-                            true,
-                            |this, window, cx| this.new_folder(&NewFolder, window, cx),
-                            cx,
-                        ))
-                        .child(separator(t))
-                    });
+                    )));
+                    parts.push(Some(self.tree_item(
+                        "t-new-file",
+                        Icon::FileText,
+                        "New text file…",
+                        true,
+                        |this, window, cx| this.new_text_file(&NewTextFile, window, cx),
+                        cx,
+                    )));
+                }
+                parts.push(None);
                 if mac {
-                    m = m.child(self.tree_item(
+                    parts.push(Some(self.tree_item(
                         "t-reveal",
                         Icon::OpenOut,
                         show_in,
@@ -1141,48 +1154,49 @@ impl Pane {
                             move |_, _, cx| cx.reveal_path(&platform::native(&p))
                         },
                         cx,
-                    ));
+                    )));
                 }
-                m = m
-                    .when(real, |m| {
-                        m.child(self.tree_item(
-                            "t-term",
-                            Icon::Terminal,
-                            "Open in terminal",
-                            true,
-                            {
-                                let p = p.clone();
-                                move |this, window, cx| {
-                                    let src = this.src.clone();
-                                    this.terminal_at(&src, p.clone(), window, cx)
-                                }
-                            },
-                            cx,
-                        ))
-                    })
-                    .child(self.tree_item(
-                        "t-copy-path",
-                        Icon::Path,
-                        "Copy path",
+                if real {
+                    parts.push(Some(self.tree_item(
+                        "t-term",
+                        Icon::Terminal,
+                        "Open in terminal",
                         true,
                         {
                             let p = p.clone();
-                            move |this, _, cx| this.copy_paths(std::slice::from_ref(&p), cx)
+                            move |this, window, cx| {
+                                let src = this.src.clone();
+                                this.terminal_at(&src, p.clone(), window, cx)
+                            }
                         },
                         cx,
-                    ));
+                    )));
+                }
+                parts.push(None);
+                parts.push(Some(self.tree_item(
+                    "t-copy-path",
+                    Icon::Path,
+                    "Copy path",
+                    true,
+                    {
+                        let p = p.clone();
+                        move |this, _, cx| this.copy_paths(std::slice::from_ref(&p), cx)
+                    },
+                    cx,
+                )));
                 if mac {
-                    m = m.child(self.tree_item(
+                    parts.push(Some(self.tree_item(
                         "t-info",
                         Icon::Info,
                         PROPERTIES,
                         true,
                         move |this, _, cx| this.show_info(p.clone(), cx),
                         cx,
-                    ));
+                    )));
                 }
             }
         }
+        let m = menu_box(t).children(super::menu::tidy(parts, || separator(t).into_any_element()));
         Some(
             deferred(
                 anchored().position(at).snap_to_window().child(

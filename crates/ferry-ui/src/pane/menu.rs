@@ -624,8 +624,13 @@ impl Pane {
         let mut m = menu_box(t);
         if on_item {
             // Only what can be done with what's picked: an item that couldn't is left out, not
-            // greyed (a folder has no Edit as text). `None` is a line between groups.
+            // greyed (a folder has no Edit as text). `None` is a line between groups: opening it,
+            // looking at or editing what's in it, copying and moving it, changing it, the rest,
+            // and Delete.
             let mut parts: Vec<Option<gpui::AnyElement>> = Vec::new();
+            // Open already opens in the default app what Ferry doesn't open itself: then the
+            // default app isn't offered again (on Windows and Linux, it's Quick Look's place).
+            let inside = one_file && self.chosen().first().is_some_and(|e| self.opens_inside(e));
             if one {
                 parts.push(Some(item(
                     "m-open",
@@ -637,29 +642,97 @@ impl Pane {
                     cx,
                 )));
             }
-            if can_change && (one || self.found.is_none()) {
-                parts.push(Some(item_s(
-                    "m-rename",
-                    Icon::Rename,
-                    if many {
-                        format!("Rename {n} items…").into()
-                    } else {
-                        "Rename…".into()
-                    },
-                    "F2",
+            if one_dir.is_some() {
+                parts.push(Some(item(
+                    "m-tab",
+                    Icon::NewTab,
+                    "Open in new tab",
+                    "",
                     true,
-                    Box::new(Rename),
+                    Box::new(OpenInTab),
                     cx,
                 )));
             }
-            if self.src != "pc" && one_file {
+            // Elsewhere than on a Mac, Quick Look opens the file in its default app.
+            if inside {
+                parts.push(Some(if mac {
+                    item(
+                        "m-in-app",
+                        Icon::OpenOut,
+                        "Open in default app",
+                        "",
+                        true,
+                        Box::new(OpenInApp),
+                        cx,
+                    )
+                } else {
+                    item(
+                        "m-look",
+                        Icon::Preview,
+                        QUICK_LOOK,
+                        "",
+                        true,
+                        Box::new(QuickLook),
+                        cx,
+                    )
+                }));
+            }
+            if one && self.found.is_some() {
                 parts.push(Some(item(
-                    "m-download",
-                    Icon::Save,
-                    DOWNLOAD,
+                    "m-location",
+                    Icon::Folder,
+                    if one_dir.is_some() {
+                        "Open folder location"
+                    } else {
+                        "Open file location"
+                    },
                     "",
                     true,
-                    Box::new(Download),
+                    Box::new(OpenLocation),
+                    cx,
+                )));
+            }
+            parts.push(None);
+            if mac && one_file {
+                parts.push(Some(item(
+                    "m-look",
+                    Icon::Preview,
+                    QUICK_LOOK,
+                    "",
+                    true,
+                    Box::new(QuickLook),
+                    cx,
+                )));
+            }
+            if one_file {
+                parts.push(Some(self.preview_as_menu(cx)));
+                parts.push(Some(item(
+                    "m-edit",
+                    Icon::Edit,
+                    "Edit as text",
+                    "",
+                    true,
+                    Box::new(EditText),
+                    cx,
+                )));
+            }
+            if one_book {
+                parts.push(Some(item(
+                    "m-read-book",
+                    Icon::Book,
+                    "Read and edit the book",
+                    "",
+                    true,
+                    Box::new(ReadBook),
+                    cx,
+                )));
+                parts.push(Some(item(
+                    "m-check-book",
+                    Icon::Check,
+                    "Check the book",
+                    "",
+                    true,
+                    Box::new(CheckBook),
                     cx,
                 )));
             }
@@ -723,61 +796,32 @@ impl Pane {
                     )));
                 }
             }
+            if self.src != "pc" && one_file {
+                parts.push(Some(item(
+                    "m-download",
+                    Icon::Save,
+                    DOWNLOAD,
+                    "",
+                    true,
+                    Box::new(Download),
+                    cx,
+                )));
+            }
             parts.push(None);
-            // A folder right-clicked alone: its scripts run in it, as if it were open.
-            let at = match self.chosen().as_slice() {
-                [e] if e.dir => Some(e.path.clone()),
-                _ => None,
-            };
-            parts.push(Some(self.script_menu("m-script-item", at, cx)));
-            if one_file {
-                parts.push(Some(item(
-                    "m-edit",
-                    Icon::Edit,
-                    "Edit as text",
-                    "",
-                    true,
-                    Box::new(EditText),
-                    cx,
-                )));
-            }
-            if one_book {
-                parts.push(Some(item(
-                    "m-read-book",
-                    Icon::Book,
-                    "Read and edit the book",
-                    "",
-                    true,
-                    Box::new(ReadBook),
-                    cx,
-                )));
-                parts.push(Some(item(
-                    "m-check-book",
-                    Icon::Check,
-                    "Check the book",
-                    "",
-                    true,
-                    Box::new(CheckBook),
-                    cx,
-                )));
-            }
-            if one && self.found.is_some() {
-                parts.push(Some(item(
-                    "m-location",
-                    Icon::Folder,
-                    if one_dir.is_some() {
-                        "Open folder location"
+            if can_change && (one || self.found.is_none()) {
+                parts.push(Some(item_s(
+                    "m-rename",
+                    Icon::Rename,
+                    if many {
+                        format!("Rename {n} items…").into()
                     } else {
-                        "Open file location"
+                        "Rename…".into()
                     },
-                    "",
+                    "F2",
                     true,
-                    Box::new(OpenLocation),
+                    Box::new(Rename),
                     cx,
                 )));
-            }
-            if one_file {
-                parts.push(Some(self.preview_as_menu(cx)));
             }
             if one_packed && can_change {
                 parts.push(Some(item(
@@ -790,55 +834,39 @@ impl Pane {
                     cx,
                 )));
             }
-            // Open already opens in the default app what Ferry doesn't open itself: then the
-            // default app isn't offered again (on Windows and Linux, it's Quick Look's place).
-            let inside = one_file && self.chosen().first().is_some_and(|e| self.opens_inside(e));
-            if one_file && (mac || inside) {
-                parts.push(Some(item(
-                    "m-look",
-                    Icon::Preview,
-                    QUICK_LOOK,
+            if self.can_archive() {
+                parts.push(Some(item_s(
+                    "m-archive-zip",
+                    Icon::FilePlus,
+                    if many {
+                        format!("Archive {n} items as ZIP…").into()
+                    } else {
+                        "Archive as ZIP…".into()
+                    },
                     "",
                     true,
-                    Box::new(QuickLook),
+                    Box::new(ArchiveAsZip),
                     cx,
                 )));
             }
-            // Elsewhere, Quick Look already opens the file in its default app.
-            if mac && inside {
-                parts.push(Some(item(
-                    "m-in-app",
-                    Icon::OpenOut,
-                    "Open in default app",
-                    "",
-                    true,
-                    Box::new(OpenInApp),
-                    cx,
-                )));
-            }
-            if one_dir.is_some() {
-                parts.push(Some(item(
-                    "m-tab",
-                    Icon::NewTab,
-                    "Open in new tab",
-                    "",
-                    true,
-                    Box::new(OpenInTab),
-                    cx,
-                )));
-                if self.src == "pc" {
-                    parts.push(Some(item(
-                        "m-fav-item",
-                        Icon::Star,
-                        "Add to Favourites",
-                        "",
-                        true,
-                        Box::new(AddFav),
-                        cx,
-                    )));
-                }
-            }
+            // A folder right-clicked alone: its scripts run in it, as if it were open.
+            let at = match self.chosen().as_slice() {
+                [e] if e.dir => Some(e.path.clone()),
+                _ => None,
+            };
+            parts.push(Some(self.script_menu("m-script-item", at, cx)));
             parts.push(None);
+            if one_dir.is_some() && self.src == "pc" {
+                parts.push(Some(item(
+                    "m-fav-item",
+                    Icon::Star,
+                    "Add to Favourites",
+                    "",
+                    true,
+                    Box::new(AddFav),
+                    cx,
+                )));
+            }
             if self.on_disk() && one {
                 parts.push(Some(item(
                     "m-info",
@@ -879,172 +907,177 @@ impl Pane {
             }
             m = m.children(tidy(parts, || separator(t).into_any_element()));
         } else {
-            m = m
-                // A Search tab's results aren't a folder to make or paste things in, nor is
-                // a folder inside an archive.
-                .when(!self.is_search() && can_change, |m| {
-                    m.child(item(
-                        "m-new",
-                        Icon::FolderPlus,
-                        "New folder…",
-                        keys("⇧⌘N", "Ctrl+Shift+N"),
-                        true,
-                        Box::new(NewFolder),
-                        cx,
-                    ))
-                    .child(item(
-                        "m-new-file",
-                        Icon::FileText,
-                        "New text file…",
+            // As an item's: putting things in the folder, how it's shown, working on what's in
+            // it, the second pane, and the folder itself.
+            let mut parts: Vec<Option<gpui::AnyElement>> = Vec::new();
+            // A Search tab's results aren't a folder to make or paste things in, nor is
+            // a folder inside an archive.
+            if !self.is_search() && can_change {
+                parts.push(Some(item(
+                    "m-new",
+                    Icon::FolderPlus,
+                    "New folder…",
+                    keys("⇧⌘N", "Ctrl+Shift+N"),
+                    true,
+                    Box::new(NewFolder),
+                    cx,
+                )));
+                parts.push(Some(item(
+                    "m-new-file",
+                    Icon::FileText,
+                    "New text file…",
+                    "",
+                    true,
+                    Box::new(NewTextFile),
+                    cx,
+                )));
+                parts.push(Some(item_s(
+                    "m-paste",
+                    Icon::Paste,
+                    self.paste_label.clone(),
+                    keys("⌘V", "Ctrl+V"),
+                    true,
+                    Box::new(Paste),
+                    cx,
+                )));
+                if self.src != "pc" {
+                    parts.push(Some(item(
+                        "m-upload",
+                        Icon::Upload,
+                        "Upload files…",
                         "",
                         true,
-                        Box::new(NewTextFile),
+                        Box::new(Upload),
                         cx,
-                    ))
-                    .when(self.src != "pc", |m| {
-                        m.child(item(
-                            "m-upload",
-                            Icon::Upload,
-                            "Upload files…",
-                            "",
-                            true,
-                            Box::new(Upload),
-                            cx,
-                        ))
-                    })
-                    .child(item_s(
-                        "m-paste",
-                        Icon::Paste,
-                        self.paste_label.clone(),
-                        keys("⌘V", "Ctrl+V"),
-                        true,
-                        Box::new(Paste),
-                        cx,
-                    ))
-                })
-                .child(item(
-                    "m-refresh",
-                    Icon::Refresh,
-                    if self.listed.is_some() {
-                        "List these files again"
-                    } else if self.is_search() {
-                        "Search again"
-                    } else {
-                        "List again"
-                    },
-                    "",
-                    true,
-                    Box::new(Refresh),
+                    )));
+                }
+            }
+            parts.push(None);
+            parts.push(Some(self.sort_menu(cx)));
+            parts.push(Some(self.group_menu(cx)));
+            parts.push(Some(item(
+                "m-hidden",
+                Icon::Eye,
+                if self.hidden {
+                    "Hide hidden files"
+                } else {
+                    "Show hidden files"
+                },
+                keys("⌘.", "Ctrl+."),
+                true,
+                Box::new(ToggleHidden),
+                cx,
+            )));
+            parts.push(Some(item(
+                "m-refresh",
+                Icon::Refresh,
+                if self.listed.is_some() {
+                    "List these files again"
+                } else if self.is_search() {
+                    "Search again"
+                } else {
+                    "List again"
+                },
+                "",
+                true,
+                Box::new(Refresh),
+                cx,
+            )));
+            parts.push(None);
+            if can_change {
+                parts.push(Some(item(
+                    "m-replace",
+                    Icon::Replace,
+                    "Find and replace in names…",
+                    keys("⌥⌘F", "Ctrl+Alt+F"),
+                    !self.entries.is_empty() && self.found.is_none(),
+                    Box::new(ReplaceNames),
                     cx,
-                ))
-                .when(can_change, |m| {
-                    m.child(item(
-                        "m-replace",
-                        Icon::Replace,
-                        "Find and replace in names…",
-                        keys("⌥⌘F", "Ctrl+Alt+F"),
-                        !self.entries.is_empty() && self.found.is_none(),
-                        Box::new(ReplaceNames),
-                        cx,
-                    ))
-                })
-                .child(self.script_menu("m-script", None, cx))
-                .child(item(
-                    "m-copy-here",
-                    Icon::Path,
-                    "Copy path",
-                    "",
-                    true,
-                    Box::new(CopyPath),
-                    cx,
-                ))
-                .child(item(
-                    "m-info-here",
-                    Icon::Info,
-                    PROPERTIES,
-                    keys("⌘I", "Ctrl+I"),
-                    self.on_disk(),
-                    Box::new(GetInfo),
-                    cx,
-                ))
-                .child(item(
-                    "m-fav",
-                    Icon::Star,
-                    "Add this folder to Favourites",
-                    "",
-                    self.src == "pc",
-                    Box::new(AddFav),
-                    cx,
-                ))
-                .child(separator(t))
-                .child(self.sort_menu(cx))
-                .child(self.group_menu(cx))
-                .child(item(
-                    "m-hidden",
-                    Icon::Eye,
-                    if self.hidden {
-                        "Hide hidden files"
-                    } else {
-                        "Show hidden files"
-                    },
-                    keys("⌘.", "Ctrl+."),
-                    true,
-                    Box::new(ToggleHidden),
-                    cx,
-                ))
-                .child(item(
-                    "m-split",
+                )));
+            }
+            parts.push(Some(item(
+                "m-dupes",
+                Icon::Copy,
+                "Find duplicates…",
+                "",
+                true,
+                Box::new(crate::app::FindDupes),
+                cx,
+            )));
+            parts.push(Some(item(
+                "m-import",
+                Icon::ArrowDown,
+                "Import photos from here…",
+                "",
+                true,
+                Box::new(crate::app::ImportPhotos),
+                cx,
+            )));
+            parts.push(Some(self.script_menu("m-script", None, cx)));
+            parts.push(None);
+            parts.push(Some(item(
+                "m-split",
+                Icon::Columns,
+                if split {
+                    "Hide the second pane"
+                } else {
+                    "Show a second pane"
+                },
+                keys("⌘\\", "Ctrl+\\"),
+                true,
+                Box::new(crate::app::Split),
+                cx,
+            )));
+            // Only with a second pane to compare with.
+            if split {
+                parts.push(Some(item(
+                    "m-compare",
                     Icon::Columns,
-                    if split {
-                        "Hide the second pane"
-                    } else {
-                        "Show a second pane"
-                    },
-                    keys("⌘\\", "Ctrl+\\"),
+                    "Compare with the other pane",
+                    "",
                     true,
-                    Box::new(crate::app::Split),
+                    Box::new(crate::app::CompareMarks),
                     cx,
-                ))
-                .child(separator(t))
-                .child(item(
-                    "m-dupes",
+                )));
+                parts.push(Some(item(
+                    "m-sync",
                     Icon::Copy,
-                    "Find duplicates…",
+                    "Sync to the other pane…",
                     "",
                     true,
-                    Box::new(crate::app::FindDupes),
+                    Box::new(crate::app::SyncOther),
                     cx,
-                ))
-                // Only with a second pane to compare with.
-                .when(split, |m| {
-                    m.child(item(
-                        "m-compare",
-                        Icon::Columns,
-                        "Compare with the other pane",
-                        "",
-                        true,
-                        Box::new(crate::app::CompareMarks),
-                        cx,
-                    ))
-                    .child(item(
-                        "m-sync",
-                        Icon::Copy,
-                        "Sync to the other pane…",
-                        "",
-                        true,
-                        Box::new(crate::app::SyncOther),
-                        cx,
-                    ))
-                })
-                .child(item(
-                    "m-import",
-                    Icon::ArrowDown,
-                    "Import photos from here…",
-                    "",
-                    true,
-                    Box::new(crate::app::ImportPhotos),
-                    cx,
-                ));
+                )));
+            }
+            parts.push(None);
+            parts.push(Some(item(
+                "m-copy-here",
+                Icon::Path,
+                "Copy path",
+                "",
+                true,
+                Box::new(CopyPath),
+                cx,
+            )));
+            parts.push(Some(item(
+                "m-fav",
+                Icon::Star,
+                "Add this folder to Favourites",
+                "",
+                self.src == "pc",
+                Box::new(AddFav),
+                cx,
+            )));
+            parts.push(Some(item(
+                "m-info-here",
+                Icon::Info,
+                PROPERTIES,
+                keys("⌘I", "Ctrl+I"),
+                self.on_disk(),
+                Box::new(GetInfo),
+                cx,
+            )));
+            m = m.children(tidy(parts, || separator(t).into_any_element()));
         }
         let menu = deferred(anchored().position(at).snap_to_window().child(
             m.id("menu").occlude().on_mouse_down_out(cx.listener(
@@ -1070,7 +1103,7 @@ impl Pane {
 
 /// The menu's items with `None` made a line between groups: never two lines together, nor one
 /// at the top or bottom, as a group may have nothing left in it.
-fn tidy<T>(parts: Vec<Option<T>>, line: impl Fn() -> T) -> Vec<T> {
+pub(super) fn tidy<T>(parts: Vec<Option<T>>, line: impl Fn() -> T) -> Vec<T> {
     let mut out = Vec::new();
     let mut gap = false;
     for p in parts {

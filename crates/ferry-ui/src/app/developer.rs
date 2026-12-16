@@ -369,6 +369,7 @@ impl Ferry {
                     |this, i, window, cx| this.disconnect_db(i, window, cx),
                 ))
             })
+            .child(crate::widgets::separator(t))
             .child(item(
                 "dev-db-edit",
                 Icon::Edit,

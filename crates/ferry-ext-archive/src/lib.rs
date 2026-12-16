@@ -25,7 +25,7 @@
 mod convert;
 pub mod rar;
 
-pub use convert::{to_zip, to_zip_in, zip_name};
+pub use convert::{rar_to_zip, to_zip, to_zip_in, zip_name};
 pub use rar::ReadSeek;
 
 use std::cell::RefCell;

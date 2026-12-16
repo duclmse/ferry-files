@@ -274,16 +274,6 @@ impl Browse {
             let reveal = picked.first().map(|e| platform::native(&e.path));
             m = m
                 .child(menu_item(
-                    "bm-rename",
-                    Icon::Rename,
-                    "Rename…",
-                    "F2",
-                    one,
-                    t,
-                    act(Browse::start_rename),
-                ))
-                .child(separator(t))
-                .child(menu_item(
                     "bm-reveal",
                     Icon::OpenOut,
                     show_in,
@@ -295,6 +285,16 @@ impl Browse {
                             cx.reveal_path(p);
                         }
                     },
+                ))
+                .child(separator(t))
+                .child(menu_item(
+                    "bm-rename",
+                    Icon::Rename,
+                    "Rename…",
+                    "F2",
+                    one,
+                    t,
+                    act(Browse::start_rename),
                 ))
                 .child(separator(t))
                 .child(danger_menu_item(
@@ -320,6 +320,7 @@ impl Browse {
                     t,
                     act(Browse::start_new_folder),
                 ))
+                .child(separator(t))
                 .child(menu_item(
                     "bm-hidden",
                     Icon::Eye,

@@ -285,8 +285,9 @@ impl Ferry {
         cx.notify();
     }
 
-    /// A sidebar folder's menu: ways to open it, where else to see it, its path, Favourites,
-    /// and Eject for a disk that can be taken out.
+    /// A sidebar folder's menu: ways to open it and where else to see it, what goes in
+    /// it, its path, Favourites and properties, Eject for a disk that can be taken out, and
+    /// renaming and deleting it.
     pub(in crate::app) fn place_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (at, row, src, path) = self.place_menu.clone()?;
         let t = theme(cx);
@@ -339,49 +340,6 @@ impl Ferry {
                 }),
             ));
         }
-        m = m.child(crate::widgets::separator(t));
-        // What goes in it: done by the active pane, gone there first. Nothing goes on an
-        // Everything or fsd server, nor at the top of an MTP phone (its storages).
-        let writable = self.conns.iter().find(|c| c.id == src).is_none_or(|c| {
-            !matches!(c.transport, "everything" | "fsd") && !(c.transport == "mtp" && path == "/")
-        });
-        let in_it: [(&str, Icon, &str, Box<dyn gpui::Action>); 3] = [
-            (
-                "place-paste",
-                Icon::Paste,
-                "Paste",
-                Box::new(crate::pane::Paste),
-            ),
-            (
-                "place-new-folder",
-                Icon::FolderPlus,
-                "New folder…",
-                Box::new(crate::pane::NewFolder),
-            ),
-            (
-                "place-new-file",
-                Icon::FileText,
-                "New text file…",
-                Box::new(crate::pane::NewTextFile),
-            ),
-        ];
-        for (id, i, label, action) in in_it {
-            let (s, p) = (src.clone(), path.clone());
-            m = m.child(crate::widgets::menu_item(
-                id,
-                i,
-                label,
-                "",
-                writable,
-                t,
-                cx.listener(move |this, _, window, cx| {
-                    close(this, cx);
-                    this.go(s.clone(), p.clone(), window, cx);
-                    window.dispatch_action(action.boxed_clone(), cx);
-                }),
-            ));
-        }
-        m = m.child(crate::widgets::separator(t));
         if mac {
             let p = path.clone();
             m = m.child(crate::widgets::menu_item(
@@ -420,6 +378,49 @@ impl Ferry {
                 }),
             ));
         }
+        m = m.child(crate::widgets::separator(t));
+        // What goes in it: done by the active pane, gone there first. Nothing goes on an
+        // Everything or fsd server, nor at the top of an MTP phone (its storages).
+        let writable = self.conns.iter().find(|c| c.id == src).is_none_or(|c| {
+            !matches!(c.transport, "everything" | "fsd") && !(c.transport == "mtp" && path == "/")
+        });
+        let in_it: [(&str, Icon, &str, Box<dyn gpui::Action>); 3] = [
+            (
+                "place-new-folder",
+                Icon::FolderPlus,
+                "New folder…",
+                Box::new(crate::pane::NewFolder),
+            ),
+            (
+                "place-new-file",
+                Icon::FileText,
+                "New text file…",
+                Box::new(crate::pane::NewTextFile),
+            ),
+            (
+                "place-paste",
+                Icon::Paste,
+                "Paste",
+                Box::new(crate::pane::Paste),
+            ),
+        ];
+        for (id, i, label, action) in in_it {
+            let (s, p) = (src.clone(), path.clone());
+            m = m.child(crate::widgets::menu_item(
+                id,
+                i,
+                label,
+                "",
+                writable,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    this.go(s.clone(), p.clone(), window, cx);
+                    window.dispatch_action(action.boxed_clone(), cx);
+                }),
+            ));
+        }
+        m = m.child(crate::widgets::separator(t));
         let p = path.clone();
         m = m.child(crate::widgets::menu_item(
             "place-path",
@@ -439,6 +440,31 @@ impl Ferry {
             }),
         ));
         if mac {
+            let fav = self.favs.contains(&path);
+            let p = path.clone();
+            m = m.child(crate::widgets::menu_item(
+                "place-fav",
+                Icon::Star,
+                if fav {
+                    "Remove from Favourites"
+                } else {
+                    "Add to Favourites"
+                },
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    if this.favs.contains(&p) {
+                        this.favs.retain(|f| *f != p);
+                    } else {
+                        this.favs.push(p.clone());
+                    }
+                    this.remember(cx);
+                }),
+            ));
+        }
+        if mac {
             let p = path.clone();
             m = m.child(crate::widgets::menu_item(
                 "place-info",
@@ -453,6 +479,23 @@ impl Ferry {
                     pane.update(cx, |pane, cx| pane.show_info(p.clone(), cx));
                 }),
             ));
+        }
+        if mac && self.devices.ejectable.contains(&path) {
+            let p = path.clone();
+            m = m
+                .child(crate::widgets::separator(t))
+                .child(crate::widgets::menu_item(
+                    "place-eject",
+                    Icon::Eject,
+                    format!("Eject {}", ferry_core::device::basename(&path)),
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        this.eject(p.clone(), cx);
+                    }),
+                ));
         }
         // The folder itself, unless it stays put: a device's top, a disk, or a folder the
         // device names (Home, Storage).
@@ -505,50 +548,6 @@ impl Ferry {
                     pane.read(cx).focus(window);
                 }),
             ));
-        }
-        if mac {
-            let fav = self.favs.contains(&path);
-            let p = path.clone();
-            m = m
-                .child(crate::widgets::separator(t))
-                .child(crate::widgets::menu_item(
-                    "place-fav",
-                    Icon::Star,
-                    if fav {
-                        "Remove from Favourites"
-                    } else {
-                        "Add to Favourites"
-                    },
-                    "",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        close(this, cx);
-                        if this.favs.contains(&p) {
-                            this.favs.retain(|f| *f != p);
-                        } else {
-                            this.favs.push(p.clone());
-                        }
-                        this.remember(cx);
-                    }),
-                ));
-        }
-        if mac && self.devices.ejectable.contains(&path) {
-            let p = path.clone();
-            m = m
-                .child(crate::widgets::separator(t))
-                .child(crate::widgets::menu_item(
-                    "place-eject",
-                    Icon::Eject,
-                    format!("Eject {}", ferry_core::device::basename(&path)),
-                    "",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        close(this, cx);
-                        this.eject(p.clone(), cx);
-                    }),
-                ));
         }
         Some(
             gpui::deferred(

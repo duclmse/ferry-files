@@ -213,6 +213,22 @@ impl Preview {
                 }),
             ))
             .child(menu_item(
+                "pic-more-keep",
+                tick(keep),
+                "Keep zoom between pictures",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    let mut p = crate::settings::prefs(cx);
+                    p.pic_keep_view = !p.pic_keep_view;
+                    this.set_prefs(p, cx);
+                }),
+            ))
+            .child(separator(t))
+            .child(heading("Slideshow"))
+            .child(menu_item(
                 "pic-more-slides",
                 tick(self.tools.slide.is_some()),
                 "Slideshow",
@@ -223,9 +239,7 @@ impl Preview {
                     close(this);
                     this.toggle_slideshow(window, cx);
                 }),
-            ))
-            .child(separator(t))
-            .child(heading("Slideshow"));
+            ));
         for (k, s) in SLIDE_SECS.iter().enumerate() {
             let s = *s;
             m = m.child(menu_item(
@@ -278,21 +292,6 @@ impl Preview {
             ));
         }
         m = m
-            .child(separator(t))
-            .child(menu_item(
-                "pic-more-keep",
-                tick(keep),
-                "Keep zoom between pictures",
-                "",
-                true,
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    close(this);
-                    let mut p = crate::settings::prefs(cx);
-                    p.pic_keep_view = !p.pic_keep_view;
-                    this.set_prefs(p, cx);
-                }),
-            ))
             .child(separator(t))
             .child(menu_item(
                 "pic-more-save-turn",

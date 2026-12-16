@@ -578,40 +578,28 @@ impl Pane {
             .on_click(click)
     }
 
-    /// The pane's notice, as a card for the stack of them at the window's bottom right.
-    pub(crate) fn notice_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let t = theme(cx);
-        let line = |color: gpui::Rgba| {
-            // Edged in its colour, so it stands apart from the cards around it.
-            let edge = gpui::Rgba { a: 0.45, ..color };
+    /// The pane's work going on, as a row for the window's notifications.
+    pub(crate) fn doing_line(&self, t: crate::theme::Theme) -> Option<gpui::AnyElement> {
+        let line = || {
             div()
                 .w_full()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(crate::theme::size::r8())
-                .border_1()
-                .border_color(edge)
-                .bg(t.overlay)
-                .shadow(t.floating())
-                .text_sm()
-                .text_color(color)
+                .py_1p5()
+                .border_t_1()
+                .border_color(t.line)
+                .text_color(t.muted)
         };
-        let dismiss = cx.listener(|this, _, _, cx| {
-            this.notice = None;
-            cx.notify();
-        });
         Some(match self.notice.as_ref()? {
-            Notice::Working(w) => line(t.muted).child(format!("{w}…")).into_any_element(),
+            Notice::Working(w) => line().child(format!("{w}…")).into_any_element(),
             Notice::Counting(w, m) => {
                 let (done, total) = (m.done(), m.total.max(1));
                 let frac = done.min(total) as f32 / total as f32;
                 let stopping = m.stopped();
                 let stop = m.clone();
-                line(t.muted)
+                line()
                     .child(
                         div()
                             .flex_1()
@@ -621,6 +609,8 @@ impl Pane {
                             .gap_1()
                             .child(if stopping {
                                 format!("{w}: stopping after the one it's on…")
+                            } else if m.percent {
+                                format!("{w}: {done}%…")
                             } else {
                                 format!("{w}: {done} of {total}…")
                             })
@@ -649,77 +639,7 @@ impl Pane {
                     ))
                     .into_any_element()
             }
-            Notice::Error(e) => line(t.danger)
-                .child(div().flex_1().min_w_0().child(e.clone()))
-                .child(icon_button(
-                    "dismiss",
-                    Icon::Close,
-                    "Dismiss",
-                    true,
-                    t,
-                    dismiss,
-                ))
-                .into_any_element(),
-            Notice::Again(m, error, again) => {
-                let again = again.clone();
-                line(if *error { t.danger } else { t.muted })
-                    .child(div().flex_1().min_w_0().child(m.clone()))
-                    .child(
-                        div()
-                            .id("retry-tip")
-                            .tooltip(|_, cx| {
-                                crate::widgets::Tip::view(
-                                    "Run it again: files already copied are counted as done".into(),
-                                    cx,
-                                )
-                            })
-                            .child(word_button(
-                                "retry",
-                                Some(Icon::Restore),
-                                "Retry",
-                                false,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.notice = None;
-                                    cx.emit(PaneEvent::Retry(again.clone()));
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-                    .child(icon_button(
-                        "dismiss",
-                        Icon::Close,
-                        "Dismiss",
-                        true,
-                        t,
-                        dismiss,
-                    ))
-                    .into_any_element()
-            }
-            Notice::Done(m) => line(t.ok)
-                .child(div().flex_1().min_w_0().child(m.clone()))
-                .when(cfg!(feature = "fsd") && self.global.is_some(), |d| {
-                    d.child(icon_button(
-                        "save-found",
-                        Icon::Save,
-                        "Save everything found as an Everything file list (.efu)…",
-                        true,
-                        t,
-                        cx.listener(|_this, _, _, _cx| {
-                            #[cfg(feature = "fsd")]
-                            _this.save_found(_cx)
-                        }),
-                    ))
-                })
-                .child(icon_button(
-                    "dismiss",
-                    Icon::Close,
-                    "Dismiss",
-                    true,
-                    t,
-                    dismiss,
-                ))
-                .into_any_element(),
+            _ => return None,
         })
     }
 }

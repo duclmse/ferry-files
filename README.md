@@ -24,7 +24,8 @@ and finds any file on the computer as you type.
   in a file of Ferry's only your account can read (not encrypted).
 - **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar and gzip, read
   without unpacking. A locked one asks for its password, kept until Ferry quits.
-  Convert to ZIP makes a ZIP of the others.
+  Convert to ZIP makes a ZIP of the others, and Archive as ZIP makes one of
+  a folder or of everything picked.
 - **Preview** beside the files: pictures (zoom, turn, flip, full screen),
   video and audio streamed from any device (subtitles, pop-out window), text and
   code in colour, hex, PDFs (search, selectable text, links), fonts and EPUBs.

@@ -104,7 +104,7 @@ impl Pane {
 
     /// Shows the work just started as counted by `meter`, with Stop, while it's on: the count is
     /// drawn again a few times a second until the work is done.
-    fn counting(&mut self, doing: String, meter: Arc<Meter>, cx: &mut Context<Self>) {
+    pub(super) fn counting(&mut self, doing: String, meter: Arc<Meter>, cx: &mut Context<Self>) {
         self.notice = Some(Notice::Counting(doing, meter.clone()));
         cx.notify();
         cx.spawn(async move |this, cx| loop {

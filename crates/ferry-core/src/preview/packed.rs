@@ -347,8 +347,10 @@ pub fn zip_name(name: &str) -> String {
 }
 
 /// `name`, or when `taken` says it is, "x (2).zip", "x (3).zip"…
-#[cfg_attr(not(feature = "archive"), allow(dead_code))]
-fn untaken(name: &str, taken: impl Fn(&str) -> Result<bool, String>) -> Result<String, String> {
+pub(crate) fn untaken(
+    name: &str,
+    taken: impl Fn(&str) -> Result<bool, String>,
+) -> Result<String, String> {
     if !taken(name)? {
         return Ok(name.to_string());
     }
@@ -367,14 +369,42 @@ fn untaken(name: &str, taken: impl Fn(&str) -> Result<bool, String>) -> Result<S
 
 /// The archive at `path` on `dev` (`size` bytes) made a ZIP beside it, written through
 /// `Device::write_from` and never over a file already there (`x (2).zip` then). The ZIP's path,
-/// and how many files are in it. Stops between files once `stop` is set.
+/// and how many files are in it. Stops between files once `stop` is set. `far` is told how far it
+/// is, from 0 to 1: by the bytes read of the archive, or a RAR's files done.
 pub fn to_zip(
     dev: &Device,
     path: &str,
     size: u64,
     stop: &AtomicBool,
+    far: &dyn Fn(f64),
 ) -> Result<(String, u64), String> {
-    crate::preview::password::with(dev, path, || to_zip_now(dev, path, size, stop))
+    crate::preview::password::with(dev, path, || to_zip_now(dev, path, size, stop, far))
+}
+
+/// Tells `far` how much of `size` bytes was read through it.
+#[cfg(feature = "archive")]
+struct Counted<'a, R> {
+    r: R,
+    read: u64,
+    size: u64,
+    far: &'a dyn Fn(f64),
+}
+
+#[cfg(feature = "archive")]
+impl<R: std::io::Read> std::io::Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.r.read(buf)?;
+        self.read += n as u64;
+        (self.far)((self.read as f64 / self.size.max(1) as f64).min(1.0));
+        Ok(n)
+    }
+}
+
+#[cfg(feature = "archive")]
+impl<R: std::io::Seek> std::io::Seek for Counted<'_, R> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.r.seek(to)
+    }
 }
 
 fn to_zip_now(
@@ -382,6 +412,7 @@ fn to_zip_now(
     path: &str,
     size: u64,
     stop: &AtomicBool,
+    far: &dyn Fn(f64),
 ) -> Result<(String, u64), String> {
     #[cfg(feature = "archive")]
     {
@@ -393,18 +424,28 @@ fn to_zip_now(
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let n = match on_computer(dev, path) {
-            Some(file) => ferry_ext_archive::to_zip(&file, format, &tmp, stop)?,
-            None if format == ferry_ext_archive::Format::Rar => {
-                ferry_ext_archive::to_zip(&local(dev, path, size)?, format, &tmp, stop)?
-            }
-            None => ferry_ext_archive::to_zip_in(
-                &mut ranges(dev, path, size, format),
-                device::basename(path),
-                format,
-                &tmp,
-                stop,
-            )?,
+        let name = device::basename(path);
+        let n = if format == ferry_ext_archive::Format::Rar {
+            let file = local(dev, path, size)?;
+            // UnRAR reads the file itself, so this goes by the files done.
+            let total: u64 =
+                listing(dev, path, size).map_or(0, |l| l.items.iter().map(|i| i.size).sum());
+            let done = std::cell::Cell::new(0u64);
+            ferry_ext_archive::rar_to_zip(&file, &tmp, stop, &|bytes| {
+                done.set(done.get() + bytes);
+                far((done.get() as f64 / total.max(1) as f64).min(1.0));
+            })?
+        } else if let Some(file) = on_computer(dev, path) {
+            let r = std::fs::File::open(&file).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+            let read = 0;
+            let mut r =
+                std::io::BufReader::with_capacity(256 * 1024, Counted { r, read, size, far });
+            ferry_ext_archive::to_zip_in(&mut r, name, format, &tmp, stop)?
+        } else {
+            let r = ranges(dev, path, size, format);
+            let read = 0;
+            let mut r = Counted { r, read, size, far };
+            ferry_ext_archive::to_zip_in(&mut r, name, format, &tmp, stop)?
         };
         let dir = device::dirname(path);
         let put = untaken(&zip_name(device::basename(path)), |name| {
@@ -424,7 +465,7 @@ fn to_zip_now(
     }
     #[cfg(not(feature = "archive"))]
     {
-        let _ = (dev, path, size, stop);
+        let _ = (dev, path, size, stop, far);
         Err(NOT_BUILT.into())
     }
 }
@@ -492,7 +533,18 @@ pub(crate) mod tests {
         let f = zipped::extracted(&dev, &p, size, "hi.txt", &dir.join("x")).unwrap();
         assert_eq!(std::fs::read(f).unwrap(), b"hello");
 
-        let (made, n) = to_zip(&dev, &p, size, &AtomicBool::new(false)).unwrap();
+        let (made, n) = {
+            let far = std::cell::RefCell::new(vec![]);
+            let got = to_zip(&dev, &p, size, &AtomicBool::new(false), &|f| {
+                far.borrow_mut().push(f)
+            });
+            let far = far.into_inner();
+            assert!(
+                far.is_sorted() && far.last().is_some_and(|f| *f > 0.0),
+                "{far:?}"
+            );
+            got.unwrap()
+        };
         assert!(made.ends_with("/a (2).zip"), "{made}");
         assert_eq!(n, 1);
         assert_eq!(std::fs::read(dir.join("a.zip")).unwrap(), b"mine");

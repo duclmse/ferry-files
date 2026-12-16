@@ -56,10 +56,19 @@ const STOPPED: &str = "Stopped.";
 /// between files once `stop` is set. Nothing is left at `dst` when it fails or stops.
 pub fn to_zip(src: &Path, format: Format, dst: &Path, stop: &AtomicBool) -> Result<u64, String> {
     if format == Format::Rar {
-        let name = file_name(src);
-        return made(dst, |zip| from_rar(src, &name, zip, stop));
+        return rar_to_zip(src, dst, stop, &|_| {});
     }
     to_zip_in(&mut open(src)?, &file_name(src), format, dst, stop)
+}
+
+/// As `to_zip` for a RAR; `each` is told the size of each file once it's in the ZIP.
+pub fn rar_to_zip(
+    src: &Path,
+    dst: &Path,
+    stop: &AtomicBool,
+    each: &dyn Fn(u64),
+) -> Result<u64, String> {
+    made(dst, |zip| from_rar(src, &file_name(src), zip, stop, each))
 }
 
 /// As `to_zip`, from the archive `r` (named `archive`), read as it goes: a 7z or a tar. A RAR
@@ -130,7 +139,13 @@ fn copy(r: &mut dyn Read, zip: &mut Zip, name: &str) -> Result<(), String> {
         .map_err(|e| format!("{name}: {e}"))
 }
 
-fn from_rar(src: &Path, archive: &str, zip: &mut Zip, stop: &AtomicBool) -> Result<u64, String> {
+fn from_rar(
+    src: &Path,
+    archive: &str,
+    zip: &mut Zip,
+    stop: &AtomicBool,
+    each: &dyn Fn(u64),
+) -> Result<u64, String> {
     let mut n = 0;
     let mut a =
         crate::rar_open(src, |a| a.open_for_processing()).map_err(|e| rar_error(archive, e))?;
@@ -168,6 +183,7 @@ fn from_rar(src: &Path, archive: &str, zip: &mut Zip, stop: &AtomicBool) -> Resu
             let _ = std::fs::remove_file(&tmp);
             copied?
         };
+        each(size);
         n += 1;
     }
 }

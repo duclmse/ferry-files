@@ -75,13 +75,18 @@ Things to know:
   draws each one's `DbView::side_rows`. A click on a kept connection only picks
   it; Connect in its menu shows the view already open for it, and connects again
   only when that session no longer answers.
-- **Notices are at the bottom**, over the status bar: the pane's notice line,
-  and the notes of the database view, books, Search, Duplicates,
-  Backups and Settings. Form messages stay beside their buttons.
+- **Notices are in one panel, Notifications** (`app/notes.rs`), at the bottom
+  right over the status bar: what a pane says (`Pane::tell`), the notes of the
+  database view, books, Search, Duplicates, Backups and Settings (`told.rs`),
+  and work going on, with its progress. Don't draw a message as a card of its
+  own. The panel shows itself for 10 s when something is said (longer under the
+  pointer) and while work goes on; a click on the device in the status bar opens
+  or closes it. Its top, left and corner are dragged to resize it. Form messages
+  stay beside their buttons.
 - **Lists are kept in `ferry.settings.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
   `connections.json`.
-- **Saving fsd's results as `.efu`** is a button in the pane's line that says
+- **Saving fsd's results as `.efu`** is a button on the notification that says
   how many were found on the computer, not in the search line.
 - **A script's shortcut** opens Run script and runs it there, rather than in the
   pane's notice, and needs ⌘, ⌃ or ⌥ (or is a function key), so typing in a
@@ -184,7 +189,7 @@ it back to the workspace.
 | `keys.rs`                                                                             | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                             |
 | `search.rs`                                                                           | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                        |
 | `palette.rs`                                                                          | The command palette (⇧⌘P): actions, places, and fsd's search.                                                                                                                                                                                                                                                                                                                                         |
-| `ask.rs`, `password_ask.rs`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's password (`password_ask`).                                                                                                                                                                                                                                                                                    |
+| `ask.rs`, `password_ask.rs`, `name_ask.rs`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's password (`password_ask`); the name of a file about to be made (`name_ask`).                                                                                                                                                                                                                                                                                    |
 | `servers.rs`                                                                          | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                    |
 | `text_field.rs`                                                                       | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                    |
 | `widgets.rs`, `icons.rs`, `theme.rs`                                                  | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                |
@@ -343,7 +348,12 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   PDFium's RGBA swapped). Put it `absolute().inset_0()` with
   `ObjectFit::Contain` to fit a box.
 - **Menus** are `deferred(anchored().position(..))`, closed by
-  `on_mouse_down_out`. **Drag and drop**: `.on_drag(value, preview)` and
+  `on_mouse_down_out`. Related items go together, with a line between groups, in
+  this order: opening it, looking at or editing what's in it, copying and moving
+  it, changing it, Favourites and Properties, and deleting it last. A setting
+  sits with what it sets. Where items come and go, list them as `parts` with
+  `None` between groups and draw them with `pane::menu::tidy`, which leaves out
+  the line of an empty group. **Drag and drop**: `.on_drag(value, preview)` and
   `.on_drop::<T>(..)`; files from the system arrive as `ExternalPaths`.
 - **Traits for methods**: `focus_handle` needs `gpui::Focusable` in scope.
 - **Light and dark**: the `Theme` global (`theme(cx)`), set again from

@@ -42,6 +42,7 @@ mod developer;
 mod devices;
 mod events;
 mod history;
+mod notes;
 mod panels;
 mod servers;
 mod sidebar;
@@ -440,15 +441,9 @@ pub struct Ferry {
     note: Option<(String, bool)>,
     teller: crate::told::Teller,
     jobs: Vec<Job>,
-    /// The notifications so far, newest last (`transfers::HISTORY_MAX` at most), what each
-    /// pane's notice said when last seen, and whether the list of them is open.
-    history: std::collections::VecDeque<transfers::Logged>,
-    notices_seen: std::collections::HashMap<gpui::EntityId, String>,
-    history_open: bool,
-    /// What views told (`told.rs`), as cards: who told it, the note, whether it's work going on,
-    /// and a number, so a card fades only if it's still the one it was.
-    told: Vec<(gpui::EntityId, crate::told::Note, bool, u64)>,
-    told_n: u64,
+    /// The notifications, and the work each pane had going on when last seen.
+    notes: Entity<notes::Notes>,
+    doing_seen: std::collections::HashMap<gpui::EntityId, String>,
     next_job: u32,
     /// Copies and moves not finished when Ferry last quit, offered under the panes to resume.
     paused: Vec<crate::pane::Again>,
@@ -674,7 +669,22 @@ impl Ferry {
         });
         let theme_sub = cx.observe_global::<Theme>(|_, cx| cx.refresh_windows());
         cx.set_global(crate::told::Told::default());
-        let told_sub = cx.observe_global::<crate::told::Told>(|this, cx| this.take_told(cx));
+        let notes = cx.new(notes::Notes::new);
+        let retry_sub = cx.subscribe(&notes, |this, _, ev: &notes::RetryCopy, cx| {
+            let a = ev.1.clone();
+            // Its tab closed since: told about in the active one.
+            let pane = ev.0.upgrade().unwrap_or_else(|| this.active_pane());
+            this.transfer_with(
+                a.src,
+                a.paths,
+                pane,
+                Some(a.to),
+                a.moving,
+                a.replace,
+                true,
+                cx,
+            );
+        });
         // The folders left last time, unless one was asked for. Whether they're still there is
         // looked at off the UI thread (`skip_gone`): a network path that's gone can take a
         // minute to answer.
@@ -761,11 +771,8 @@ impl Ferry {
             note,
             teller: Default::default(),
             jobs: vec![],
-            history: Default::default(),
-            notices_seen: Default::default(),
-            history_open: false,
-            told: vec![],
-            told_n: 0,
+            notes,
+            doing_seen: Default::default(),
             next_job: 1,
             paused: saved.unfinished.clone(),
             quitting: false,
@@ -809,7 +816,7 @@ impl Ferry {
                 appearance,
                 prefs_sub,
                 theme_sub,
-                told_sub,
+                retry_sub,
                 release,
                 quit,
                 Self::script_keys(cx),
@@ -948,6 +955,7 @@ impl Render for Ferry {
         self.teller.hand_on(id, &mut self.note, "Devices", cx);
         let asked = crate::ask::layer(window, cx);
         let password = crate::password_ask::layer(window, cx);
+        let naming = crate::name_ask::layer(window, cx);
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.
@@ -1244,7 +1252,7 @@ impl Render for Ferry {
                     })
             )
             // Notifications float at the bottom right, under the settings when they're open.
-            .children(self.notifications(cx))
+            .child(self.notifications(cx))
             .when_some(
                 self.settings.as_ref().map(|s| s.0.clone()),
                 |d, settings| {
@@ -1338,6 +1346,7 @@ impl Render for Ferry {
             })
             // A question over everything, the form included.
             .children(password)
+            .children(naming)
             .children(asked)
     }
 }

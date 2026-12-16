@@ -626,7 +626,6 @@ impl SettingsView {
                 cx,
                 |this, id, cx| this.listen(id, true, cx),
             ))
-            .child(crate::widgets::separator(t))
             .child(item(
                 "key-m-reset",
                 Icon::Restore,

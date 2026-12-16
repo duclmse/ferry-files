@@ -349,6 +349,22 @@ impl Ferry {
                 }),
             ));
         }
+        m = m.child(crate::widgets::menu_item(
+            "side-all",
+            Icon::Blank,
+            "Show all sections",
+            "",
+            !hidden.is_empty(),
+            t,
+            cx.listener(|this, _, _, cx| {
+                let mut p = prefs(cx);
+                p.side_hidden.clear();
+                cx.set_global(p);
+                this.side_menu = None;
+                this.remember(cx);
+                cx.notify();
+            }),
+        ));
         let follow = crate::settings::prefs_ref(cx).follow_folder;
         m = m
             .child(crate::widgets::separator(t))
@@ -366,24 +382,6 @@ impl Ferry {
                     this.side_menu = None;
                     this.remember(cx);
                     this.side_follow(cx);
-                    cx.notify();
-                }),
-            ));
-        m = m
-            .child(crate::widgets::separator(t))
-            .child(crate::widgets::menu_item(
-                "side-all",
-                Icon::Blank,
-                "Show all sections",
-                "",
-                !hidden.is_empty(),
-                t,
-                cx.listener(|this, _, _, cx| {
-                    let mut p = prefs(cx);
-                    p.side_hidden.clear();
-                    cx.set_global(p);
-                    this.side_menu = None;
-                    this.remember(cx);
                     cx.notify();
                 }),
             ));
