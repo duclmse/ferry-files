@@ -52,15 +52,18 @@ impl Tunnel {
     pub fn open(via: &Address, host: &str, port: u16) -> Result<Tunnel> {
         let to = target(host, port)?;
         let local = free_port()?;
-        Tunnel::start(via, via.forward(local, &to), local, &to)
+        Tunnel::start(via, via.forward(local, &to), local, &to, taken)
     }
 
-    /// Runs `ssh`, made by `Address::forward(local, to)`, and waits until it's forwarding.
+    /// Runs `ssh`, made by `Address::forward(local, to)`, and waits until it's forwarding:
+    /// `taken(local)` twice in a row, as a process Ferry is starting just then holds a copy of
+    /// the socket that found the port for a few milliseconds, before `ssh` listens.
     fn start(
         via: &Address,
         mut ssh: std::process::Command,
         local: u16,
         to: &str,
+        taken: impl Fn(u16) -> bool,
     ) -> Result<Tunnel> {
         let mut child = ssh
             .stdin(Stdio::null())
@@ -86,6 +89,7 @@ impl Tunnel {
             local: SocketAddr::from((Ipv4Addr::LOCALHOST, local)),
         };
         let started = Instant::now();
+        let mut before = false;
         loop {
             if let Ok(Some(_)) = t.child.try_wait() {
                 // Its last words, once the reader has them.
@@ -93,9 +97,11 @@ impl Tunnel {
                 let said = said.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 return Err(failed(via, to, &said));
             }
-            if taken(local) {
+            let now = taken(local);
+            if now && before {
                 return Ok(t);
             }
+            before = now;
             if started.elapsed() > WAIT {
                 return Err(format!(
                     "{} took too long to open the tunnel. Try again, or connect without SSH.",
@@ -207,7 +213,29 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         assert!(taken(port));
         drop(l);
-        assert!(!taken(port));
+        // A process another test is starting holds a copy of the socket for a few milliseconds.
+        let dropped = Instant::now();
+        while taken(port) {
+            assert!(dropped.elapsed() < Duration::from_secs(5), "still taken");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A port taken for a moment isn't `ssh` listening yet.
+    #[cfg(unix)]
+    #[test]
+    fn a_port_taken_for_a_moment_is_not_the_tunnel() {
+        let via = Address::parse("nobody@127.0.0.1:1").unwrap();
+        let mut ssh = std::process::Command::new("sleep");
+        ssh.arg("60");
+        let checks = std::cell::Cell::new(0);
+        let seen = [true, false, true, true];
+        let taken = |_| {
+            checks.set(checks.get() + 1);
+            seen[checks.get() - 1]
+        };
+        assert!(Tunnel::start(&via, ssh, 1, "db:5432", taken).is_ok());
+        assert_eq!(checks.get(), seen.len());
     }
 
     /// `ssh` that can't reach its server says so, rather than waiting.
@@ -246,7 +274,7 @@ mod tests {
         ssh.arg("-o")
             .arg(format!("UserKnownHostsFile={}", known.path().display()))
             .args(made.get_args());
-        let t = Tunnel::start(&via, ssh, local, &to).unwrap();
+        let t = Tunnel::start(&via, ssh, local, &to, taken).unwrap();
         let mut c = std::net::TcpStream::connect(t.local).unwrap();
         c.write_all(b"hello").unwrap();
         let mut got = [0u8; 5];
