@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// What's done with a server once it's connected.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Then {
+    /// Nothing: it's in the sidebar.
+    Stay,
+    /// It opens in the active pane.
+    Show,
+    /// It opens with the filter box, to search all of it.
+    Search,
+}
+
 impl Ferry {
     /// The addresses of the shares in the list, as `smb::mounts` takes them.
     pub(super) fn share_addrs(&self) -> Vec<String> {
@@ -23,8 +34,8 @@ impl Ferry {
         self.mounts.iter().find(|m| m.share == addr)
     }
 
-    /// Connects `c` (mounts a share) in the background; with `show`, opens it in the active pane.
-    pub(super) fn connect_server(&mut self, c: Conn, show: bool, cx: &mut Context<Self>) {
+    /// Connects `c` (mounts a share) in the background; then does `then` with it.
+    pub(super) fn connect_server(&mut self, c: Conn, then: Then, cx: &mut Context<Self>) {
         self.server_state.insert(c.id.clone(), Server::Connecting);
         cx.notify();
         let st = self.st.clone();
@@ -46,14 +57,16 @@ impl Ferry {
                             return;
                         }
                         this.conns = connect::connections(&st);
-                        if show {
-                            this.go_device(&info.id, info.default_dir.clone(), cx);
+                        match then {
+                            Then::Stay => {}
+                            Then::Show => this.go_device(&info.id, info.default_dir.clone(), cx),
+                            Then::Search => this.search_all_of(&info.id, c.title(), cx),
                         }
                     }
                     Ok(Connected::Mounted(m)) => {
                         this.mounts.retain(|x| x.path != m.path);
                         this.mounts.push(m.clone());
-                        if show {
+                        if then != Then::Stay {
                             let pane = this.files_pane(cx);
                             pane.update(cx, |p, cx| p.open_place("pc", m.path.clone(), cx));
                         }
@@ -68,6 +81,29 @@ impl Ferry {
             });
         })
         .detach();
+    }
+
+    /// Searches all of `c`, an Everything or fsd server, connecting it first when it isn't.
+    pub(super) fn search_server(&mut self, c: Conn, cx: &mut Context<Self>) {
+        match self.server_info(&c).map(|i| i.id.clone()) {
+            Some(src) => self.search_all_of(&src, c.title(), cx),
+            None if matches!(self.server_state.get(&c.id), Some(Server::Connecting)) => {}
+            None => self.connect_server(c, Then::Search, cx),
+        }
+    }
+
+    /// Shows the top of server `src` with the filter box open, to search all of it.
+    fn search_all_of(&mut self, src: &str, name: String, cx: &mut Context<Self>) {
+        // Settings or another panel lies over the tabs.
+        self.panel = None;
+        let pane = self.list_pane(src, cx);
+        let handle = self.window;
+        // After a new tab has taken the keyboard, so the box has it.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                pane.update(cx, |p, cx| p.search_all(&name, window, cx))
+            });
+        });
     }
 
     /// Opens the form for a new connection (from `address`, when one was typed), or for
@@ -166,7 +202,7 @@ impl Ferry {
                     this.note = Some((e, true));
                 }
                 this.form = None;
-                this.connect_server(c, true, cx);
+                this.connect_server(c, Then::Show, cx);
             });
         })
         .detach();

@@ -9,6 +9,8 @@ const FILTER_DELAY: u64 = 180;
 /// How long typing must pause before an Everything or fsd server's index is searched: each
 /// search is a request to the server.
 const SEARCH_DELAY: u64 = 500;
+/// What the filter box says while it's empty.
+pub(super) const FILTER_HINT: &str = "Filter by name; Enter searches the subfolders too";
 
 impl Pane {
     /// Shows what fsd found for `query` (anywhere on the computer) in place of the folder, once
@@ -507,9 +509,21 @@ impl Pane {
         }
     }
 
-    /// Opens the filter box, for the sidebar's Search all of an Everything or fsd server.
-    pub fn open_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens an empty filter box to search all of server `name`, whose top folder is shown: the
+    /// sidebar's Search all of it. Not for the Editor view, which has no filter box.
+    pub fn search_all(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_filter(cx);
         self.find(&Find, window, cx);
+        if let Some((f, _)) = &self.filter {
+            f.update(cx, |f, _| f.set_hint(format!("Search all of {name}")));
+        }
+    }
+
+    /// The filter box's own words when it's empty, the server it was opened to search left.
+    pub(super) fn plain_filter_hint(&self, cx: &mut Context<Self>) {
+        if let Some((f, _)) = &self.filter {
+            f.update(cx, |f, _| f.set_hint(FILTER_HINT));
+        }
     }
 
     /// Opens the filter box (or goes back to it), as ⌘F does.
@@ -521,7 +535,7 @@ impl Pane {
         let text = self.filter_text.clone();
         let field = cx.new(|cx| {
             let mut f = TextField::new(&text, 0..text.len(), cx);
-            f.set_hint("Filter by name; Enter searches the subfolders too");
+            f.set_hint(FILTER_HINT);
             f.set_bare();
             f
         });

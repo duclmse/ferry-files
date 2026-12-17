@@ -1,6 +1,8 @@
 //! The sidebar's servers: those connected, their folders, and those that aren't yet.
 
 use super::*;
+use crate::app::servers::Then;
+use ferry_core::servers::conns::ConnKind;
 
 impl Ferry {
     /// Servers: the connections kept, connected or not.
@@ -39,30 +41,26 @@ impl Ferry {
                 c.title()
             };
             let group = format!("srv-row-{id}");
+            // An index of all its drives: searched from the top, connected first when it isn't.
+            let buttons = if matches!(c.kind, ConnKind::Everything | ConnKind::Fsd) {
+                let conn = c.clone();
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .child(icon_button(
+                        SharedString::from(format!("search-{id}")),
+                        Icon::Search,
+                        format!("Search all of {}", c.title()),
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.search_server(conn.clone(), cx)),
+                    ))
+                    .child(buttons)
+            } else {
+                buttons
+            };
             if let Some(info) = self.server_info(c) {
-                // An index of all its drives: searched from the top.
-                let buttons = if matches!(info.transport, "everything" | "fsd") {
-                    let src = info.id.clone();
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_none()
-                        .child(icon_button(
-                            SharedString::from(format!("search-{id}")),
-                            Icon::Search,
-                            format!("Search all of {}", c.title()),
-                            true,
-                            t,
-                            cx.listener(move |this, _, window, cx| {
-                                this.go(src.clone(), "/".into(), window, cx);
-                                this.active_pane()
-                                    .update(cx, |p, cx| p.open_filter(window, cx));
-                            }),
-                        ))
-                        .child(buttons)
-                } else {
-                    buttons
-                };
                 // Its places fold away under its name, remembered for the connection, also while
                 // the active pane is in one: a place can be the whole server ("/"). A server with
                 // no places opens out into its folders instead.
@@ -163,9 +161,9 @@ impl Ferry {
                 .child(icon(Icon::Server, if bad { t.danger } else { t.subtle }))
                 .child(div().flex_1().truncate().child(name))
                 .tooltip(move |_, cx| crate::widgets::Tip::view(status.clone(), cx))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.connect_server(conn.clone(), true, cx)),
-                );
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.connect_server(conn.clone(), Then::Show, cx)
+                }));
             srv = srv.child(super::row_buttons(row, group, buttons, t));
         }
         if self.servers.is_empty() {

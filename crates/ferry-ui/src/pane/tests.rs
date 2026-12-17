@@ -696,3 +696,80 @@ fn what_is_picked_is_archived_under_the_name_typed(cx: &mut gpui::TestAppContext
     assert!(dir.join("photos/a.txt").exists());
     let _ = std::fs::remove_dir_all(&top);
 }
+
+/// The sidebar's Search all of a server: an empty filter box on its top folder, whose words are
+/// looked for in the server's whole index.
+#[gpui::test]
+fn all_of_a_server_is_searched(cx: &mut gpui::TestAppContext) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // An Everything server: one drive, and a file two folders down for any other search.
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let mut s = s.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap();
+            let asked = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = if asked.contains("search=root%3A") {
+                r#"{"totalResults":1,"results":[{"type":"folder","name":"C:","path":""}]}"#
+            } else if asked.contains("search=%22needle%22") {
+                r#"{"totalResults":1,"results":[{"type":"file","name":"needle.txt","path":"C:\\a\\b","size":"3"}]}"#
+            } else {
+                r#"{"totalResults":0,"results":[]}"#
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let st: std::sync::Arc<ferry_core::state::AppState> = Default::default();
+    let info = ferry_core::servers::everything::connect(&st, &at, None, None).unwrap();
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(st, crate::places::home(), cx);
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    pane.update_in(cx, |p, window, cx| {
+        p.open_place(&info.id, "/".into(), cx);
+        // Words left in the box from before.
+        p.find(&super::Find, window, cx);
+        p.set_filter_text("old", cx);
+        p.search_all("PC", window, cx);
+    });
+    cx.run_until_parked();
+    let field = pane.update_in(cx, |p, window, cx| {
+        assert_eq!((p.filter_text.as_str(), p.entries.len()), ("", 1));
+        let f = p.filter.as_ref().unwrap().0.clone();
+        assert!(f.read(cx).focused(window));
+        f
+    });
+    cx.simulate_input("needle");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    pane.read_with(cx, |p, cx| {
+        assert_eq!(p.filter_text, "needle");
+        assert_eq!(
+            p.entries
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
+            ["/C:/a/b/needle.txt"]
+        );
+        assert_eq!(field.read(cx).hint(), "Search all of PC");
+    });
+    // In a folder the box is for that folder again.
+    pane.update(cx, |p, cx| p.go(&info.id, "/C:".into(), cx));
+    field.read_with(cx, |f, _| assert_eq!(f.hint(), super::filter::FILTER_HINT));
+}

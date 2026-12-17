@@ -779,6 +779,19 @@ impl Ferry {
         self.add_tab(cx)
     }
 
+    /// The active tab at the top of `src` when it lists files, else a new one there: also from
+    /// the Editor, which stays as it is, as it has no filter box or results.
+    pub(super) fn list_pane(&mut self, src: &str, cx: &mut Context<Self>) -> Entity<Pane> {
+        use crate::pane::View;
+        if self.active_pane().read(cx).view == View::Code {
+            let side = self.active.min(self.panes.len() - 1);
+            return self.add_tab_as(side, (src.into(), "/".into(), View::List), cx);
+        }
+        let pane = self.files_pane(cx);
+        pane.update(cx, |p, cx| p.open_place(src, "/".into(), cx));
+        pane
+    }
+
     /// As `open_tab` on the shown folder, for where there's no window at hand: the tab is made
     /// and shown now, and gets the keyboard right after.
     pub(super) fn add_tab(&mut self, cx: &mut Context<Self>) -> Entity<Pane> {

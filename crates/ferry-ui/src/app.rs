@@ -874,7 +874,7 @@ impl Ferry {
         // The servers are connected again at launch; shares stay as the system has them.
         for c in this.servers.clone() {
             if !c.kind.mounted() {
-                this.connect_server(c, false, cx);
+                this.connect_server(c, servers::Then::Stay, cx);
             }
         }
         this

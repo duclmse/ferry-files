@@ -983,6 +983,7 @@ impl Pane {
                 // A search Back was to run again, its folder not listed yet.
                 self.reopen = None;
                 self.end_search(cx);
+                self.plain_filter_hint(cx);
                 if src != self.src {
                     self.label = dev.label();
                     self.dev = dev;

@@ -219,6 +219,11 @@ impl TextField {
         self.placeholder = hint.into();
     }
 
+    #[cfg(test)]
+    pub fn hint(&self) -> &str {
+        &self.placeholder
+    }
+
     /// Drawn without its own edge and background, for a box its owner draws around it.
     pub fn set_bare(&mut self) {
         self.bare = true;
