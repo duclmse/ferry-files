@@ -146,7 +146,11 @@ impl Pane {
                         .replace("\r\n", "\n");
                     let keep = if whole { usize::MAX } else { diff::CONTEXT };
                     let name = r.path.rsplit('/').next().unwrap_or(&r.path).to_string();
-                    Ok(DiffDoc::of_diff(&name, diff::lines_with(&old, &now, keep)))
+                    let mut d = diff::lines_with(&old, &now, keep);
+                    if d.added == 0 && d.gone == 0 && !whole {
+                        d = diff::lines_with(&old, &now, usize::MAX);
+                    }
+                    Ok(DiffDoc::of_diff(&name, d))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -173,6 +177,7 @@ impl Pane {
         }
         let t = theme(cx);
         let (entry, whole) = (c.entry.clone(), c.whole);
+        let same = matches!(c.diff, Some(Ok(_))) && c.counts == (0, 0);
         let counts = match (&c.diff, c.counts) {
             (Some(Ok(_)), (0, 0)) => "the same as now".to_string(),
             (Some(Ok(_)), (a, g)) => format!("+{a}  −{g}"),
@@ -196,14 +201,16 @@ impl Pane {
                 crate::folder::date(entry.time)
             )))
             .child(div().text_xs().text_color(t.muted).child(counts))
-            .child(word_button(
-                "compare-whole",
-                None,
-                if whole { "Changes only" } else { "Whole file" },
-                false,
-                t,
-                cx.listener(move |this, _, _, cx| this.compare_save(other.clone(), !whole, cx)),
-            ))
+            .when(!same, |d| {
+                d.child(word_button(
+                    "compare-whole",
+                    None,
+                    if whole { "Changes only" } else { "Whole file" },
+                    false,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.compare_save(other.clone(), !whole, cx)),
+                ))
+            })
             .child(word_button(
                 "compare-back",
                 Some(Icon::Restore),
@@ -229,9 +236,6 @@ impl Pane {
         let body = match &c.diff {
             None => note_in(t, "Comparing…"),
             Some(Err(why)) => note_in(t, why),
-            Some(Ok(_)) if c.counts == (0, 0) => {
-                note_in(t, "This save is the same as the editor's text now.")
-            }
             Some(Ok(v)) => div()
                 .flex_1()
                 .min_h_0()
