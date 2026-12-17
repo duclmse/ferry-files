@@ -92,6 +92,14 @@ pub fn current_name(name: &str) -> &str {
     }
 }
 
+/// A driver's name as the app shows it: an extension's without its program's prefix
+/// (`ferry-db-postgres` is "postgres").
+pub fn shown_name(name: &str) -> &str {
+    name.strip_prefix(ext::PREFIX)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(name)
+}
+
 /// The driver called `name`: a built-in, or an extension that's on.
 pub fn find_driver(name: &str) -> Result<Box<dyn Driver>> {
     let name = current_name(name);
@@ -329,6 +337,14 @@ pub fn diagram(s: &dyn Session, schema: &str) -> Result<Diagram> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extension_driver_is_shown_by_its_own_name() {
+        assert_eq!(shown_name("ferry-db-postgres"), "postgres");
+        assert_eq!(shown_name("ferry-db-mysql"), "mysql");
+        assert_eq!(shown_name("sqlite"), "sqlite");
+        assert_eq!(shown_name("ferry-db-"), "ferry-db-");
+    }
 
     #[test]
     fn a_diagram_has_the_tables_and_their_keys() {

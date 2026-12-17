@@ -188,7 +188,7 @@ pub fn folder_name(label: &str, path: &str) -> SharedString {
 }
 
 /// How long a search took, as the status bar says it: "8 ms", "1.2 s", "2 min 5 s".
-pub(super) fn took_text(d: std::time::Duration) -> String {
+pub(crate) fn took_text(d: std::time::Duration) -> String {
     match d.as_millis() {
         0 => "under 1 ms".into(),
         ms @ 1..1000 => format!("{ms} ms"),

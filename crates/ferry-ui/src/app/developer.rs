@@ -22,7 +22,7 @@ impl Ferry {
         let conns: Vec<(String, String)> = prefs(cx)
             .db_conns
             .iter()
-            .map(|s| (s.title(), s.driver.clone()))
+            .map(|s| (s.title(), ferry_core::db::shown_name(&s.driver).to_string()))
             .collect();
         let keys = &crate::settings::prefs_ref(cx).script_keys;
         let scripts: Vec<(String, String, Option<String>)> = crate::scripts::found(cx)
@@ -455,6 +455,7 @@ impl Ferry {
                 move |this, _, ev: &crate::db::DbEvent, cx| match ev {
                     crate::db::DbEvent::SqlDir(dir) => this.keep_sql_dir(id, dir.clone(), cx),
                     crate::db::DbEvent::Show(path) => this.show_in_tab(path.clone(), cx),
+                    crate::db::DbEvent::Reveal => this.reveal_db(id, cx),
                     crate::db::DbEvent::Close => {}
                 },
             ),
@@ -521,6 +522,25 @@ impl Ferry {
             self.activate(side, window, cx);
         }
         cx.notify();
+    }
+
+    /// Brings database `id`'s pane forward, from a click in its tree (in the sidebar, the
+    /// pane may be behind another tab).
+    fn reveal_db(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        let Some(view) = self
+            .dbs
+            .iter()
+            .find(|d| d.view.entity_id() == id)
+            .and_then(|d| d.view.upgrade())
+        else {
+            return;
+        };
+        let (handle, me) = (self.window, cx.entity());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                me.update(cx, |this, cx| this.show_db(&view, window, cx))
+            });
+        });
     }
 
     /// Tab `pane` lets its database go: out of the Developer list too, which would otherwise

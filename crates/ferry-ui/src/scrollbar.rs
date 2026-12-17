@@ -56,6 +56,9 @@ enum Source {
     Handle(ScrollHandle),
     List(ListState),
     Custom(Custom),
+    /// Up and down from the first, sideways from the second: a list whose rows the view moves
+    /// sideways itself (the editor's columns).
+    Across(Box<Source>, Custom),
 }
 
 impl Source {
@@ -68,6 +71,10 @@ impl Source {
                 l.max_offset_for_scrollbar(),
             ),
             Source::Custom(c) => (c.at, c.max),
+            Source::Across(s, c) => {
+                let (at, max) = s.at();
+                (point(c.at.x, at.y), size(c.max.width, max.height))
+            }
         }
     }
 
@@ -76,6 +83,15 @@ impl Source {
             Source::Handle(h) => h.set_offset(neg(to)),
             Source::List(l) => l.set_offset_from_scrollbar(neg(to)),
             Source::Custom(c) => (c.set)(to, cx),
+            Source::Across(s, c) => {
+                let (at, _) = s.at();
+                if to.y != at.y {
+                    s.set(point(at.x, to.y), cx);
+                }
+                if to.x != c.at.x {
+                    (c.set)(to, cx);
+                }
+            }
         }
     }
 }
@@ -141,6 +157,25 @@ impl Bar {
 pub struct Scrolled {
     id: ElementId,
     body: Option<Body>,
+    across: Option<Custom>,
+}
+
+impl Scrolled {
+    /// Sideways, the view keeps the position itself: scrolled `at` of `max` pixels, moved by
+    /// `set` (given the new `at`) when the bar is dragged.
+    pub fn across(
+        mut self,
+        at: Pixels,
+        max: Pixels,
+        set: impl Fn(Pixels, &mut App) + 'static,
+    ) -> Self {
+        self.across = Some(Custom {
+            at: point(at, px(0.)),
+            max: size(max, px(0.)),
+            set: Rc::new(move |p: Point<Pixels>, cx: &mut App| set(p.x, cx)),
+        });
+        self
+    }
 }
 
 /// A div that scrolls (`overflow_*_scroll`), with bars. Its scroll position is kept here.
@@ -149,6 +184,7 @@ pub fn div(d: Stateful<Div>) -> Scrolled {
     Scrolled {
         id,
         body: Some(Body::Div(d, None)),
+        across: None,
     }
 }
 
@@ -158,6 +194,7 @@ pub fn div_with(d: Stateful<Div>, h: &ScrollHandle) -> Scrolled {
     Scrolled {
         id,
         body: Some(Body::Div(d, Some(h.clone()))),
+        across: None,
     }
 }
 
@@ -168,6 +205,7 @@ pub fn uniform(l: UniformList, h: Option<&UniformListScrollHandle>) -> Scrolled 
     Scrolled {
         id,
         body: Some(Body::Uniform(l, h.cloned())),
+        across: None,
     }
 }
 
@@ -176,6 +214,7 @@ pub fn list(id: impl Into<ElementId>, l: List, state: &ListState) -> Scrolled {
     Scrolled {
         id: id.into(),
         body: Some(Body::List(l, state.clone())),
+        across: None,
     }
 }
 
@@ -198,6 +237,7 @@ pub fn custom(
                 set: Rc::new(set),
             },
         )),
+        across: None,
     }
 }
 
@@ -291,6 +331,10 @@ impl Element for Scrolled {
                 gpui::Empty.into_any_element(),
                 Source::Handle(bar.handle.clone()),
             ),
+        };
+        let source = match self.across.take() {
+            Some(c) => Source::Across(Box::new(source), c),
+            None => source,
         };
         let layout = child.request_layout(window, cx);
         (layout, Layout { child, bar, source })

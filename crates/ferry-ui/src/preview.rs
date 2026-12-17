@@ -419,6 +419,9 @@ pub struct Preview {
     /// keys go back to the text at the next render (the find bar closed).
     find: find::TextFind,
     lines_scroll: gpui::UniformListScrollHandle,
+    /// The longest line, for the list's width: with its key (how many lines, the last one's
+    /// length), as found when the lines were last read.
+    widest: std::cell::Cell<((usize, usize), usize)>,
     refocus_text: bool,
     /// The preview was just opened: what it shows takes the keyboard once it's there.
     pub focus_shown: bool,
@@ -489,6 +492,7 @@ impl Preview {
             stage: Default::default(),
             find: find::TextFind::new(cx),
             lines_scroll: Default::default(),
+            widest: Default::default(),
             refocus_text: false,
             focus_shown: false,
         }

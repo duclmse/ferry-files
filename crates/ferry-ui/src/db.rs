@@ -17,6 +17,7 @@ use gpui::{
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod cells;
 pub mod connect;
 mod fsid;
 mod more;
@@ -39,6 +40,7 @@ pub const RUN_KEYS: &[(&str, &str)] = &[("cmd-enter", KEYS_CONTEXT)];
 pub const RUN_KEYS: &[(&str, &str)] = &[];
 
 pub fn bind_keys(cx: &mut gpui::App) {
+    cells::bind_keys(cx);
     cx.bind_keys(
         std::iter::once("ctrl-enter")
             .chain(RUN_KEYS.iter().map(|(k, _)| *k))
@@ -103,6 +105,9 @@ pub enum DbEvent {
     SqlDir(String),
     /// Show in Ferry, from the scripts' menu: this file or folder (an app path) in a tab.
     Show(String),
+    /// A script was opened from the tree, which may be in the sidebar: for the pane showing the
+    /// database to come forward.
+    Reveal,
 }
 
 pub struct DbView {
@@ -121,6 +126,8 @@ pub struct DbView {
     /// Bumped by each query opened, so a result that was overtaken is dropped.
     gen: u64,
     done: bool,
+    /// How long the query shown took to give its first page, for the status bar.
+    took: Option<std::time::Duration>,
     sql: Entity<TextField>,
     note: Option<(String, bool)>,
     /// Hands the note to the window's notifications as it's drawn (`told.rs`).
@@ -161,6 +168,11 @@ pub struct DbView {
     /// The script open in the Script tab, and whether to focus it when next drawn.
     script: Option<scripts::Script>,
     focus_script: bool,
+    /// The cells picked in the grid, whether the mouse is stretching the pick, and the grid's
+    /// focus, for its keys.
+    pick: Option<cells::Pick>,
+    picking: bool,
+    grid_focus: gpui::FocusHandle,
     _sub: Subscription,
 }
 
@@ -189,6 +201,25 @@ impl DbView {
     /// The database file on the computer it shows, if that's what it shows.
     pub fn file(&self) -> Option<&str> {
         (!self.server && self.on_computer).then_some(self.path.as_str())
+    }
+}
+
+/// The status bar's count: "12 rows in 8 ms", and while more can be read, how long the first
+/// page took.
+fn rows_text(n: usize, done: bool, took: Option<std::time::Duration>) -> String {
+    let rows = format!(
+        "{} row{}",
+        crate::pane::grouped(n as u64),
+        if n == 1 { "" } else { "s" }
+    );
+    match (done, took) {
+        (true, Some(t)) => format!("{rows} in {}", crate::pane::took_text(t)),
+        (true, None) => rows,
+        (false, Some(t)) => format!(
+            "{rows} so far; the first came in {}",
+            crate::pane::took_text(t)
+        ),
+        (false, None) => format!("{rows} so far"),
     }
 }
 
@@ -258,6 +289,7 @@ impl DbView {
             cursor: None,
             gen: 0,
             done: true,
+            took: None,
             sql,
             note: None,
             teller: Default::default(),
@@ -284,6 +316,9 @@ impl DbView {
             resizing: None,
             script: None,
             focus_script: false,
+            pick: None,
+            picking: false,
+            grid_focus: cx.focus_handle(),
             _sub: sub,
         };
         this.relist_scripts(cx);
@@ -393,30 +428,34 @@ impl DbView {
         let gen = self.gen;
         self.busy = true;
         self.note = None;
+        self.took = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let s2 = s.clone();
             let got = cx
                 .background_executor()
                 .spawn(async move {
+                    let started = std::time::Instant::now();
                     let o = s2.open(q, PAGE)?;
+                    let took = started.elapsed();
                     // Tables may have come or gone.
                     let tables = o.changed.map(|_| tree::tables(&*s2));
-                    Ok::<_, String>((o, tables))
+                    Ok::<_, String>((o, tables, took))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.gen != gen {
                     // A newer query was opened meanwhile: this result is not shown, and its
                     // cursor is closed.
-                    if let Some(c) = got.ok().and_then(|(o, _)| o.cursor) {
+                    if let Some(c) = got.ok().and_then(|(o, _, _)| o.cursor) {
                         s.close_cursor(c);
                     }
                     return;
                 }
                 this.busy = false;
                 match got {
-                    Ok((o, new_tables)) => {
+                    Ok((o, new_tables, took)) => {
+                        this.took = Some(took);
                         let columns: Vec<String> =
                             o.columns.iter().map(|c| c.name.clone()).collect();
                         // Other columns start at the usual width; the same ones keep theirs.
@@ -424,6 +463,7 @@ impl DbView {
                             this.col_w.clear();
                         }
                         this.columns = columns;
+                        this.pick = None;
                         this.rows = o
                             .page
                             .rows
@@ -699,6 +739,11 @@ impl Render for DbView {
                         let grid =
                         div()
                             .id("db-grid")
+                            .key_context(cells::GRID_CONTEXT)
+                            .track_focus(&self.grid_focus)
+                            .on_action(cx.listener(Self::copy_cells))
+                            .on_action(cx.listener(Self::select_all_cells))
+                            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.picking = false))
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -749,12 +794,18 @@ impl Render for DbView {
                                                                     .when(v == "NULL", |d| {
                                                                         d.text_color(t.muted)
                                                                     })
+                                                                    .when(this.pick.is_some_and(|p| p.has(i, c)), |d| {
+                                                                        d.bg(t.selected)
+                                                                    })
                                                                     .map(|d| match field {
                                                                         Some(f) => d.child(f),
                                                                         None => d.child(v.clone()),
                                                                     })
-                                                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                                                        this.edit_cell(i, c, window, cx)
+                                                                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev, window, cx| {
+                                                                        this.cell_down(i, c, ev, window, cx)
+                                                                    }))
+                                                                    .on_mouse_move(cx.listener(move |this, ev, _, cx| {
+                                                                        this.cell_over(i, c, ev, cx)
                                                                     }))
                                                             }))
                                                             .when(this.can_edit(), |d| {
@@ -880,11 +931,7 @@ impl DbView {
             .child(div().flex_1().min_w_0().truncate().child(if self.busy {
                 "Working…".to_string()
             } else {
-                format!(
-                    "{n} row{}{}",
-                    if n == 1 { "" } else { "s" },
-                    if self.done { "" } else { " so far" }
-                )
+                rows_text(n, self.done, self.took)
             }))
             .when(shown, |d| {
                 d.child(div().mr_1().child("Export to Downloads:"))
@@ -950,65 +997,66 @@ impl DbView {
                     ferry_core::device::basename(&s.path),
                     if ed.is_dirty(cx) { " •" } else { "" }
                 );
-                d.child(
-                    div()
-                        .group("db-script")
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .ml_2()
-                        .child(tab("db-tab-script", Tab::Script, "", cx).child(name))
-                        .child(icon_button(
-                            "db-script-run",
-                            Icon::Play,
-                            format!(
-                                "Run the script, or the part selected ({})",
-                                crate::keys::shown("ctrl-enter")
-                            ),
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| this.run_script(cx)),
-                        ))
-                        .child(icon_button(
-                            "db-script-format",
-                            Icon::Format,
-                            "Format: lay out the SQL selected, or all of it, a clause a line",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| this.format_script(cx)),
-                        ))
-                        // Shown while the pointer is over the script's tab, as the files' tabs'
-                        // close buttons are; its place is kept, so nothing moves.
-                        .child(
-                            div()
-                                .opacity(0.)
-                                .group_hover("db-script", |s| s.opacity(1.))
-                                .child(icon_button(
-                                    "db-script-close",
-                                    Icon::Close,
-                                    "Close the script",
-                                    true,
-                                    t,
-                                    cx.listener(|this, _, _, cx| {
-                                        let dirty = this
-                                            .script
-                                            .as_ref()
-                                            .is_some_and(|s| s.ed.read(cx).is_dirty(cx));
-                                        if dirty {
-                                            this.note = Some((
+                // A line sets the script apart from the table's tabs.
+                d.child(div().flex_none().w(px(1.)).h(px(16.)).mx_1().bg(t.line))
+                    .child(
+                        div()
+                            .group("db-script")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(tab("db-tab-script", Tab::Script, "", cx).child(name))
+                            .child(icon_button(
+                                "db-script-run",
+                                Icon::Play,
+                                format!(
+                                    "Run the script, or the part selected ({})",
+                                    crate::keys::shown("ctrl-enter")
+                                ),
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.run_script(cx)),
+                            ))
+                            .child(icon_button(
+                                "db-script-format",
+                                Icon::Format,
+                                "Format: lay out the SQL selected, or all of it, a clause a line",
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.format_script(cx)),
+                            ))
+                            // Shown while the pointer is over the script's tab, as the files' tabs'
+                            // close buttons are; its place is kept, so nothing moves.
+                            .child(
+                                div()
+                                    .opacity(0.)
+                                    .group_hover("db-script", |s| s.opacity(1.))
+                                    .child(icon_button(
+                                        "db-script-close",
+                                        Icon::Close,
+                                        "Close the script",
+                                        true,
+                                        t,
+                                        cx.listener(|this, _, _, cx| {
+                                            let dirty = this
+                                                .script
+                                                .as_ref()
+                                                .is_some_and(|s| s.ed.read(cx).is_dirty(cx));
+                                            if dirty {
+                                                this.note = Some((
                                                 "The script has changes not saved: ⌘S saves them."
                                                     .into(),
                                                 true,
                                             ));
-                                            cx.notify();
-                                        } else {
-                                            this.close_script(cx)
-                                        }
-                                    }),
-                                )),
-                        ),
-                )
+                                                cx.notify();
+                                            } else {
+                                                this.close_script(cx)
+                                            }
+                                        }),
+                                    )),
+                            ),
+                    )
             })
             .child(div().flex_1())
             .when(self.editing.is_some(), |d| {
@@ -1120,5 +1168,17 @@ mod tests {
         assert_eq!(shown(&Cell::int(5)), "5");
         assert_eq!(shown(&Cell::Bytes { len: 3, mime: None }), "(3 bytes)");
         assert!(opens("a.SQLite") && !opens("a.txt"));
+    }
+
+    #[test]
+    fn the_row_count_says_how_long_the_query_took() {
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(rows_text(1, true, Some(ms(8))), "1 row in 8 ms");
+        assert_eq!(rows_text(1200, true, None), "1,200 rows");
+        assert_eq!(
+            rows_text(500, false, Some(ms(1234))),
+            "500 rows so far; the first came in 1.2 s"
+        );
+        assert_eq!(rows_text(0, false, None), "0 rows so far");
     }
 }

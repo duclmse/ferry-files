@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const PREFIX: &str = "ferry-db-";
+pub(crate) const PREFIX: &str = "ferry-db-";
 
 /// An extension Ferry has built in since: its file, if still in the folder, isn't run.
 fn built_in(name: &str) -> bool {

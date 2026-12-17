@@ -67,6 +67,21 @@ pub(crate) fn add_piece(lines: &mut Vec<Line>, piece: Vec<Line>, open: bool) -> 
     kept
 }
 
+/// The index of the line with the most characters (the first of them), 0 with none.
+pub(crate) fn widest(lines: &[Line]) -> usize {
+    let mut best = (0, 0);
+    for (i, (text, _)) in lines.iter().enumerate() {
+        // Characters are never more than bytes: a line shorter in bytes can't be wider.
+        if text.len() > best.1 {
+            let n = text.chars().count();
+            if n > best.1 {
+                best = (i, n);
+            }
+        }
+    }
+    best.0
+}
+
 /// The text as lines, each with its coloured runs (byte ranges in the line, and their kind).
 pub(crate) fn lines(text: &str, runs: Option<&[(u8, u32)]>) -> Vec<Line> {
     let mut spans: Vec<(Range<usize>, u8)> = vec![];
@@ -625,6 +640,15 @@ mod tests {
         let (t, spans) = expand_tabs("a\t\tb", vec![(0..3, 1), (3..4, 2)]);
         assert_eq!(t, "a        b");
         assert_eq!(spans, vec![(0..9, 1), (9..10, 2)]);
+    }
+
+    #[test]
+    fn the_widest_line_is_found_by_its_characters() {
+        let l = lines("a\nééé\nbbbb\ncc\n", None);
+        // "ééé" is 6 bytes but 3 characters; "bbbb" is wider.
+        assert_eq!(widest(&l), 2);
+        assert_eq!(widest(&[]), 0);
+        assert_eq!(widest(&lines("one\n", None)), 0);
     }
 
     #[test]

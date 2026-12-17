@@ -50,17 +50,33 @@ impl Saved {
         }
     }
 
-    /// The folder its SQL scripts are kept in: the one picked, else the app's for its title.
+    /// The folder its SQL scripts are kept in: the one picked, else the app's for its title (as
+    /// it was named before drivers were shown by their own names, so the folder stays).
     pub fn scripts_dir(&self) -> String {
         if self.sql_dir.trim().is_empty() {
-            ferry_core::db::script::dir_for(ferry_core::device::basename(&self.title()))
+            let title = if self.name.trim().is_empty() {
+                // As before it was an extension: an unnamed PostgreSQL connection's scripts are in
+                // a folder of this name.
+                let driver = match self.driver.as_str() {
+                    "ferry-db-postgres" => "postgres",
+                    d => d,
+                };
+                self.target_as(driver)
+            } else {
+                self.title()
+            };
+            ferry_core::db::script::dir_for(ferry_core::device::basename(&title))
         } else {
             self.sql_dir.trim().to_string()
         }
     }
 
-    /// The driver and the database, host or file it connects to.
+    /// The driver (by its own name) and the database, host or file it connects to.
     pub fn target(&self) -> String {
+        self.target_as(db::shown_name(&self.driver))
+    }
+
+    fn target_as(&self, driver: &str) -> String {
         let get = |k: &str| {
             self.fields
                 .iter()
@@ -77,12 +93,6 @@ impl Saved {
                     .find(|v| !v.is_empty())
             })
             .unwrap_or("");
-        // As before it was an extension: an unnamed connection's scripts are in a folder of this
-        // name.
-        let driver = match self.driver.as_str() {
-            "ferry-db-postgres" => "postgres",
-            d => d,
-        };
         format!("{driver} · {what}")
     }
 }
@@ -1012,6 +1022,18 @@ mod tests {
             serde_json::from_str(r#"{"driver":"sqlite","fields":[["file","/x.db"]],"secret":"s"}"#)
                 .unwrap();
         assert_eq!(old.scripts_dir(), ferry_core::db::script::dir_for("x.db"));
+        // An unnamed one's folder keeps the name it had when its driver was shown by its program.
+        let mut my = conn("", "h");
+        my.driver = "ferry-db-mysql".into();
+        assert_eq!(my.title(), "mysql · h");
+        assert_eq!(
+            my.scripts_dir(),
+            ferry_core::db::script::dir_for("ferry-db-mysql · h")
+        );
+        assert_eq!(
+            conn("", "h").scripts_dir(),
+            ferry_core::db::script::dir_for("postgres · h")
+        );
     }
 
     #[test]

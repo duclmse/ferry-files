@@ -417,6 +417,19 @@ impl Preview {
             .into_any_element()
     }
 
+    /// The longest line (in characters, as the font is monospaced), found again only when lines
+    /// were added: pieces are only ever put after the last line, or joined to it.
+    fn widest_line(&self, lines: &[Line]) -> usize {
+        let key = (lines.len(), lines.last().map_or(0, |l| l.0.len()));
+        let (had, i) = self.widest.get();
+        if had == key {
+            return i;
+        }
+        let i = text::widest(lines);
+        self.widest.set((key, i));
+        i
+    }
+
     /// Text a line at a time, wrapped or not, with the find bar.
     fn text_view(
         &self,
@@ -462,6 +475,9 @@ impl Preview {
                 }),
             )
             .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
+            // The list is as wide as the row it measures (the first, unless told), so a short
+            // first line would keep the long ones from scrolling sideways.
+            .with_width_from_item(Some(self.widest_line(lines)))
             .track_scroll(self.lines_scroll.clone())
             .flex_1()
             .py_1();
@@ -609,5 +625,79 @@ mod size_tests {
         assert_eq!(super::children_words((1, 0)), "1 folder");
         assert_eq!(super::children_words((0, 1)), "1 file");
         assert_eq!(super::children_words((3, 1_200)), "3 folders, 1,200 files");
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use gpui::{
+        div, prelude::*, px, uniform_list, Context, ListHorizontalSizingBehavior,
+        UniformListScrollHandle, Window,
+    };
+
+    /// Lines as the preview lists them, unwrapped: the list measured at `measure`.
+    struct Lines {
+        measure: usize,
+        scroll: UniformListScrollHandle,
+    }
+
+    impl Render for Lines {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let lines = ["a".to_string(), "x".repeat(300)];
+            div().size_full().flex().child(
+                uniform_list("lines", lines.len(), move |r, _, _| {
+                    r.map(|i| {
+                        div()
+                            .w_full()
+                            .h(px(16.))
+                            .whitespace_nowrap()
+                            .child(lines[i].clone())
+                    })
+                    .collect()
+                })
+                .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                .with_width_from_item(Some(self.measure))
+                .track_scroll(self.scroll.clone())
+                .flex_1(),
+            )
+        }
+    }
+
+    /// How far a sideways swipe takes the lines, measured at `measure`.
+    fn swiped(measure: usize, cx: &mut gpui::TestAppContext) -> f32 {
+        let scroll = UniformListScrollHandle::new();
+        let s = scroll.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Lines { measure, scroll: s });
+        cx.simulate_resize(gpui::size(px(300.), px(200.)));
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear()
+            });
+        }
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(px(100.), px(8.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(-200.), px(0.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear()
+        });
+        let h = scroll.0.borrow().base_handle.clone();
+        // The room the scroll bar draws its sideways bar for.
+        assert_eq!(h.max_offset().width > px(0.), measure == 1);
+        f32::from(h.offset().x)
+    }
+
+    /// The list is as wide as the row it measures: measured at a short first line, the long one
+    /// can't be scrolled to; measured at the longest (as `widest_line` picks), it can.
+    #[gpui::test]
+    fn long_lines_scroll_sideways_after_a_short_first_one(cx: &mut gpui::TestAppContext) {
+        assert_eq!(swiped(0, cx), 0.);
+        let x = swiped(1, cx);
+        assert!(x < -100., "{x}");
     }
 }

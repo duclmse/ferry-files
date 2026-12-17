@@ -249,6 +249,13 @@ impl DbView {
         .detach();
     }
 
+    /// Opens a script picked in the tree, and has the database's pane brought forward: the tree
+    /// may be the sidebar's, with another tab in front.
+    fn open_script_shown(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_script(path, cx);
+        cx.emit(DbEvent::Reveal);
+    }
+
     /// Opens a script in the Script tab, in place of the one there (which must be saved).
     pub(super) fn open_script(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(s) = &self.script {
@@ -474,7 +481,7 @@ impl DbView {
                 "db-script-m-open",
                 Icon::FileText,
                 "Open".into(),
-                Box::new(move |this, _, cx| this.open_script(p.clone(), cx)),
+                Box::new(move |this, _, cx| this.open_script_shown(p.clone(), cx)),
                 cx,
             ));
         }
@@ -772,7 +779,7 @@ impl DbView {
                     if dir_ {
                         this.toggle_script_dir(p3.clone(), cx)
                     } else {
-                        this.open_script(p4.clone(), cx)
+                        this.open_script_shown(p4.clone(), cx)
                     }
                 }))
                 .child(crate::widgets::hover_over(

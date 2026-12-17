@@ -695,6 +695,23 @@ impl Editor {
         }
     }
 
+    /// The furthest the lines go sideways, in columns: the widest line in view (as last drawn)
+    /// and a little past its end, at the right edge. 0 when wrapped.
+    fn last_hcol(&self) -> usize {
+        if self.wrapping() {
+            return 0;
+        }
+        let widest = self
+            .drawn
+            .borrow()
+            .iter()
+            .filter_map(|(l, _, _)| self.lines.get(*l))
+            .map(|s| column(s, s.len()))
+            .max()
+            .unwrap_or(0);
+        (widest + 2).saturating_sub(self.cols.get())
+    }
+
     /// Lines move sideways with the wheel or trackpad, as far as the widest line in view goes.
     /// A text box in a page (`bare`) keeps the wheel: at its end, or with little in it, the page
     /// around it would scroll instead while the pointer is over the box.
@@ -716,16 +733,7 @@ impl Editor {
         let new = if step < 0.0 {
             h.saturating_sub(-step as usize)
         } else {
-            let widest = self
-                .drawn
-                .borrow()
-                .iter()
-                .filter_map(|(l, _, _)| self.lines.get(*l))
-                .map(|s| column(s, s.len()))
-                .max()
-                .unwrap_or(0);
-            let end = (widest + 2).saturating_sub(self.cols.get());
-            (h + step as usize).min(end.max(h))
+            (h + step as usize).min(self.last_hcol().max(h))
         };
         if new != h {
             self.hcol.set(new);
@@ -795,6 +803,15 @@ impl Render for Editor {
         let top_room = self.room_top();
         let lines = if hold { 0 } else { self.row_count() };
         let n = if hold { 0 } else { above + lines + below };
+        // The sideways bar, from the lines last drawn; the caret taken past them (`reveal_x`)
+        // makes the room as far as it.
+        let w = self.char_w.get();
+        let side = self.last_hcol().max(self.hcol.get());
+        let across = (
+            px(self.hcol.get() as f32 * w),
+            px(side as f32 * w),
+            cx.entity().downgrade(),
+        );
         // Filled again as the lines in view are drawn.
         self.drawn.borrow_mut().clear();
         let (text_at, rows, cols, char_w) = (
@@ -850,35 +867,46 @@ impl Render for Editor {
                 .absolute()
                 .size_full()
             })
-            .child(crate::scrollbar::uniform(
-                gpui::uniform_list(
-                    "editor-lines",
-                    n,
-                    cx.processor(move |this, range: Range<usize>, _, cx| {
-                        range
-                            .map(|r| {
-                                if (above..above + lines).contains(&r) {
-                                    this.row_at(r - above, cx)
-                                } else {
-                                    div().h(px(LINE_H)).into_any_element()
-                                }
-                            })
-                            .collect::<Vec<_>>()
+            .child(
+                crate::scrollbar::uniform(
+                    gpui::uniform_list(
+                        "editor-lines",
+                        n,
+                        cx.processor(move |this, range: Range<usize>, _, cx| {
+                            range
+                                .map(|r| {
+                                    if (above..above + lines).contains(&r) {
+                                        this.row_at(r - above, cx)
+                                    } else {
+                                        div().h(px(LINE_H)).into_any_element()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(self.scroll.clone())
+                    .size_full()
+                    .when(!self.bare, |l| {
+                        let over = above as f32 * LINE_H - top_room;
+                        l.pt(px(-over / 2.)).pb(px(PAD))
+                    })
+                    // A sideways swipe moves the lines sideways (`wheel`), not up and down.
+                    .map(|mut l| {
+                        l.style().restrict_scroll_to_axis = Some(true);
+                        l
                     }),
+                    Some(&self.scroll),
                 )
-                .track_scroll(self.scroll.clone())
-                .size_full()
-                .when(!self.bare, |l| {
-                    let over = above as f32 * LINE_H - top_room;
-                    l.pt(px(-over / 2.)).pb(px(PAD))
-                })
-                // A sideways swipe moves the lines sideways (`wheel`), not up and down.
-                .map(|mut l| {
-                    l.style().restrict_scroll_to_axis = Some(true);
-                    l
+                .across(across.0, across.1, move |x, cx| {
+                    let _ = across.2.update(cx, |e, cx| {
+                        let col = (f32::from(x) / e.char_w.get()).round() as usize;
+                        if col != e.hcol.get() {
+                            e.hcol.set(col);
+                            cx.notify();
+                        }
+                    });
                 }),
-                Some(&self.scroll),
-            ));
+            );
         let body = body
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
@@ -1273,6 +1301,59 @@ mod tests {
         ed.update(cx, |e, cx| e.show_line(50, cx));
         draw(cx);
         assert!(shown(cx).0.contains(&(50, 0.)), "{:?}", shown(cx).0[0]);
+    }
+
+    /// Unwrapped, a long line scrolls sideways with the wheel, a short first line or not, and the
+    /// text doesn't move up or down with it.
+    #[gpui::test]
+    fn long_lines_scroll_sideways(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                wrap_code: false,
+                ..Default::default()
+            });
+        });
+        let text = format!("a\n{}\n{}", "x".repeat(400), vec!["b"; 60].join("\n"));
+        let (ed, cx) = cx.add_window_view(|_, cx| Editor::new("a.txt".into(), text, cx));
+        cx.simulate_resize(gpui::size(px(400.), px(300.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear()
+                });
+            }
+        };
+        draw(cx);
+        let at = |cx: &mut gpui::VisualTestContext| {
+            ed.read_with(cx, |e, _| {
+                (e.hcol.get(), e.scroll.0.borrow().base_handle.offset().y)
+            })
+        };
+        let (h0, y0) = at(cx);
+        assert_eq!(h0, 0);
+        let mid = gpui::point(px(200.), px(150.));
+        let wheel = |d: gpui::Point<Pixels>, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: mid,
+                delta: gpui::ScrollDelta::Pixels(d),
+                modifiers: Default::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+            });
+            draw(cx);
+        };
+        wheel(gpui::point(px(-200.), px(0.)), cx);
+        let (h, y) = at(cx);
+        assert!(h > 0, "sideways: {h}");
+        assert_eq!(y, y0, "the text moved up or down");
+        // And back to the left edge.
+        wheel(gpui::point(px(400.), px(0.)), cx);
+        assert_eq!(at(cx), (0, y0));
     }
 
     /// A text box in a form has no room around its text.

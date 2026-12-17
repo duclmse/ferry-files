@@ -33,7 +33,7 @@ mod compare;
 mod drag;
 mod filter;
 mod helpers;
-pub(crate) use helpers::grouped;
+pub(crate) use helpers::{grouped, took_text};
 mod keys;
 mod load;
 mod menu;
