@@ -33,6 +33,9 @@ pub struct ServerForm {
     /// The type's list, open where its button was clicked.
     kind_menu: Option<gpui::Point<gpui::Pixels>>,
     label: Entity<TextField>,
+    /// The whole web address, for the kinds at one (`ConnKind::web`); the others have `host` and
+    /// `port`.
+    address: Entity<TextField>,
     host: Entity<TextField>,
     port: Entity<TextField>,
     user: Entity<TextField>,
@@ -79,13 +82,11 @@ fn auth_choices(kind: ConnKind) -> &'static [(Auth, &'static str)] {
     }
 }
 
-fn default_port(kind: ConnKind, tls: bool) -> &'static str {
-    match (kind, tls) {
-        (ConnKind::Sftp, _) => "22",
-        (ConnKind::Smb, _) => "445",
-        (ConnKind::Ftp, _) => "21",
-        (ConnKind::Fsd, _) => "7700",
-        (ConnKind::WebDav | ConnKind::S3, true) => "443",
+fn default_port(kind: ConnKind) -> &'static str {
+    match kind {
+        ConnKind::Sftp => "22",
+        ConnKind::Smb => "445",
+        ConnKind::Ftp => "21",
         _ => "80",
     }
 }
@@ -98,13 +99,26 @@ impl ServerForm {
             cx.new(|cx| TextField::new(&t, t.len()..t.len(), cx))
         };
         let port = conn.port.map(|p| p.to_string()).unwrap_or_default();
-        let host = field(&conn.host, cx);
+        let web = conn.kind.web();
+        // A web address holds its folder; S3's bucket has its own box.
+        let share = match conn.kind {
+            ConnKind::WebDav | ConnKind::Fsd => "",
+            _ => &conn.share,
+        };
         let fields = [
             field(&conn.label, cx),
-            host.clone(),
+            field(
+                &if web {
+                    conn.web_address()
+                } else {
+                    String::new()
+                },
+                cx,
+            ),
+            field(&conn.host, cx),
             field(&port, cx),
             field(&conn.user, cx),
-            field(&conn.share, cx),
+            field(share, cx),
             field(&conn.region, cx),
             field(&conn.domain, cx),
             field(&conn.key_file, cx),
@@ -117,12 +131,13 @@ impl ServerForm {
                 cx.subscribe(f, |this, _, ev: &FieldEvent, cx| match ev {
                     FieldEvent::Submit(_) => this.save(cx),
                     FieldEvent::Cancel => cx.emit(FormEvent::Cancel),
-                    FieldEvent::Changed(_) => {}
+                    // What the address says of https is shown under it.
+                    FieldEvent::Changed(_) => cx.notify(),
                 })
             })
             .collect();
-        window.focus(&host.focus_handle(cx));
-        let [label, host, port, user, share, region, domain, key_file, password] = fields;
+        let [label, address, host, port, user, share, region, domain, key_file, password] = fields;
+        window.focus(&if web { &address } else { &host }.focus_handle(cx));
         let place = if conn.saved {
             secrets::place(&conn.id)
         } else {
@@ -135,6 +150,7 @@ impl ServerForm {
             is_new,
             kind_menu: None,
             label,
+            address,
             host,
             port,
             user,
@@ -160,13 +176,18 @@ impl ServerForm {
             })
         };
         let host = match c.kind {
-            ConnKind::S3 => "s3.us-east-1.amazonaws.com",
             ConnKind::Sftp => "server, or a host from ~/.ssh/config",
             _ => "nas.local or 192.168.1.10",
         };
         hint(&self.label, "Its address when empty".into(), cx);
+        let address = match c.kind {
+            ConnKind::S3 => "https://s3.us-east-1.amazonaws.com",
+            ConnKind::Fsd => "http://nas.local:7700",
+            _ => "https://nas.local:8443/remote.php/dav/files/me",
+        };
+        hint(&self.address, address.into(), cx);
         hint(&self.host, host.into(), cx);
-        hint(&self.port, default_port(c.kind, c.tls).into(), cx);
+        hint(&self.port, default_port(c.kind).into(), cx);
         let user = match c.kind {
             ConnKind::S3 => "AKIA…",
             ConnKind::Sftp => "As in ~/.ssh/config when empty",
@@ -176,7 +197,6 @@ impl ServerForm {
         let share = match c.kind {
             ConnKind::Smb => "Photos",
             ConnKind::Nfs => "/export/photos",
-            ConnKind::WebDav => "Empty for the top, or like remote.php/dav/files/me",
             ConnKind::S3 => "my-bucket",
             _ => "",
         };
@@ -194,7 +214,7 @@ impl ServerForm {
             _ => "",
         };
         hint(&self.password, secret.into(), cx);
-        // One in Ferry's file isn't encrypted, so it can be seen; the keychain's stays there.
+        // One in Ferry's file can be seen; the keychain's stays there.
         let seen = c.saved && !self.other_secret() && secrets::place(&c.id) == Place::Ferry;
         let id = c.id.clone();
         self.password.update(cx, |f, _| {
@@ -211,6 +231,32 @@ impl ServerForm {
     }
 
     fn set_kind(&mut self, kind: ConnKind, cx: &mut Context<Self>) {
+        // The server typed goes along between the one box and the two.
+        let put = |f: &Entity<TextField>, text: &str, cx: &mut Context<Self>| {
+            f.update(cx, |f, cx| f.set_text(text, cx))
+        };
+        match (self.conn.kind.web(), kind.web()) {
+            (false, true) => {
+                let host = self.host.read(cx).text().trim().to_string();
+                let port = self.port.read(cx).text().trim().to_string();
+                let whole = host.is_empty() || port.is_empty() || host.contains("://");
+                let text = if whole {
+                    host
+                } else {
+                    format!("{host}:{port}")
+                };
+                put(&self.address, &text, cx);
+            }
+            (true, false) => {
+                let mut c = self.conn.clone();
+                if c.set_web_address(self.address.read(cx).text()).is_ok() {
+                    put(&self.host, &c.host, cx);
+                    let port = c.port.map(|p| p.to_string()).unwrap_or_default();
+                    put(&self.port, &port, cx);
+                }
+            }
+            _ => {}
+        }
         self.conn.set_kind(kind);
         if !auth_choices(kind).iter().any(|(a, _)| *a == self.conn.auth) {
             self.conn.auth = auth_choices(kind)[0].0;
@@ -219,31 +265,64 @@ impl ServerForm {
         cx.notify();
     }
 
+    /// Puts the server typed in `c`: its web address, or its name and port.
+    fn read_server(&self, c: &mut Conn, cx: &Context<Self>) -> Result<(), &'static str> {
+        if c.kind.web() {
+            return c.set_web_address(self.address.read(cx).text());
+        }
+        c.host = self.host.read(cx).text().trim().to_string();
+        c.port = match self.port.read(cx).text().trim() {
+            "" => None,
+            port => match port.parse::<u16>() {
+                Ok(p) if p > 0 => Some(p),
+                _ => return Err("The port is a number from 1 to 65535."),
+            },
+        };
+        Ok(())
+    }
+
+    /// Whether it's over TLS: its web address is https, or FTPS is ticked.
+    fn encrypted(&self, cx: &Context<Self>) -> bool {
+        let mut c = self.conn.clone();
+        match c.kind {
+            ConnKind::Ftp => c.tls,
+            k if k.web() => {
+                let read = c.set_web_address(self.address.read(cx).text());
+                read.is_ok() && c.tls && !c.host.is_empty()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the web address typed is encrypted, said under its box.
+    fn says_https(&self, cx: &Context<Self>) -> &'static str {
+        let mut c = self.conn.clone();
+        match c.set_web_address(self.address.read(cx).text()) {
+            Ok(()) if c.host.is_empty() => {
+                "Start it with https:// when it's encrypted, http:// when it isn't."
+            }
+            Ok(()) if c.tls => "Encrypted (https).",
+            Ok(()) => "Not encrypted (http): use it only on a network you trust.",
+            Err(e) => e,
+        }
+    }
+
     /// Says why not, or asks the window to keep and connect it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         let text = |f: &Entity<TextField>, cx: &Context<Self>| f.read(cx).text().trim().to_string();
         let mut c = self.conn.clone();
         c.label = text(&self.label, cx);
-        c.host = text(&self.host, cx);
-        let port = text(&self.port, cx);
-        c.port = if port.is_empty() {
-            None
-        } else {
-            match port.parse::<u16>() {
-                Ok(p) if p > 0 => Some(p),
-                _ => {
-                    self.error = Some("The port is a number from 1 to 65535.".into());
-                    cx.notify();
-                    return;
-                }
-            }
-        };
+        c.share = text(&self.share, cx).trim_matches('/').to_string();
+        if let Err(e) = self.read_server(&mut c, cx) {
+            self.error = Some(e.into());
+            cx.notify();
+            return;
+        }
         c.user = text(&self.user, cx);
         // Not shown, so not kept: the address would name a user that isn't used.
         if c.kind == ConnKind::Fsd && c.auth != Auth::Account {
             c.user.clear();
         }
-        c.share = text(&self.share, cx).trim_matches('/').to_string();
         c.region = text(&self.region, cx);
         c.domain = text(&self.domain, cx);
         c.key_file = text(&self.key_file, cx);
@@ -326,12 +405,12 @@ pub fn place_choice(
                     "The system's keychain",
                     Place::Keychain,
                 ))
-                .child(button("place-ferry", "Ferry, not encrypted", Place::Ferry)),
+                .child(button("place-ferry", "Ferry, encrypted", Place::Ferry)),
         )
         .when(place == Place::Ferry, |d| {
             d.child(label(
-                "In a file only your account can read. Anyone using your account, or a copy of \
-                 its files, can read the password.",
+                "In a file that only opens on this computer, so a copy of it is no use elsewhere. \
+                 Programs run from your account could still read the password.",
                 t,
             ))
         })
@@ -414,13 +493,7 @@ impl Render for ServerForm {
         let share_label = match c.kind {
             ConnKind::Smb => Some("Shared folder"),
             ConnKind::Nfs => Some("Exported folder"),
-            ConnKind::WebDav => Some("Folder"),
             ConnKind::S3 => Some("Bucket"),
-            _ => None,
-        };
-        let tls_label = match c.kind {
-            ConnKind::Ftp => Some("Encrypted (FTPS)"),
-            ConnKind::WebDav | ConnKind::S3 | ConnKind::Fsd => Some("Encrypted (https)"),
             _ => None,
         };
         let choices = auth_choices(c.kind);
@@ -436,10 +509,23 @@ impl Render for ServerForm {
             _ => "Password",
         };
         // The fields shown, in order, for Tab.
-        let mut shown = vec![self.label.clone(), self.host.clone()];
-        if c.kind != ConnKind::Nfs {
-            shown.push(self.port.clone());
-        }
+        let mut shown = vec![self.label.clone()];
+        let server = if c.kind.web() {
+            shown.push(self.address.clone());
+            row("Address", self.address.clone(), t).child(label(self.says_https(cx), t))
+        } else {
+            shown.push(self.host.clone());
+            let port = (c.kind != ConnKind::Nfs).then(|| {
+                shown.push(self.port.clone());
+                div().w(px(90.)).child(row("Port", self.port.clone(), t))
+            });
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(div().flex_1().child(row("Server", self.host.clone(), t)))
+                .children(port)
+        };
         let mut form = crate::widgets::dialog_box(t, 520.)
             .id("server-form")
             .max_h(px(620.))
@@ -479,16 +565,7 @@ impl Render for ServerForm {
                             .child(row("Name (optional)", self.label.clone(), t)),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(div().flex_1().child(row("Server", self.host.clone(), t)))
-                    .when(c.kind != ConnKind::Nfs, |d| {
-                        d.child(div().w(px(90.)).child(row("Port", self.port.clone(), t)))
-                    }),
-            );
+            .child(server);
         if let Some(l) = share_label {
             shown.push(self.share.clone());
             form = form.child(row(l, self.share.clone(), t));
@@ -497,10 +574,10 @@ impl Render for ServerForm {
             shown.push(self.region.clone());
             form = form.child(row("Region", self.region.clone(), t));
         }
-        if let Some(l) = tls_label {
+        if c.kind == ConnKind::Ftp {
             form = form.child(choice(
                 "tls",
-                l,
+                "Encrypted (FTPS)",
                 c.tls,
                 t,
                 cx.listener(|this, _, _, cx| {
@@ -510,7 +587,7 @@ impl Render for ServerForm {
                 }),
             ));
         }
-        if c.kind == ConnKind::Ftp && c.tls {
+        if self.encrypted(cx) {
             form = form.child(choice(
                 "trust",
                 "Trust this server's certificate",
@@ -612,6 +689,64 @@ impl Render for ServerForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A web address is one box, and the server typed goes along when the type changes.
+    #[gpui::test]
+    fn a_web_address_is_one_box(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            let mut c = Conn::new(ConnKind::WebDav);
+            c.set_web_address("https://nas:8443/dav").unwrap();
+            ServerForm::new(c, true, window, cx)
+        });
+        let saved = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let got = saved.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&form, move |_, ev: &FormEvent, _| {
+                if let FormEvent::Save { conn, .. } = ev {
+                    got.borrow_mut().push(conn.addr());
+                }
+            })
+        });
+        form.update(cx, |f, cx| {
+            assert_eq!(f.address.read(cx).text(), "https://nas:8443/dav");
+            assert_eq!(f.says_https(cx), "Encrypted (https).");
+            assert!(f.encrypted(cx), "its certificate can be trusted");
+            f.save(cx);
+            f.address
+                .update(cx, |a, cx| a.set_text("http://nas/files", cx));
+            assert!(f.says_https(cx).starts_with("Not encrypted"));
+            assert!(!f.encrypted(cx));
+            f.save(cx);
+            f.address
+                .update(cx, |a, cx| a.set_text("https://nas:port", cx));
+            f.save(cx);
+            assert!(f.error.is_some());
+            f.address
+                .update(cx, |a, cx| a.set_text("http://nas:8080", cx));
+            f.set_kind(ConnKind::Ftp, cx);
+            assert_eq!(f.host.read(cx).text(), "nas");
+            assert_eq!(f.port.read(cx).text(), "8080");
+            f.set_kind(ConnKind::Fsd, cx);
+            assert_eq!(f.address.read(cx).text(), "nas:8080");
+            f.save(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            *saved.borrow(),
+            [
+                "https://nas:8443/dav",
+                "http://nas/files",
+                "http://nas:8080"
+            ]
+        );
+    }
 
     /// A new connection's password goes where Settings says, or where its form is told.
     #[gpui::test]

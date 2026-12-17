@@ -136,7 +136,12 @@ fn lists_and_stats() {
         ("404 Not Found", "", ""),
     ]);
     // The first answer is the check at connect.
-    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), Some(("me", "pw"))).unwrap();
+    let dav = Dav::open(
+        &format!("{at}/remote.php/dav/files/me"),
+        Some(("me", "pw")),
+        false,
+    )
+    .unwrap();
     let names: Vec<String> = dav
         .listdir("/")
         .unwrap()
@@ -174,7 +179,7 @@ fn asks_again_at_the_address_with_a_slash() {
         ("301 Moved Permanently", "Location: /share/a.txt/\r\n", ""),
         ("207 Multi-Status", "", APACHE),
     ]);
-    let dav = Dav::open(&format!("{at}/share"), None).unwrap();
+    let dav = Dav::open(&format!("{at}/share"), None, false).unwrap();
     assert_eq!(dav.stat("/a.txt").unwrap().unwrap().size, 7);
     let reqs = asked.join().unwrap();
     assert!(
@@ -196,7 +201,7 @@ fn reads_ranges() {
         ("200 OK", "", "hello"),
         ("416 Range Not Satisfiable", "", ""),
     ]);
-    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None).unwrap();
+    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None, false).unwrap();
     assert_eq!(dav.read_range("/a b.txt", 1, 3).unwrap(), b"ell");
     // The server sent it all: copied to the computer, and read from there.
     assert_eq!(dav.read_range("/c.txt", 1, 3).unwrap(), b"ell");
@@ -217,7 +222,7 @@ fn reads_a_file_with_its_version() {
         ("207 Multi-Status", "", NEXTCLOUD),
         ("200 OK", "", "bytes"),
     ]);
-    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None).unwrap();
+    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None, false).unwrap();
     assert_eq!(
         dav.read("/café.epub").unwrap(),
         (b"bytes".to_vec(), "\"abc123\"".to_string())
@@ -233,7 +238,7 @@ fn writes_through_a_temporary_file() {
         ("204 No Content", "", ""),
         ("207 Multi-Status", "", NEXTCLOUD),
     ]);
-    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None).unwrap();
+    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None, false).unwrap();
     let v = dav.replace("/café.epub", b"new text", true).unwrap();
     assert_eq!(v, "\"abc123\"");
     let reqs = asked.join().unwrap();
@@ -269,7 +274,7 @@ fn copies_to_and_from_files_on_this_computer() {
         ("204 No Content", "", ""),
         ("207 Multi-Status", "", NEXTCLOUD),
     ]);
-    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None).unwrap();
+    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), None, false).unwrap();
     let dir = std::env::temp_dir().join(format!("ferry-dav-files-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (to, from) = (dir.join("got"), dir.join("send"));
@@ -316,7 +321,7 @@ fn deletes_makes_and_renames() {
         ("201 Created", "", ""),
         ("412 Precondition Failed", "", ""),
     ]);
-    let dav = Dav::open(&format!("{at}/dav"), None).unwrap();
+    let dav = Dav::open(&format!("{at}/dav"), None, false).unwrap();
     dav.delete("/old", true).unwrap();
     dav.make_dir("/new").unwrap();
     assert!(matches!(dav.make_dir("/new"), Err(DevError::Conflict(_))));
@@ -431,7 +436,12 @@ fn logs_in_with_digest_and_retries_when_stale() {
             ("401 Unauthorized", "WWW-Authenticate: Digest realm=\"nas\", nonce=\"n2\", qop=\"auth\", algorithm=SHA-256, stale=true\r\n", ""),
             ("207 Multi-Status", "", NEXTCLOUD),
         ]);
-    let dav = Dav::open(&format!("{at}/remote.php/dav/files/me"), Some(("me", "pw"))).unwrap();
+    let dav = Dav::open(
+        &format!("{at}/remote.php/dav/files/me"),
+        Some(("me", "pw")),
+        false,
+    )
+    .unwrap();
     dav.listdir("/").unwrap();
     let reqs = asked.join().unwrap();
     // Basic first, then Digest.
@@ -493,7 +503,7 @@ fn a_wrong_digest_password_fails_once() {
         ("401 Unauthorized", ch, ""),
         ("401 Unauthorized", ch, ""),
     ]);
-    let e = Dav::open(&at, Some(("me", "bad"))).err().unwrap();
+    let e = Dav::open(&at, Some(("me", "bad")), false).err().unwrap();
     assert!(e.contains("user name and password"), "{e}");
     assert_eq!(asked.join().unwrap().len(), 2);
 }
@@ -508,7 +518,7 @@ fn follows_redirects_keeping_method_and_body() {
         ("307 Temporary Redirect", "Location: /moved/new\r\n", ""),
         ("201 Created", "", ""),
     ]);
-    let dav = Dav::open(&format!("{at}/dav"), Some(("me", "pw"))).unwrap();
+    let dav = Dav::open(&format!("{at}/dav"), Some(("me", "pw")), false).unwrap();
     // Two hops for the PUT, and the MOVE's Destination stays on the same server.
     dav.send("PUT", &format!("{at}/dav/a.txt"), &[], b"body")
         .unwrap();
@@ -561,7 +571,7 @@ fn gives_up_on_loops_and_other_servers() {
         ("307 Temporary Redirect", "Location: /again\r\n", "");
         6
     ]);
-    let e = Dav::open(&at, None).err().unwrap();
+    let e = Dav::open(&at, None, false).err().unwrap();
     assert!(e.contains("sent us to"), "{e}");
     assert_eq!(asked.join().unwrap().len(), 6);
 }
@@ -569,17 +579,17 @@ fn gives_up_on_loops_and_other_servers() {
 #[test]
 fn says_what_went_wrong() {
     let (asked, at) = serve(vec![("401 Unauthorized", "", "")]);
-    let e = Dav::open(&at, Some(("me", "bad"))).err().unwrap();
+    let e = Dav::open(&at, Some(("me", "bad")), false).err().unwrap();
     assert!(e.contains("user name and password"), "{e}");
     asked.join().unwrap();
     let (asked, at) = serve(vec![("401 Unauthorized", "", "")]);
-    assert!(Dav::open(&at, None)
+    assert!(Dav::open(&at, None, false)
         .err()
         .unwrap()
         .contains("asks for a user name"));
     asked.join().unwrap();
     let (asked, at) = serve(vec![("404 Not Found", "", "")]);
-    assert!(Dav::open(&at, None)
+    assert!(Dav::open(&at, None, false)
         .err()
         .unwrap()
         .contains("isn't a WebDAV folder"));
@@ -589,13 +599,13 @@ fn says_what_went_wrong() {
         "Location: https://x.example/dav/\r\n",
         "",
     )]);
-    assert!(Dav::open(&at, None)
+    assert!(Dav::open(&at, None, false)
         .err()
         .unwrap()
         .contains("https://x.example/dav/"));
     asked.join().unwrap();
     let (asked, at) = serve(vec![("200 OK", "", "<html>hi</html>")]);
-    assert!(Dav::open(&at, None)
+    assert!(Dav::open(&at, None, false)
         .err()
         .unwrap()
         .contains("isn't a WebDAV folder"));
@@ -605,7 +615,7 @@ fn says_what_went_wrong() {
         .local_addr()
         .unwrap()
         .port();
-    assert!(Dav::open(&format!("http://127.0.0.1:{port}"), None)
+    assert!(Dav::open(&format!("http://127.0.0.1:{port}"), None, false)
         .err()
         .unwrap()
         .starts_with("Can't reach"));

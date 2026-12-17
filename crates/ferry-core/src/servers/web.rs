@@ -39,6 +39,47 @@ pub fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         .allow_non_standard_methods(true)
 }
 
+/// The agent for the server at `base`. `trust`: take its certificate whoever signed it, the same
+/// one each time (`tls::trusting`).
+pub fn agent(config: ureq::config::Config, base: &str, trust: bool) -> ureq::Agent {
+    if trust && base.starts_with("https://") {
+        super::tls::trusting(config, base)
+    } else {
+        config.into()
+    }
+}
+
+/// What to say when there was no answer because the connection couldn't be encrypted (a
+/// certificate not accepted, a port that doesn't speak https). None for other failures.
+pub fn insecure(e: &ureq::Error, host: &str) -> Option<String> {
+    if let Some(why) = super::tls::refused(e) {
+        return Some(format!("Can't make a secure connection to {host}: {why}"));
+    }
+    let detail = e.to_string();
+    let low = detail.to_lowercase();
+    // What rustls doesn't accept comes as data that isn't valid.
+    let refused = matches!(e, ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::InvalidData);
+    let named = ["certificate", "tls", "handshake", "ssl"];
+    if !refused && !named.iter().any(|w| low.contains(w)) {
+        return None;
+    }
+    let why = if low.contains("corrupt message") {
+        "it doesn't speak https on that port. Check the port, or use http://.".to_string()
+    } else if low.contains("certificate") {
+        let why = match low.contains("unknownissuer") {
+            true => "its certificate isn't signed by an authority Ferry knows",
+            false => &detail,
+        };
+        format!(
+            "{why}. If you know this server, tick \"Trust this server's certificate\" in \
+             Settings > Connections."
+        )
+    } else {
+        detail
+    };
+    Some(format!("Can't make a secure connection to {host}: {why}"))
+}
+
 /// The answer, or its status as an error when it's 400 or above.
 pub fn checked(sent: Result<Response, ureq::Error>) -> Result<Response, Error> {
     let res = sent?;

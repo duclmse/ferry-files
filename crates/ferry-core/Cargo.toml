@@ -76,7 +76,8 @@ tree-sitter-json = "0.24"
 # Laying out SQL scripts (Format in a query tab). 0.5.1 is held back until it has been out a while.
 sqlformat = "=0.5.0"
 # HTTP: Everything (plain http), WebDAV and S3 (https too, with rustls and its root certificates).
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Held to 3.5: `servers::tls` uses its connectors, which may change in a minor version.
+ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
 # S3's request signatures (AWS Signature Version 4).
 hmac = "0.13"
 sha2 = "0.11"
@@ -120,6 +121,8 @@ futures-core = "0.3"
 # Saved passwords go in the system's keychain: Keychain on macOS, Credential Manager on Windows, and
 # the Secret Service over zbus elsewhere, so no C library. keyring 4 names them as 3 did.
 keyring = "4"
+# Those kept in Ferry's own file are encrypted with it (AES-256-GCM). rustls uses it already.
+ring = "0.17"
 # The Databases view's SQLite (docs/DB_BROWSER_PLAN.md): the workspace's, so one bundled
 # libsqlite3-sys with fs. `column_decltype` gives a result's column types.
 rusqlite = { workspace = true, features = ["column_decltype", "backup"] }
@@ -133,7 +136,8 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 [target.'cfg(unix)'.dependencies]
-# The user's id, for checking who owns a database driver before running it.
+# The user's id, for checking who owns a database driver before running it, and macOS's id for
+# the computer (`platform::machine_id`).
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
@@ -147,6 +151,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_Registry",
     "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",

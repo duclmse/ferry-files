@@ -235,19 +235,9 @@ fn failed(e: web::Error, host: &str, login: bool) -> String {
             None => format!("{host} sent us somewhere else (error {code}). Check the address."),
         },
         web::Error::Status(code, _) => format!("{host} answered with error {code}."),
-        web::Error::Transport(t) => {
-            let detail = t.to_string();
-            let low = detail.to_lowercase();
-            if low.contains("certificate")
-                || low.contains("tls")
-                || low.contains("handshake")
-                || low.contains("ssl")
-            {
-                format!("Can't make a secure connection to {host}: {detail}")
-            } else {
-                format!("Can't reach {host}. Check the address and that the server is on.")
-            }
-        }
+        web::Error::Transport(t) => web::insecure(&t, host).unwrap_or_else(|| {
+            format!("Can't reach {host}. Check the address and that the server is on.")
+        }),
     }
 }
 
@@ -339,7 +329,12 @@ impl Dav {
     /// Connects to the folder at `server`: it must answer a PROPFIND.
     /// With `login` (user name, password), logs in with HTTP Basic authentication, or Digest
     /// when the server asks for that.
-    pub fn open(server: &str, login: Option<(&str, &str)>) -> std::result::Result<Self, String> {
+    /// `trust`: take its certificate whoever signed it.
+    pub fn open(
+        server: &str,
+        login: Option<(&str, &str)>,
+        trust: bool,
+    ) -> std::result::Result<Self, String> {
         let place = parse_server(server)?;
         let login = login.map(|(u, p)| (u.to_string(), p.to_string()));
         // Redirects off in ureq, which would turn a redirected PROPFIND or MOVE into a GET:
@@ -349,8 +344,8 @@ impl Dav {
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_per_read(Some(Duration::from_secs(60)))
             .timeout_per_write(Some(Duration::from_secs(60)))
-            .build()
-            .into();
+            .build();
+        let agent = web::agent(agent, &place.base, trust);
         let dav = Dav {
             place,
             login,
@@ -748,6 +743,7 @@ pub fn connect(
     server: &str,
     user: Option<String>,
     secret: Option<String>,
+    trust: bool,
 ) -> std::result::Result<crate::devices::connect::Info, String> {
     let key = server.trim().trim_end_matches('/').to_string();
     let user = user.filter(|u| !u.trim().is_empty());
@@ -758,6 +754,7 @@ pub fn connect(
     let dav = Dav::open(
         server,
         user.as_deref().map(|u| (u.trim(), password.as_str())),
+        trust,
     )?;
     // The address as the app gave it, which is how it finds the connection again.
     let (usb, taken) = (

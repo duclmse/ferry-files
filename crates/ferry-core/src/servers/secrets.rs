@@ -1,9 +1,8 @@
 //! Passwords saved for connections, each where its connection says (`Place`): in the system's
 //! keychain (Keychain on macOS, Credential Manager on Windows, the Secret Service on Linux) under
-//! the connection's id, or in Ferry's own file (`ferry.secrets.json` in its data, only its owner
-//! may read it), for a computer whose keychain asks each time or isn't there. The UI sends a
-//! password only to save it; it gets one back only from Ferry's file (`reveal`), which isn't
-//! encrypted anyway.
+//! the connection's id, or in Ferry's own file, encrypted (`sealed`), for a computer whose keychain
+//! asks each time or isn't there. The UI sends a password only to save it; it gets one back only
+//! from Ferry's file (`reveal`), to show it.
 //!
 //! A password is in one place: saved in the other, it leaves the first. Ferry's file is looked
 //! up first, so one kept there needs nothing of the keychain, and is what says which place it is.
@@ -13,9 +12,11 @@
 //! never in a command line or the environment.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+
+mod sealed;
 
 #[cfg(not(test))]
 const SERVICE: &str = "Ferry Files";
@@ -27,48 +28,50 @@ const ASKPASS_ENV: &str = "FERRY_FILES_ASKPASS";
 pub enum Place {
     /// The system's keychain.
     Keychain,
-    /// Ferry's own file, which isn't encrypted.
+    /// Ferry's own file, encrypted.
     Ferry,
 }
 
 /// Held while the file is read and written, so two saves don't lose one.
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Ferry's own file of passwords.
-pub fn file() -> PathBuf {
+/// The folder Ferry's own file of passwords is in, with the key they're encrypted with.
+fn dir() -> PathBuf {
     #[cfg(test)]
-    return tests::file();
+    return tests::dir();
     #[cfg(not(test))]
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")
-        .join("ferry.secrets.json")
 }
 
-fn read_file() -> BTreeMap<String, String> {
-    std::fs::read(file())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// Ferry's own file of passwords, each encrypted, under its connection's id.
+fn file() -> PathBuf {
+    dir().join("ferry.passwords.json")
 }
 
-/// Writes the passwords whole, readable by the owner alone, through a file beside it so a crash
+/// Where they were before they were encrypted. Not the same file, as an older Ferry would take
+/// an encrypted one for empty and write over it.
+fn plain_file() -> PathBuf {
+    dir().join("ferry.secrets.json")
+}
+
+fn read_map(at: &Path) -> Result<BTreeMap<String, String>, String> {
+    match std::fs::read(at) {
+        Ok(b) => serde_json::from_slice(&b)
+            .map_err(|e| format!("Ferry's passwords file {} is damaged: {e}", at.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("Can't read {}: {e}", at.display())),
+    }
+}
+
+/// Writes `body` to `at` whole, readable by the owner alone, through a file beside it so a crash
 /// leaves the old one.
-fn write_file(all: &BTreeMap<String, String>) -> Result<(), String> {
-    let at = file();
+fn write_private(at: &Path, body: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = at.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make Ferry's folder: {e}"))?;
+        std::fs::create_dir_all(dir)?;
     }
-    if all.is_empty() {
-        return match std::fs::remove_file(&at) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(format!("Couldn't remove Ferry's passwords file: {e}"))
-            }
-            _ => Ok(()),
-        };
-    }
-    let body = serde_json::to_vec_pretty(all).map_err(|e| e.to_string())?;
-    let tmp = at.with_extension("json.new");
+    let tmp = at.with_extension("new");
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -76,21 +79,57 @@ fn write_file(all: &BTreeMap<String, String>) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let done = o.open(&tmp).and_then(|mut f| {
+    o.open(&tmp).and_then(|mut f| {
         use std::io::Write;
-        f.write_all(&body)?;
+        f.write_all(body)?;
         f.sync_all()
-    });
-    done.and_then(|()| std::fs::rename(&tmp, &at))
-        .map_err(|e| format!("Couldn't save the password in Ferry's file: {e}"))
+    })?;
+    std::fs::rename(&tmp, at)
 }
 
-/// Changes the file's passwords with `f`, when it changed them (it says so).
-fn change_file(f: impl FnOnce(&mut BTreeMap<String, String>) -> bool) -> Result<(), String> {
+fn remove_file(at: &Path) -> Result<(), String> {
+    match std::fs::remove_file(at) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("Couldn't remove {}: {e}", at.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Changes the file's passwords, which are encrypted, with `f`, when it changed them (it says
+/// so). Those an older Ferry left unencrypted are encrypted first. A file that can't be read is
+/// left as it is.
+fn change_file(
+    f: impl FnOnce(&mut BTreeMap<String, String>) -> Result<bool, String>,
+) -> Result<(), String> {
     let _held = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read_file();
-    if f(&mut all) {
-        write_file(&all)
+    let (at, plain_at) = (file(), plain_file());
+    let mut all = read_map(&at)?;
+    let plain = read_map(&plain_at)?;
+    for (id, secret) in &plain {
+        all.insert(id.clone(), sealed::seal(&dir(), id, secret)?);
+    }
+    let had_plain = plain_at.exists();
+    if f(&mut all)? || had_plain {
+        if all.is_empty() {
+            remove_file(&at)?;
+        } else {
+            let body = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
+            write_private(&at, &body)
+                .map_err(|e| format!("Couldn't save the password in Ferry's file: {e}"))?;
+        }
+        // Only once they're all in the new one.
+        if had_plain {
+            remove_file(&plain_at)?;
+        }
+    }
+    Ok(())
+}
+
+/// Encrypts the passwords an older Ferry kept as they are, if there are any: run as the app starts.
+pub fn encrypt_old() -> Result<(), String> {
+    if plain_file().exists() {
+        change_file(|_| Ok(false))
     } else {
         Ok(())
     }
@@ -151,14 +190,20 @@ pub fn get(id: &str) -> Option<String> {
 
 /// Connection `id`'s password when it's kept in Ferry's file, to show: one in the keychain
 /// stays there.
+/// None when it can't be read either: the file came from another computer, or its key is gone.
 pub fn reveal(id: &str) -> Option<String> {
-    read_file().remove(id)
+    if let Some(p) = read_map(&plain_file()).ok().and_then(|mut m| m.remove(id)) {
+        return Some(p);
+    }
+    let kept = read_map(&file()).ok()?.remove(id)?;
+    sealed::open(&dir(), id, &kept)
 }
 
 /// Where connection `id`'s password is, when one is saved. The keychain isn't asked, as it may
 /// ask the user.
 pub fn place(id: &str) -> Place {
-    if read_file().contains_key(id) {
+    let has = |at: &Path| read_map(at).is_ok_and(|m| m.contains_key(id));
+    if has(&file()) || has(&plain_file()) {
         Place::Ferry
     } else {
         Place::Keychain
@@ -211,8 +256,8 @@ pub fn set(id: &str, secret: &str, to: Place) -> Result<(), String> {
     match to {
         Place::Ferry => {
             change_file(|all| {
-                all.insert(id.to_string(), secret.to_string());
-                true
+                all.insert(id.to_string(), sealed::seal(&dir(), id, secret)?);
+                Ok(true)
             })?;
             // Saved, whether or not this computer has a keychain to take an older one out of.
             let _ = keychain::clear(id);
@@ -220,7 +265,7 @@ pub fn set(id: &str, secret: &str, to: Place) -> Result<(), String> {
         }
         Place::Keychain => {
             keychain::set(id, secret)?;
-            change_file(|all| all.remove(id).is_some())
+            change_file(|all| Ok(all.remove(id).is_some()))
         }
     }
 }
@@ -231,7 +276,7 @@ pub fn clear(id: &str) -> Result<(), String> {
     let mut was = false;
     change_file(|all| {
         was = all.remove(id).is_some();
-        was
+        Ok(was)
     })?;
     match keychain::clear(id) {
         // It was in the file: this computer may have no keychain.
@@ -277,18 +322,17 @@ pub fn move_all(ids: &[String], to: Place) -> (usize, Option<String>) {
 mod tests {
     use super::*;
 
-    /// The file the tests use, in place of Ferry's.
-    pub(super) fn file() -> PathBuf {
-        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-        DIR.get_or_init(|| tempfile::tempdir().unwrap())
-            .path()
-            .join("ferry.secrets.json")
+    /// The folder the tests use, in place of Ferry's: one for each test, as each has a thread.
+    pub(super) fn dir() -> PathBuf {
+        thread_local!(static DIR: tempfile::TempDir = tempfile::tempdir().unwrap());
+        DIR.with(|d| d.path().to_path_buf())
     }
 
     /// The tests' keychain, in place of the computer's. Ids starting "broken" can't be used.
     pub(super) mod keychain {
         use super::*;
-        static KEPT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+        // One for each test, as the folder is.
+        thread_local!(static KEPT: &'static Mutex<BTreeMap<String, String>> = Box::leak(Default::default()));
 
         fn kept(
             id: &str,
@@ -296,7 +340,7 @@ mod tests {
             if id.starts_with("broken") {
                 return Err("no keychain".into());
             }
-            Ok(KEPT.lock().unwrap_or_else(|e| e.into_inner()))
+            Ok(KEPT.with(|k| k.lock().unwrap_or_else(|e| e.into_inner())))
         }
         pub fn get(id: &str) -> Result<Option<String>, String> {
             Ok(kept(id)?.get(id).cloned())
@@ -356,5 +400,56 @@ mod tests {
         }
         assert!(!file().exists(), "an empty file goes");
         assert!(set("", "x", Place::Ferry).is_err());
+    }
+
+    #[test]
+    fn ferrys_file_holds_no_password_as_it_is() {
+        set("conn-a", "correct horse", Place::Ferry).unwrap();
+        set("conn-b", "correct horse", Place::Ferry).unwrap();
+        let text = std::fs::read_to_string(file()).unwrap();
+        assert!(!text.contains("correct horse"), "{text}");
+        let mut all = read_map(&file()).unwrap();
+        assert_ne!(
+            all["conn-a"], all["conn-b"],
+            "the same one isn't seen to be"
+        );
+        // One moved under another connection's id doesn't open.
+        let a = all["conn-a"].clone();
+        all.insert("conn-b".into(), a);
+        std::fs::write(file(), serde_json::to_vec(&all).unwrap()).unwrap();
+        assert_eq!(reveal("conn-a").as_deref(), Some("correct horse"));
+        assert_eq!(reveal("conn-b"), None);
+        // Without its key neither does, and one typed again works.
+        std::fs::remove_file(dir().join("ferry.passwords.key")).unwrap();
+        assert_eq!((reveal("conn-a"), place("conn-a")), (None, Place::Ferry));
+        set("conn-a", "again", Place::Ferry).unwrap();
+        assert_eq!(reveal("conn-a").as_deref(), Some("again"));
+    }
+
+    #[test]
+    fn passwords_kept_before_are_encrypted() {
+        encrypt_old().unwrap();
+        assert!(!file().exists(), "there were none");
+        set("conn-b", "new", Place::Ferry).unwrap();
+        std::fs::write(plain_file(), r#"{"conn-a":"old","db:x":"pw"}"#).unwrap();
+        // They can be used before that's done, and are found where they are.
+        assert_eq!(get("conn-a").as_deref(), Some("old"));
+        assert_eq!(place("conn-a"), Place::Ferry);
+        encrypt_old().unwrap();
+        assert!(!plain_file().exists());
+        let text = std::fs::read_to_string(file()).unwrap();
+        assert!(!text.contains("old"), "{text}");
+        for (id, pw) in [("conn-a", "old"), ("db:x", "pw"), ("conn-b", "new")] {
+            assert_eq!(reveal(id).as_deref(), Some(pw));
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_written_over() {
+        std::fs::write(file(), b"{ half").unwrap();
+        assert!(set("conn-a", "pw", Place::Ferry)
+            .unwrap_err()
+            .contains("damaged"));
+        assert_eq!(std::fs::read(file()).unwrap(), b"{ half");
     }
 }

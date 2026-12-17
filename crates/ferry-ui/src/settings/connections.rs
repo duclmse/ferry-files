@@ -63,16 +63,15 @@ impl SettingsView {
     pub(super) fn secrets_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let on = prefs_ref(cx).secrets_in_ferry;
-        // What it means, said on hovering: the file isn't encrypted.
+        // What it means, said on hovering.
         let tip: SharedString = if on {
-            "Kept in a file in Ferry's data that only your account can read. It isn't \
-             encrypted: anyone using your account, or a copy of its files, can read them. \
-             Unticked, all passwords saved move to the keychain. Each connection's form can \
-             choose its own."
+            "Kept encrypted in a file in Ferry's data that only opens on this computer. \
+             Programs run from your account could still read them. Unticked, all passwords \
+             saved move to the keychain. Each connection's form can choose its own."
         } else {
-            "Ticked, all passwords saved move to a file in Ferry's data that only your account \
-             can read, and the keychain isn't asked for them again. The file isn't encrypted. \
-             Each connection's form can choose its own."
+            "Ticked, all passwords saved move to a file in Ferry's data, encrypted so it only \
+             opens on this computer, and the keychain isn't asked for them again. Programs run \
+             from your account could still read them. Each connection's form can choose its own."
         }
         .into();
         div().pb_3().child(

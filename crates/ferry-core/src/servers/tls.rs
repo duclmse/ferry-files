@@ -1,6 +1,20 @@
-//! TLS for FTPS: the certificates the user said to trust, kept by fingerprint, and the config that checks them.
+//! TLS for FTPS and https: the certificates the user said to trust, kept by fingerprint, the
+//! config that checks them, and what makes ureq use it.
 
-use super::*;
+use std::sync::{Arc, Mutex};
+use suppaftp::rustls::client::danger::{
+    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+};
+use suppaftp::rustls::client::WebPkiServerVerifier;
+use suppaftp::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use suppaftp::rustls::{
+    self, ClientConfig, ClientConnection, DigitallySignedStruct, RootCertStore, SignatureScheme,
+    StreamOwned,
+};
+use ureq::unversioned::transport::{
+    Buffers, ConnectProxyConnector, ConnectionDetails, Connector, Either, LazyBuffers, NextTimeout,
+    TcpConnector, Transport, TransportAdapter,
+};
 
 /// SHA-256 of a certificate as "AB:CD:…".
 pub fn fingerprint(der: &[u8]) -> String {
@@ -12,8 +26,11 @@ pub fn fingerprint(der: &[u8]) -> String {
         .join(":")
 }
 
-/// Where the fingerprints of trusted certificates are kept.
+/// Where the fingerprints of trusted certificates are kept: FTP servers' and, since, web ones'.
 pub fn pin_file() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    return Some(tests::pins());
+    #[cfg(not(test))]
     Some(
         dirs::config_dir()?
             .join("ferry-files")
@@ -172,3 +189,140 @@ pub fn tls_config(
         .with_no_client_auth();
     Ok((Arc::new(cfg), why))
 }
+
+/// Why `Pinning` refused a certificate, carried out of ureq (`refused`).
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// What to tell the user when `e` is a certificate refused by an agent of `trusting`.
+pub fn refused(e: &ureq::Error) -> Option<&str> {
+    match e {
+        ureq::Error::Io(e) => Some(&e.get_ref()?.downcast_ref::<Refused>()?.0),
+        _ => None,
+    }
+}
+
+/// The server and port an https address is at.
+fn server_of(uri: &ureq::http::Uri) -> Option<(String, u16)> {
+    Some((uri.host()?.to_lowercase(), uri.port_u16().unwrap_or(443)))
+}
+
+/// An agent that accepts the certificate of the server at `base`, whoever signed it, the first
+/// time, and only that one from then on (`Pinning`). Other servers, as one it redirects to, are
+/// checked as usual.
+pub fn trusting(config: ureq::config::Config, base: &str) -> ureq::Agent {
+    let pinned = Pinned {
+        server: base.parse().ok().and_then(|u| server_of(&u)),
+        file: pin_file(),
+    };
+    // As ureq's own, but for the last.
+    let connector =
+        ().chain(ConnectProxyConnector::default())
+            .chain(TcpConnector::default())
+            .chain(pinned);
+    ureq::Agent::with_parts(
+        config,
+        connector,
+        ureq::unversioned::resolver::DefaultResolver::default(),
+    )
+}
+
+/// The TLS step of `trusting`, after ureq's `RustlsConnector`, which takes no verifier.
+#[derive(Debug)]
+struct Pinned {
+    server: Option<(String, u16)>,
+    file: Option<std::path::PathBuf>,
+}
+
+impl<In: Transport> Connector<In> for Pinned {
+    type Out = Either<In, Secured>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        let Some(transport) = chained else {
+            return Ok(None);
+        };
+        if !details.needs_tls() || transport.is_tls() {
+            return Ok(Some(Either::A(transport)));
+        }
+        let bad = ureq::Error::Tls;
+        let (host, port) = server_of(details.uri).ok_or(bad("the address has no server"))?;
+        let trust = self.server.as_ref() == Some(&(host.clone(), port));
+        let (config, why) = tls_config(trust, &host, port, self.file.clone())
+            .map_err(|e| ureq::Error::Other(e.into()))?;
+        let name = ServerName::try_from(host.trim_matches(['[', ']']).to_string())
+            .map_err(|_| bad("the server's name isn't valid"))?;
+        let mut conn = ClientConnection::new(config, name)?;
+        let mut sock = TransportAdapter::new(transport.boxed(), details.current_time.clone());
+        sock.set_timeout(details.timeout);
+        if let Err(e) = conn.complete_io(&mut sock) {
+            let why = why.lock().unwrap_or_else(|e| e.into_inner()).take();
+            return Err(match why {
+                Some(w) => std::io::Error::new(std::io::ErrorKind::InvalidData, Refused(w)).into(),
+                None => e.into(),
+            });
+        }
+        Ok(Some(Either::B(Secured {
+            buffers: LazyBuffers::new(
+                details.config.input_buffer_size(),
+                details.config.output_buffer_size(),
+            ),
+            stream: StreamOwned::new(conn, sock),
+        })))
+    }
+}
+
+/// A connection over TLS, for ureq.
+struct Secured {
+    buffers: LazyBuffers,
+    stream: StreamOwned<ClientConnection, TransportAdapter>,
+}
+
+impl std::fmt::Debug for Secured {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secured").finish_non_exhaustive()
+    }
+}
+
+impl Transport for Secured {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        &mut self.buffers
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        use std::io::Write;
+        self.stream.sock.set_timeout(timeout);
+        self.stream.write_all(&self.buffers.output()[..amount])?;
+        Ok(())
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        use std::io::Read;
+        self.stream.sock.set_timeout(timeout);
+        let n = self.stream.read(self.buffers.input_append_buf())?;
+        self.buffers.input_appended(n);
+        Ok(n > 0)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.stream.sock.get_mut().is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

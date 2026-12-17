@@ -9,6 +9,7 @@ pub mod s3;
 pub mod secrets;
 pub mod sftp;
 pub mod smb;
+mod tls;
 pub mod web;
 pub mod webdav;
 

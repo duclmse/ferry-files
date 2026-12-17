@@ -21,7 +21,7 @@ and finds any file on the computer as you type.
 - **Servers**: SFTP, SMB, NFS, WebDAV, FTP and FTPS, S3 (AWS, R2, B2, MinIO),
   Everything (voidtools) over HTTP, and fsd on another computer. Passwords,
   keys and tokens stay in the system keychain, or, for the connections you choose,
-  in a file of Ferry's only your account can read (not encrypted).
+  in a file of Ferry's, encrypted so it only opens on this computer.
 - **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar and gzip, read
   without unpacking. A locked one asks for its password, kept until Ferry quits.
   Convert to ZIP makes a ZIP of the others, and Archive as ZIP makes one of

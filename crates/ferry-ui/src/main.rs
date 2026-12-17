@@ -74,6 +74,12 @@ fn main() {
     // The thumbnail and preview caches are cut back to their limits once a run, off the UI
     // thread: it lists every file in them.
     std::thread::spawn(ferry_core::preview::thumbs::trim_caches);
+    // Passwords an older Ferry kept in its file as they were. Until it's done they're read from there.
+    std::thread::spawn(|| {
+        if let Err(e) = ferry_core::servers::secrets::encrypt_old() {
+            eprintln!("Couldn't encrypt the passwords saved before: {e}");
+        }
+    });
     let state = Arc::new(ferry_core::state::AppState::default());
     let for_quit = state.clone();
     Application::new()

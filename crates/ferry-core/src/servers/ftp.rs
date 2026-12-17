@@ -9,19 +9,13 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use suppaftp::list::{File, ListParser};
-use suppaftp::rustls::client::danger::{
-    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
-};
-use suppaftp::rustls::client::WebPkiServerVerifier;
-use suppaftp::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use suppaftp::rustls::{self, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use suppaftp::rustls::ClientConfig;
 use suppaftp::types::FileType;
 use suppaftp::{
     FtpError, FtpStream, ImplFtpStream, RustlsConnector, RustlsFtpStream, Status, TlsStream,
 };
 
-mod tls;
-use tls::*;
+use crate::servers::tls::*;
 
 /// Names the TLS-stream type inside a client type (the crate doesn't export it itself).
 trait Flavor {

@@ -1,6 +1,6 @@
 //! The list of server connections (Settings > Connections): SFTP, WebDAV, FTP, Everything and fsd
 //! servers, S3 buckets, SMB shares and NFS exports. Each has a type, an address and how it logs in;
-//! a password is kept in the system's keychain under the connection's id (`secrets`), never here.
+//! a password is kept under the connection's id (`secrets`), never here.
 //!
 //! The list is kept in a file (`load`, `save`). `connect` connects one, or mounts a share.
 
@@ -68,6 +68,11 @@ impl ConnKind {
     pub fn mounted(self) -> bool {
         matches!(self, ConnKind::Smb | ConnKind::Nfs)
     }
+
+    /// Reached at a web address, typed whole ("https://nas:8443/dav"): `Conn::set_web_address`.
+    pub fn web(self) -> bool {
+        matches!(self, ConnKind::WebDav | ConnKind::S3 | ConnKind::Fsd)
+    }
 }
 
 /// The port fsd's REST API listens on unless its `api.rest_port` says otherwise.
@@ -80,9 +85,9 @@ pub enum Auth {
     /// SFTP: this computer's ssh keys and settings. SMB: the system asks. Everything: no login.
     #[default]
     System,
-    /// A user name and a password saved in the keychain. fsd: its token, kept there too.
+    /// A user name and a saved password (`secrets`). fsd: its token, kept there too.
     Password,
-    /// SFTP only: a key file, with its passphrase in the keychain when it has one.
+    /// SFTP only: a key file, with its passphrase saved when it has one.
     Key,
     /// fsd only, where `Password` is its token: a user name and password of fsd's computer.
     Account,
@@ -91,7 +96,7 @@ pub enum Auth {
 /// One connection in the list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Conn {
-    /// Its id, also the name its password is kept under in the keychain.
+    /// Its id, also the name its password is kept under (`secrets`).
     pub id: String,
     pub kind: ConnKind,
     /// The server, without user or port ("nas", "10.0.0.2", or a host from ~/.ssh/config).
@@ -101,13 +106,13 @@ pub struct Conn {
     #[serde(default)]
     pub user: String,
     /// SMB: the shared folder. NFS: the exported folder ("export/photos"). WebDAV: the folder's
-    /// path on the server. S3: the bucket.
+    /// path on the server. S3: the bucket. fsd: the path it's at, behind another web server.
     #[serde(default)]
     pub share: String,
-    /// WebDAV and S3: https rather than http. FTP: FTPS (TLS) rather than plain FTP.
+    /// WebDAV, S3 and fsd: https rather than http. FTP: FTPS (TLS) rather than plain FTP.
     #[serde(default)]
     pub tls: bool,
-    /// FTP with `tls`: accept a certificate that isn't signed by a known authority, the first
+    /// With `tls`: accept a certificate that isn't signed by a known authority, the first
     /// time, and remember it.
     #[serde(default)]
     pub trust: bool,
@@ -122,7 +127,7 @@ pub struct Conn {
     /// SFTP with `Auth::Key`: the key file.
     #[serde(default)]
     pub key_file: String,
-    /// A password (or passphrase) is saved in the keychain.
+    /// A password (or passphrase) is saved.
     #[serde(default)]
     pub saved: bool,
     /// The name it was given, if any ("Home NAS"): shown in place of its address.
@@ -177,9 +182,12 @@ impl Conn {
         }
     }
 
-    /// "https://host:port", for WebDAV and S3.
+    /// "https://host:port", for the kinds at a web address; fsd's with its own port when none
+    /// is kept, as the backend names it.
     fn web_base(&self) -> String {
-        let port = self.port.map(|p| format!(":{p}")).unwrap_or_default();
+        let own = (self.kind == ConnKind::Fsd).then_some(FSD_PORT);
+        let port = self.port.or(own);
+        let port = port.map(|p| format!(":{p}")).unwrap_or_default();
         format!(
             "{}://{}{port}",
             if self.tls { "https" } else { "http" },
@@ -187,25 +195,70 @@ impl Conn {
         )
     }
 
+    /// Its web address as the form shows it, "https://nas:8443/dav": no bucket for S3, whose
+    /// requests are signed for an address without a folder. Empty while there's no server.
+    pub fn web_address(&self) -> String {
+        if self.host.is_empty() {
+            return String::new();
+        }
+        let base = self.web_base();
+        let base = match base.strip_suffix(":443") {
+            Some(b) if self.tls => b,
+            _ => &base,
+        };
+        match self.kind {
+            ConnKind::S3 => base.to_string(),
+            _ if self.share.is_empty() => base.to_string(),
+            _ => format!("{base}/{}", self.share),
+        }
+    }
+
+    /// Takes a web address typed whole: https or not, the server, its port and the path. Without
+    /// "https://" or "http://" it's https, but http for fsd, which doesn't do https itself.
+    pub fn set_web_address(&mut self, text: &str) -> Result<(), &'static str> {
+        let t = text.trim();
+        let (tls, rest) = match t.split_once("://") {
+            None => (self.kind != ConnKind::Fsd, t),
+            Some((scheme, rest)) => match (scheme.to_lowercase().as_str(), self.kind) {
+                ("https", _) | ("webdavs" | "davs", ConnKind::WebDav) => (true, rest),
+                ("http", _) | ("webdav" | "dav", ConnKind::WebDav) => (false, rest),
+                _ => return Err("The address starts with https:// or http://."),
+            },
+        };
+        let rest = rest.split(['?', '#']).next().unwrap_or_default();
+        let (server, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if server.contains('@') {
+            return Err("Leave the user name out of the address: it goes under Sign in with.");
+        }
+        let (host, port) = split_port(server).ok_or("The port is a number from 1 to 65535.")?;
+        let path = path.trim_matches('/');
+        if self.kind == ConnKind::S3 {
+            if !path.is_empty() {
+                return Err("S3's address has no folder. The bucket goes in its own box.");
+            }
+        } else {
+            self.share = path.to_string();
+        }
+        (self.tls, self.host) = (tls, host.to_string());
+        // https with no port means 443; fsd kept with none is on its own.
+        self.port = port.or((tls && self.kind == ConnKind::Fsd).then_some(443));
+        Ok(())
+    }
+
     /// The address the backend knows it by: "http://pc:8080", "me@box:2222", "smb://nas/Photos",
     /// "https://cloud/remote.php/dav", "me@ftp.host:2121", "https://s3.host/bucket".
     pub fn addr(&self) -> String {
         let port = self.port.map(|p| format!(":{p}")).unwrap_or_default();
         match self.kind {
-            ConnKind::WebDav if self.share.is_empty() => self.web_base(),
-            ConnKind::WebDav | ConnKind::S3 => format!("{}/{}", self.web_base(), self.share),
+            ConnKind::WebDav | ConnKind::Fsd if self.share.is_empty() => self.web_base(),
+            ConnKind::WebDav | ConnKind::S3 | ConnKind::Fsd => {
+                format!("{}/{}", self.web_base(), self.share)
+            }
             ConnKind::Ftp if self.auth == Auth::Password && !self.user.is_empty() => {
                 format!("{}@{}{port}", self.user, self.host)
             }
             ConnKind::Ftp => format!("{}{port}", self.host),
             ConnKind::Everything => format!("http://{}{port}", self.host),
-            // With fsd's own port when none is typed, as the backend names it.
-            ConnKind::Fsd => format!(
-                "{}://{}:{}",
-                if self.tls { "https" } else { "http" },
-                self.host,
-                self.port.unwrap_or(FSD_PORT)
-            ),
             ConnKind::Sftp if self.user.is_empty() => format!("{}{port}", self.host),
             ConnKind::Sftp => format!("{}@{}{port}", self.user, self.host),
             // A user without a saved password goes in the address, so the system asks for theirs.
@@ -228,7 +281,7 @@ impl Conn {
         match self.kind {
             ConnKind::Smb => format!("{user}{}{port}/{}", self.host, self.share),
             ConnKind::Nfs => format!("{}:/{}", self.host, self.share),
-            ConnKind::WebDav if !self.share.is_empty() => {
+            ConnKind::WebDav | ConnKind::Fsd if !self.share.is_empty() => {
                 format!("{user}{}{port}/{}", self.host, self.share)
             }
             // The user here is the access key: not shown.
@@ -355,11 +408,24 @@ impl Conn {
 
 /// Whether `host` names the computer Ferry runs on.
 fn is_this_computer(host: &str) -> bool {
-    let host = host.trim();
+    // An IPv6 address is in brackets in a web address.
+    let host = host.trim().trim_matches(['[', ']']);
     host.eq_ignore_ascii_case("localhost")
         || host
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// "host:port" split up, the port None when there is none ("[::1]" is an IPv6 address alone).
+/// None when what's after the colon isn't a port.
+fn split_port(server: &str) -> Option<(&str, Option<u16>)> {
+    match server.rsplit_once(':') {
+        Some((h, p)) if !p.ends_with(']') => {
+            let port = p.parse::<u16>().ok().filter(|&p| p > 0)?;
+            Some((h, Some(port)))
+        }
+        _ => Some((server, None)),
+    }
 }
 
 /// "user@host:port" split up, from an address typed in Settings > Connections.
@@ -371,10 +437,10 @@ fn split_address(text: &str) -> (String, String, Option<u16>, String) {
     };
     let (hostpart, share) = t.split_once('/').unwrap_or((&t, ""));
     let (user, hostport) = hostpart.rsplit_once('@').unwrap_or(("", hostpart));
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse().ok()),
-        None => (hostport, None),
-    };
+    let (host, port) = split_port(hostport).unwrap_or_else(|| {
+        // Not a port: left out.
+        (hostport.rsplit_once(':').map_or(hostport, |(h, _)| h), None)
+    });
     (
         user.to_string(),
         host.to_string(),
@@ -436,21 +502,22 @@ pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
     }
     let user = (c.auth == Auth::Password && !c.user.is_empty()).then(|| c.user.clone());
     let addr = c.addr();
+    let trust = c.tls && c.trust;
     let info = match c.kind {
         ConnKind::Everything => everything::connect(st, &addr, user, c.secret())?,
         ConnKind::Fsd => {
             let user = (c.auth == Auth::Account).then(|| c.user.trim().to_string());
-            fsd_remote::connect(st, &addr, user, c.secret())?
+            fsd_remote::connect(st, &addr, user, c.secret(), trust)?
         }
         ConnKind::Sftp => {
             let key = (c.auth == Auth::Key).then(|| c.key_file.clone());
             sftp::connect(st, &addr, key, c.secret())?
         }
-        ConnKind::WebDav => webdav::connect(st, &addr, user, c.secret())?,
+        ConnKind::WebDav => webdav::connect(st, &addr, user, c.secret(), trust)?,
         ConnKind::Ftp => {
             let port = c.port.map(|p| format!(":{p}")).unwrap_or_default();
             let server = format!("{}{port}", c.host);
-            ftp::connect(st, &server, c.tls, c.tls && c.trust, user, c.secret())?
+            ftp::connect(st, &server, c.tls, trust, user, c.secret())?
         }
         ConnKind::S3 => s3::connect(
             st,
@@ -459,6 +526,7 @@ pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
             &c.share,
             &c.user,
             c.secret(),
+            trust,
         )?,
         ConnKind::Smb => {
             let domain = Some(c.domain.clone());
@@ -590,6 +658,74 @@ mod tests {
     }
 
     #[test]
+    fn a_web_address_is_typed_whole() {
+        let typed = |kind, text: &str| {
+            let mut c = Conn::new(kind);
+            c.set_web_address(text).map(|()| c)
+        };
+        let c = typed(ConnKind::WebDav, " https://cloud:8443/remote.php/dav/ ").unwrap();
+        assert_eq!(
+            (c.tls, c.host.as_str(), c.port, c.share.as_str()),
+            (true, "cloud", Some(8443), "remote.php/dav")
+        );
+        assert_eq!(c.web_address(), "https://cloud:8443/remote.php/dav");
+        assert_eq!(c.web_address(), c.addr());
+        // Each kind's own when it doesn't say.
+        assert!(typed(ConnKind::WebDav, "cloud").unwrap().tls);
+        let pc = typed(ConnKind::Fsd, "pc").unwrap();
+        assert_eq!(
+            (pc.addr().as_str(), pc.web_address().as_str()),
+            ("http://pc:7700", "http://pc:7700")
+        );
+        // https means 443, behind another web server with its path; kept before without a port,
+        // it was fsd's own and still is.
+        let c = typed(ConnKind::Fsd, "HTTPS://nas/fsd").unwrap();
+        assert_eq!(c.addr(), "https://nas:443/fsd");
+        assert_eq!(c.web_address(), "https://nas/fsd");
+        assert_eq!(c.name(), "nas:443/fsd");
+        let mut old = conn(ConnKind::Fsd, "nas", "", None, "");
+        old.tls = true;
+        assert_eq!(old.web_address(), "https://nas:7700");
+        let c = typed(ConnKind::WebDav, "http://[fe80::1]:8080/dav").unwrap();
+        assert_eq!((c.host.as_str(), c.port), ("[fe80::1]", Some(8080)));
+        assert_eq!(typed(ConnKind::Fsd, "[::1]").unwrap().host, "[::1]");
+        // S3's bucket stays in its own box.
+        let mut c = conn(ConnKind::S3, "s3.host", "", None, "bucket");
+        assert_eq!(c.web_address(), "https://s3.host");
+        c.set_web_address("http://minio:9000/").unwrap();
+        assert_eq!(c.addr(), "http://minio:9000/bucket");
+        for (kind, bad) in [
+            (ConnKind::S3, "https://s3.host/bucket"),
+            (ConnKind::WebDav, "ftp://cloud"),
+            (ConnKind::Fsd, "dav://pc"),
+            (ConnKind::WebDav, "https://me@cloud"),
+            (ConnKind::WebDav, "cloud:99999"),
+        ] {
+            assert!(typed(kind, bad).is_err(), "{bad}");
+        }
+        assert_eq!(Conn::new(ConnKind::WebDav).web_address(), "");
+        assert!(typed(ConnKind::WebDav, "").unwrap().problem().is_some());
+    }
+
+    #[test]
+    fn https_to_a_port_that_only_does_http_says_so() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let _ = s.read(&mut [0; 4096]);
+                let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let mut c = Conn::new(ConnKind::WebDav);
+        c.set_web_address(&format!("https://127.0.0.1:{port}"))
+            .unwrap();
+        let e = connect(&AppState::default(), &c).err().unwrap();
+        assert!(e.contains("doesn't speak https"), "{e}");
+    }
+
+    #[test]
     fn problems_are_said_before_connecting() {
         assert!(conn(ConnKind::Sftp, "", "", None, "").problem().is_some());
         assert!(conn(ConnKind::Smb, "nas", "", None, "").problem().is_some());
@@ -607,6 +743,8 @@ mod tests {
         c.user = "ann".into();
         assert_eq!(c.problem(), None);
         c.host = "127.0.0.1".into();
+        assert_eq!(c.problem(), None);
+        c.host = "[::1]".into();
         assert_eq!(c.problem(), None);
         c.host = "pc".into();
         assert!(c.problem().unwrap().contains("Use its token"));

@@ -2168,6 +2168,7 @@ dependencies = [
  "portable-pty",
  "rayon",
  "regex",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

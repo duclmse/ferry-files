@@ -41,7 +41,7 @@ A server can be reached through one of the SFTP connections: `db/tunnel.rs` runs
 name beside it (`ssh_host`, `ssh_port`), which Postgres checks the certificate against.
 
 Connections are saved with the app's settings; passwords go in the keychain, or in
-Ferry's own file (not encrypted) when the connection's form says so (`servers/secrets.rs`). Only one
+Ferry's own file (encrypted) when the connection's form says so (`servers/secrets.rs`). Only one
 in that file is given back to the form, for its eye button.
 
 ## Safety

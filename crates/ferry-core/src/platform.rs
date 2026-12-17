@@ -73,6 +73,53 @@ pub const ADB_INSTALL: &str = if cfg!(target_os = "macos") {
     "Install it with your package manager (adb on Debian and Ubuntu, android-tools on Fedora and Arch)."
 };
 
+/// What the system calls this computer, the same until it's installed again (the hardware's on
+/// macOS): None when it doesn't say. Not a secret, but not in Ferry's files either.
+pub fn machine_id() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut id = [0u8; 16];
+        let wait = libc::timespec {
+            tv_sec: 5,
+            tv_nsec: 0,
+        };
+        // SAFETY: it writes the 16 bytes of a uuid_t to `id`, and reads `wait`.
+        let ok = unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) } == 0;
+        ok.then(|| hex::encode(id))
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{
+            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
+        };
+        let mut text = [0u16; 64];
+        let mut size = std::mem::size_of_val(&text) as u32;
+        // SAFETY: at most `size` bytes are written to `text`, with a zero at the end.
+        let done = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!("SOFTWARE\\Microsoft\\Cryptography"),
+                w!("MachineGuid"),
+                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                None,
+                Some(text.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        (done.is_ok() && len > 0).then(|| String::from_utf16_lossy(&text[..len]))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(f).ok())
+            .map(|id| id.trim().to_string())
+            .find(|id| !id.is_empty())
+    }
+}
+
 /// Where backups of replaced and deleted files go: with the app's data rather than its cache,
 /// since a cache may be cleared by the system (and Time Machine skips macOS's): Application
 /// Support on macOS, `~/.local/share` (`$XDG_DATA_HOME`) on Linux, `%LOCALAPPDATA%` on Windows

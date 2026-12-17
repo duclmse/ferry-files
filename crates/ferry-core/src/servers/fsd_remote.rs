@@ -19,7 +19,8 @@ use serde::Deserialize;
 use std::io::Read;
 use std::time::{Duration, Instant};
 
-/// "http://host:7700" from what was typed: "pc", "pc:8080" or a full address.
+/// "http://host:7700" from what was typed: "pc", "pc:8080" or a full address, with the path a
+/// web server in front of it gives it, if any ("https://nas/fsd").
 fn base_url(server: &str) -> std::result::Result<String, String> {
     let s = server.trim().trim_end_matches('/');
     if s.is_empty() {
@@ -31,14 +32,14 @@ fn base_url(server: &str) -> std::result::Result<String, String> {
         None => ("http", s),
     };
     // No port: fsd's own.
-    let host_port = rest.split('/').next().unwrap_or(rest);
+    let (host_port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let has_port = host_port
         .rsplit_once(':')
         .is_some_and(|(h, p)| !h.ends_with(':') && p.parse::<u16>().is_ok());
     Ok(if has_port {
         format!("{scheme}://{rest}")
     } else {
-        format!("{scheme}://{rest}:{DEFAULT_PORT}")
+        format!("{scheme}://{host_port}:{DEFAULT_PORT}{path}")
     })
 }
 
@@ -160,12 +161,11 @@ fn entry(name: String, path: String, dir: bool, size: u64, mtime: i64) -> Entry 
     }
 }
 
-fn agent() -> ureq::Agent {
+fn agent_config() -> ureq::config::Config {
     web::config()
         .timeout_connect(Some(Duration::from_secs(3)))
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
-        .into()
 }
 
 /// A query value, encoded.
@@ -204,6 +204,8 @@ impl Login {
 
 pub struct FsdRemote {
     base: String,
+    /// Take its certificate whoever signed it.
+    trust: bool,
     /// The Authorization header, when there's a login.
     auth: Option<String>,
     /// The places shown under it in the sidebar: Windows' drives, then the folders fsd indexes.
@@ -216,10 +218,11 @@ pub struct FsdRemote {
 
 impl FsdRemote {
     /// Connects to the fsd at `server`: it must answer. `login` goes with every request.
-    pub fn open(server: &str, login: &Login) -> std::result::Result<Self, String> {
+    pub fn open(server: &str, login: &Login, trust: bool) -> std::result::Result<Self, String> {
         let base = base_url(server)?;
         let mut fsd = FsdRemote {
             base,
+            trust,
             auth: login.header(),
             places: Mutex::new(vec![]),
             windows: false,
@@ -264,9 +267,9 @@ impl FsdRemote {
                     None => format!("fsd at {base} answered with error {code}."),
                 }
             }
-            web::Error::Transport(_) => format!(
-                "Can't reach fsd at {base}. Its REST API answers other computers only when api.rest_bind lets it."
-            ),
+            web::Error::Transport(t) => web::insecure(&t, base).unwrap_or_else(|| {
+                format!("Can't reach fsd at {base}. Its REST API answers other computers only when api.rest_bind lets it.")
+            }),
         }
     }
 
@@ -275,7 +278,8 @@ impl FsdRemote {
         route: &str,
         range: Option<(u64, u64)>,
     ) -> std::result::Result<web::Response, web::Error> {
-        let mut req = agent().get(&format!("{}{route}", self.base));
+        let agent = web::agent(agent_config(), &self.base, self.trust);
+        let mut req = agent.get(&format!("{}{route}", self.base));
         if let Some(a) = &self.auth {
             req = req.header("Authorization", a);
         }
@@ -607,6 +611,7 @@ pub fn connect(
     server: &str,
     user: Option<String>,
     secret: Option<String>,
+    trust: bool,
 ) -> std::result::Result<crate::devices::connect::Info, String> {
     let kept = secret.as_deref().and_then(crate::servers::secrets::get);
     let login = match (user, kept) {
@@ -617,7 +622,7 @@ pub fn connect(
         (None, Some(token)) => Login::Token(token),
         (None, None) => Login::None,
     };
-    let fsd = FsdRemote::open(server, &login)?;
+    let fsd = FsdRemote::open(server, &login, trust)?;
     let (usb, taken) = (
         format!("fsd:{}", fsd.base()),
         format!("fsd at {} is already added.", fsd.base()),
@@ -634,6 +639,11 @@ mod tests {
         assert_eq!(base_url("pc").unwrap(), "http://pc:7700");
         assert_eq!(base_url(" pc:8080/ ").unwrap(), "http://pc:8080");
         assert_eq!(base_url("https://nas").unwrap(), "https://nas:7700");
+        assert_eq!(base_url("nas/fsd/").unwrap(), "http://nas:7700/fsd");
+        assert_eq!(
+            base_url("https://nas:443/fsd").unwrap(),
+            "https://nas:443/fsd"
+        );
         assert!(base_url("").is_err());
         assert!(base_url("ftp://pc").is_err());
     }
@@ -689,7 +699,7 @@ mod tests {
     fn reads_a_live_fsd() {
         let at = std::env::var("FERRY_FSD_REST").unwrap();
         let dir = std::env::var("FERRY_FSD_DIR").unwrap();
-        let fsd = FsdRemote::open(&at, &Login::None).unwrap();
+        let fsd = FsdRemote::open(&at, &Login::None, false).unwrap();
         assert!(fsd.quick_dirs().iter().any(|(_, p)| *p == dir));
         let names: Vec<String> = fsd
             .listdir(&dir)

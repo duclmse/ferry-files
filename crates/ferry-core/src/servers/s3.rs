@@ -86,14 +86,13 @@ impl From<Fail> for DevError {
 
 type Res<T> = std::result::Result<T, Fail>;
 
-fn agent() -> ureq::Agent {
+fn agent_config() -> ureq::config::Config {
     web::config()
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_per_read(Some(Duration::from_secs(60)))
         .timeout_per_write(Some(Duration::from_secs(60)))
         .max_redirects(0)
         .build()
-        .into()
 }
 
 pub struct S3 {
@@ -105,6 +104,8 @@ pub struct S3 {
     pub bucket: String,
     access: String,
     secret: String,
+    /// Take its certificate whoever signed it.
+    trust: bool,
     /// Objects over this many bytes are written and copied in parts.
     single_max: u64,
     /// The size of those parts.
@@ -139,6 +140,7 @@ impl S3 {
         bucket: &str,
         access: &str,
         secret: &str,
+        trust: bool,
     ) -> std::result::Result<Self, String> {
         let region = if region.trim().is_empty() {
             "us-east-1"
@@ -172,6 +174,7 @@ impl S3 {
             bucket: bucket.into(),
             access: access.trim().into(),
             secret: secret.into(),
+            trust,
             single_max: SINGLE_MAX,
             part_size: PART_SIZE,
         };
@@ -248,7 +251,8 @@ impl S3 {
                 Some((&mut file, r.end - r.start))
             }
         };
-        web::run(&agent(), method, &url, &headers, send).map_err(|e| match e {
+        let agent = web::agent(agent_config(), &self.base, self.trust);
+        web::run(&agent, method, &url, &headers, send).map_err(|e| match e {
             web::Error::Status(status, res) => {
                 let text = web::text(*res).unwrap_or_default();
                 Fail {
@@ -256,12 +260,14 @@ impl S3 {
                     msg: explain(status, &text, &self.bucket),
                 }
             }
-            web::Error::Transport(_) => Fail {
+            web::Error::Transport(t) => Fail {
                 status: 0,
-                msg: format!(
-                    "Can't reach {}. Check the address and the connection.",
-                    self.base
-                ),
+                msg: web::insecure(&t, &self.base).unwrap_or_else(|| {
+                    format!(
+                        "Can't reach {}. Check the address and the connection.",
+                        self.base
+                    )
+                }),
             },
         })
     }
@@ -758,12 +764,13 @@ pub fn connect(
     bucket: &str,
     access_key: &str,
     secret: Option<String>,
+    trust: bool,
 ) -> std::result::Result<crate::devices::connect::Info, String> {
     let secret = secret
         .as_deref()
         .and_then(crate::servers::secrets::get)
         .unwrap_or_default();
-    let s3 = S3::open(endpoint, region, bucket, access_key, &secret)?;
+    let s3 = S3::open(endpoint, region, bucket, access_key, &secret, trust)?;
     let (usb, taken) = (
         format!("s3:{}/{}", s3.base, s3.bucket),
         format!("The bucket {} at {} is already added.", s3.bucket, s3.base),

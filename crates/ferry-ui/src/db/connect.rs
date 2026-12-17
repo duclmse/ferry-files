@@ -366,7 +366,7 @@ impl ConnectView {
             Some(s) => secrets::place(&s.secret),
             None => crate::servers::default_place(cx),
         };
-        // One in Ferry's file isn't encrypted, so it can be seen; the keychain's stays there.
+        // One in Ferry's file can be seen; the keychain's stays there.
         let seen = from
             .filter(|_| self.place == Place::Ferry)
             .map(|s| s.secret.clone());

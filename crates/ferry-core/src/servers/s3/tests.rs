@@ -186,7 +186,7 @@ fn lists_and_stats() {
             ("404 Not Found", "Content-Length: 0\r\n", ""),
             ("200 OK", "", EMPTY_LIST),
         ]);
-    let s3 = S3::open(&at, "", "bkt", "AK", "SK").unwrap();
+    let s3 = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
     assert_eq!(s3.label(), "bkt");
     let items = s3.listdir("/a").unwrap();
     let shown: Vec<(&str, &str, bool, u64)> = items
@@ -255,7 +255,7 @@ fn reads_ranges_and_writes() {
             "<Error><Code>InvalidRange</Code></Error>",
         ),
     ]);
-    let s3 = S3::open(&at, "auto", "bkt", "AK", "SK").unwrap();
+    let s3 = S3::open(&at, "auto", "bkt", "AK", "SK", false).unwrap();
     assert_eq!(s3.read_range("/dir/a b.txt", 1, 3).unwrap(), b"ell");
     // The server ignored the range.
     assert_eq!(s3.read_range("/x", 1, 3).unwrap(), b"ell");
@@ -302,7 +302,7 @@ fn renames_by_copy_and_delete() {
             "<Error><Code>InternalError</Code><Message>Copy broke</Message></Error>",
         ),
     ]);
-    let s3 = S3::open(&at, "", "bkt", "AK", "SK").unwrap();
+    let s3 = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
     s3.rename("/a/old name.txt", "new.txt").unwrap();
     let e = s3.rename("/a/new.txt", "b.txt").unwrap_err();
     assert!(e.to_string().contains("Copy broke"), "{e}");
@@ -342,7 +342,7 @@ fn renames_and_deletes_a_folder() {
         ("204 No Content", "", ""),
         ("204 No Content", "", ""),
     ]);
-    let s3 = S3::open(&at, "", "bkt", "AK", "SK").unwrap();
+    let s3 = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
     s3.rename("/d", "e").unwrap();
     s3.delete("/d", true).unwrap();
     let reqs = asked.join().unwrap();
@@ -374,7 +374,7 @@ fn makes_a_folder_marker() {
         ("200 OK", "", EMPTY_LIST),
         ("200 OK", "ETag: \"d41d8cd9\"\r\n", ""),
     ]);
-    let s3 = S3::open(&at, "", "bkt", "AK", "SK").unwrap();
+    let s3 = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
     s3.make_dir("/a/b").unwrap();
     let reqs = asked.join().unwrap();
     assert!(
@@ -390,7 +390,7 @@ const COMPLETED: &str = "<CompleteMultipartUploadResult><Location>x</Location><E
 
 /// A bucket whose objects over 5 bytes go in parts of 4.
 fn small_parts(at: &str) -> S3 {
-    let mut s3 = S3::open(at, "", "bkt", "AK", "SK").unwrap();
+    let mut s3 = S3::open(at, "", "bkt", "AK", "SK", false).unwrap();
     (s3.single_max, s3.part_size) = (5, 4);
     s3
 }
@@ -663,12 +663,20 @@ fn signs_the_host_it_sends_with_a_port() {
     // A port that isn't the default, like MinIO on :9000, and a host as typed (capitals).
     let (asked, at) = serve(vec![("200 OK", "", EMPTY_LIST)]);
     let port = at.rsplit(':').next().unwrap().to_string();
-    let s3 = S3::open(&format!("http://LOCALHOST:{port}"), "", "bkt", "AK", "SK").unwrap();
+    let s3 = S3::open(
+        &format!("http://LOCALHOST:{port}"),
+        "",
+        "bkt",
+        "AK",
+        "SK",
+        false,
+    )
+    .unwrap();
     assert_eq!(s3.host, format!("LOCALHOST:{port}"));
     let reqs = asked.join().unwrap();
     signed_host_matches(&reqs[0], &format!("LOCALHOST:{port}"));
     let (asked, at) = serve(vec![("200 OK", "", EMPTY_LIST)]);
-    let _ = S3::open(&at, "", "bkt", "AK", "SK").unwrap();
+    let _ = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
     let reqs = asked.join().unwrap();
     signed_host_matches(&reqs[0], at.strip_prefix("http://").unwrap());
 }
@@ -680,7 +688,7 @@ fn says_what_went_wrong() {
         "",
         "<Error><Code>InvalidAccessKeyId</Code><Message>The key does not exist</Message></Error>",
     )]);
-    assert!(S3::open(&at, "", "bkt", "AK", "SK")
+    assert!(S3::open(&at, "", "bkt", "AK", "SK", false)
         .err()
         .unwrap()
         .contains("access key"));
@@ -691,18 +699,18 @@ fn says_what_went_wrong() {
         .unwrap()
         .port();
     assert!(
-        S3::open(&format!("127.0.0.1:{port}"), "", "bkt", "AK", "SK")
+        S3::open(&format!("127.0.0.1:{port}"), "", "bkt", "AK", "SK", false)
             .err()
             .unwrap()
             .starts_with("Can't reach")
     );
-    assert!(S3::open("", "", "", "AK", "SK")
+    assert!(S3::open("", "", "", "AK", "SK", false)
         .err()
         .unwrap()
         .contains("bucket"));
-    assert!(S3::open("", "", "b", "AK", "")
+    assert!(S3::open("", "", "b", "AK", "", false)
         .err()
         .unwrap()
         .contains("secret key"));
-    assert!(S3::open("https://host/folder", "", "b", "AK", "SK").is_err());
+    assert!(S3::open("https://host/folder", "", "b", "AK", "SK", false).is_err());
 }
