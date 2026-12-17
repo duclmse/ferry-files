@@ -117,8 +117,10 @@ Linux.
 
 ```sh
 scripts/ferry.sh run [--release] [--web]     # run it, with an fsd (and fsd's web page)
+scripts/ferry.sh run --clean                 # first delete the old debug builds of ferry-core and ferry-ui
 scripts/ferry.sh build [--debug] [--zip]     # build the bundle
 scripts\ferry.ps1 build [-Debug] [-Zip]      # the same on Windows (ferry.ps1 run, too)
+scripts/ferry.sh build db                    # the database drivers, into Ferry's drivers folder
 cargo test -p ferry-core                      # backend tests
 cd crates/ferry-ui && cargo test              # the app's tests
 ```

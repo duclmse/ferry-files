@@ -13,11 +13,11 @@ A Ferry database driver for PostgreSQL (tokio-postgres and rustls), built on
 ## Use
 
 ```sh
-cargo build --release -p ferry-db-postgres
+scripts/ferry.sh build db postgres      # scripts\ferry.ps1 on Windows
 ```
 
-Copy `target/release/ferry-db-postgres` into Ferry's drivers folder (Settings >
-Databases) and turn it on there. Connections kept from when PostgreSQL was built
+This builds it and copies it into Ferry's drivers folder. Turn it on in Settings >
+Databases. Connections kept from when PostgreSQL was built
 into Ferry then work as before, with their passwords.
 
 ## Tests

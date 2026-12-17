@@ -9,22 +9,10 @@
 #   scripts\bench.ps1 live [--backends ...]           live-change latency per watcher backend
 #                                                        (bench-live.py, with Python)
 #
-# Each subcommand's options are described above its function below. With no subcommand, or
-# options only, it is crawl. fsd's release build is built first when it is missing.
-#
-# This script has no param() block of its own: every subcommand's raw tokens come through $args,
-# same as `live`'s always did (forwarded untouched to bench-live.py's own, Python-style, "--"
-# flags). That rules out giving this script a single shared top-level param() block the way
-# fsd.ps1 and setup.ps1 have one each - it would have to declare $DataDir/$Iterations as
-# positional for crawl/query's sake, and those would then also swallow live's first two free-form
-# tokens (e.g. "--backends native,usn") before Invoke-Live ever saw them.
-#
-# A plain function call bound by splatting an array (`Invoke-X @rest`) only binds positionally -
-# it never matches a string like "-KeepDb" against a declared switch, unlike a script invoked
-# from the command line (`pwsh bench.ps1 crawl -KeepDb`), which does. ConvertTo-ArgMap below does
-# by hand what a param() block would otherwise do for us: turns crawl/query/windows/drives/
-# everything's raw tokens into a hashtable, which (unlike an array) splats into the right Invoke-*
-# function by name; a flag left out keeps that function's own default.
+# Each subcommand's options are described above its function below. With no subcommand, or options
+# only, it is crawl. fsd's release build is built first when it is missing. There's no param() block
+# here: it would swallow the "--" flags `live` passes on to bench-live.py. Splatting an array binds by
+# position, so ConvertTo-ArgMap turns the other subcommands' tokens into a hashtable, which binds by name.
 function ConvertTo-ArgMap {
 param(
     [string[]]$Tokens,
@@ -56,38 +44,32 @@ param(
     return $map
 }
 
+# Builds fsd when there's no release build. Run in the repo root.
+function Build-FsdIfMissing {
+    if (Test-Path "target\release\fsd.exe") { return }
+    Write-Host "==> Building release binary first"
+    & (Join-Path $PSScriptRoot "ferry.ps1") build fs -NoBundle
+    if (-not (Test-Path "target\release\fsd.exe")) { throw "fsd wasn't built; see the errors above" }
+}
 
 # ----------------------------------------------------- crawl and query
-# Benchmarks fsd: a real daemon, from the release build (built first if
-# missing), in an isolated scratch config.
+# Both run a real daemon on an isolated config.
 #
-# Usage:
 #   scripts\bench.ps1 crawl [-TargetDir <path>] [-WithContent] [-KeepDb] [-DataDir <path>]
 #   scripts\bench.ps1 query <DataDir> [Iterations]
 #
-# crawl (the default) runs the daemon against a real directory tree, times the
-# initial full crawl via GET /stats, and reports throughput. -TargetDir
-# defaults to crates/, the fs crates' sources. -WithContent turns on full-text content
-# extraction for common source extensions; by default it's off, which
-# isolates pure filesystem-crawl throughput (stat + store upsert only).
-# Archive-inner-file indexing is always off, so results are comparable across
-# runs regardless of how many archives happen to live under TargetDir.
+# crawl times the first full crawl of a directory tree, from GET /stats. Archives are never
+# looked into, so runs compare whatever TargetDir holds.
+#   -TargetDir     what to crawl (default crates/)
+#   -WithContent   also index the text of common source files; off, only stat and store are timed
+#   -KeepDb        keep the config, index and logs, and print where they are
+#   -DataDir       use this directory, and keep it; an index already there is crawled again
 #
-# -KeepDb leaves the scratch config/data/logs directory in place instead of
-# deleting it on exit (its path is printed at the end). The daemon is
-# hard-killed below and writes index.fsid only on a clean stop or every
-# [store] snapshot_interval_secs, so a kept index may be older than the crawl. -DataDir <path> uses a
-# specific directory instead of a fresh temp one (implies -KeepDb); reuse the
-# same path across runs to re-crawl on top of an existing index.
+# query starts a daemon on a kept directory and times GET /search for one query of each kind
+# (glob, size, date, ext, fuzzy, content), Iterations times each (default 20).
 #
-# query reuses such a kept directory (a config.toml plus its already-crawled
-# index), starts a daemon against it, waits for the daemon's startup
-# (re)crawl to finish, then times a fixed set of queries chosen to cover each
-# evaluator strategy (glob, size, date, ext, fuzzy, and content when the
-# index has one) via GET /search. Iterations defaults to 20 per query.
-#
-# Note: the daemon is stopped with Stop-Process (hard-kill), not a graceful
-# SIGTERM-equivalent - this is a benchmark helper, not a production stop path.
+# The daemon is killed at the end, and saves its index only on a clean stop or every
+# [store] snapshot_interval_secs, so a kept index may be older than the crawl.
 function Invoke-CrawlOrQuery {
 param(
     [Parameter(Position = 0)]
@@ -103,13 +85,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..")
+Set-Location (Join-Path $PSScriptRoot "..")
 $repoRoot = (Get-Location).Path
 
-if (-not (Test-Path "target\release\fsd.exe")) {
-    Write-Host "==> Building release binary first"
-    & (Join-Path $PSScriptRoot "setup.ps1") build
-}
+Build-FsdIfMissing
 $bin = Join-Path $repoRoot "target\release\fsd.exe"
 
 # Waits up to 10 s for the daemon's REST API to answer.
@@ -190,13 +169,9 @@ $contentToml
     try {
         Wait-Health $restPort "$workDir\daemon.err.log"
 
-        # daemon.rs skips the initial crawl entirely when the data dir already has
-        # a built index (see "needs_crawl" there), which is exactly the -DataDir
-        # reuse case this script documents. Detect that from the daemon's own log
-        # and force a fresh crawl via the reindex API so there's actually
-        # something to time; otherwise the wait below for a crawl after
-        # $startEpoch hangs until timeout.
-        # The daemon logs to stderr; stdout stays empty.
+        # With an index already in -DataDir the daemon skips the first crawl (needs_crawl in
+        # daemon.rs), and the wait below would time out: its log says so, and /reindex forces
+        # one. It logs to stderr; stdout stays empty.
         $logPath = "$workDir\daemon.err.log"
         for ($i = 0; $i -lt 20; $i++) {
             if ((Test-Path $logPath) -and (Select-String -Path $logPath -Pattern "catch-up: |index already built|full crawl starting" -Quiet)) {
@@ -245,8 +220,7 @@ $contentToml
             Write-Host "  Query it with:    scripts\bench.ps1 query $workDir"
         }
         Write-Host "=============================================================="
-    }
-    finally {
+    } finally {
         if (-not $proc.HasExited) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             $proc.WaitForExit(10000) | Out-Null
@@ -281,13 +255,10 @@ function Invoke-Query {
     try {
         Wait-Health $restPort "$DataDir\daemon.query-bench.err.log"
 
-        # /stats cannot tell a finished crawl from a kept index: both report a
-        # last crawl time and counts from the start. The only reliable readiness
-        # signal is which branch the daemon actually logged: either it skipped
-        # the crawl (ready as soon as it logged that), or it ran one (ready once
-        # it logs completion).
+        # /stats can't tell a finished crawl from a kept index, so readiness comes from the log:
+        # the crawl was skipped, or it completed.
         Write-Host "==> Waiting for the daemon to be ready to serve queries (timeout 600s)"
-        # The daemon logs to stderr; stdout stays empty.
+        # It logs to stderr; stdout stays empty.
         $logPath = "$DataDir\daemon.query-bench.err.log"
         $ready = $false
         for ($i = 0; $i -lt 600; $i++) {
@@ -308,10 +279,8 @@ function Invoke-Query {
 
         $stats = Invoke-RestMethod -Uri "http://127.0.0.1:$restPort/stats" -TimeoutSec 5
 
-        # total_files is counted from the index shortly after start, so 0 means
-        # that count has not run yet. A /search total isn't a substitute: it's
-        # capped by config search.max_limit (10000 by default), so it silently
-        # undercounts larger indices.
+        # 0: not counted yet, which happens shortly after the start. A /search total won't do,
+        # as search.max_limit (10000 by default) caps it.
         $totalFilesDisplay = if ($stats.total_files -gt 0) { $stats.total_files } else { "unknown (not counted yet; see search hits below for scale)" }
 
         $queries = [ordered]@{
@@ -349,8 +318,7 @@ function Invoke-Query {
             "{0,-14} {1,8} {2,8} {3,8} {4,10} {5,8}" -f $name, $min, $avg, $max, $serverAvg, $hits | Write-Host
         }
         Write-Host "==================================================================================="
-    }
-    finally {
+    } finally {
         if (-not $proc.HasExited) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             $proc.WaitForExit(10000) | Out-Null
@@ -370,54 +338,33 @@ if ($Mode -eq "query") {
 }
 
 # ------------------------------------------------------------- windows
-# Windows end-to-end benchmark. One run covers:
-#   cold crawl -> idle -> single-client query latency -> concurrent query load
-#   -> clean stop -> offline changes -> warm restart and catch-up -> idle
-#   -> query latency again -> clean stop
-# while sampling the daemon's CPU time, working set and private bytes.
+# Windows end to end: cold crawl -> idle -> query latency -> concurrent query load -> clean stop
+# -> offline changes -> restart and catch-up -> idle -> query latency -> clean stop, sampling the
+# daemon's CPU time, working set and private bytes throughout.
 #
-# Usage:
 #   scripts\bench.ps1 windows [-TargetDir <path>]
 #       [-DataDir <path>] [-OutDir <path>] [-RootStyle forward|backslash]
 #       [-Clients 8] [-LoadSeconds 20] [-IdleSeconds 15] [-Iterations 5]
 #       [-CrawlTimeout 3600] [-UseMft] [-NoContent]
 #
-# Catch-up has two paths on Windows, and one run exercises only one of them:
-#   - USN journal replay needs admin rights, as the service's LocalSystem
-#     account has. Run from an elevated prompt to get it.
-#   - From a normal prompt, replay fails and the timestamp scan runs instead.
-# Run once of each to compare. The summary says which path ran and why.
+#   -DataDir     keep the index here; a later run starts warm instead of crawling
+#   -UseMft      read the NTFS file table instead of walking (indexer.use_mft). Not elevated, the
+#                daemon walks; the summary says which ran for each root
+#   -NoContent   no text extraction, so a crawl times only enumeration and index writes
+#   -RootStyle   backslash writes watch_paths with '\', to check that replayed paths match crawled
+#                ones either way
+#   -OutDir      default target\bench-windows\<timestamp>: summary.txt, samples.csv, phases.csv,
+#                queries.csv, checks.csv, the config and the daemon logs
 #
-# Besides TargetDir, the daemon watches a small fixture root that the script
-# creates under the work dir. All offline changes happen there; TargetDir is
-# only read. The changes are: create, modify, delete, rename, a directory
-# moved in from outside the roots, a directory deleted with its contents, and
-# a new directory with a file in it. After the restart, each one is checked
-# through GET /search until all pass or 300s elapse.
+# Catch-up replays the USN journal when elevated, as the service is, and scans timestamps
+# otherwise. Run once each way to compare; the summary says which ran and why.
 #
-# -DataDir keeps the index across runs. A later run warm-starts instead of
-# crawling, which keeps repeated runs over a large TargetDir (e.g. C:\) cheap.
-# Without it, a fresh temp dir is used and deleted at the end.
+# TargetDir is only read. The offline changes (create, modify, delete, rename, a directory moved
+# in, deleted and created) are made in a small fixture root under the work dir, then looked for
+# with GET /search until all show or 300 s pass.
 #
-# -UseMft sets indexer.use_mft, so a cold crawl reads the NTFS file table
-# instead of walking directories. It needs an elevated prompt; otherwise the
-# daemon falls back to the walk. The summary says which one ran per root.
-#
-# -NoContent turns off full-text content extraction, so a crawl measures
-# enumeration and the index writes alone, as when comparing -UseMft over a
-# whole volume.
-#
-# The script exits 1 when a catch-up check fails, or with -UseMft when no root
-# was read from the file table, so CI can run it as a test.
-#
-# -RootStyle backslash writes watch_paths with '\' separators instead of '/',
-# to check that replayed paths match crawled ones either way.
-#
-# Results go to -OutDir, default target\bench-windows\<timestamp>:
-#   summary.txt    the report printed at the end
-#   samples.csv    one row per process sample
-#   queries.csv    per-query latency
-#   daemon logs and the config used
+# Exits 1 when a check fails, or with -UseMft when no root was read from the file table, so CI can
+# run it as a test.
 function Invoke-Windows {
 param(
     [string]$TargetDir = "",
@@ -435,20 +382,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..")
+Set-Location (Join-Path $PSScriptRoot "..")
 $repoRoot = (Get-Location).Path
 
-# WebClient shares a per-host connection limit of 2 across the whole process,
-# which would cap the concurrent load phase at two in-flight requests.
+# WebClient allows 2 connections a host for the whole process, which would cap the load phase.
 [Net.ServicePointManager]::DefaultConnectionLimit = [math]::Max(64, $Clients * 2)
 
 if (-not $TargetDir) { $TargetDir = Join-Path $repoRoot "crates" }
 $TargetDir = (Resolve-Path $TargetDir).Path
 
-if (-not (Test-Path "target\release\fsd.exe")) {
-    Write-Host "==> Building release binary first"
-    & (Join-Path $PSScriptRoot "setup.ps1") build
-}
+Build-FsdIfMissing
 $bin = Join-Path $repoRoot "target\release\fsd.exe"
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
@@ -475,9 +418,7 @@ $base     = "http://127.0.0.1:$restPort"
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 
-# ---------------------------------------------------------------------------
-# Report and samples
-# ---------------------------------------------------------------------------
+# ---- Report and samples ----
 
 $report     = New-Object System.Collections.Generic.List[string]
 $samples    = New-Object System.Collections.Generic.List[object]
@@ -507,8 +448,7 @@ function Add-Sample($d, [string]$phase) {
     })
 }
 
-# A phase is bracketed by samples, so its duration and CPU time come from the
-# first and last sample tagged with its name.
+# A phase's duration and CPU time are between the first and last sample with its name.
 function Close-Phase($d, [string]$phase) {
     Add-Sample $d $phase
     $rows = @($samples | Where-Object { $_.run -eq $d.Label -and $_.phase -eq $phase })
@@ -534,9 +474,7 @@ function Get-Percentile([double[]]$sorted, [double]$p) {
     return [math]::Round($sorted[$i], 1)
 }
 
-# ---------------------------------------------------------------------------
-# Daemon control
-# ---------------------------------------------------------------------------
+# ---- Daemon control ----
 
 function Read-Shared([string]$path) {
     if (-not (Test-Path $path)) { return "" }
@@ -544,8 +482,7 @@ function Read-Shared([string]$path) {
     try { return (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
 }
 
-# fsd logs plain text lines ("<time>  INFO <target>: <message>") to stderr,
-# one file per daemon run, so a check never sees an earlier run's lines.
+# fsd logs lines of "<time>  INFO <target>: <message>" to stderr, here one file per run.
 function Get-LogMessages($d) {
     $esc = [char]27
     $text = (Read-Shared $d.Err) -replace "$esc\[[0-9;]*m", ''
@@ -553,10 +490,8 @@ function Get-LogMessages($d) {
     @($re.Matches($text) | ForEach-Object { $_.Groups[1].Value })
 }
 
-# Seconds from launch to the first log line matching $pattern, by the
-# daemon's own clock. /health also counts this script's polling and HTTP
-# client: on a runner it came about half a second after the daemon logged
-# that REST was listening.
+# Seconds from launch to the first log line matching $pattern, by the daemon's clock. /health
+# comes later (about 0.5 s on a runner), with this script's polling and HTTP client in it.
 function Find-LogTime($d, [string]$pattern) {
     $esc = [char]27
     $text = (Read-Shared $d.Err) -replace "$esc\[[0-9;]*m", ''
@@ -585,8 +520,7 @@ function Start-Daemon([string]$label) {
         Proc  = $null
         Ready = 0.0
     }
-    # Start-Process gives the child its own (hidden) console unless
-    # -NoNewWindow is passed; Stop-Daemon needs that to send it Ctrl+C.
+    # No -NoNewWindow: the daemon needs a console of its own for Stop-Daemon's Ctrl+C.
     $d.Proc = Start-Process -FilePath $bin -ArgumentList "--config", "`"$config`"", "daemon" `
         -RedirectStandardOutput $d.Out -RedirectStandardError $d.Err `
         -PassThru -WindowStyle Hidden
@@ -601,17 +535,15 @@ function Start-Daemon([string]$label) {
         catch { Start-Sleep -Milliseconds 100 }
         if ($i % 10 -eq 0) { Add-Sample $d "startup" }
     }
-    if (-not $up) { throw "daemon ($label) did not answer /health; see $($d.Out)" }
+    if (-not $up) { throw "daemon ($label) did not answer /health; see $($d.Err)" }
     $d.Ready = $d.Clock.Elapsed.TotalSeconds
     Close-Phase $d "startup"
     return $d
 }
 
-# tokio's ctrl_c is the daemon's only clean-shutdown trigger on Windows, and
-# the memory store writes index.fsid only then. A process can only send
-# Ctrl+C to a console it is attached to, so a helper process detaches from
-# its own console, attaches to the daemon's and sends it there, ignoring it
-# itself.
+# Ctrl+C is the daemon's only clean stop on Windows, and index.fsid is written only then. It can
+# be sent only to one's own console, so a helper process attaches to the daemon's and sends it
+# there, ignoring it itself.
 function Send-CtrlC([int]$targetPid) {
     $helper = @'
 $sig = @"
@@ -647,9 +579,7 @@ function Stop-Daemon($d) {
     return "KILLED after Ctrl+C did not stop it (helper exit $code)"
 }
 
-# ---------------------------------------------------------------------------
-# Queries
-# ---------------------------------------------------------------------------
+# ---- Queries ----
 
 function Search([string]$q, [int]$limit = 100) {
     Invoke-RestMethod -Uri "$base/search?q=$([uri]::EscapeDataString($q))&limit=$limit" -TimeoutSec 60
@@ -763,9 +693,7 @@ function Wait-Idle($d, [string]$phase, [int]$seconds) {
     Close-Phase $d $phase
 }
 
-# ---------------------------------------------------------------------------
-# Fixture: offline changes and how each must look after catch-up
-# ---------------------------------------------------------------------------
+# ---- Fixture: offline changes, and how each must look after catch-up ----
 
 $tag = [guid]::NewGuid().ToString("N").Substring(0, 8)
 function Fx([string]$kind) { "fsb_${kind}_$tag.txt" }
@@ -833,8 +761,7 @@ function Test-Expect($e) {
     return $false
 }
 
-# Polls every pending expectation until all hold or the timeout passes, and
-# records when each first held, measured on the daemon's clock.
+# Polls until every expectation holds or the timeout passes, noting when each first held.
 function Wait-Expectations($d, $list, [int]$timeoutSecs, [string]$phase) {
     $deadline = (Get-Date).AddSeconds($timeoutSecs)
     while ($true) {
@@ -848,9 +775,7 @@ function Wait-Expectations($d, $list, [int]$timeoutSecs, [string]$phase) {
     }
 }
 
-# ---------------------------------------------------------------------------
-# Config
-# ---------------------------------------------------------------------------
+# ---- Config ----
 
 function Format-Root([string]$p) {
     # A TOML literal string takes backslashes as they are.
@@ -887,9 +812,7 @@ auth_mode    = "writes"
 & $bin --config $config validate-config
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# ---------------------------------------------------------------------------
-# Run
-# ---------------------------------------------------------------------------
+# ---- Run ----
 
 $running = $null
 $catchUp = $null
@@ -920,8 +843,7 @@ try {
 
     # ---- first start: cold crawl, or warm start on a kept index -----------
     New-Fixture
-    # The first HTTP request in a PowerShell session sets up its HTTP stack,
-    # which would otherwise land in the first /health time.
+    # PowerShell sets its HTTP stack up on the first request: not in the first /health time.
     try { Invoke-RestMethod -Uri "http://127.0.0.1:9/" -TimeoutSec 1 | Out-Null } catch {}
     Write-Host "==> Starting daemon (first run)"
     $running = Start-Daemon "first"
@@ -961,7 +883,7 @@ try {
         foreach ($m in $fromTable) { Say "Enumeration:  $m" }
         foreach ($m in $walked) { Say "Enumeration:  $m" }
     }
-    # The memory store logs its own heap use, to set against private bytes.
+    # The store logs its own heap use, to compare with private bytes.
     $heap = Find-Log $d1 '^memory store: \d+ MB for'
     if ($heap) { Say "Store heap:   $($heap -replace '^memory store: ', '')" }
 
@@ -978,15 +900,13 @@ try {
     Write-Host "==> Query load: $Clients clients for $LoadSeconds s"
     $load = Measure-Load $d1
     Wait-Idle $d1 "after-load" 5
-    # Watcher events handled since the crawl; a burst here means the daemon
-    # was busy with changes while the queries above were timed.
+    # Many events since the crawl mean the daemon was busy while the queries were timed.
     $eventsAfter = [int64](Invoke-RestMethod -Uri "$base/stats" -TimeoutSec 10).events_processed
     Say ("Events:       {0:N0} after the crawl, {1:N0} by the end of the query load" -f `
         [int64]$stats.events_processed, $eventsAfter)
 
-    # The stored change-log position is written once a crawl is over, or 60s
-    # after a start without one. Stopping before that turns the restart into
-    # a full crawl ("no change-log position stored yet").
+    # The change-log position is stored when a crawl ends, or 60 s after a start without one.
+    # Stopped before that, the restart would be a full crawl.
     $minUp = if ($crawled) { $firstDone + 5 } else { 65 }
     if ($d1.Clock.Elapsed.TotalSeconds -lt $minUp) {
         Write-Host "==> Waiting for the daemon to store its change-log position"
@@ -1076,7 +996,7 @@ try {
     $peak = ($samples | Measure-Object peak_ws_mb -Maximum).Maximum
     Say "Peak working set over the whole run: $peak MB"
 
-    # Measured after the clean stop, when the store has written index.fsid.
+    # After the clean stop, which writes index.fsid.
     Say ""
     Say "---- index on disk ----"
     $dataDir = Join-Path $workDir "data"
@@ -1118,8 +1038,7 @@ try {
         Say "FAIL: indexer.use_mft was set but no root was read from the file table"
         $exitCode = 1
     }
-}
-finally {
+} finally {
     if ($running -and -not $running.Proc.HasExited) {
         Stop-Process -Id $running.Proc.Id -Force -ErrorAction SilentlyContinue
         $running.Proc.WaitForExit(10000) | Out-Null
@@ -1134,8 +1053,7 @@ finally {
     if (-not $keepData) {
         Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
     } else {
-        # Fixture names carry a per-run tag, so old ones would only pile up
-        # in the kept index; the next run catches up their removal.
+        # Each run names its fixture files anew, so old ones would pile up in the kept index.
         Remove-Item -Recurse -Force (Join-Path $workDir "fixture\*"), (Join-Path $workDir "outside\*") -ErrorAction SilentlyContinue
     }
     Write-Host ""
@@ -1145,40 +1063,31 @@ exit $exitCode
 }
 
 # -------------------------------------------------------------- drives
-# How long fsd takes to index whole drives, and how much memory and CPU it uses doing it.
+# How long fsd takes to index whole drives, and the memory and CPU it uses: a cold crawl of every
+# root into a fresh index, a short idle, then a clean stop, sampled throughout.
 #
-# One run: a cold crawl of every root into a fresh index, a short idle after it,
-# then a clean stop (Ctrl+C) so the index on disk is complete. The daemon's CPU time, working
-# set and private bytes are sampled throughout.
+#   scripts\bench.ps1 drives                    # every fixed drive
+#   scripts\bench.ps1 drives -Roots C:\,D:\     # only these drives (or any folders)
+#   scripts\bench.ps1 drives -Enumeration walk  # never read the NTFS file table
+#   scripts\bench.ps1 drives -Content           # also index text files' contents
+#   scripts\bench.ps1 drives -OneDiskAtATime    # every root in turn (indexer.disks_at_once = false)
+#   scripts\bench.ps1 drives -PauseService      # stop the FsDaemon service for the run (elevated)
 #
-# Usage (from PowerShell or Windows Terminal, not Git Bash: see the note on Ctrl+C below):
-#   scripts\bench.ps1 drives                 # every fixed drive
-#   scripts\bench.ps1 drives -Roots C:\,D:\       # only these drives (or any folders)
-#   scripts\bench.ps1 drives -Enumeration walk    # never read the NTFS file table
-#   scripts\bench.ps1 drives -Content             # also index text files' contents
-#   scripts\bench.ps1 drives -OneDiskAtATime      # every root in turn (indexer.disks_at_once = false)
+# Elevated, fsd reads the file table of each root that is a whole NTFS volume: 33 s for C: against
+# 650 s walking it (docs/fs/USAGE.md). Otherwise it walks.
 #
-# Run it from an elevated prompt to let fsd read each NTFS drive's file table (the default,
-# -Enumeration auto, reads it for a root that is a whole volume): over all of C: that took 33 s
-# against 650 s for the directory walk in docs/BENCHMARKS.md. Not elevated, fsd walks.
+# Content is off by default, as Ferry sets fsd up, and archives are never looked into. The daemon
+# has its own index, port and logs under %TEMP%, removed afterwards. An fsd service shares the
+# disks with it unless it's paused; it's started again at the end, whatever happens.
 #
-# Content is off by default, as Ferry Files sets fsd up (it searches by name). Archives are
-# never looked into.
+# Run it from PowerShell or Windows Terminal. From Git Bash the daemon inherits "ignore Ctrl+C",
+# so it can't stop cleanly and the index on disk is incomplete.
 #
-# The benchmark daemon has its own index, port and logs under %TEMP%, removed afterwards; it
-# leaves an fsd service you already run alone. Both read the same disks, though: -PauseService
-# stops the FsDaemon service for the run (it saves its index as it stops) and starts it again
-# at the end, whatever happens. Stopping a service needs an elevated prompt.
-#
-# Ctrl+C: tokio's ctrl_c is the daemon's clean stop on Windows, and the memory store writes
-# index.fsid only then. Started from Git Bash, the daemon inherits "ignore Ctrl+C", the clean
-# stop fails, and the on-disk size is left out.
-#
-# Results go to -OutDir, default target\bench-drives\<timestamp> at the repo root:
+# Results go to -OutDir, default target\bench-drives\<timestamp>:
 #   summary.txt   the report printed at the end
 #   samples.csv   one row per sample (every -SampleMs)
 #   roots.csv     each root's entries and crawl times
-#   the config and daemon logs of each run
+#   the config and the daemon's log
 function Invoke-Drives {
 param(
     [string[]]$Roots = @(),
@@ -1194,18 +1103,15 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# "a,b" comes as one string through powershell -File: split it as a prompt would.
+# powershell -File passes "a,b" as one string.
 $Roots = @($Roots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-Set-Location (Join-Path $PSScriptRoot "..\..")
+Set-Location (Join-Path $PSScriptRoot "..")
 $repoRoot = (Get-Location).Path
 
-if (-not (Test-Path "target\release\fsd.exe")) {
-    Write-Host "==> Building release binary first"
-    & (Join-Path $PSScriptRoot "setup.ps1") build
-}
+Build-FsdIfMissing
 $bin = (Resolve-Path "target\release\fsd.exe").Path
 
-# Every fixed local drive (not removable, network or optical), as a root.
+# Fixed local drives only: not removable, network or optical.
 if ($Roots.Count -eq 0) {
     $Roots = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" |
         Sort-Object DeviceID | ForEach-Object { "$($_.DeviceID)\" })
@@ -1276,8 +1182,7 @@ function Get-LogMessages($r) {
     @($re.Matches($text) | ForEach-Object { $_.Groups[1].Value })
 }
 
-# A helper process attaches to the daemon's console and sends it Ctrl+C there, ignoring it
-# itself (as bench windows does).
+# Sends Ctrl+C from a helper attached to the daemon's console, as bench windows does.
 function Send-CtrlC([int]$targetPid) {
     $helper = @'
 $sig = @"
@@ -1303,7 +1208,7 @@ exit 0
 
 function Format-Root([string]$p) { '"' + ($p -replace '\\', '/') + '"' }
 
-# One cold crawl into a fresh index with `$store`; returns its row for the summary.
+# One cold crawl into a fresh index; returns its row for the summary.
 function Invoke-Run([string]$store) {
     $work = Join-Path $env:TEMP ("fs-drivebench-" + [guid]::NewGuid().ToString("N"))
     foreach ($d in "data", "logs") { New-Item -ItemType Directory -Force -Path (Join-Path $work $d) | Out-Null }
@@ -1358,7 +1263,7 @@ auth_mode    = "writes"
         if (-not $ready) { throw "fsd didn't answer /health; see $($r.Err)" }
         $first = Add-Sample $r "crawl"
 
-        # Crawling until the first full crawl is over (last_crawl_secs set).
+        # Until the first full crawl is over (last_crawl_secs set).
         $deadline = (Get-Date).AddSeconds($CrawlTimeout)
         $stats = $null
         $lastShown = -1
@@ -1439,8 +1344,7 @@ auth_mode    = "writes"
         Copy-Item $config (Join-Path $OutDir "config.$store.toml") -ErrorAction SilentlyContinue
         Copy-Item $r.Err (Join-Path $OutDir "daemon.$store.err.log") -ErrorAction SilentlyContinue
         return $row
-    }
-    finally {
+    } finally {
         if ($r.Proc -and -not $r.Proc.HasExited) {
             Stop-Process -Id $r.Proc.Id -Force -ErrorAction SilentlyContinue
             $r.Proc.WaitForExit(10000) | Out-Null
@@ -1504,8 +1408,7 @@ try {
             $(if ($null -ne $x.secs) { "$($x.secs)s" } else { "" }))
     }
     Say "===================================================================="
-}
-finally {
+} finally {
     if ($pausedService) {
         Write-Host "==> Starting the FsDaemon service again"
         try { Start-Service FsDaemon } catch { Write-Warning "Couldn't start FsDaemon again: $($_.Exception.Message). Start it with: Start-Service FsDaemon" }
@@ -1519,32 +1422,23 @@ finally {
 }
 
 # ---------------------------------------------------------- everything
-# The same measurements as bench windows, taken from voidtools
-# Everything on the same machine, so the two can be compared side by side:
-#   cold index build -> query latency -> clean exit -> offline changes
-#   -> restart and catch-up -> query latency again -> clean exit
-# while sampling Everything's working set and private bytes.
+# bench windows' measurements, of voidtools Everything on the same machine: index build -> query
+# latency -> clean exit -> offline changes -> restart and catch-up -> query latency -> clean exit,
+# sampling its working set and private bytes.
 #
-# Usage:
-#   scripts\bench.ps1 everything [-OutDir <path>] [-Iterations 3]
-#       [-IndexTimeout 1800] [-EverythingVersion 1.4.1.1032] [-EsVersion 1.1.0.38]
+#   scripts\bench.ps1 everything [-OutDir <path>] [-Iterations 3] [-IndexTimeout 1800]
+#     [-EverythingVersion 1.4.1.1032] [-EsVersion 1.1.0.38] [-Instance fs-bench]
 #
-# Everything reads the file table of every fixed NTFS volume, which needs an
-# elevated prompt (or its service, which this script does not install). It
-# runs portable: Everything.ini and Everything.db stay in the work dir.
+# Everything reads the file table of every fixed NTFS volume, so run this elevated (its service
+# isn't installed). It runs portable, with its settings and database in the work dir, and as a
+# named instance, so one already running neither takes over the launch nor answers the queries.
 #
-# Queries go through es.exe, one process per query, so each timing includes
-# starting es.exe and the IPC round trip. The summary gives the time of
-# `es.exe -get-everything-version` as that baseline; bench windows'
-# timings likewise include an HTTP request from PowerShell. Hits are the
-# total result count, where bench windows reports up to 100.
+# Each query is an es.exe process, so its time includes starting that and the IPC; the summary
+# gives `es.exe -get-everything-version` as the baseline. bench windows' times include an HTTP
+# request instead. Hits are the total, where bench windows reports up to 100.
 #
-# Everything and es.exe run as a named instance (-Instance), so an
-# Everything already running on the machine neither takes over the launch
-# (a second plain Everything.exe hands off to the running one and exits) nor
-# answers the queries.
-#
-# Results go to -OutDir: summary.txt, samples.csv, queries.csv, checks.csv.
+# Results go to -OutDir, default target\bench-everything\<timestamp>: summary.txt, samples.csv,
+# queries.csv, checks.csv.
 function Invoke-Everything {
 param(
     [string]$OutDir = "",
@@ -1556,7 +1450,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..")
+Set-Location (Join-Path $PSScriptRoot "..")
 $repoRoot = (Get-Location).Path
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
@@ -1591,9 +1485,7 @@ function Get-Percentile([double[]]$sorted, [double]$p) {
     return [math]::Round($sorted[$i], 1)
 }
 
-# ---------------------------------------------------------------------------
-# Tools
-# ---------------------------------------------------------------------------
+# ---- Tools ----
 
 function Get-Tool([string]$name) {
     $zip = Join-Path $tools $name
@@ -1610,8 +1502,7 @@ $es  = Join-Path $esTool.Dir "es.exe"
 $ini = Join-Path $evTool.Dir "Everything.ini"
 $db  = Join-Path $workDir "Everything.db"
 
-# app_data=0 keeps settings and the database beside Everything.exe instead of
-# %APPDATA%; Everything reads that one setting only from the ini beside it.
+# app_data=0 keeps the settings beside Everything.exe, not in %APPDATA%; it's read only from here.
 @"
 [Everything]
 app_data=0
@@ -1620,16 +1511,14 @@ check_for_updates_on_startup=0
 "@ | Set-Content -Path $ini -Encoding ASCII
 
 function Invoke-Es([string[]]$esArgs) {
-    # Until Everything is up, es.exe prints "IPC not found" on stderr. Under
-    # Windows PowerShell with "Stop", native stderr is a terminating error
-    # even when redirected (PowerShell 7, which CI uses, does not do that).
+    # Until Everything is up, es.exe writes to stderr, which "Stop" makes a terminating error in
+    # Windows PowerShell, even redirected (not in PowerShell 7).
     $ErrorActionPreference = "Continue"
     $out = & $es -instance $Instance @esArgs 2>$null
     [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
 }
 
-# Everything syntax takes space-separated terms; one quoted argument would
-# be searched as a phrase.
+# Terms are separate arguments: a quoted one would be searched as a phrase.
 function Split-Query([string]$q) { @($q -split ' ' | Where-Object { $_ }) }
 
 function Get-Count([string]$q) {
@@ -1638,9 +1527,7 @@ function Get-Count([string]$q) {
     return [int64](@($r.Out)[0])
 }
 
-# ---------------------------------------------------------------------------
-# Everything control
-# ---------------------------------------------------------------------------
+# ---- Everything control ----
 
 function Add-Sample($ev, [string]$phase) {
     $p = $ev.Proc
@@ -1666,7 +1553,7 @@ function Start-Everything([string]$label) {
         LoadAt = $null
     }
     $ev.Proc = Start-Process -FilePath $exe -ArgumentList "-instance", $Instance, "-config", "`"$ini`"", "-db", "`"$db`"", "-startup" -PassThru
-    # A failed start throws before $running is set; the cleanup still needs it.
+    # For the cleanup: a failed start throws before $running is set.
     $script:launched = $ev.Proc
     $deadline = (Get-Date).AddSeconds($IndexTimeout)
     while ($true) {
@@ -1674,12 +1561,10 @@ function Start-Everything([string]$label) {
         if (-not $ev.IpcAt) {
             if ((Invoke-Es @("-get-everything-version")).Code -eq 0) { $ev.IpcAt = $ev.Clock.Elapsed.TotalSeconds }
         }
-        # Until its database is loaded, es.exe gets no results rather than
-        # an error; every file on C: matches "C:\".
+        # Before its database is loaded es.exe finds nothing, without an error; "C:\" matches all.
         if ($ev.IpcAt -and (Get-Count "C:\") -gt 0) { $ev.LoadAt = $ev.Clock.Elapsed.TotalSeconds; break }
         if ((Get-Date) -gt $deadline) { throw "Everything ($label) did not load its database within $IndexTimeout s" }
         Add-Sample $ev "index"
-        # Short, so a restart's load time is not rounded up to a long step.
         Start-Sleep -Milliseconds 50
     }
     Add-Sample $ev "index"
@@ -1696,16 +1581,11 @@ function Stop-Everything($ev) {
     return "KILLED after -exit did not stop it (database not saved)"
 }
 
-# ---------------------------------------------------------------------------
-# Queries: bench windows' list for TargetDir C:\, without fuzzy:, which
-# Everything does not have.
-# ---------------------------------------------------------------------------
+# ---- Queries: bench windows' for TargetDir C:\, but for fuzzy:, which Everything lacks ----
 
 $latencyQueries = @(
-    "*.rs", "*.toml", "size:>1mb", "dm:today", "ext:rs",
-    "!ext:rs size:>100kb", "ext:md | ext:toml",
-    "zzqx", "readme", "depth:99", "dupe: count:10",
-    "parent:C:\", "path:C:\zzqx"
+    "*.rs", "*.toml", "size:>1mb", "dm:today", "ext:rs", "!ext:rs size:>100kb", "ext:md | ext:toml",
+    "zzqx", "readme", "depth:99", "dupe: count:10", "parent:C:\", "path:C:\zzqx"
 )
 
 function Measure-Overhead {
@@ -1742,10 +1622,7 @@ function Measure-Queries($ev) {
     }
 }
 
-# ---------------------------------------------------------------------------
-# Fixture: bench windows' offline changes and checks
-# ---------------------------------------------------------------------------
-
+# ---- Fixture: bench windows' offline changes and checks ----
 $tag = [guid]::NewGuid().ToString("N").Substring(0, 8)
 function Fx([string]$kind) { "fsb_${kind}_$tag.txt" }
 function Write-Bytes([string]$path, [int]$count) { [IO.File]::WriteAllText($path, ("x" * $count)) }
@@ -1775,8 +1652,7 @@ function Invoke-OfflineChanges {
     Write-Bytes (Join-Path $nd (Fx "newdirchild")) 10
 }
 
-# Everything indexes all of C:, so "moved in" is a move from one folder to
-# another; it is the same journal record either way.
+# All of C: is indexed, so "moved in" is from another folder: the same journal record.
 function Expect([string]$desc, [string]$query, [bool]$present) {
     [pscustomobject]@{ Desc = $desc; Query = $query; Present = $present; Seen = ""; Ok = $false; At = $null }
 }
@@ -1822,10 +1698,6 @@ function Write-Phase($ev, [string]$phase) {
     Say ("{0,-8} {1,-10} {2,9} {3,9} {4,9}" -f $ev.Label, $phase,
         ($rows | Measure-Object ws_mb -Maximum).Maximum, $rows[-1].ws_mb, $rows[-1].private_mb)
 }
-
-# ---------------------------------------------------------------------------
-# Run
-# ---------------------------------------------------------------------------
 
 $running = $null
 $exitCode = 1
@@ -1913,8 +1785,7 @@ try {
     Say "Result: Everything catch-up, $($afterChanges.Count - $failed)/$($afterChanges.Count) checks passed"
     Say "======================================================================"
     $exitCode = if ($failed -gt 0) { 1 } else { 0 }
-}
-finally {
+} finally {
     if ($launched -and -not $launched.HasExited) {
         Stop-Process -Id $launched.Id -Force -ErrorAction SilentlyContinue
     }
@@ -1932,11 +1803,8 @@ exit $exitCode
 
 # --------------------------------------------------------------------- live
 function Invoke-Live {
-    Set-Location (Join-Path $PSScriptRoot "..\..")
-    if (-not (Test-Path "target\release\fsd.exe")) {
-        Write-Host "==> Building release binary first"
-        & (Join-Path $PSScriptRoot "setup.ps1") build
-    }
+    Set-Location (Join-Path $PSScriptRoot "..")
+    Build-FsdIfMissing
     $python = @(Get-Command python, py -ErrorAction SilentlyContinue)[0]
     if (-not $python) {
         Write-Error "bench live needs Python 3 (python or py on the PATH)."

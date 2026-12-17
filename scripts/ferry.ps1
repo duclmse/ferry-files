@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Builds and runs Ferry and fs on Windows. scripts/ferry.sh is the bash twin: change both together.
+Builds, runs and installs Ferry and fs on Windows. scripts/ferry.sh is the bash twin: change both together.
 scripts\ferry.ps1 -Help lists the commands; COMMAND -Help their options.
 #>
 # No param block: with one, -Debug would be PowerShell's own switch rather than the build's.
@@ -20,12 +20,16 @@ $Usage = @{
     '' = @'
 usage: scripts\ferry.ps1 COMMAND [OPTIONS]
 
-  run [app]        the desktop app, with fsd (-Web: and fsd's web page)
-  run web          fsd's web page, with fsd
-  build [app]      the app bundle
-  build fs         fs alone, in a folder to install elsewhere
-  build web        fsd's web page and its WebAssembly
-  libs [NAME...]   pdfium, ffmpeg into libs\
+  run [app]             the desktop app, with fsd (-Web: and fsd's web page)
+  run web               fsd's web page, with fsd
+  build [app]           the app bundle
+  build fs              fsd, fs and fsd's extensions, in a folder to install elsewhere
+  build ext [NAME...]   fsd's extensions, into its extensions folder
+  build db [NAME...]    the database drivers, into Ferry's drivers folder
+  build web             fsd's web page and its WebAssembly
+  libs [NAME...]        pdfium, ffmpeg into libs\
+  install fs            the fs that build fs made, with a config and maybe a service
+  clean                 deletes this repo's build output, to free disk space
 
 COMMAND -Help for options; write them -Name or --name.
 '@
@@ -43,12 +47,60 @@ fsd changed, it's stopped, given the new one and started again (Windows asks for
   -Zip               also zip the bundle
 '@
     'build fs' = @'
-usage: scripts\ferry.ps1 build fs [-NoRestart] [-Zip]
+usage: scripts\ferry.ps1 build fs [-NoRestart] [-NoBundle | -Zip]
 
-Builds fsd, fs and sftpd (release, via scripts\setup.ps1 build) and bundles them with
-setup.ps1, a sample config and USAGE.md in target\release\bundle\fs.
-  -NoRestart   leave a running target\release fsd stopped after the build
+Builds fsd, fs and fsd's extensions (release) and bundles them with this script, a sample config
+and USAGE.md in target\release\bundle\fs; .\ferry.ps1 install fs there installs them. An fsd
+running from target\release is stopped for the build and started again on the new one.
+  -NoRestart   leave that fsd stopped after the build
+  -NoBundle    only build, into target\release
   -Zip         also zip the folder
+'@
+    'build ext' = @'
+usage: scripts\ferry.ps1 build ext [NAME...] [-Debug] [-System | -To DIR]
+
+Builds fsd's extensions and copies each, with its extension.toml, to a folder of its own in fsd's
+extensions folder, {dir}. A file that's
+already the same is left alone. fsd loads them once its config names that folder (extensions_dir)
+and it's restarted. Stop fsd first when it runs them: Windows can't replace a running program.
+  NAME      {names} (default: all)
+  -Debug    debug build
+  -System   to the system-wide install's folder in Program Files (needs an administrator)
+  -To DIR   to this folder instead
+'@
+    'build db' = @'
+usage: scripts\ferry.ps1 build db [NAME...] [-Debug] [-To DIR]
+
+Builds the database drivers and copies them to Ferry's drivers folder,
+{dir}. Turn them on in Settings > Databases:
+Ferry turns a driver off when its file changes. One that's already the same is left alone. Quit
+Ferry first when it uses them: Windows can't replace a running program.
+  NAME      {names} (default: all)
+  -Debug    debug build
+  -To DIR   to this folder instead
+'@
+    'install' = @'
+usage: scripts\ferry.ps1 install fs [-System [-Service]] [-Prefix DIR] [-Uninstall]
+
+Installs the fsd, fs and extensions that build fs made, and writes a config that indexes every
+drive of the PC's own when there's none. In build fs's folder it installs the programs beside it.
+  -System       for the whole computer, in Program Files (needs an administrator); default:
+                %LOCALAPPDATA%\fs
+  -Service      with -System: also register fsd as the Windows service FsDaemon and start it
+  -Prefix DIR   install to this folder
+  -Uninstall    remove the programs, extensions and their service; the config and data stay
+'@
+    'clean' = @'
+usage: scripts\ferry.ps1 clean [-Report | -Confirm | -Force]
+
+Deletes this repo's build output, and nothing outside the repo: target, crates\ferry-ui\target,
+web\node_modules and libs. The next build makes or fetches them again, which takes a while.
+A folder that a running program or the fsd service uses is left alone, and so are the configs and
+indexes of run (target\ferry-run and ferry-dev). Benchmark results in target go.
+Without an option it asks before each folder.
+  -Report    only list the folders and their sizes
+  -Confirm   ask before each folder (the default)
+  -Force     delete without asking
 '@
     'build web' = @'
 usage: scripts\ferry.ps1 build web [-NoTest]
@@ -66,7 +118,8 @@ Puts the libraries the app loads into libs\ (default: both); up-to-date ones are
 Versions are also in ferry.sh.
 '@
     'run' = @'
-usage: scripts\ferry.ps1 run [app] [-Release] [-Web] [-RebuildFsd] [-Config FILE] [-Watch DIR] [FOLDER...]
+usage: scripts\ferry.ps1 run [app] [-Release] [-Web] [-RebuildFsd] [-Clean] [-Config FILE]
+           [-Watch DIR] [FOLDER...]
        scripts\ferry.ps1 run web [-Config FILE] [-Watch DIR] [-NoOpen]
 
 run starts the desktop app (opening FOLDER), run web opens fsd's web page. Both rebuild the page
@@ -80,6 +133,8 @@ fsd logs here and stops when the app quits; libs\fsd is left as it is.
   -Release       release build of the app
   -Web           also open the web page
   -RebuildFsd    build a debug fsd and run the app with it
+  -Clean         first delete the debug builds of ferry-core and ferry-ui, which pile up as cargo
+                 keeps every old one; every other crate's stay
   -Config FILE   default: FS_CONFIG, Ferry's own fsd config, else target\ferry-run\config.toml;
                  with -RebuildFsd, target\ferry-dev\config.toml
   -Watch DIR     what a new target\ferry-run or ferry-dev config watches (default: the repo)
@@ -89,8 +144,8 @@ fsd logs here and stops when the app quits; libs\fsd is left as it is.
 
 # ── Shared ────────────────────────────────────────────────────────────────────
 
-# Runs a program and stops the script when it fails. Its output goes to the console, not into
-# what the calling function returns.
+# Runs a program and stops the script when it fails. Its output goes to the console, not into the
+# caller's return value.
 function Invoke-Checked([string]$what, [scriptblock]$run) {
     & $run | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)." }
@@ -101,9 +156,8 @@ function Test-Filled([string]$dir) {
     (Test-Path $dir) -and @(Get-ChildItem -Force $dir).Count -gt 0
 }
 
-# Reads a command's options: $spec maps each name (lower case, without dashes) to 'switch' or
-# 'value'; -Name, --name, --name=value and -Name value all work. What isn't an option is
-# returned in .Rest; -Help and -h in .Help.
+# Reads a command's options: $spec maps each name (lower case, no dashes) to 'switch' or 'value'.
+# Takes -Name, --name, --name=value and -Name value. The rest is in .Rest; -Help and -h in .Help.
 function Read-Options([string[]]$list, [hashtable]$spec) {
     $got = @{ Rest = @(); Help = $false }
     for ($i = 0; $i -lt $list.Count; $i++) {
@@ -129,8 +183,52 @@ function Read-Options([string[]]$list, [hashtable]$spec) {
     $got
 }
 
-# fsd built into libs\fsd with these features (ipc first), when it's missing, older than its
-# crates or built with others, or when $rebuild is set. Sets $script:FsdBuilt when it built.
+function Test-Admin {
+    $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Whether this is the copy in build fs's folder, beside the programs it installs.
+function Test-Bundled { Test-Path (Join-Path $PSScriptRoot 'fsd.exe') }
+
+# The crates of fsd's extensions ('ext') or of the database drivers ('db').
+function Get-Addons([string]$kind) {
+    $found = if ($kind -eq 'ext') { Join-Path $root 'crates\ext\fs-ext-*\extension.toml' }
+        else { Join-Path $root 'crates\db\ferry-db-*\src\main.rs' }
+    Get-Item $found | ForEach-Object {
+        $dir = if ($kind -eq 'ext') { $_.Directory } else { $_.Directory.Parent }
+        $dir.Name
+    }
+}
+
+# Where install fs puts fs: for this user, or for the whole computer.
+function Get-FsPrefix([bool]$system) {
+    if ($system) { Join-Path $env:ProgramFiles 'fs' } else { Join-Path $env:LOCALAPPDATA 'fs' }
+}
+
+# Where Ferry looks for database drivers (platform::db_ext_dir in ferry-core).
+function Get-FerryDbDir { Join-Path $env:APPDATA 'ferry-files\db-drivers' }
+
+# Copies a file unless $dest is already the same. Returns whether it copied.
+function Copy-Changed([string]$from, [string]$dest) {
+    if ((Test-Path -LiteralPath $dest) -and
+        (Get-FileHash -LiteralPath $from).Hash -eq (Get-FileHash -LiteralPath $dest).Hash) { return $false }
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    try { Copy-Item -Force -LiteralPath $from -Destination $dest }
+    catch { throw "Couldn't replace $dest. If it's running, stop fsd or quit Ferry, whichever uses it, and run this again. ($($_.Exception.Message))" }
+    $true
+}
+
+# An extension, in a folder of its name in $dir. Returns whether something was copied.
+function Copy-Extension([string]$name, [string]$program, [string]$toml, [string]$dir) {
+    $to = Join-Path $dir $name
+    $a = Copy-Changed $program (Join-Path $to (Split-Path $program -Leaf))
+    $b = Copy-Changed $toml (Join-Path $to 'extension.toml')
+    $a -or $b
+}
+
+# fsd in libs\fsd with these features (ipc first): built when missing, older than its crates or
+# built with others, or when $rebuild is set. Sets $script:FsdBuilt when it built.
 function Build-Fsd([string]$features, [bool]$rebuild = $false) {
     $built = Join-Path $libs 'fsd\bin\fsd.exe'
     $script:FsdBuilt = $false
@@ -173,6 +271,8 @@ function Invoke-Build([string[]]$list) {
     switch ($what) {
         'app' { Build-App $more }
         'fs' { Build-Fs $more }
+        'ext' { Build-Addons 'ext' $more }
+        'db' { Build-Addons 'db' $more }
         'web' { Build-Web $more }
         default { Build-App $list }
     }
@@ -185,8 +285,8 @@ function Test-ServiceRuns([string]$exe) {
         $service.PathName.IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0)
 }
 
-# What Update-ServiceProgram runs as an administrator: stops the service, copies $from over $dest
-# and starts it again, whether or not the copy worked. Exit code 1: not replaced; 2: not started.
+# What Update-ServiceProgram runs elevated: stops the service, copies $from over $dest and starts it
+# again, even if the copy failed. Exit code 1: not replaced; 2: not started.
 function Get-SwapScript([string]$from, [string]$dest) {
     $from = $from.Replace("'", "''")
     $dest = $dest.Replace("'", "''")
@@ -207,8 +307,8 @@ exit `$code
 "@
 }
 
-# Replaces the program Ferry Service runs, in one step as an administrator, so Windows asks once
-# and the service is down only for the copy.
+# Replaces the program Ferry Service runs in one elevated step: one prompt, and down only for the
+# copy.
 function Update-ServiceProgram([string]$from, [string]$dest) {
     Write-Host "Ferry Service: stopping it to replace $dest, then starting it again (Windows asks for an administrator)..."
     $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-SwapScript $from $dest)))
@@ -262,10 +362,10 @@ function Build-App([string[]]$list) {
         Select-Object -First 1).Matches[0].Groups[1].Value
     $dir = Join-Path $out 'bundle\Ferry'
 
-    # The bundle is kept between builds: listed first (path in bundle -> source), then only
-    # changed files (size or time) are copied and what it no longer gets is removed. The libraries
-    # are hard links to libs\ (copies on another disk, or one without links). The programs are
-    # copies: one that runs from the bundle would keep the next build from writing its own.
+    # The bundle is kept between builds: listed first (path in bundle -> source), then only what
+    # changed (size or time) is copied and what it no longer gets is removed. Libraries are hard
+    # links to libs\ (copies where that can't be); programs are copies, as one running from the
+    # bundle would block the next build.
     $files = [ordered]@{}
     $addTree = {
         param([string]$to, [string]$from)
@@ -284,8 +384,7 @@ function Build-App([string[]]$list) {
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
     Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
-    # UnRAR's license, from the source the unrar crate compiled into the app (ferry-ext-archive):
-    # its license asks that it go with the program.
+    # UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
     Push-Location $appDir
     try {
         $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
@@ -349,17 +448,59 @@ function Build-App([string[]]$list) {
     }
 }
 
+# fsd, fs and fsd's extensions, in release mode. An fsd running from target\release locks them, so
+# it's stopped, then started again with the same config, unless $noRestart is set.
+function Build-FsRelease([bool]$noRestart) {
+    $release = Join-Path $root 'target\release'
+    $fsdScript = Join-Path $PSScriptRoot 'fsd.ps1'
+    $running = @(Get-CimInstance Win32_Process -Filter "Name = 'fsd.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$release\", 'OrdinalIgnoreCase') })
+    $config = $null
+    $binBefore = $env:FS_BIN
+    $configBefore = $env:FS_CONFIG
+    Push-Location $root
+    try {
+        if ($running.Count -gt 0) {
+            if ($running[0].CommandLine -match '(?:--config|-c)\s+(?:"([^"]+)"|(\S+))') {
+                $config = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            }
+            Write-Host "==> fsd from target\release is running; stopping it for the build"
+            Invoke-Checked 'Stopping fsd' { & $fsdScript stop -Force -ProcessId @($running | ForEach-Object { [int]$_.ProcessId }) }
+        }
+
+        $packages = @('-p', 'fs-daemon', '-p', 'fs-cli')
+        foreach ($crate in Get-Addons 'ext') { $packages += '-p', $crate }
+        Write-Host "==> Building fsd, fs and fsd's extensions (release)"
+        try {
+            Invoke-Checked 'Building fs' { cargo build --release @packages }
+        } finally {
+            # Also after a failed build, on the program it had.
+            if ($running.Count -gt 0 -and -not $noRestart) {
+                Write-Host "==> Starting fsd again"
+                $env:FS_BIN = Join-Path $release 'fsd.exe'
+                if ($config) { $env:FS_CONFIG = $config }
+                & $fsdScript start | Out-Host
+            }
+        }
+    } finally {
+        $env:FS_BIN = $binBefore
+        $env:FS_CONFIG = $configBefore
+        Pop-Location
+    }
+}
+
 function Build-Fs([string[]]$list) {
-    $o = Read-Options $list @{ norestart = 'switch'; zip = 'switch' }
+    $o = Read-Options $list @{ norestart = 'switch'; nobundle = 'switch'; zip = 'switch' }
     if ($o.Help) { Write-Host $Usage['build fs']; return }
     if ($o.Rest) { throw "build fs: unexpected $($o.Rest -join ' ')" }
+    if ($o.nobundle -and $o.zip) { throw "-Zip packs the bundle, so it can't go with -NoBundle." }
     $release = Join-Path $root "target\release"
 
-    # setup.ps1 passes its options on as it got them, and "-NoRestart:$false" would come out as
-    # -NoRestart and a stray "False": name the switch only when it's set.
-    $setup = Join-Path $PSScriptRoot "fs\setup.ps1"
-    if ($o.norestart) { Invoke-Checked 'Building fs' { & $setup build -NoRestart } }
-    else { Invoke-Checked 'Building fs' { & $setup build } }
+    Build-FsRelease ([bool]$o.norestart)
+    if ($o.nobundle) {
+        Write-Host "==> Built: $release\fsd.exe, fs.exe and the extensions"
+        return
+    }
 
     $version = (Select-String -Path (Join-Path $root "crates\fs-daemon\Cargo.toml") -Pattern '^version = "(.*)"' |
         Select-Object -First 1).Matches[0].Groups[1].Value
@@ -368,14 +509,12 @@ function Build-Fs([string[]]$list) {
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     New-Item -ItemType Directory $dir | Out-Null
     Copy-Item "$release\fsd.exe", "$release\fs.exe" $dir
-    foreach ($ext in "sftpd") {
-        $to = Join-Path $dir "extensions\$ext"
-        New-Item -ItemType Directory $to | Out-Null
-        Copy-Item "$release\fs-ext-$ext.exe" $to
-        Copy-Item (Join-Path $root "crates\ext\fs-ext-$ext\extension.toml") $to
+    foreach ($crate in Get-Addons 'ext') {
+        Copy-Extension ($crate -replace '^fs-ext-') "$release\$crate.exe" `
+            (Join-Path $root "crates\ext\$crate\extension.toml") "$dir\extensions" | Out-Null
     }
-    Copy-Item (Join-Path $PSScriptRoot "fs\setup.ps1") $dir
-    Copy-Item (Join-Path $PSScriptRoot "fs\config.default.toml") "$dir\config.example.toml"
+    Copy-Item (Join-Path $PSScriptRoot "ferry.ps1") $dir
+    Copy-Item (Join-Path $PSScriptRoot "config.default.toml") "$dir\config.example.toml"
     Copy-Item (Join-Path $root "docs\fs\USAGE.md") $dir
 
     Write-Host "==> fs ${version}: $dir"
@@ -389,6 +528,59 @@ function Build-Fs([string[]]$list) {
     }
 }
 
+# Builds fsd's extensions ('ext') or the database drivers ('db') into the folder they load from.
+function Build-Addons([string]$kind, [string[]]$list) {
+    $spec = @{ debug = 'switch'; to = 'value' }
+    if ($kind -eq 'ext') { $spec.system = 'switch' }
+    $o = Read-Options $list $spec
+    $prefix = if ($kind -eq 'ext') { 'fs-ext-' } else { 'ferry-db-' }
+    $all = @(Get-Addons $kind)
+    $names = ($all | ForEach-Object { $_.Substring($prefix.Length) }) -join ' '
+    $system = [bool]$o.system
+    $to = if ($kind -eq 'ext') { Join-Path (Get-FsPrefix $system) 'extensions' } else { Get-FerryDbDir }
+    if ($o.Help) { Write-Host $Usage["build $kind"].Replace('{names}', $names).Replace('{dir}', $to); return }
+    if ($system -and $o.to) { throw "-System and -To both name the folder: give one of them." }
+
+    $crates = @(foreach ($name in $o.Rest) {
+        $crate = if ($name.StartsWith($prefix)) { $name } else { "$prefix$name" }
+        if ($all -notcontains $crate) { throw "build ${kind}: there's no $name. There is: $names" }
+        $crate
+    })
+    if ($crates.Count -eq 0) { $crates = $all }
+    # Asked before the build, which would be for nothing.
+    if ($system -and -not (Test-Admin)) { throw "$to is for the whole computer: run this in PowerShell as an administrator, or leave -System out." }
+    if ($o.to) { $to = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($o.to) }
+
+    $profileName = if ($o.debug) { 'debug' } else { 'release' }
+    $build = @('build')
+    if (-not $o.debug) { $build += '--release' }
+    foreach ($crate in $crates) { $build += '-p', $crate }
+    Write-Host "==> Building $($crates -join ' ') ($profileName)"
+    Push-Location $root
+    try { Invoke-Checked 'The build' { cargo @build } } finally { Pop-Location }
+
+    Write-Host "==> Copying to $to"
+    $changed = $false
+    foreach ($crate in $crates) {
+        $name = $crate.Substring($prefix.Length)
+        $program = Join-Path $root "target\$profileName\$crate.exe"
+        $copied = if ($kind -eq 'ext') {
+            Copy-Extension $name $program (Join-Path $root "crates\ext\$crate\extension.toml") $to
+        } else { Copy-Changed $program (Join-Path $to "$crate.exe") }
+        if ($copied) { $changed = $true }
+        Write-Host "${name}: $(if ($copied) { 'copied' } else { 'unchanged' })"
+    }
+
+    if ($kind -eq 'ext') {
+        Write-Host "==> fsd loads them when its config has this line above its first [section]:"
+        Write-Host "      extensions_dir = '$to'"
+        Write-Host "    and an [extensions.NAME] section for each (an example is in crates\ext\$($crates[0])\config.toml)."
+        if ($changed) { Write-Host "    Restart fsd to run what was copied." }
+    } elseif ($changed) {
+        Write-Host "==> Turn on what was copied in Ferry's Settings > Databases."
+    }
+}
+
 function Build-Web([string[]]$list) {
     $o = Read-Options $list @{ notest = 'switch' }
     if ($o.Help) { Write-Host $Usage['build web']; return }
@@ -399,7 +591,6 @@ function Build-Web([string[]]$list) {
     if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
         throw "npm isn't on the PATH: install Node.js (it comes with npm), then run this again."
     }
-    # Without rustup, cargo says itself what's missing.
     if (Get-Command rustup -ErrorAction SilentlyContinue) {
         if (-not (rustup target list --installed | Where-Object { $_ -eq "wasm32-unknown-unknown" })) {
             throw "Rust's WebAssembly target is missing: run rustup target add wasm32-unknown-unknown"
@@ -408,8 +599,6 @@ function Build-Web([string[]]$list) {
 
     Push-Location $web
     try {
-        # npm install writes node_modules\.package-lock.json, so it's older than package.json only
-        # when package.json changed since.
         $stamp = Join-Path $web "node_modules\.package-lock.json"
         $package = Join-Path $web "package.json"
         if (-not (Test-Path $stamp) -or (Get-Item $package).LastWriteTime -gt (Get-Item $stamp).LastWriteTime) {
@@ -479,8 +668,6 @@ function Get-Pdfium {
         New-Item -ItemType Directory $out | Out-Null
         Copy-Item "$tmp\x\bin\pdfium.dll" $out
         Copy-Item "$tmp\x\LICENSE" "$out\PDFium-LICENSE.txt"
-        # The third-party licenses PDFium is built with, in one file for the bundle, byte for
-        # byte as ferry.sh joins them (some aren't UTF-8).
         $all = New-Object IO.MemoryStream
         $utf8 = New-Object Text.UTF8Encoding $false
         $files = @(Get-ChildItem "$tmp\x\licenses" -File -ErrorAction SilentlyContinue | Sort-Object Name)
@@ -515,8 +702,6 @@ function Get-Ffmpeg {
         $top = @(Get-ChildItem "$tmp\x" -Directory)[0].FullName
         if (Test-Path $out) { Remove-Item -Recurse -Force $out }
         New-Item -ItemType Directory "$out\bin" | Out-Null
-        # ffmpeg and ffprobe with the DLLs they use, all in bin; not ffplay, the docs, the headers
-        # or lib (only what linking needs).
         Get-ChildItem "$top\bin" -File | Where-Object { $_.Name -ne 'ffplay.exe' } |
             Copy-Item -Destination "$out\bin"
         Copy-Item "$top\LICENSE.txt" "$out\FFmpeg-LICENSE.txt"
@@ -534,14 +719,11 @@ function Invoke-Libs([string[]]$list) {
         switch ($w) {
             'pdfium' { Get-Pdfium }
             'ffmpeg' { Get-Ffmpeg }
-            # Homebrew's, for the macOS bundle only.
             'libmtp' { Write-Host "libmtp: only the macOS bundle carries it." }
             default { throw "libs: no library called $w (pdfium, ffmpeg)." }
         }
     }
 }
-
-# ── run ───────────────────────────────────────────────────────────────────────
 
 # The fsd the commands below ask, and the one they started (stopped when they end).
 $script:Config = $null
@@ -552,9 +734,9 @@ $script:Proc = $null
 function Update-Web {
     $page = Join-Path $root "crates\fs-daemon\web\index.html"
     $wasm = Join-Path $root "crates\fs-daemon\web\logic.wasm"
-    $sources = @("web\src", "web\scripts", "web\package.json", "web\vite.config.js",
-        "crates\ferry-logic\src", "crates\ferry-logic\Cargo.toml",
-        "crates\ferry-wasm\src", "crates\ferry-wasm\Cargo.toml") | ForEach-Object { Join-Path $root $_ }
+    $sources = @("web\src", "web\scripts", "web\package.json", "web\vite.config.js", "crates\ferry-logic\src",
+        "crates\ferry-logic\Cargo.toml", "crates\ferry-wasm\src", "crates\ferry-wasm\Cargo.toml"
+        ) | ForEach-Object { Join-Path $root $_ }
     $stale = -not ((Test-Path $page) -and (Test-Path $wasm))
     if (-not $stale) {
         $built = @((Get-Item $page).LastWriteTimeUtc, (Get-Item $wasm).LastWriteTimeUtc) |
@@ -572,8 +754,7 @@ function Update-Web {
 }
 
 # The config given, FS_CONFIG, Ferry's, or target\ferry-run's (written when missing, watching
-# $watch); then fs.exe for it. With $dev, the one given or target\ferry-dev's, which has a pipe of
-# its own.
+# $watch); then fs.exe for it. With $dev: the one given or target\ferry-dev's, with its own pipe.
 function Find-Config([string]$given, [string]$watch, [bool]$dev = $false) {
     $config = if ($given -or $dev) { $given } else { $env:FS_CONFIG }
     if (-not $config -and -not $dev) {
@@ -617,8 +798,7 @@ $listens
 
 # A key's value as the running fsd has it, without quotes; $null when no fsd answers.
 function Get-Value([string]$key) {
-    # Windows PowerShell turns a program's stderr, even sent to $null, into errors, which
-    # 'Stop' would throw: no fsd answering is an answer here.
+    # Windows PowerShell makes errors of a program's stderr, which 'Stop' would throw
     $ErrorActionPreference = 'Continue'
     $out = & $script:Fs --config $script:Config config get $key 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
@@ -669,7 +849,6 @@ function Test-Page([string]$url) {
 }
 
 # Turns the running fsd's REST server on if it's off, and opens its page (unless $open is off).
-# False when it doesn't answer.
 function Show-Page([bool]$open = $true) {
     if ((Get-Value "api.rest_enabled") -ne "true") {
         Write-Host "==> Its REST server is off: turning it on"
@@ -686,9 +865,8 @@ function Show-Page([bool]$open = $true) {
     return $true
 }
 
-# Starts the fsd program on the config: Stop-Fsd stops it. With $keep, it runs in a hidden
-# window of its own, logging only to its log_dir, and goes on after the command ends; Stop-Fsd
-# then stops it only when it didn't start.
+# Starts the fsd program on the config; Stop-Fsd stops it. With $keep, it runs hidden, logs only to
+# its log_dir and outlives the command; Stop-Fsd then stops it only when it didn't start.
 function Start-Fsd([string]$fsd, [bool]$keep = $false) {
     $argList = @("--config", "`"$script:Config`"", "daemon")
     $script:Proc = if ($keep) { Start-Process -FilePath $fsd -ArgumentList $argList -WindowStyle Hidden -PassThru }
@@ -711,14 +889,12 @@ function Start-Fsd([string]$fsd, [bool]$keep = $false) {
 function Stop-Fsd {
     if ($script:Proc -and -not $script:Proc.HasExited) {
         Write-Host "==> Stopping fsd"
-        # fsd stop saves the index first; a killed fsd loses what changed since its last snapshot.
         & $script:FsdProgram --config $script:Config stop | Out-Null
         if (-not $script:Proc.HasExited) { $script:Proc.WaitForExit(60000) | Out-Null }
     }
 }
 
-# Stops the fsd answering on the config if it's the program $built, which then starts again from
-# the new build; another (Ferry's service, say) is only warned about.
+# Stops the running fsd if it's the program $built, to start again from the new build
 function Restart-BuiltFsd([string]$built) {
     $ErrorActionPreference = 'Continue'
     $info = & $script:Fs --config $script:Config info 2>$null
@@ -744,14 +920,34 @@ function Invoke-Run([string[]]$list) {
     }
 }
 
+# Deletes the debug builds of ferry-core and ferry-ui, in both target folders, and no other crate's.
+function Remove-OwnBuilds {
+    $inUse = Get-ProgramsInUse
+    foreach ($dir in $root, (Join-Path $root 'crates\ferry-ui')) {
+        $debug = Join-Path $dir 'target\debug'
+        if (-not (Test-Path $debug)) { continue }
+        if (Test-InUse $debug $inUse) {
+            Write-Host "==> ${debug}: in use by a running program or the fsd service, so not cleaned"
+            continue
+        }
+        $packages = @('-p', 'ferry-core')
+        if ($dir -ne $root) { $packages += '-p', 'ferry-ui' }
+        Write-Host "==> Deleting the old debug builds of Ferry's crates ($debug)"
+        Push-Location $dir
+        try { Invoke-Checked 'cargo clean' { cargo clean --profile dev @packages } }
+        catch { Write-Warning "Not all of them could be deleted: $($_.Exception.Message)" }
+        finally { Pop-Location }
+    }
+}
+
 function Run-App([string[]]$list) {
-    $o = Read-Options $list @{ release = 'switch'; web = 'switch'; rebuildfsd = 'switch'; config = 'value'; watch = 'value' }
+    $o = Read-Options $list @{ release = 'switch'; web = 'switch'; rebuildfsd = 'switch'; clean = 'switch'; config = 'value'; watch = 'value' }
     if ($o.Help) { Write-Host $Usage['run']; return }
     $watch = if ($o.watch) { $o.watch } else { $root }
     $dev = [bool]$o.rebuildfsd
 
+    if ($o.clean) { Remove-OwnBuilds }
     Update-Web
-    # What a debug build looks for in libs\ (a release build looks in its bundle: ferry.ps1 build).
     $fsd = if ($dev) { Join-Path $root 'target\debug\fsd.exe' } else { Build-Fsd 'ipc,http' }
     $fetch = @('pdfium', 'ffmpeg') | Where-Object { -not (Test-Filled (Join-Path $libs $_)) }
     if ($fetch) { Invoke-Libs $fetch }
@@ -761,13 +957,11 @@ function Run-App([string[]]$list) {
         Select-Object -First 1
     $ipcBefore = $env:FERRY_FSD_IPC
     try {
-        # Where the app asks; unset, on the usual pipe.
         $env:FERRY_FSD_IPC = if ($pipe) {
             $path = $pipe.Matches[0].Groups[2].Value
             if ($pipe.Matches[0].Groups[1].Value -eq '"') { $path.Replace('\\', '\') } else { $path }
         }
         if ($dev) {
-            # Stopped before the build, as Windows can't replace a program that runs.
             if (Test-Running) { Restart-BuiltFsd $fsd }
             if (Test-Running) { throw "another fsd runs on this config: stop it, or leave -Config out" }
             Write-Host "fsd: building it into target\debug..."
@@ -776,9 +970,7 @@ function Run-App([string[]]$list) {
             Write-Host "==> Starting target\debug\fsd.exe; it stops when the app quits"
             Start-Fsd $fsd
         } elseif ($script:FsdBuilt -and (Test-Running)) { Restart-BuiltFsd $fsd }
-        if ($dev) {
-            # Started above.
-        } elseif (Test-Running) {
+        if (Test-Running) {
             Write-Host "==> fsd is running on this config"
             Test-Page (Get-Url)
         } else {
@@ -828,15 +1020,209 @@ function Run-Web([string[]]$list) {
     }
 }
 
+# ── install ───────────────────────────────────────────────────────────────────
+
+# The PC's own drives, as Ferry's fsd config has them: disks (USB ones too) and removable drives,
+# not network or optical ones. One that's away is offline to fsd, and caught up when it's back.
+function Get-LocalDrives {
+    Get-CimInstance Win32_LogicalDisk -Filter "DriveType = 2 OR DriveType = 3" |
+        ForEach-Object { "$($_.DeviceID)\" }
+}
+
+# fs's programs, extensions, a config and, with -Service, the Windows service, which needs -System:
+# Windows has no per-user services.
+function Invoke-Install([string[]]$list) {
+    $o = Read-Options $list @{ prefix = 'value'; system = 'switch'; service = 'switch'; uninstall = 'switch' }
+    if ($o.Help) { Write-Host $Usage['install']; return }
+    if (($o.Rest -join ' ') -ne 'fs') { throw "install what? scripts\ferry.ps1 install fs" }
+    if ($o.service -and -not $o.system) { throw "-Service needs -System too: a Windows service is for the whole computer." }
+    $prefix = if ($o.prefix) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($o.prefix) }
+        else { Get-FsPrefix ([bool]$o.system) }
+    # System-wide, the data goes under ProgramData, Windows' own place for a service's.
+    $dataDir = if ($o.system) { Join-Path $env:ProgramData 'fs' } else { $prefix }
+    $config = Join-Path $prefix 'config.toml'
+    $fsd = Join-Path $prefix 'fsd.exe'
+    $extDir = Join-Path $prefix 'extensions'
+
+    if ($o.uninstall) {
+        $service = Get-CimInstance Win32_Service -Filter "Name='FsDaemon'" |
+            Where-Object { $_.PathName -and $_.PathName.IndexOf($fsd, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+        if (($service -or $o.system) -and -not (Test-Admin)) {
+            throw "Removing the service or a system-wide install needs an administrator: run this in PowerShell as one."
+        }
+        if ($service) {
+            Stop-Service FsDaemon -ErrorAction SilentlyContinue
+            Invoke-Checked 'Removing the service' { & $fsd uninstall-service }
+        }
+        foreach ($path in $fsd, (Join-Path $prefix 'fs.exe'), $extDir) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            try { Remove-Item -Recurse -Force -LiteralPath $path }
+            catch { throw "Couldn't remove $path. If fsd is running, stop it and run this again. ($($_.Exception.Message))" }
+        }
+        Write-Host "==> Removed fsd.exe, fs.exe and extensions from $prefix, and their service if there was one."
+        Write-Host "==> Config and data left in place: $((@($prefix, $dataDir) | Select-Object -Unique) -join ', ')"
+        return
+    }
+
+    if ($o.system -and -not (Test-Admin)) {
+        throw "A system-wide install (to $prefix) needs an administrator: run this in PowerShell as one, or leave -System out to install for you alone."
+    }
+    $bundled = Test-Bundled
+    $from = if ($bundled) { $PSScriptRoot } else { Join-Path $root 'target\release' }
+    if (-not (Test-Path "$from\fsd.exe") -or -not (Test-Path "$from\fs.exe")) {
+        throw "There's no fsd.exe and fs.exe in $from. Run scripts\ferry.ps1 build fs first."
+    }
+
+    Write-Host "==> Installing to $prefix"
+    foreach ($dir in $prefix, "$dataDir\data", "$dataDir\logs") { New-Item -ItemType Directory -Force $dir | Out-Null }
+    Copy-Changed "$from\fsd.exe" $fsd | Out-Null
+    Copy-Changed "$from\fs.exe" (Join-Path $prefix 'fs.exe') | Out-Null
+
+    $names = @()
+    if ($bundled) {
+        foreach ($toml in @(Get-Item "$from\extensions\*\extension.toml" -ErrorAction SilentlyContinue)) {
+            $name = $toml.Directory.Name
+            Copy-Extension $name (Join-Path $toml.DirectoryName "fs-ext-$name.exe") $toml.FullName $extDir | Out-Null
+            $names += $name
+        }
+    } else {
+        foreach ($crate in Get-Addons 'ext') {
+            if (-not (Test-Path "$from\$crate.exe")) { continue }
+            $name = $crate -replace '^fs-ext-'
+            Copy-Extension $name "$from\$crate.exe" (Join-Path $root "crates\ext\$crate\extension.toml") $extDir | Out-Null
+            $names += $name
+        }
+    }
+    if ($names) {
+        Write-Host "==> Installed extensions to ${extDir}: $($names -join ' ')"
+        Write-Host "==> To enable them, set extensions_dir = '$extDir' above the config's first [section] and add an [extensions.NAME] section for each (USAGE.md)"
+    }
+
+    if (-not (Test-Path $config)) {
+        $drives = @(Get-LocalDrives)
+        if ($drives.Count -eq 0) { $drives = @($env:USERPROFILE) }
+        # TOML literal strings ('...') take backslashes as they are.
+        $watch = ($drives | ForEach-Object { "'$_'" }) -join ', '
+        # System noise and churn, as ferry.sh leaves out of /. fsd leaves its own data and logs out
+        # by itself.
+        $exclude = (@(
+            "$env:SystemRoot\**", "$env:SystemRoot\Temp\**", "$env:SystemDrive\`$Recycle.Bin\**",
+            "$env:SystemDrive\System Volume Information\**", "$env:SystemDrive\pagefile.sys",
+            "$env:SystemDrive\hiberfil.sys", "$env:SystemDrive\swapfile.sys"
+        ) | ForEach-Object { "'$_'" }) -join ', '
+        Write-Host "==> Writing default config to $config, indexing $($drives -join ', ')"
+        @"
+# fs config - written by ferry.ps1 install fs.
+# It indexes every drive of the PC's own. Edit watch_paths to change that, then run:
+#   fsd.exe --config "$config" validate-config
+
+watch_paths = [$watch]
+data_dir    = '$dataDir\data'
+log_dir     = '$dataDir\logs'
+
+[exclusions]
+path_patterns = [$exclude]
+
+[api]
+rest_port = 7700
+grpc_port = 7701
+"@ | Set-Content -Path $config -Encoding UTF8
+    } else {
+        Write-Host "==> Config already exists at $config, leaving it untouched"
+    }
+
+    if ($o.service) {
+        Write-Host "==> Registering the FsDaemon service"
+        Invoke-Checked 'Registering the service' { & $fsd --config $config install-service }
+        Start-Service FsDaemon
+        Write-Host "==> Service started. Check with: Get-Service FsDaemon"
+    } else {
+        Write-Host "==> No service registered. Start fsd with: & '$fsd' --config '$config' daemon, or install again with -System -Service."
+    }
+
+    Write-Host "==> Install complete. Edit $config, then validate with:"
+    Write-Host "      & '$fsd' --config '$config' validate-config"
+}
+
+# ── clean ─────────────────────────────────────────────────────────────────────
+
+# The programs running, and the one fsd's service runs.
+function Get-ProgramsInUse {
+    Get-Process | ForEach-Object { $_.Path } | Where-Object { $_ }
+    Get-CimInstance Win32_Service -Filter "Name='FsDaemon'" | ForEach-Object { $_.PathName }
+}
+
+# Whether one of them is in the folder $dir.
+function Test-InUse([string]$dir, [string[]]$programs) {
+    $prefix = $dir + [IO.Path]::DirectorySeparatorChar
+    [bool]($programs | Where-Object { $_ -and $_.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+}
+
+# Deletes build output, only ever in the folders listed here, all in this repo.
+function Invoke-Clean([string[]]$list) {
+    $o = Read-Options $list @{ report = 'switch'; confirm = 'switch'; force = 'switch' }
+    if ($o.Help) { Write-Host $Usage['clean']; return }
+    if ($o.Rest) { throw "clean: unexpected $($o.Rest -join ' ')" }
+    $modes = @('report', 'confirm', 'force' | Where-Object { $o[$_] })
+    if ($modes.Count -gt 1) { throw "Pass only one of -Report, -Confirm, -Force." }
+    $mode = if ($modes) { $modes[0] } else { 'confirm' }
+
+    $inUse = Get-ProgramsInUse
+    $failed = $false
+    foreach ($name in 'target', 'crates\ferry-ui\target', 'web\node_modules', 'libs') {
+        $dir = Join-Path $root $name
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Write-Host "${name}: a link to another folder, left alone"
+            continue
+        }
+        $children = @(if ($item) {
+            Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -notin 'ferry-run', 'ferry-dev' }
+        })
+        if ($children.Count -eq 0) {
+            Write-Host "${name}: nothing to delete"
+            continue
+        }
+        $bytes = (Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue |
+            Measure-Object -Property Length -Sum).Sum
+        Write-Host ("{0}: {1:N2} GB" -f $name, ($bytes / 1GB))
+        if (Test-InUse $item.FullName $inUse) {
+            Write-Host "  in use by a running program or the fsd service: left alone"
+            continue
+        }
+        if ($mode -eq 'report') { continue }
+        if ($mode -eq 'confirm' -and "$(Read-Host "  Delete it? [y/N]")" -notmatch '^[Yy]$') {
+            Write-Host "  kept"
+            continue
+        }
+        $left = 0
+        foreach ($child in $children) {
+            try {
+                if ($child.PSIsContainer) { [IO.Directory]::Delete($child.FullName, $true) } else { $child.Delete() }
+            } catch {
+                Write-Host "  $($child.Name): $($_.Exception.InnerException.Message)"
+                $left++
+            }
+        }
+        if ($left) { $failed = $true } else { Write-Host "  deleted" }
+    }
+    if ($failed) { throw "Not all of it could be deleted." }
+}
+
 # ── Commands ──────────────────────────────────────────────────────────────────
 
 $command = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 $rest = if ($args.Count -gt 1) { [string[]]$args[1..($args.Count - 1)] } else { [string[]]@() }
 try {
+    if ($command -in @('build', 'libs', 'run', 'clean') -and (Test-Bundled)) {
+        throw "This copy of ferry.ps1 came with fs and only installs it: .\ferry.ps1 install fs"
+    }
     switch ($command) {
         'build' { Invoke-Build $rest }
         'libs' { Invoke-Libs $rest }
         'run' { Invoke-Run $rest }
+        'install' { Invoke-Install $rest }
+        'clean' { Invoke-Clean $rest }
         { $_ -in @('', '-h', '-help', '--help', 'help') } { Write-Host $Usage['']; break }
         default { Write-Host $Usage['']; throw "ferry.ps1: no command called $command" }
     }

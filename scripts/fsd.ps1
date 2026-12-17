@@ -1,29 +1,20 @@
 #Requires -Version 5.1
-# Run, start or stop fsd.
+# Runs, starts or stops fsd.
 #
-# Usage:
-#   scripts\fsd.ps1 run       # in the foreground (direct mode, not via the Windows Service)
-#   scripts\fsd.ps1 start     # unless it is already running (see below)
-#   scripts\fsd.ps1 stop      # cleanly, wherever it runs (see below)
-#   scripts\fsd.ps1 restart   # stop, then start
+#   scripts\fsd.ps1 run       in the foreground, not as the Windows service
+#   scripts\fsd.ps1 start     the FsDaemon service when installed, else `fsd daemon` in the
+#                             background, waiting until it answers over IPC
+#   scripts\fsd.ps1 stop      the service (elevated), and any other fsd with `fsd stop`, which
+#                             saves its index
+#   scripts\fsd.ps1 restart   stop, then start
 #
-# start:
-#   - Installed as the FsDaemon service: starts the service if it is stopped.
-#   - Otherwise: starts `fsd daemon` in the background, with no window, and
-#     waits until it answers over IPC. With neither $env:FS_CONFIG nor a
-#     config.toml, it uses scripts\config.default.toml.
-# stop:
-#   - The FsDaemon service: stops the service (needs an elevated PowerShell).
-#   - A background fsd (from start): runs `fsd --config <its config> stop` for
-#     each one, which lets it save its index first.
-#
-# $env:FS_BIN / $env:FS_CONFIG override where fsd and its config are found
-# (run, start). -WaitSeconds sets how long to wait (default 30 to start, 60
-# to stop). -ProcessId stops only those fsd processes (the service too, if it
-# is one). -Force kills an fsd that does not stop that way: one built before
-# `fsd stop` existed, or one that is still busy after -WaitSeconds. A killed
-# memory store loses what changed since its last snapshot and catches up on
-# the next start.
+# $env:FS_BIN, $env:FS_CONFIG   where fsd and its config are (run, start); without a config.toml
+#                               either, scripts\config.default.toml
+# -WaitSeconds                  how long to wait (default 30 to start, 60 to stop)
+# -Force                        kill an fsd that doesn't stop (still busy, or too old for
+#                               `fsd stop`): it loses what changed since its last snapshot and
+#                               catches up on the next start
+# -ProcessId                    stop only these processes (the service too, if it's one)
 param(
     [Parameter(Position = 0)]
     [ValidateSet("run", "start", "stop", "restart")]
@@ -34,7 +25,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..")
+Set-Location (Join-Path $PSScriptRoot "..")
 
 # fsd: $env:FS_BIN, the release build, an installed one, or the one on PATH.
 function Find-Bin {
@@ -48,7 +39,7 @@ function Find-Bin {
         }
     }
     if (-not $bin) {
-        Write-Error "fsd.exe not found. Run scripts\setup.ps1 build or scripts\setup.ps1 install first."
+        Write-Error "fsd.exe not found. Run scripts\ferry.ps1 build fs or scripts\ferry.ps1 install fs first."
         exit 1
     }
     return (Resolve-Path $bin).Path
@@ -58,15 +49,13 @@ function Find-Bin {
 function Find-Config {
     $config = $env:FS_CONFIG
     if (-not $config) {
-        # $PSScriptRoot (this script's own folder) rather than a path relative to the repo root
-        # the Set-Location above leaves us in, so this candidate doesn't depend on that staying
-        # in effect by the time Find-Config runs.
+        # $PSScriptRoot, so the default is found whatever the current folder is.
         foreach ($candidate in @(".\config.toml", "$env:ProgramFiles\fs\config.toml", "$env:LOCALAPPDATA\fs\config.toml", (Join-Path $PSScriptRoot "config.default.toml"))) {
             if (Test-Path $candidate) { $config = $candidate; break }
         }
     }
     if (-not $config) {
-        Write-Error "No config found. Run scripts\setup.ps1 install, or set `$env:FS_CONFIG."
+        Write-Error "No config found. Run scripts\ferry.ps1 install fs, or set `$env:FS_CONFIG."
         exit 1
     }
     return (Resolve-Path $config).Path
@@ -115,8 +104,7 @@ function Invoke-Start([int]$wait) {
         exit 1
     }
 
-    # fsd logs to the config's log_dir; these catch only what it prints before
-    # its logger is up, such as a config it cannot read.
+    # Only what fsd prints before its logger is up, such as a config it can't read.
     $out = Join-Path $env:TEMP "fsd.out.txt"
     $err = Join-Path $env:TEMP "fsd.err.txt"
     Write-Host "==> Starting $bin with $config"
@@ -146,9 +134,8 @@ function Invoke-Start([int]$wait) {
     }
 }
 
-# The config is read from each one's command line, so `fsd stop` finds its
-# data folder. A relative one is read from the repository root; start and the
-# service pass absolute paths.
+# The config on an fsd's command line, which `fsd stop` needs to find its data folder. A relative
+# one is taken from the repo root; start and the service pass absolute paths.
 function Get-ConfigArg([string]$commandLine) {
     if ($commandLine -match '(?:--config|-c)\s+(?:"([^"]+)"|(\S+))') {
         if ($Matches[1]) { return $Matches[1] } else { return $Matches[2] }

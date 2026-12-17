@@ -53,23 +53,21 @@ section.
 
 ```sh
 # Windows (PowerShell)
-scripts\setup.ps1 build                # fsd, fs and the sftpd extension, release mode
-scripts\setup.ps1 install              # copies fsd.exe and fs.exe, writes a config that
-                                          # indexes every drive inside the PC (not USB ones)
-scripts\setup.ps1 install -Service     # the same, and registers the Windows service (admin)
-scripts\ferry.ps1 build fs [-Zip]        # setup.ps1 build, then a folder (and zip) to install
-                                          # on another PC: target\release\bundle\fs, with
-                                          # setup.ps1 (run setup.ps1 install there)
+scripts\ferry.ps1 build fs [-Zip]             # fsd, fs and the extensions, release mode, in a folder
+                                              # (and zip): target\release\bundle\fs
+scripts\ferry.ps1 install fs                  # copies them, writes a config that indexes every
+                                              # drive of the PC's own
+scripts\ferry.ps1 install fs -System -Service # for the whole computer, as a Windows service (admin)
 
 # Linux / macOS
-scripts/setup.sh build                 # fsd and fs; add -p fs-ext-sftpd for the extension
-scripts/setup.sh install               # user install (~/.local/bin), config, user service
-sudo scripts/setup.sh install --system # system-wide, with a system service
-scripts/ferry.sh build fs [--zip]         # setup.sh build with sftpd, then a folder (and
-                                          # tarball) to install on another computer:
-                                          # target/release/bundle/fs, with setup.sh
-                                          # (run setup.sh install there)
+scripts/ferry.sh build fs [--zip]             # the same, in target/release/bundle/fs (and a tarball)
+scripts/ferry.sh install fs                   # user install (~/.local/bin), config, user service
+sudo scripts/ferry.sh install fs --system     # system-wide, with a system service
 ```
+
+To install on another computer, copy the folder (or the zip) there and run the
+`ferry.ps1 install fs` or `./ferry.sh install fs` in it. `-Uninstall` and
+`--uninstall` remove the programs and keep the config and the index.
 
 **Starting it by hand.** `scripts/fsd.ps1 start` and
 `scripts/fsd.sh start` start fsd only if it isn't already running. If fsd is
@@ -773,6 +771,11 @@ protocol   = 1
 executable = "fs-ext-sftpd"
 ```
 
+From a clone, `scripts/ferry.sh build ext [NAME...]` (`scripts\ferry.ps1` on
+Windows) builds the extensions and copies them like this into the installed
+fs's `extensions` folder, or another with `--to DIR`, and prints the
+`extensions_dir` line for the config.
+
 **Lifecycle.**
 
 - fsd starts each extension when it starts, restarts it if it crashes, and stops
@@ -860,7 +863,7 @@ Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 
 | Script                | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `setup`               | `build`: release build of fsd and fs. The PowerShell version also builds the sftpd extension; pass `-p <crate>` to the shell version. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `FS_NO_RESTART=1` leaves it stopped). `install`: the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it. `clean`: interactive disk cleanup for a dev machine (not specific to fs) |
+| `ferry`               | `build fs`: release build of fsd, fs and fsd's extensions, in a folder to install elsewhere. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `--no-restart` leaves it stopped). `install fs`: the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it. `clean`: deletes this repo's build output. It also builds and runs Ferry: `--help` lists the commands             |
 | `fsd`                 | `run`, `start`, `stop` or `restart` fsd. `run` keeps it in the foreground; `start` starts it only if it isn't running (section 2); `stop` stops the service, or each background fsd through `fsd stop` (SIGTERM on Unix), and `-Force` / `FS_FORCE=1` kills one that doesn't stop                                                                                                                                                                                           |
 | `config.default.toml` | Every config field at its default                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `bench`               | Benchmarks: `crawl` (the default) and `query`, crawl throughput and query latency; `live`, live-change latency per watcher backend (`bench-live.py`, with Python). The PowerShell version also has `windows`, the Windows end-to-end benchmark; `drives`, indexing whole drives; and `everything`, the same as `windows` against voidtools Everything                                                                                                                       |

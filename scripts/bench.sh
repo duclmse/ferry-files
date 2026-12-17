@@ -1,43 +1,31 @@
 #!/usr/bin/env bash
-# Benchmarks fsd: a real daemon, from the release build (built first if
-# missing), in an isolated scratch config.
+# fsd's benchmarks: a real daemon (the release build, built first if missing) on an isolated
+# config. scripts/bench.ps1 also has windows, drives and everything.
 #
-# Usage:
 #   scripts/bench.sh [crawl] [TARGET_DIR] [--with-content] [--keep-db] [--data-dir DIR]
 #   scripts/bench.sh query DATA_DIR [ITERATIONS]
 #   scripts/bench.sh live [--backends notify,native] [--dirs 40] [--files 1000] ...
 #
-# crawl (the default) runs the daemon against a real directory tree, times the
-# initial full crawl via GET /stats, and reports throughput. TARGET_DIR
-# defaults to crates/, the fs crates' sources. --with-content turns on full-text content
-# extraction for common source extensions; by default it's off, which
-# isolates pure filesystem-crawl throughput (stat + store upsert only).
-# Archive-inner-file indexing is always off, so results are comparable across
-# runs regardless of how many archives happen to live under TARGET_DIR.
+# crawl (the default) times the first full crawl of a directory tree, from GET /stats. Archives
+# are never looked into, so runs compare whatever TARGET_DIR holds.
+#   TARGET_DIR       what to crawl (default crates/)
+#   --with-content   also index the text of common source files; off, only stat and store are timed
+#   --keep-db        keep the config, index and logs, and print where they are
+#   --data-dir DIR   use this directory, and keep it; an index already there is crawled again
 #
-# --keep-db leaves the scratch config/data/logs directory in place instead of
-# deleting it on exit (its path is printed at the end). --data-dir DIR uses a
-# specific directory instead of a fresh mktemp one (implies --keep-db); reuse
-# the same DIR across runs to re-crawl on top of an existing index.
+# query starts a daemon on a kept directory and times GET /search for one query of each kind
+# (glob, size, date, ext, fuzzy, content), ITERATIONS times each (default 20).
 #
-# query reuses such a kept directory (a config.toml plus its already-crawled
-# index), starts a daemon against it, waits for the daemon's startup
-# (re)crawl to finish, then times a fixed set of queries chosen to cover each
-# evaluator strategy (glob, size, date, ext, fuzzy, and content when the
-# index has one) via GET /search. ITERATIONS defaults to 20 per query.
-#
-# live runs bench-live.py with Python 3: how fast and how completely each
-# watcher backend gets changes made while fsd runs into the index. Its options
-# are in that file. On Windows, scripts/bench.ps1 also has the windows,
-# drives and everything benchmarks.
+# live measures how fast and completely each watcher backend gets changes into the index, with
+# bench-live.py (Python 3), which lists its options.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REPO_ROOT="$(pwd)"
 
 if [ ! -x "target/release/fsd" ]; then
     echo "==> Building release binary first"
-    scripts/setup.sh build
+    scripts/ferry.sh build fs --no-bundle
 fi
 BIN="$REPO_ROOT/target/release/fsd"
 
@@ -53,18 +41,22 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Waits up to 10 s for the daemon's REST API to answer.
+# Waits up to 10 s for the daemon's REST API to answer. If it doesn't, prints the daemon's log ($1)
+# and exits.
 wait_health() {
     for _ in $(seq 1 50); do
         if curl -s -o /dev/null "http://127.0.0.1:$REST_PORT/health"; then
-            break
+            return 0
         fi
+        kill -0 "$DAEMON_PID" 2>/dev/null || break
         sleep 0.2
     done
+    echo "daemon did not come up; log follows:" >&2
+    cat "$1" >&2
+    exit 1
 }
 
-# Pure-bash percent-encoding; the fixed query list below only ever uses
-# ASCII, but this keeps the script correct if queries are edited later.
+# Percent-encoding in bash alone. ASCII only, as the queries below are.
 urlencode() {
     local s="$1" out="" i c
     for (( i = 0; i < ${#s}; i++ )); do
@@ -156,14 +148,10 @@ EOF
     "$BIN" --config "$CONFIG" daemon > "$WORKDIR/daemon.log" 2>&1 &
     DAEMON_PID=$!
 
-    wait_health
+    wait_health "$WORKDIR/daemon.log"
 
-    # daemon.rs skips the initial crawl entirely when the data dir already has a
-    # built index (see "needs_crawl" there), which is exactly the --data-dir
-    # reuse case this script documents. Detect that from the daemon's own log and
-    # force a fresh crawl via the reindex API so there's actually something to
-    # time; otherwise the wait below for a crawl after START_EPOCH hangs until
-    # timeout.
+    # With an index already in --data-dir the daemon skips the first crawl (needs_crawl in
+    # daemon.rs), and the wait below would time out: its log says so, and /reindex forces one.
     for _ in $(seq 1 20); do
         if grep -q "catch-up: \|index already built\|full crawl starting" "$WORKDIR/daemon.log" 2>/dev/null; then
             break
@@ -248,12 +236,10 @@ bench_query() {
     "$BIN" --config "$CONFIG" daemon > "$DATA_DIR/daemon.query-bench.log" 2>&1 &
     DAEMON_PID=$!
 
-    wait_health
+    wait_health "$DATA_DIR/daemon.query-bench.log"
 
-    # /stats cannot tell a finished crawl from a kept index: both report a last
-    # crawl time and counts from the start. The only reliable readiness signal is
-    # which branch the daemon actually logged: either it skipped the crawl (ready
-    # as soon as it logged that), or it ran one (ready once it logs completion).
+    # /stats can't tell a finished crawl from a kept index, so readiness comes from the log: the
+    # crawl was skipped, or it completed.
     echo "==> Waiting for the daemon to be ready to serve queries (timeout 600s)"
     READY=0
     for _ in $(seq 1 600); do
@@ -282,10 +268,8 @@ bench_query() {
     CONTENT_INDEXED="$(printf '%s' "$STATS" | sed -n 's/.*"content_indexed":\([0-9]*\).*/\1/p')"
     TOTAL_FILES="$(printf '%s' "$STATS" | sed -n 's/.*"total_files":\([0-9]*\).*/\1/p')"
     if [ -z "$TOTAL_FILES" ] || [ "$TOTAL_FILES" = "0" ]; then
-        # total_files is counted from the index shortly after start, so 0 means
-        # that count has not run yet. A /search total isn't a substitute: it's
-        # capped by config search.max_limit (10000 by default), so it silently
-        # undercounts larger indices.
+        # 0: not counted yet, which happens shortly after the start. A /search total won't do, as
+        # search.max_limit (10000 by default) caps it.
         TOTAL_FILES="unknown (not counted yet; see search hits below for scale)"
     fi
 

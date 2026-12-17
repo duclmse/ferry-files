@@ -34,7 +34,7 @@ never depend on each other, and the client never depends on the daemon.
 ```sh
 cargo check --workspace                      # fastest feedback
 cargo build                                  # debug, whole workspace
-cargo build --release -p fs-daemon -p fs-cli # or scripts/setup.sh build / setup.ps1 build
+cargo build --release -p fs-daemon -p fs-cli # or scripts/ferry.sh build fs --no-bundle
 cargo build --release --workspace            # also the extension
 ```
 
@@ -79,8 +79,10 @@ Useful settings while developing:
 | `[indexer] disks_at_once = false`                   | Windows: crawl every root in turn, not each disk at once                |
 | `[watcher] backend = "native"`                      | Windows: own ReadDirectoryChangesW watcher (`"usn"`: journal, elevated) |
 
-To try an extension, build it, copy the executable and its `extension.toml` into
-the folder named by `extensions_dir`, and add an `[extensions.<name>]` section.
+To try an extension, run `scripts/ferry.sh build ext NAME --debug --to DIR`
+(`scripts\ferry.ps1` on Windows), which builds it and copies it with its
+`extension.toml`, name that folder in `extensions_dir`, and add an
+`[extensions.<name>]` section.
 `fsd` refuses an `extensions_dir` that others can write to
 (`extensions/trust.rs`). Extensions talk JSON lines on stdout, so they must log
 to stderr only.
@@ -212,9 +214,10 @@ In `scripts/`, each as `.sh` and `.ps1`:
 
 | Command                               | Does                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------ |
-| `setup build`                         | release build of `fsd` and `fs`; extra args go to cargo                  |
-| `setup install`                       | the binaries, a config and a systemd, launchd or Windows service         |
-| `setup clean`                         | dev-machine disk cleanup (not repo-specific; read it before running)     |
+| `ferry build fs`                      | release build of `fsd`, `fs` and the extensions, and a folder of them    |
+| `ferry build ext`, `ferry build db`   | the extensions or database drivers, copied to where they load from       |
+| `ferry install fs`                    | the binaries, a config and a systemd, launchd or Windows service         |
+| `ferry clean`                         | dev-machine disk cleanup (not repo-specific; read it before running)     |
 | `fsd run`, `start`, `stop`, `restart` | fsd in the foreground, or started and stopped (its service if installed) |
 | `bench`                               | see section 8                                                            |
 

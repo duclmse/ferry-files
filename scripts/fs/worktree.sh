@@ -1,29 +1,17 @@
 #!/usr/bin/env bash
-# worktree.sh - create and manage git worktrees for this repo, plus a few
-# helpers for the rebase/merge conflicts that come with juggling several of
-# them. Worktrees live as siblings of the repo, under
-# ../<repo-name>-worktrees/<branch-sanitized>, so they never pollute the
-# main checkout or get walked by scripts/bench.sh et al.
+# Creates and manages git worktrees for this repo, in ../<repo-name>-worktrees/<branch>.
 #
-# Usage:
-#   scripts/fs/worktree.sh add <branch> [base]        create/checkout a worktree
-#   scripts/fs/worktree.sh list                        list worktrees + status
-#   scripts/fs/worktree.sh remove <branch> [-f] [-d]   remove a worktree
-#   scripts/fs/worktree.sh prune                        clean stale admin files
-#   scripts/fs/worktree.sh status                        git status, all worktrees
-#   scripts/fs/worktree.sh sync <branch> [-onto REF] [--merge]   fetch + rebase/merge
-#   scripts/fs/worktree.sh conflicts [path]              list conflicted files
-#   scripts/fs/worktree.sh continue                      continue paused rebase/merge
-#   scripts/fs/worktree.sh abort                          abort paused rebase/merge
-#
-# `add` creates a new local branch off `base` (default: current HEAD) if
-# <branch> doesn't already exist, otherwise it checks the existing branch
-# out into a new worktree. `remove` refuses a worktree with uncommitted
-# changes unless -f/--force is passed; -d/--delete-branch also deletes the
-# local branch afterward (requires it to be fully merged, unless -f is also
-# given). `sync` defaults to rebase against the branch's upstream, or
-# -onto REF to rebase/merge onto a specific ref; on conflict it stops and
-# tells you to resolve with `conflicts` then `continue`/`abort`.
+#   add <branch> [base]                 a worktree for the branch, made off base (default HEAD)
+#                                       if it doesn't exist
+#   list                                the worktrees, clean or dirty
+#   remove <branch> [-f] [-d]           a worktree; -f even with uncommitted changes, -d its
+#                                       branch too (if merged, or with -f)
+#   prune                               clean stale admin files
+#   status                              git status of every worktree
+#   sync <branch> [-onto REF] [--merge] fetch, then rebase (or merge) onto REF, by default the
+#                                       branch's upstream
+#   conflicts [path]                    the files in conflict
+#   continue, abort                     the rebase or merge sync stopped at
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -32,7 +20,6 @@ REPO_NAME="$(basename "$REPO_ROOT")"
 WORKTREE_ROOT="$(cd "$REPO_ROOT/.." && pwd)/${REPO_NAME}-worktrees"
 
 sanitize() {
-    # Branch names can contain slashes (feature/foo) - flatten for a dir name.
     echo "${1//\//-}"
 }
 
@@ -48,7 +35,7 @@ resolve_worktree_path() {
             return 0
         fi
     done < <(git worktree list --porcelain | awk '
-        /^worktree /  { path=$2 }
+        /^worktree /  { path=substr($0, 10) }
         /^branch /    { b=$2; sub("refs/heads/", "", b); print path "|" b }
         /^detached/   { print path "|(detached)" }
     ')
@@ -78,7 +65,7 @@ cmd_add() {
 
 cmd_list() {
     git worktree list --porcelain | awk '
-        /^worktree / { path=$2 }
+        /^worktree / { path=substr($0, 10) }
         /^HEAD /     { head=substr($2,1,10) }
         /^branch /   { b=$2; sub("refs/heads/", "", b); print path "\t" head "\t" b; path="" }
         /^detached/  { print path "\t" head "\t(detached)"; path="" }
@@ -118,12 +105,15 @@ cmd_remove() {
         exit 1
     fi
 
-    local rm_flags=()
-    [ "$force" -eq 1 ] && rm_flags+=(--force)
     echo "==> removing worktree $path"
-    git worktree remove "${rm_flags[@]}" "$path"
+    if [ "$force" -eq 1 ]; then
+        git worktree remove --force "$path"
+    else
+        git worktree remove "$path"
+    fi
 
-    if [ "$delete_branch" -eq 1 ] && [ "$branch" != "(detached)" ]; then
+    # git says HEAD for a detached worktree, which has no branch to delete.
+    if [ "$delete_branch" -eq 1 ] && [ "$branch" != HEAD ]; then
         local del_flag="-d"
         [ "$force" -eq 1 ] && del_flag="-D"
         echo "==> deleting branch $branch"
@@ -136,7 +126,7 @@ cmd_prune() {
 }
 
 cmd_status() {
-    git worktree list --porcelain | awk '/^worktree /{print $2}' | while IFS= read -r path; do
+    git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | while IFS= read -r path; do
         echo "== $path =="
         git -C "$path" status --short --branch
         echo ""

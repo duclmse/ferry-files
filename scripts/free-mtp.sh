@@ -1,17 +1,13 @@
 #!/bin/bash
-# Frees a phone that MTP can't open because another program still has it ("libusb_claim_interface()
-# = -3", "LIBMTP PANIC: Unable to initialize device"). macOS gives a USB device, and each of its
-# interfaces, to one program at a time and says which in ioreg (UsbExclusiveOwner); this shows that
-# for each device and, when it's one of the programs known to grab phones (Image Capture's
-# ptpcamerad, Android File Transfer, OpenMTP, mtp-* tools...), stops it so the next connect can
-# claim the phone.
+# Frees a phone that MTP can't open because another program has it ("libusb_claim_interface() = -3",
+# "LIBMTP PANIC: Unable to initialize device"). Shows which program has each USB device, from ioreg,
+# and stops those known to grab phones (Image Capture's ptpcamerad, Android File Transfer, OpenMTP,
+# mtp-* tools...).
 #
-# Ferry itself (an earlier run, or the one running now with the phone connected) is only
-# reported: ⏏ in its sidebar lets go of the phone. --force stops it too.
+# Ferry is only reported, as ⏏ in its sidebar lets go of the phone; --force stops it too.
 #
-# Image Capture's helpers ignore a polite stop, so they're killed, and icdd starts ptpcamerad again
-# about 1.5 s later, when it takes the phone back. Ferry stops them itself as it connects;
-# for another app, --watch keeps stopping them until something else has the phone (or Ctrl+C).
+# Image Capture's ptpcamerad is back about 1.5 s after it's stopped. Ferry stops it as it connects;
+# for another app, --watch keeps stopping it until something else has the phone (or Ctrl+C).
 #
 # usage: scripts/free-mtp.sh [--force] [--watch] [--dry-run]
 set -uo pipefail
@@ -24,7 +20,7 @@ for a in "$@"; do
     --force) force=1 ;;
     --dry-run|-n) dry=1 ;;
     --watch) watch=1 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
@@ -39,9 +35,8 @@ HELPERS='^(ptpcamerad|icdd|mscamerad-xpc)$'
 # Programs that grab phones over USB, as ps shows their command (an extended regex).
 GRABBERS='ptpcamerad|icdd|mscamerad-xpc|Image Capture|Android File Transfer|OpenMTP|MacDroid|Smart Switch|Kies|mtp-[a-z]+|gphoto2|PTPCamera'
 
-# USB devices that a program (not one of macOS's own drivers) has, or has one of the interfaces of
-# (an MTP session claims an interface, which is how ptpcamerad blocks it): one line per program,
-# name, vendor:product, pid, owner.
+# USB devices a program has, or has an interface of (as an MTP session does), but not macOS's own
+# drivers. One line per program: name, vendor:product, pid, owner.
 owned() {
   ioreg -r -c IOUSBHostDevice -l -w0 | awk '
     function flush(   i) {
@@ -62,8 +57,7 @@ owned() {
     END { flush() }'
 }
 
-# Stops a process: asks it to quit, then makes it after $3 seconds (3 if not given; 0 kills it
-# at once).
+# Asks a process to quit, then kills it after $3 seconds (default 3; 0: at once).
 stop() {
   local pid="$1" what="$2" wait="${3:-3}" i
   if [ "$dry" = 1 ]; then
@@ -96,8 +90,7 @@ stop_helpers() {
   return $any
 }
 
-# --watch: stops Image Capture's helpers whenever they take a device, until another program has
-# it (then says which) or Ctrl+C.
+# --watch: stops the helpers whenever they take a device, until another program has it or Ctrl+C.
 keep_off() {
   local left
   echo
@@ -157,11 +150,8 @@ while IFS=$'\t' read -r name ids pid who; do
       elif echo "$cmd $who" | grep -Eq "$GRABBERS"; then
         stop "$pid" "$who"
         freed=1
-      elif [ "$force" = 1 ]; then
-        stop "$pid" "$who"
-        freed=1
       else
-        echo "  not a program this script knows to grab phones; quit it, or run with --force."
+        echo "  not a program this script knows to grab phones: if it has the phone, quit it yourself."
         blocked=1
       fi
       ;;

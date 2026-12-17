@@ -13,11 +13,11 @@ A Ferry database driver for Redis and Valkey, built on
 ## Use
 
 ```sh
-cargo build --release -p ferry-db-redis
+scripts/ferry.sh build db redis      # scripts\ferry.ps1 on Windows
 ```
 
-Copy `target/release/ferry-db-redis` into Ferry's drivers folder (Settings >
-Databases) and turn it on there.
+This builds it and copies it into Ferry's drivers folder. Turn it on in Settings >
+Databases.
 
 ## Tests
 

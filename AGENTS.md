@@ -27,11 +27,15 @@ cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in i
 FERRY_TEST_FSID=/path/to/index.fsid cargo test real_index -- --ignored   # there too: an index fsd wrote, or an .efu list (only read)
 scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
 scripts/ferry.sh run --rebuild-fsd            # the app with a debug fsd built from here, on its own index and pipe, beside the installed service
+scripts/ferry.sh run --clean                  # the app, after deleting ferry-core's and ferry-ui's debug builds, in both targets
 scripts/ferry.sh build --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
 scripts/ferry.sh build web                    # fsd's web page and its WebAssembly (web/NOTES.md)
 scripts/ferry.sh run web                      # that page in the browser, with an fsd to serve it
 scripts/ferry.sh libs                         # PDFium and ffmpeg into libs/ (libmtp too, on macOS)
 scripts/ferry.sh build fs                     # fs alone, in a folder to install elsewhere
+scripts/ferry.sh build ext [NAME...]          # fsd's extensions, into its extensions folder (--to DIR: another)
+scripts/ferry.sh build db [NAME...]           # the database drivers, into Ferry's drivers folder (--to DIR: another)
+scripts/ferry.sh install fs                   # what build fs made, with a config and a service
 ```
 
 `with_a_real_fsd` builds fsd itself (`target/ferry-fsd`), so it's left out of
@@ -40,9 +44,13 @@ the usual tests. CI runs the ferry-core tests, ferry-ui's tests and
 
 `scripts/ferry.sh` is every build and run script in one (`scripts/ferry.sh
 COMMAND --help`); `scripts/ferry.ps1` is the same on Windows, with the same
-commands and `-Name` options: change the two together. `scripts/setup.sh`
-and `.ps1` (fs's install), `fmt-stdin.sh`, `free-mtp.sh` and
-`copy-lua-scripts.py` stay on their own.
+commands and `-Name` options: change the two together. A new crate in
+`crates/ext/fs-ext-*` (with an `extension.toml`) or `crates/db/ferry-db-*` (with
+a `src/main.rs`) is found by `build ext` or `build db` without a change there.
+`ferry.sh clean` deletes this repo's build output (`target`, `libs`...), which takes
+long to build again: run it only when asked. Scripts touch this repo and where Ferry
+and fs are installed, never other projects or the computer's shared caches.
+`fmt-stdin.sh`, `free-mtp.sh` and `copy-lua-scripts.py` stay on their own.
 
 fsd searches are the `fsd` cargo feature of ferry-core. It's on by default in
 `crates/ferry-ui` (`cargo build --no-default-features` there leaves it off); in

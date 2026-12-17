@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# Builds and runs Ferry and fs (macOS, Linux, Git Bash). scripts/ferry.ps1 is the Windows twin:
-# change both together.
+# Builds, runs and installs Ferry and fs (macOS, Linux, Git Bash). scripts/ferry.ps1 is the
+# Windows twin: change both together.
 #
-#   run [app]        the desktop app, with fsd (--web: and fsd's web page)
-#   run web          fsd's web page, with fsd
-#   build [app]      the app bundle
-#   build fs         fs alone, in a folder to install elsewhere
-#   build web        fsd's web page and its WebAssembly
-#   libs [NAME...]   pdfium, ffmpeg, libmtp into libs/
+#   run [app]             the desktop app, with fsd (--web: and fsd's web page)
+#   run web               fsd's web page, with fsd
+#   build [app]           the app bundle
+#   build fs              fsd, fs and fsd's extensions, in a folder to install elsewhere
+#   build ext [NAME...]   fsd's extensions, into its extensions folder
+#   build db [NAME...]    the database drivers, into Ferry's drivers folder
+#   build web             fsd's web page and its WebAssembly
+#   libs [NAME...]        pdfium, ffmpeg, libmtp into libs/
+#   install fs            the fs that build fs made, with a config and a service
+#   clean                 deletes this repo's build output, to free disk space
 #
 # scripts/ferry.sh COMMAND --help for options.
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(dirname "$here")"
 libs="$root/libs"
 os="$(uname -s)"
 ext=""
 case "$os" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
 
-usage() { sed -n '2,12p' "$root/scripts/ferry.sh" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$here/ferry.sh" | sed 's/^# \{0,1\}//'; }
 
 usage_build() {
   cat <<'EOF'
@@ -38,12 +43,71 @@ EOF
 
 usage_build_fs() {
   cat <<'EOF'
-usage: scripts/ferry.sh build fs [--no-restart] [--zip]
+usage: scripts/ferry.sh build fs [--no-restart] [--no-bundle | --zip]
 
-Builds fsd, fs and sftpd (release, via scripts/setup.sh build) and bundles them with
-setup.sh, a sample config and USAGE.md in target/release/bundle/fs.
-  --no-restart   leave a running target/release fsd stopped after the build
+Builds fsd, fs and fsd's extensions (release) and bundles them with this script, a sample config
+and USAGE.md in target/release/bundle/fs; ./ferry.sh install fs there installs them. An fsd
+running from target/release is stopped for the build and started again on the new one. On Git Bash
+this runs ferry.ps1 build fs.
+  --no-restart   leave that fsd stopped after the build
+  --no-bundle    only build, into target/release
   --zip          also pack the folder as a .tar.gz
+EOF
+}
+
+usage_build_ext() {
+  cat <<EOF
+usage: scripts/ferry.sh build ext [NAME...] [--debug] [--system | --to DIR]
+
+Builds fsd's extensions and copies each, with its extension.toml, to a folder of its own in fsd's
+extensions folder. A file that's already the same is left alone. fsd loads them once its config
+names that folder (extensions_dir) and it's restarted.
+  NAME       $(addons ext | sed 's/^fs-ext-//' | paste -sd ' ' -) (default: all)
+  --debug    debug build
+  --system   to the system-wide install's folder, $(fs_ext_dir 1) (sudo asks)
+  --to DIR   to this folder instead of $(fs_ext_dir)
+On Git Bash this runs ferry.ps1 build ext.
+EOF
+}
+
+usage_build_db() {
+  cat <<EOF
+usage: scripts/ferry.sh build db [NAME...] [--debug] [--to DIR]
+
+Builds the database drivers and copies them to Ferry's drivers folder. Turn them on in Settings >
+Databases: Ferry turns a driver off when its file changes. One that's already the same is left alone.
+  NAME       $(addons db | sed 's/^ferry-db-//' | paste -sd ' ' -) (default: all)
+  --debug    debug build
+  --to DIR   to this folder instead of
+             $(ferry_db_dir)
+On Git Bash this runs ferry.ps1 build db.
+EOF
+}
+
+usage_install() {
+  cat <<'EOF'
+usage: scripts/ferry.sh install fs [--system] [--uninstall]
+
+Installs the fsd, fs and extensions that build fs made, writes a config that indexes the whole
+computer when there's none, and starts fsd as a service (systemd, launchd). In build fs's folder
+it installs the programs beside it. On Git Bash this runs ferry.ps1 install fs.
+  --system      for the whole computer, in /usr/local/bin (sudo asks); default: ~/.local/bin
+  --uninstall   remove the programs, extensions and service; the config and data stay
+EOF
+}
+
+usage_clean() {
+  cat <<'EOF'
+usage: scripts/ferry.sh clean [--report | --confirm | --force]
+
+Deletes this repo's build output, and nothing outside the repo: target, crates/ferry-ui/target,
+web/node_modules and libs. The next build makes or fetches them again, which takes a while.
+A folder that a running program or the fsd service uses is left alone, and so are the configs and
+indexes of run (target/ferry-run and ferry-dev). Benchmark results in target go.
+Without an option it asks before each folder. On Git Bash this runs ferry.ps1 clean.
+  --report    only list the folders and their sizes
+  --confirm   ask before each folder (the default)
+  --force     delete without asking
 EOF
 }
 
@@ -72,7 +136,8 @@ EOF
 
 usage_run() {
   cat <<'EOF'
-usage: scripts/ferry.sh run [app] [--release] [--web] [--rebuild-fsd] [--config FILE] [--watch DIR] [FOLDER...]
+usage: scripts/ferry.sh run [app] [--release] [--web] [--rebuild-fsd] [--clean] [--config FILE]
+           [--watch DIR] [FOLDER...]
        scripts/ferry.sh run web [--config FILE] [--watch DIR] [--no-open]
 
 run starts the desktop app (opening FOLDER), run web opens fsd's web page. Both rebuild the page
@@ -86,6 +151,8 @@ fsd logs here and stops when the app quits; libs/fsd is left as it is.
   --release       release build of the app
   --web           also open the web page
   --rebuild-fsd   build a debug fsd and run the app with it
+  --clean         first delete the debug builds of ferry-core and ferry-ui, which pile up as cargo
+                  keeps every old one; every other crate's stay
   --config FILE   default: FS_CONFIG, Ferry's own fsd config, else target/ferry-run/config.toml;
                   with --rebuild-fsd, target/ferry-dev/config.toml
   --watch DIR     what a new target/ferry-run or ferry-dev config watches (default: the repo)
@@ -93,11 +160,76 @@ fsd logs here and stops when the app quits; libs/fsd is left as it is.
 EOF
 }
 
+# On Git Bash, hands the command over to ferry.ps1; elsewhere it does nothing.
+on_windows() {
+  [ -n "$ext" ] || return 0
+  exec powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$here/ferry.ps1")" "$@"
+}
+
 # A folder with something in it (a fetch that failed can leave an empty one).
 has() { [ -n "$(ls -A "$1" 2>/dev/null)" ]; }
 
-# fsd built into libs/fsd with these features (ipc first), when it's missing, older than its
-# crates or built with others, or when the second argument is 1. Sets fsd_built=1 when it built.
+# The crates of fsd's extensions (ext) or of the database drivers (db), one a line.
+addons() {
+  local f
+  if [ "$1" = ext ]; then
+    set -- "$root"/crates/ext/fs-ext-*/extension.toml
+  else
+    set -- "$root"/crates/db/ferry-db-*/src/main.rs
+  fi
+  for f in "$@"; do
+    [ -f "$f" ] || continue
+    f="${f#"$root"/crates/*/}"
+    echo "${f%%/*}"
+  done
+}
+
+# Where install fs puts fsd's extensions: for this user, or with 1 for the whole computer.
+fs_ext_dir() {
+  if [ "${1:-0}" = 1 ]; then echo /usr/local/lib/fs/extensions; else echo "$HOME/.local/share/fs/extensions"; fi
+}
+
+# Where Ferry looks for database drivers (platform::db_ext_dir in ferry-core).
+ferry_db_dir() {
+  local data="$HOME/Library/Application Support"
+  if [ "$os" != Darwin ]; then
+    data="$HOME/.local/share"
+    case "${XDG_DATA_HOME:-}" in /*) data="$XDG_DATA_HOME" ;; esac
+  fi
+  echo "$data/ferry-files/db-drivers"
+}
+
+# A folder only its owner can write to, as fsd and Ferry want; one that's there is left as it is.
+make_dir() { (umask 022 && ${2:-} mkdir -p "$1"); }
+
+# place SRC DEST MODE [sudo]: copies a file unless DEST is the same. Through a rename, as a running
+# program can't be written over. Sets placed.
+place() {
+  local src="$1" dest="$2" mode="$3" sudo="${4:-}"
+  placed=0
+  if [ -f "$dest" ] && [ ! -L "$dest" ] && cmp -s "$src" "$dest"; then
+    $sudo chmod "$mode" "$dest"
+    return 0
+  fi
+  $sudo cp "$src" "$dest.new"
+  $sudo chmod "$mode" "$dest.new"
+  $sudo mv -f "$dest.new" "$dest"
+  placed=1
+}
+
+# place_ext NAME PROGRAM TOML DIR [sudo]: an extension, in a folder of its name in DIR. Sets placed.
+place_ext() {
+  local dir="$4/$1" sudo="${5:-}" changed
+  make_dir "$dir" "$sudo"
+  $sudo chmod 755 "$dir"
+  place "$2" "$dir/$(basename "$2")" 755 "$sudo"
+  changed="$placed"
+  place "$3" "$dir/extension.toml" 644 "$sudo"
+  [ "$changed" = 0 ] || placed=1
+}
+
+# fsd in libs/fsd with these features (ipc first): built when missing, older than its crates or
+# built with others, or when $2 is 1. Sets fsd_built=1 when it built.
 build_fsd() {
   local features="$1" rebuild="${2:-0}" built="$libs/fsd/bin/fsd$ext"
   fsd_built=0
@@ -127,19 +259,16 @@ cmd_build() {
   case "${1:-}" in
     app) shift; build_app "$@" ;;
     fs) shift; build_fs "$@" ;;
+    ext|db) build_addons "$@" ;;
     web) shift; build_web "$@" ;;
     *) build_app "$@" ;;
   esac
 }
 
-# Each command runs in a subshell of its own, so its variables, traps and exits stay its own.
+# Each in a subshell, so its variables, traps and exits stay its own.
 build_app() (
-case "$os" in
-  MINGW* | MSYS* | CYGWIN*)
-    [ -z "${FERRY_FSD:-}" ] || FERRY_FSD="$(cygpath -w "$FERRY_FSD")"
-    exec powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/scripts/ferry.ps1")" build "$@"
-    ;;
-esac
+if [ -n "$ext" ] && [ -n "${FERRY_FSD:-}" ]; then FERRY_FSD="$(cygpath -w "$FERRY_FSD")"; fi
+on_windows build "$@"
 app_dir="$root/crates/ferry-ui"
 
 profile=release
@@ -198,14 +327,13 @@ out="$app_dir/target/$profile"
 bundle="$out/bundle"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$app_dir/Cargo.toml" | head -1)"
 
-# UnRAR's licence, from the source the unrar crate compiled into the app (ferry-ext-archive): its
-# licence asks that it go with the program.
+# UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
 unrar_license="$(cd "$app_dir" && cargo metadata --format-version 1 --locked 2>/dev/null |
   grep -o '"manifest_path":"[^"]*unrar_sys-[^"]*Cargo.toml"' | head -1 |
   sed 's|^"manifest_path":"||; s|Cargo.toml"$|vendor/unrar/license.txt|')"
 
-# The bundle is kept between builds: `put` copies only what changed (size or time, cp -p; on
-# macOS, where copies are signed, a newer source) and `prune` drops what it no longer gets.
+# The bundle is kept between builds: `put` copies only what changed (size or time; on macOS, where
+# copies are signed, a newer source) and `prune` drops what it no longer gets.
 kept="$(mktemp)"
 trap 'rm -f "$kept"' EXIT
 copied=0
@@ -224,8 +352,8 @@ put() {
   cp -p "$src" "$dest"
   copied=$((copied + 1))
 }
-# fsd, which a service may be running: a running program can't be written over, but its name can be
-# given to a new file. Sets fsd_changed.
+# fsd, which a service may be running: a new file under its name, as a running program can't be
+# written over. Sets fsd_changed.
 fsd_changed=0
 put_fsd() {
   local before="$copied"
@@ -281,7 +409,7 @@ put_tree() {
     put_link "$f" "$to/${f#"$from"/}"
   done < <(find "$from" -type f)
 }
-# A file the build writes (Info.plist): replaced only when its text changed.
+# A file the build writes (Info.plist), replaced only when its text changed.
 put_text() {
   local dest="$1" tmp
   tmp="$(mktemp)"
@@ -341,8 +469,7 @@ if [ "$os" = Darwin ]; then
     if [ -f "$f" ]; then put "$f" "$app/Contents/Resources/licenses/$(basename "$f")"; fi
   done
 
-  # The icon, from the 512 px PNG (the Dock's is redrawn in the accent colour at launch), made
-  # again only when the PNG changed.
+  # The icon from the 512 px PNG, when that changed (the Dock's is redrawn at launch).
   icns="$app/Contents/Resources/Ferry.icns"
   printf '%s\n' "$icns" >> "$kept"
   if [ ! -f "$icns" ] || [ "$app_dir/assets/icon.png" -nt "$icns" ]; then
@@ -377,9 +504,8 @@ if [ "$os" = Darwin ]; then
 </plist>
 EOF
 
-  # Inside out: the libraries and ferry-fsd first, then the app around them. Signed ad hoc, the
-  # app goes without the hardened runtime: its library validation would refuse the dylibs it
-  # loads, which only a real identity signs as the same team.
+  # Inside out: the libraries and ferry-fsd, then the app. Signed ad hoc, it goes without the
+  # hardened runtime, which would refuse the libraries it loads.
   id="${APPLE_SIGNING_IDENTITY:--}"
   if [ "$id" = - ]; then
     sign=(codesign --force --sign -)
@@ -388,7 +514,7 @@ EOF
     sign=(codesign --force --options runtime --timestamp --sign "$id")
     fsd_sign=("${sign[@]}")
   fi
-  # Signed again only when something in it changed (or its signature doesn't hold).
+  # Only when something in it changed, or its signature doesn't hold.
   prune "$app" -not -path '*/_CodeSignature/*'
   if [ "$copied" != 0 ] || [ "$removed" != 0 ] ||
     ! codesign --verify --strict "$app" 2>/dev/null; then
@@ -444,34 +570,76 @@ if [ "$zip" = 1 ]; then
   echo "Packed: $packed"
 fi)
 
+# fsd, fs and fsd's extensions, in release mode. An fsd running from target/release is stopped, then
+# started again on the new build with the same config; with 1, it's left stopped.
+build_fs_release() (
+cd "$root"
+release="$root/target/release/fsd"
+running=""
+config=""
+for pid in $(pgrep -x fsd || true); do
+  cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+  case "$cmd" in
+    "$release "* | "target/release/fsd "*)
+      running="$pid"
+      config="$(sed -nE 's/.*(--config|-c) +([^ ]+).*/\2/p' <<<"$cmd")"
+      ;;
+  esac
+done
+if [ -n "$running" ]; then
+  echo "==> fsd from target/release is running; stopping it for the build"
+  FS_FORCE=1 FS_PIDS="$running" scripts/fsd.sh stop
+fi
+
+packages=(-p fs-daemon -p fs-cli)
+for crate in $(addons ext); do packages+=(-p "$crate"); done
+echo "==> Building fsd, fs and fsd's extensions (release)"
+status=0
+cargo build --release "${packages[@]}" || status=$?
+
+if [ -n "$running" ] && [ "$1" != 1 ]; then
+  echo "==> Starting fsd again"
+  FS_BIN="$release" FS_CONFIG="${config:-${FS_CONFIG:-}}" scripts/fsd.sh start
+fi
+exit "$status")
+
 build_fs() (
+on_windows build fs "$@"
 release="$root/target/release"
 
 no_restart=0
+bundle=1
 zip=0
 for a in "$@"; do
   case "$a" in
     --no-restart) no_restart=1 ;;
+    --no-bundle) bundle=0 ;;
     --zip) zip=1 ;;
     -h|--help) usage_build_fs; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
+if [ "$bundle" = 0 ] && [ "$zip" = 1 ]; then
+  echo "--zip packs the bundle, so it can't go with --no-bundle" >&2
+  exit 2
+fi
 
-if [ "$no_restart" = 1 ]; then
-  FS_NO_RESTART=1 "$root/scripts/setup.sh" build -p fs-ext-sftpd
-else
-  "$root/scripts/setup.sh" build -p fs-ext-sftpd
+build_fs_release "$no_restart"
+if [ "$bundle" = 0 ]; then
+  echo "==> Built: $release/fsd, fs and the extensions"
+  exit 0
 fi
 
 version="$(sed -nE 's/^version = "(.*)"/\1/p' "$root/crates/fs-daemon/Cargo.toml" | head -1)"
 dir="$release/bundle/fs"
 echo "==> Bundling fs $version in $dir"
 rm -rf "$dir"
-mkdir -p "$dir/extensions/sftpd"
+mkdir -p "$dir"
 cp "$release/fsd" "$release/fs" "$dir/"
-cp "$release/fs-ext-sftpd" "$root/crates/ext/fs-ext-sftpd/extension.toml" "$dir/extensions/sftpd/"
-cp "$root/scripts/setup.sh" "$dir/"
+for crate in $(addons ext); do
+  place_ext "${crate#fs-ext-}" "$release/$crate" "$root/crates/ext/$crate/extension.toml" "$dir/extensions"
+done
+cp "$here/ferry.sh" "$dir/"
 cp "$root/scripts/config.default.toml" "$dir/config.example.toml"
 cp "$root/docs/fs/USAGE.md" "$dir/"
 echo "==> fs $version: $dir"
@@ -490,6 +658,95 @@ if [ "$zip" = 1 ]; then
   # A tarball keeps the programs' execute bits, which a zip made here might not.
   tar -czf "$packed" -C "$release/bundle" fs
   echo "==> Packed: $packed"
+fi)
+
+# build_addons ext|db [NAME...]: builds fsd's extensions or the database drivers into the folder
+# they're loaded from.
+build_addons() (
+kind="$1"
+on_windows build "$@"
+shift
+case "$kind" in
+  ext) prefix=fs-ext- ;;
+  db) prefix=ferry-db- ;;
+esac
+
+profile=release
+system=0
+to=""
+crates=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --debug) profile=debug ;;
+    --system)
+      [ "$kind" = ext ] || { echo "--system is for build ext: the drivers folder is this user's" >&2; exit 2; }
+      system=1 ;;
+    --to)
+      [ -n "${2:-}" ] || { echo "--to needs a folder" >&2; exit 2; }
+      to="$2"; shift ;;
+    --to=?*) to="${1#*=}" ;;
+    -h|--help) "usage_build_$kind"; exit 0 ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *)
+      crate="$prefix${1#"$prefix"}"
+      if ! addons "$kind" | grep -Fxq -- "$crate"; then
+        echo "build $kind: there's no $1. There is: $(addons "$kind" | sed "s/^$prefix//" | paste -sd ' ' -)" >&2
+        exit 2
+      fi
+      crates+=("$crate") ;;
+  esac
+  shift
+done
+if [ "$system" = 1 ] && [ -n "$to" ]; then
+  echo "--system and --to both name the folder: give one of them" >&2
+  exit 2
+fi
+if [ ${#crates[@]} = 0 ]; then
+  while IFS= read -r crate; do crates+=("$crate"); done < <(addons "$kind")
+fi
+
+sudo=""
+if [ -n "$to" ]; then
+  make_dir "$to"
+  to="$(cd "$to" && pwd)"
+elif [ "$kind" = ext ]; then
+  to="$(fs_ext_dir "$system")"
+  [ "$system" = 0 ] || sudo=sudo
+else
+  to="$(ferry_db_dir)"
+fi
+
+build=(cargo build)
+[ "$profile" = debug ] || build+=(--release)
+for crate in "${crates[@]}"; do build+=(-p "$crate"); done
+echo "==> Building ${crates[*]} ($profile)"
+(cd "$root" && "${build[@]}")
+
+echo "==> Copying to $to"
+make_dir "$to" "$sudo"
+changed=0
+for crate in "${crates[@]}"; do
+  name="${crate#"$prefix"}"
+  if [ "$kind" = ext ]; then
+    place_ext "$name" "$root/target/$profile/$crate" "$root/crates/ext/$crate/extension.toml" "$to" "$sudo"
+  else
+    place "$root/target/$profile/$crate" "$to/$crate" 755
+  fi
+  if [ "$placed" = 1 ]; then
+    changed=1
+    echo "$name: copied"
+  else
+    echo "$name: unchanged"
+  fi
+done
+
+if [ "$kind" = ext ]; then
+  echo "==> fsd loads them when its config has this line above its first [section]:"
+  echo "      extensions_dir = \"$to\""
+  echo "    and an [extensions.NAME] section for each (an example is in crates/ext/${crates[0]}/config.toml)."
+  [ "$changed" = 0 ] || echo "    Restart fsd to run what was copied."
+elif [ "$changed" = 1 ]; then
+  echo "==> Turn on what was copied in Ferry's Settings > Databases."
 fi)
 
 build_web() (
@@ -516,8 +773,7 @@ if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx w
 fi
 
 cd "$web"
-# npm install writes node_modules/.package-lock.json, so it's older than package.json only when
-# package.json changed since.
+# npm install writes this file: it's older than package.json only when that changed since.
 if [ ! -f node_modules/.package-lock.json ] || [ package.json -nt node_modules/.package-lock.json ]; then
   npm install
 fi
@@ -534,12 +790,8 @@ done)
 # ── libs ──────────────────────────────────────────────────────────────────────
 
 cmd_libs() (
-case "$os" in
-  MINGW* | MSYS* | CYGWIN*)
-    exec powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/scripts/ferry.ps1")" libs "$@"
-    ;;
-esac
-# Each runs in a subshell of its own, so its scratch folder's trap and its exits stay its own.
+on_windows libs "$@"
+# Each in a subshell, so its trap and exits stay its own.
 fetch_pdfium() (
   version="${PDFIUM_VERSION:-8125}"
   out="$libs/pdfium"
@@ -567,7 +819,7 @@ fetch_pdfium() (
   mkdir -p "$out"
   cp "$tmp/x/$lib" "$out/"
   cp "$tmp/x/LICENSE" "$out/PDFium-LICENSE.txt"
-  # The third-party licenses PDFium is built with, in one file for the bundle.
+  # The licenses of what PDFium is built with, in one file for the bundle.
   if [ -d "$tmp/x/licenses" ]; then
     for f in "$tmp/x/licenses"/*; do
       printf '==== %s ====\n\n' "$(basename "$f")"
@@ -589,8 +841,8 @@ fetch_pdfium() (
 fetch_ffmpeg() (
   series="${FFMPEG_SERIES:-9.1}"
   out="$libs/ffmpeg"
-  # Shared LGPL libraries only (no programs, avdevice or avfilter), linked to nothing from
-  # Homebrew, finding each other by @loader_path.
+  # Shared LGPL libraries only (no programs, avdevice or avfilter), nothing from Homebrew, finding
+  # each other by @loader_path.
   build_macos() {
     local version="${FFMPEG_VERSION:-9.1}"
     local sha=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
@@ -657,8 +909,7 @@ fetch_ffmpeg() (
       { tail -30 "$tmp/build.log" >&2; exit 1; }
     rm -rf "$out"
     mkdir -p "$out/lib"
-    # The names the libraries load each other by (and libav.rs loads them by), not the symlinks:
-    # lib<name>.<major>.dylib, whichever ffmpeg was built (libav.rs takes 8's or 9's).
+    # Named lib<name>.<major>.dylib, as the libraries and libav.rs load them, not the symlinks.
     local lib
     for lib in "$prefix"/lib/lib{avutil,swresample,swscale,avcodec,avformat}.*.dylib; do
       [[ "$(basename "$lib")" =~ ^lib[a-z]+\.[0-9]+\.dylib$ ]] && cp -L "$lib" "$out/lib/"
@@ -698,8 +949,7 @@ fetch_ffmpeg() (
   top="$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)"
   rm -rf "$out"
   mkdir -p "$out/bin"
-  # ffmpeg and ffprobe, and the shared libraries in lib, which the programs find beside bin; not
-  # ffplay, the docs or the headers.
+  # ffmpeg, ffprobe and their shared libraries, without ffplay, the docs and the headers.
   for f in "$top"/bin/*; do
     [ "$(basename "$f")" = ffplay ] || cp "$f" "$out/bin/"
   done
@@ -710,8 +960,8 @@ fetch_ffmpeg() (
   echo "ffmpeg $series ready in $out."
 )
 
-# Homebrew's libmtp and libusb (LGPL-2.1, licenses included) for the macOS bundle, libmtp
-# pointed at the libusb beside it, both re-signed ad hoc.
+# Homebrew's libmtp and libusb (LGPL-2.1, with licenses) for the macOS bundle: libmtp pointed at the
+# libusb beside it, both signed again ad hoc.
 fetch_libmtp() (
   [ "$(uname)" = Darwin ] || return 0
   out="$libs"
@@ -789,8 +1039,7 @@ ferry_fsd_dir() {
 }
 
 # Sets `config`: the one given, FS_CONFIG, Ferry's, or target/ferry-run's (written when missing,
-# watching $1). With 1 as the second argument, the one given or target/ferry-dev's, which has a
-# socket of its own.
+# watching $1). With $2 as 1: the one given or target/ferry-dev's, with a socket of its own.
 find_config() {
   local watch="$1" dev="${2:-0}" dir w port=7780 listens="# On the usual socket."
   [ -n "$config" ] || [ "$dev" = 1 ] || config="${FS_CONFIG:-}"
@@ -802,7 +1051,7 @@ find_config() {
     if [ "$dev" = 1 ]; then
       dir="$root/target/ferry-dev"
       port=7781
-      # Not in target/: a socket's path can't be longer than about 100 characters.
+      # Not in target/: a socket's path is limited to about 100 characters.
       listens="ipc_path     = '${TMPDIR:-/tmp}/ferry-dev.sock'"
       [ -z "$ext" ] || listens="ipc_path     = '\\\\.\\pipe\\ferry-dev'"
     fi
@@ -883,14 +1132,13 @@ check_page() {
   fi
 }
 
-# Starts the fsd program $1 on the config and sets `pid`. With keep (the second argument), it
-# goes on running after the command ends, logging only to its log_dir; else the command's end
-# stops it.
+# Starts the fsd program $1 on the config and sets `pid`. With keep as $2, it outlives the command
+# and logs only to its log_dir; otherwise it's stopped at the end.
 start_fsd() {
   if [ "${2:-}" = keep ]; then
     nohup "$1" --config "$config" daemon >/dev/null 2>&1 &
     pid=$!
-    # Not stopped on success, but not left behind by a start that failed.
+    # Not left behind by a start that failed.
     trap '[ -z "$pid" ] || stop_fsd' EXIT
   else
     "$1" --config "$config" daemon &
@@ -921,8 +1169,8 @@ stop_fsd() {
   fi
 }
 
-# Stops the fsd answering on the config if it's the program $1, which then starts again from the
-# new build; another (Ferry's service, say) is only warned about.
+# Stops the running fsd if it's the program $1, to start again from the new build; only warns about
+# another (Ferry's service, say).
 restart_built_fsd() {
   local built="$1" running_pid cmd
   running_pid="$("${fs[@]}" info 2>/dev/null | sed -nE 's/^pid: *([0-9]+).*/\1/p')"
@@ -966,8 +1214,30 @@ show_page() {
   fi
 }
 
+# Deletes the debug builds of ferry-core and ferry-ui, in both target folders, and no other crate's.
+clean_own_builds() {
+  local dir debug in_use real packages
+  real="$(cd "$root" && pwd -P)"
+  in_use="$(programs_in_use)"
+  for dir in . crates/ferry-ui; do
+    debug="target/debug"
+    [ "$dir" = . ] || debug="$dir/$debug"
+    [ -d "$root/$debug" ] || continue
+    if grep -qF -e "$real/$debug/" -e "$root/$debug/" <<<"$in_use"; then
+      echo "==> $debug: in use by a running program or the fsd service, so not cleaned"
+      continue
+    fi
+    packages=(-p ferry-core)
+    [ "$dir" = . ] || packages+=(-p ferry-ui)
+    echo "==> Deleting the old debug builds of Ferry's crates ($debug)"
+    (cd "$root/$dir" && cargo clean --profile dev "${packages[@]}") ||
+      echo "warning: not all of them could be deleted" >&2
+  done
+}
+
 run_app() (
 release=0
+clean=0
 with_page=0
 rebuild_fsd=0
 config=""
@@ -978,6 +1248,7 @@ while [ $# -gt 0 ]; do
     --release) release=1; shift ;;
     --web) with_page=1; shift ;;
     --rebuild-fsd) rebuild_fsd=1; shift ;;
+    --clean) clean=1; shift ;;
     --config) config="$2"; shift 2 ;;
     --watch) watch="$2"; shift 2 ;;
     -h|--help) usage_run; exit 0 ;;
@@ -987,6 +1258,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+[ "$clean" = 0 ] || clean_own_builds
 web_fresh
 # What a debug build looks for in libs/ (a release build looks in its bundle: ferry.sh build).
 [ "$rebuild_fsd" = 1 ] || build_fsd ipc,http
@@ -1000,7 +1272,7 @@ fi
 
 find_config "$watch" "$rebuild_fsd"
 fs_cli
-ipc_line="$(grep -E '^ipc_path *=' "$config" | head -1)"
+ipc_line="$(grep -E '^ipc_path *=' "$config" | head -1 || true)" # often not set
 socket="$(sed -E "s/^ipc_path *= *[\"'](.*)[\"'].*/\1/" <<<"$ipc_line")"
 case "$ipc_line" in
     *'"'*) socket="${socket//\\\\/\\}" ;; # a double-quoted TOML string: \\ unescapes to \
@@ -1076,10 +1348,309 @@ if [ -n "$pid" ]; then
 fi
 )
 
+# ── install ───────────────────────────────────────────────────────────────────
+
+# fs's programs, extensions, a config and a service: systemd's fs, or launchd's com.fs.daemon.
+cmd_install() (
+on_windows install "$@"
+case "${1:-}" in
+  fs) shift ;;
+  -h|--help) usage_install; exit 0 ;;
+  *) echo "install what? scripts/ferry.sh install fs" >&2; exit 2 ;;
+esac
+system=0
+uninstall=0
+for a in "$@"; do
+  case "$a" in
+    --system) system=1 ;;
+    --uninstall) uninstall=1 ;;
+    -h|--help) usage_install; exit 0 ;;
+    *) echo "unknown option: $a" >&2; exit 2 ;;
+  esac
+done
+
+if [ "$system" = 1 ]; then
+  bin_dir="/usr/local/bin"
+  config_dir="/etc/fs"
+  data_dir="/var/lib/fs"
+  log_dir="/var/log/fs"
+  sudo=sudo
+else
+  bin_dir="$HOME/.local/bin"
+  config_dir="$HOME/.config/fs"
+  data_dir="$HOME/.local/share/fs"
+  log_dir="$HOME/.local/state/fs/logs"
+  sudo=""
+fi
+ext_dir="$(fs_ext_dir "$system")"
+config="$config_dir/config.toml"
+
+if [ "$uninstall" = 1 ]; then
+  case "$os" in
+    Linux)
+      if [ "$system" = 1 ]; then
+        $sudo systemctl disable --now fs 2>/dev/null || true
+        $sudo rm -f /etc/systemd/system/fs.service
+        $sudo systemctl daemon-reload
+      else
+        systemctl --user disable --now fs 2>/dev/null || true
+        rm -f "$HOME/.config/systemd/user/fs.service"
+        systemctl --user daemon-reload 2>/dev/null || true
+      fi
+      ;;
+    Darwin)
+      if [ "$system" = 1 ]; then
+        plist="/Library/LaunchDaemons/com.fs.daemon.plist"
+        domain=system
+      else
+        plist="$HOME/Library/LaunchAgents/com.fs.daemon.plist"
+        domain="gui/$(id -u)"
+      fi
+      $sudo launchctl bootout "$domain" "$plist" 2>/dev/null || true
+      $sudo rm -f "$plist"
+      ;;
+  esac
+  $sudo rm -f "$bin_dir/fsd" "$bin_dir/fs"
+  $sudo rm -rf "$ext_dir"
+  echo "==> Removed $bin_dir/fsd, $bin_dir/fs, $ext_dir and the service."
+  echo "==> Config and data left in place: $config_dir, $data_dir"
+  exit 0
+fi
+
+# The programs beside this script, in build fs's folder; else the repo's release build.
+if bundled; then from="$here"; else from="$root/target/release"; fi
+if [ ! -x "$from/fsd" ] || [ ! -x "$from/fs" ]; then
+  echo "There's no fsd and fs in $from. Run scripts/ferry.sh build fs first." >&2
+  exit 1
+fi
+
+echo "==> Installing fsd and fs to $bin_dir"
+$sudo mkdir -p "$bin_dir" "$config_dir" "$data_dir" "$log_dir"
+place "$from/fsd" "$bin_dir/fsd" 755 "$sudo"
+place "$from/fs" "$bin_dir/fs" 755 "$sudo"
+
+names=""
+if bundled; then
+  for toml in "$here"/extensions/*/extension.toml; do
+    [ -f "$toml" ] || continue
+    name="$(basename "$(dirname "$toml")")"
+    place_ext "$name" "$(dirname "$toml")/fs-ext-$name" "$toml" "$ext_dir" "$sudo"
+    names="$names $name"
+  done
+else
+  for crate in $(addons ext); do
+    [ -x "$from/$crate" ] || continue
+    place_ext "${crate#fs-ext-}" "$from/$crate" "$root/crates/ext/$crate/extension.toml" "$ext_dir" "$sudo"
+    names="$names ${crate#fs-ext-}"
+  done
+fi
+if [ -n "$names" ]; then
+  $sudo chmod 755 "$ext_dir"
+  echo "==> Installed extensions to $ext_dir:$names"
+  echo "==> To enable them, set extensions_dir = \"$ext_dir\" above the config's first [section] and add an [extensions.NAME] section for each (USAGE.md)"
+fi
+
+if [ ! -f "$config" ]; then
+  # The whole machine (every mount), without pseudo-filesystems and churn. fsd leaves its own data
+  # and logs out by itself.
+  case "$os" in
+    Darwin)
+      exclude='"/System/**", "/private/var/**", "/private/tmp/**", "/Volumes/**", "/dev/**", "/cores/**", "/.Spotlight-V100/**", "/.fseventsd/**"'
+      ;;
+    *)
+      exclude='"/proc/**", "/sys/**", "/dev/**", "/run/**", "/tmp/**", "/var/tmp/**", "/var/cache/**", "/var/lib/docker/**", "/var/lib/containerd/**", "/lost+found", "/snap/**", "/var/snap/**", "/mnt/**", "/media/**"'
+      ;;
+  esac
+  echo "==> Writing default config to $config, indexing / (edit watch_paths to change that)"
+  $sudo tee "$config" > /dev/null <<EOF
+# fs config - written by ferry.sh install fs.
+# It indexes the whole machine. Edit watch_paths to change that, then run:
+#   fsd --config $config validate-config
+
+watch_paths = ["/"]
+data_dir    = "$data_dir"
+log_dir     = "$log_dir"
+
+[exclusions]
+path_patterns = [$exclude]
+
+[api]
+rest_port = 7700
+grpc_port = 7701
+EOF
+else
+  echo "==> Config already exists at $config, leaving it untouched"
+fi
+
+case "$os" in
+  Linux)
+    if ! command -v systemctl >/dev/null 2>&1; then
+      echo "==> systemctl not found; skipping the service. Start fsd with: $bin_dir/fsd --config $config daemon"
+    else
+      if [ "$system" = 1 ]; then
+        unit_dir="/etc/systemd/system"
+        systemctl="$sudo systemctl"
+        wanted_by=multi-user.target
+      else
+        unit_dir="$HOME/.config/systemd/user"
+        systemctl="systemctl --user"
+        wanted_by=default.target
+        mkdir -p "$unit_dir"
+      fi
+      echo "==> Writing systemd unit to $unit_dir/fs.service"
+      $sudo tee "$unit_dir/fs.service" > /dev/null <<EOF
+[Unit]
+Description=Fs Daemon
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=$bin_dir/fsd --config $config daemon
+Restart=on-failure
+
+[Install]
+WantedBy=$wanted_by
+EOF
+      $systemctl daemon-reload
+      $systemctl enable --now fs
+      echo "==> Service started. Check with: $systemctl status fs"
+    fi
+    ;;
+  Darwin)
+    label="com.fs.daemon"
+    if [ "$system" = 1 ]; then
+      plist_dir="/Library/LaunchDaemons"
+      domain=system
+    else
+      plist_dir="$HOME/Library/LaunchAgents"
+      domain="gui/$(id -u)"
+      mkdir -p "$plist_dir"
+    fi
+    plist="$plist_dir/$label.plist"
+    echo "==> Writing launchd plist to $plist"
+    $sudo tee "$plist" > /dev/null <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$bin_dir/fsd</string>
+        <string>--config</string>
+        <string>$config</string>
+        <string>daemon</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>$log_dir/stdout.log</string>
+    <key>StandardErrorPath</key><string>$log_dir/stderr.log</string>
+</dict>
+</plist>
+EOF
+    $sudo launchctl bootout "$domain" "$plist" 2>/dev/null || true
+    $sudo launchctl bootstrap "$domain" "$plist"
+    echo "==> Service loaded. Check with: launchctl list | grep $label"
+    ;;
+  *)
+    echo "==> Unrecognized platform '$os'; skipping the service. Start fsd with: $bin_dir/fsd --config $config daemon"
+    ;;
+esac
+
+echo "==> Install complete. Edit $config, then validate with:"
+echo "      $bin_dir/fsd --config $config validate-config")
+
+# ── clean ─────────────────────────────────────────────────────────────────────
+
+# The programs and libraries in use, and the programs fsd's services run, one a line.
+programs_in_use() {
+  local name
+  ps -axo comm= || true
+  if command -v lsof >/dev/null; then lsof -w -d txt,mem -Fn | sed -n 's/^n//p' || true; fi
+  if [ "$os" = Darwin ]; then
+    for name in fs.fsd com.fs.daemon; do
+      launchctl print "gui/$(id -u)/$name" 2>/dev/null | grep 'program = ' || true
+      launchctl print "system/$name" 2>/dev/null | grep 'program = ' || true
+    done
+  else
+    for name in /proc/[0-9]*/exe; do readlink "$name" 2>/dev/null || true; done
+    if command -v systemctl >/dev/null; then
+      for name in fsd fs; do
+        systemctl --user show -p ExecStart "$name.service" 2>/dev/null || true
+        systemctl --system show -p ExecStart "$name.service" 2>/dev/null || true
+      done
+    fi
+  fi
+}
+
+# Deletes build output, only ever in the folders listed here, all in this repo.
+cmd_clean() (
+on_windows clean "$@"
+mode=""
+for a in "$@"; do
+  case "$a" in
+    --report|--confirm|--force)
+      [ -z "$mode" ] || { echo "pass only one of --report, --confirm, --force" >&2; exit 2; }
+      mode="${a#--}"
+      ;;
+    -h|--help) usage_clean; exit 0 ;;
+    *) echo "unknown option: $a" >&2; exit 2 ;;
+  esac
+done
+mode="${mode:-confirm}"
+
+# Without links, as lsof names them.
+real="$(cd "$root" && pwd -P)"
+in_use="$(programs_in_use)"
+keep=(! -name ferry-run ! -name ferry-dev)
+failed=0
+for name in target crates/ferry-ui/target web/node_modules libs; do
+  dir="$real/$name"
+  if [ -L "$dir" ]; then
+    echo "$name: a link to another folder, left alone"
+    continue
+  fi
+  if [ ! -d "$dir" ] || [ -z "$(find "$dir" -mindepth 1 -maxdepth 1 "${keep[@]}" -print)" ]; then
+    echo "$name: nothing to delete"
+    continue
+  fi
+  echo "$name: $(du -sh "$dir" 2>/dev/null | awk '{print $1}')"
+  if grep -qF -e "$dir/" -e "$root/$name/" <<<"$in_use"; then
+    echo "  in use by a running program or the fsd service: left alone"
+    continue
+  fi
+  [ "$mode" != report ] || continue
+  if [ "$mode" = confirm ]; then
+    read -r -p "  Delete it? [y/N] " answer || answer=""
+    case "$answer" in [Yy]) ;; *) echo "  kept"; continue ;; esac
+  fi
+  if find "$dir" -mindepth 1 -maxdepth 1 "${keep[@]}" -exec rm -rf {} +; then
+    echo "  deleted"
+  else
+    echo "  not all of it could be deleted" >&2
+    failed=1
+  fi
+done
+exit "$failed")
+
+# Whether this is the copy in build fs's folder, beside the programs it installs.
+bundled() { [ -f "$here/fsd$ext" ]; }
+
+case "${1:-}" in
+  build|libs|run|clean)
+    if bundled; then
+      echo "This copy of ferry.sh came with fs and only installs it: ./ferry.sh install fs" >&2
+      exit 2
+    fi
+    ;;
+esac
 case "${1:-}" in
   build) shift; cmd_build "$@" ;;
   libs) shift; cmd_libs "$@" ;;
   run) shift; cmd_run "$@" ;;
+  install) shift; cmd_install "$@" ;;
+  clean) shift; cmd_clean "$@" ;;
   ""|-h|--help|help) usage ;;
   *) echo "ferry.sh: no command called $1" >&2; usage >&2; exit 2 ;;
 esac

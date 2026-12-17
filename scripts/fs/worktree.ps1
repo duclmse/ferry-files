@@ -1,29 +1,17 @@
 #Requires -Version 5.1
-# worktree.ps1 - create and manage git worktrees for this repo, plus a few
-# helpers for the rebase/merge conflicts that come with juggling several of
-# them. Worktrees live as siblings of the repo, under
-# ..\<repo-name>-worktrees\<branch-sanitized>, so they never pollute the
-# main checkout or get walked by scripts\bench.ps1 et al.
+# Creates and manages git worktrees for this repo, in ..\<repo-name>-worktrees\<branch>.
 #
-# Usage:
-#   scripts\fs\worktree.ps1 add <branch> [base]
-#   scripts\fs\worktree.ps1 list
-#   scripts\fs\worktree.ps1 remove <branch> [-Force] [-DeleteBranch]
-#   scripts\fs\worktree.ps1 prune
-#   scripts\fs\worktree.ps1 status
-#   scripts\fs\worktree.ps1 sync <branch> [-Onto <ref>] [-Merge]
-#   scripts\fs\worktree.ps1 conflicts [path]
-#   scripts\fs\worktree.ps1 continue
-#   scripts\fs\worktree.ps1 abort
-#
-# `add` creates a new local branch off `base` (default: current HEAD) if
-# <branch> doesn't already exist, otherwise it checks the existing branch
-# out into a new worktree. `remove` refuses a worktree with uncommitted
-# changes unless -Force is passed; -DeleteBranch also deletes the local
-# branch afterward (requires it to be fully merged, unless -Force is also
-# given). `sync` defaults to rebase against the branch's upstream, or
-# -Onto <ref> to rebase/merge onto a specific ref; on conflict it stops and
-# tells you to resolve with `conflicts` then `continue`/`abort`.
+#   add <branch> [base]                      a worktree for the branch, made off base (default HEAD)
+#                                            if it doesn't exist
+#   list                                     the worktrees, clean or dirty
+#   remove <branch> [-Force] [-DeleteBranch] a worktree; -Force even with uncommitted changes,
+#                                            -DeleteBranch its branch too (if merged, or with -Force)
+#   prune                                    clean stale admin files
+#   status                                   git status of every worktree
+#   sync <branch> [-Onto <ref>] [-Merge]     fetch, then rebase (or merge) onto the ref, by default
+#                                            the branch's upstream
+#   conflicts [path]                         the files in conflict
+#   continue, abort                          the rebase or merge sync stopped at
 param(
     [Parameter(Position = 0, Mandatory = $true)]
     [ValidateSet("add", "list", "remove", "prune", "status", "sync", "conflicts", "continue", "abort")]
@@ -145,7 +133,8 @@ switch ($Command) {
             git worktree remove $path
         }
 
-        if ($DeleteBranch -and $branch -ne "(detached)") {
+        # git says HEAD for a detached worktree, which has no branch to delete.
+        if ($DeleteBranch -and $branch -ne "HEAD") {
             Write-Host "==> deleting branch $branch"
             if ($Force) {
                 git branch -D $branch

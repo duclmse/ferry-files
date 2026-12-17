@@ -1,35 +1,23 @@
 #!/usr/bin/env bash
-# Run, start or stop fsd.
+# Runs, starts or stops fsd.
 #
-# Usage:
-#   scripts/fsd.sh run       # in the foreground (direct mode, not via systemd/launchd)
-#   scripts/fsd.sh start     # unless it is already running (see below)
-#   scripts/fsd.sh stop      # cleanly, wherever it runs (see below)
-#   scripts/fsd.sh restart   # stop, then start
+#   scripts/fsd.sh run       in the foreground, not as a service
+#   scripts/fsd.sh start     the installed service (systemd, launchd), else `fsd daemon` in the
+#                            background, waiting until it answers over IPC
+#   scripts/fsd.sh stop      the service, and any other fsd with SIGTERM, which saves its index
+#   scripts/fsd.sh restart   stop, then start
 #
-# start:
-#   - Installed as a service (systemd unit, launchd job): starts it if stopped.
-#   - Otherwise: starts `fsd daemon` in the background and waits until it
-#     answers over IPC. With neither FS_CONFIG nor a config.toml, it uses
-#     scripts/config.default.toml.
-# stop:
-#   - Installed as a service (systemd unit, launchd job): stops it.
-#   - A background fsd (from start): sends it SIGTERM, which lets it save its
-#     index first, as `fsd stop` does.
-#
-# FS_BIN / FS_CONFIG override where fsd and its config are found (run, start).
-# FS_WAIT sets how many seconds to wait (default 30 to start, 60 to stop).
-# FS_FORCE=1 kills an fsd still running after that; a killed memory store
-# loses what changed since its last snapshot and catches up on the next
-# start. FS_PIDS (space separated) stops only those processes and leaves
-# services alone.
+# FS_BIN, FS_CONFIG   where fsd and its config are (run, start); without a config.toml either,
+#                     scripts/config.default.toml
+# FS_WAIT             seconds to wait (default 30 to start, 60 to stop)
+# FS_FORCE=1          kill an fsd still running after that: it loses what changed since its last
+#                     snapshot and catches up on the next start
+# FS_PIDS             stop only these processes (space separated), and no service
 set -euo pipefail
 
-# Captured before cd'ing to the repo root below, so config.default.toml is found next to this
-# script itself regardless of where it's run from - not by relying on the repo-root cd still
-# being in effect by the time find_config runs.
+# Before the cd, as this script's path may be relative.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR/../.."
+cd "$SCRIPT_DIR/.."
 
 usage() {
     echo "usage: scripts/fsd.sh run|start|stop|restart" >&2
@@ -44,7 +32,7 @@ find_bin() {
         elif command -v fsd >/dev/null 2>&1; then
             BIN="$(command -v fsd)"
         else
-            echo "fsd not found. Run scripts/setup.sh build or scripts/setup.sh install first." >&2
+            echo "fsd not found. Run scripts/ferry.sh build fs or scripts/ferry.sh install fs first." >&2
             exit 1
         fi
     fi
@@ -62,7 +50,7 @@ find_config() {
         done
     fi
     if [ -z "$CONFIG" ]; then
-        echo "No config.toml found. Run scripts/setup.sh install, or set FS_CONFIG=<path>." >&2
+        echo "No config.toml found. Run scripts/ferry.sh install fs, or set FS_CONFIG=<path>." >&2
         exit 1
     fi
 }
@@ -87,7 +75,7 @@ cmd_run() {
 cmd_start() {
     local wait="${FS_WAIT:-30}"
     # `fsd install-service` names the unit fsd and the launchd job fs.fsd;
-    # scripts/setup.sh install names them fs and com.fs.daemon.
+    # scripts/ferry.sh install fs names them fs and com.fs.daemon.
     if command -v systemctl >/dev/null 2>&1; then
         for unit in fsd fs; do
             for scope in --user --system; do
@@ -132,8 +120,7 @@ cmd_start() {
         exit 1
     fi
 
-    # fsd logs to the config's log_dir; this catches only what it prints before
-    # its logger is up, such as a config it cannot read.
+    # Only what fsd prints before its logger is up, such as a config it can't read.
     local out="${TMPDIR:-/tmp}/fsd.out"
     echo "==> Starting $BIN with $CONFIG"
     nohup "$BIN" --config "$CONFIG" daemon >"$out" 2>&1 </dev/null &
