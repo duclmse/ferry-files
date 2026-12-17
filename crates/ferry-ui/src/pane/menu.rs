@@ -856,7 +856,7 @@ impl Pane {
             };
             parts.push(Some(self.script_menu("m-script-item", at, cx)));
             parts.push(None);
-            if one_dir.is_some() && self.src == "pc" {
+            if one_dir.is_some() && !ferry_core::inside::is_inside(&self.path) {
                 parts.push(Some(item(
                     "m-fav-item",
                     Icon::Star,
@@ -1064,7 +1064,7 @@ impl Pane {
                 Icon::Star,
                 "Add this folder to Favourites",
                 "",
-                self.src == "pc",
+                !ferry_core::inside::is_inside(&self.path),
                 Box::new(AddFav),
                 cx,
             )));

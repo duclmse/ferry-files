@@ -554,6 +554,7 @@ impl Pane {
                                     let d = Dragged {
                                         src: src.clone(),
                                         paths: vec![path.clone()],
+                                        folders: false,
                                     };
                                     row.on_drag(d, |d: &Dragged, _, _, cx| {
                                         super::drag::start_drag(d, cx)
@@ -963,6 +964,7 @@ fn col_drag(
     let d = Dragged {
         src: src.to_string(),
         paths: vec![path.to_string()],
+        folders: dir,
     };
     let target = path.to_string();
     let tab = path.to_string();

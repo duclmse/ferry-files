@@ -1072,7 +1072,7 @@ impl Pane {
                             true,
                             {
                                 let p = p.clone();
-                                move |_, _, cx| cx.emit(PaneEvent::AddFav(p.clone()))
+                                move |_, _, cx| cx.emit(PaneEvent::AddFav("pc".into(), p.clone()))
                             },
                             cx,
                         )));
@@ -1288,6 +1288,7 @@ impl Pane {
             let dragged = Dragged {
                 src: self.src.clone(),
                 paths: vec![archive_file(&e).path],
+                folders: e.dir,
             };
             let tip: SharedString = if text {
                 self.shown_path(&e.path).into()

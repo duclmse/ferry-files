@@ -178,7 +178,8 @@ pub enum PaneEvent {
     /// Files in `dir` on `src` changed: panes showing it list it again.
     Changed { src: String, dir: String },
     /// Add this folder of the computer's to the Favourites.
-    AddFav(String),
+    /// A folder (src, path) to add to Favourites.
+    AddFav(String, String),
     /// What's remembered changed: the folder shown, the view.
     Moved,
     /// Open this folder (on the same device) in a new tab.

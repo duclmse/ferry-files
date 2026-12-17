@@ -13,9 +13,16 @@ impl Pane {
                 .map(|e| vec![e.path.clone()])
                 .unwrap_or_default()
         };
+        let folders = if self.selected.contains(&i) {
+            let chosen = self.chosen();
+            !chosen.is_empty() && chosen.iter().all(|e| e.dir)
+        } else {
+            self.entries.get(i).is_some_and(|e| e.dir)
+        };
         Dragged {
             src: self.src.clone(),
             paths,
+            folders,
         }
     }
 
@@ -87,30 +94,37 @@ impl Pane {
 pub struct Dragged {
     pub src: String,
     pub paths: Vec<String>,
+    /// All folders, as the list they're dragged from has them: a phone's or server's can't be
+    /// looked at again without asking it.
+    pub folders: bool,
 }
 
 impl Dragged {
-    /// Whether these are folders of the computer's, all of them: what Favourites takes.
+    /// Whether these are folders, all of them: what Favourites takes. The computer's are looked
+    /// at, in case one changed since it was listed.
     pub fn all_folders(&self) -> bool {
-        self.src == "pc"
-            && !self.paths.is_empty()
-            && self.paths.iter().all(|p| platform::native(p).is_dir())
+        !self.paths.is_empty()
+            && if self.src == "pc" {
+                self.paths.iter().all(|p| platform::native(p).is_dir())
+            } else {
+                self.folders
+            }
     }
 }
 
-/// Whether the drag on now holds a folder of the computer's: set as items start to be dragged,
+/// Whether the drag on now holds only folders: set as items start to be dragged,
 /// so what takes only folders (Favourites) shows itself for them, not for every drag (an
 /// edge being resized). GPUI doesn't say what's dragged. Cleared as any drag ends.
 pub struct FolderDrag(pub bool);
 
 impl gpui::Global for FolderDrag {}
 
-/// Whether a folder of the computer's is being dragged now.
+/// Whether folders (and nothing else) are being dragged now.
 pub fn folder_dragging(cx: &App) -> bool {
     cx.has_active_drag() && cx.try_global::<FolderDrag>().is_some_and(|g| g.0)
 }
 
-/// The dragged items' view, marking whether a folder of the computer's is among them.
+/// The dragged items' view, marking whether they are folders, all of them.
 pub(in crate::pane) fn start_drag(d: &Dragged, cx: &mut App) -> Entity<Dragged> {
     let folder = d.all_folders();
     cx.set_global(FolderDrag(folder));

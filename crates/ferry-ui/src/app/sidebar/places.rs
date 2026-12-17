@@ -21,13 +21,13 @@ fn favs_with(favs: &mut Vec<String>, folders: &[String], at: Option<usize>) -> b
 }
 
 /// Whether items dropped on sidebar row `row` are added to Favourites rather than taken into its
-/// folder: folders of the computer's, all of them, on a row of Favourites or a folder opened
+/// folder: folders, all of them, on a row of Favourites or a folder opened
 /// under one.
 pub(in crate::app) fn fav_row_adds(row: &str, d: &crate::pane::Dragged) -> bool {
     row.starts_with("fav-") && d.all_folders()
 }
 
-/// A row of Favourites, or a folder opened under one: while folders of the computer's are dragged
+/// A row of Favourites, or a folder opened under one: while folders are dragged
 /// it shows Favourites' highlight rather than its own, as they're added to it (`fav_row_adds`),
 /// not taken into its folder.
 fn adds_folders(row: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
@@ -61,22 +61,73 @@ impl Ferry {
         self.remember(cx);
     }
 
-    /// Favourites: folders kept, each opening out into its folders. Folders of the computer's
-    /// dropped anywhere in it are added where the bar shows; other items dropped on a row go
-    /// into its folder.
+    /// Favourites: folders kept, each opening out into its folders. Folders dropped
+    /// anywhere in it, from the computer, a phone or a server, are added where the bar shows;
+    /// other items dropped on a row go into its folder. One on a device not connected is dimmed.
     pub(in crate::app) fn favs_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let mut favs = div().flex().flex_col();
         let list = crate::app::SideList::Favs;
-        for (i, path) in self.favs.iter().enumerate() {
-            let gone = path.clone();
-            let name = match ferry_core::device::basename(path) {
+        for (i, fav) in self.favs.iter().enumerate() {
+            let gone = fav.clone();
+            let (key, path) = super::fav_parts(fav);
+            let path = path.to_string();
+            let name = match ferry_core::device::basename(&path) {
                 "" => path.clone(),
                 n => n.to_string(),
             };
+            let unfav = icon_button(
+                SharedString::from(format!("unfav-{i}")),
+                Icon::Close,
+                "Remove from Favourites",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.favs.retain(|f| *f != gone);
+                    this.remember(cx);
+                    cx.notify();
+                }),
+            );
+            // On a phone or server: named with it, and dimmed while it isn't connected.
+            let (src, on) = if key == "pc" {
+                (Some("pc".to_string()), None)
+            } else {
+                match self.src_for(key) {
+                    Some((src, label)) => (Some(src), Some(label)),
+                    None => (None, None),
+                }
+            };
+            let Some(src) = src else {
+                let tip = SharedString::from(format!(
+                    "{path} is on a phone or server that isn't connected. Connect it to open \
+                     this folder."
+                ));
+                let row = div()
+                    .id(SharedString::from(format!("fav-{i}")))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .pl(side_pl(1) - px(SIDE_MX))
+                    .pr_2()
+                    .h(px(crate::theme::size::row()))
+                    .text_color(t.subtle)
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    .child(icon(Icon::Star, t.subtle))
+                    .child(div().flex_1().truncate().child(name.clone()));
+                let row = super::row_buttons(row, format!("fav-{i}"), unfav, t);
+                favs = favs.child(self.reorderable(row, list, i, name.into(), false, cx));
+                continue;
+            };
             // The computer's usual folders, as they're named under its heading.
-            let usual = self.places.iter().find(|p| p.path == *path);
-            let shown_name: SharedString = usual.map_or(name.clone(), |p| p.name.clone()).into();
+            let usual = (key == "pc")
+                .then(|| self.places.iter().find(|p| p.path == path))
+                .flatten();
+            let shown = match (usual, on) {
+                (Some(p), _) => p.name.clone(),
+                (None, Some(label)) => format!("{name} on {label}"),
+                (None, None) => name,
+            };
             let row = adds_folders(self.side_item(
                 format!("fav-{i}").into(),
                 if usual.is_some() {
@@ -84,32 +135,16 @@ impl Ferry {
                 } else {
                     Icon::Star
                 },
-                usual.map_or(name, |p| p.name.clone()),
-                "pc".into(),
+                shown.clone(),
+                src.clone(),
                 path.clone(),
                 0,
                 true,
                 cx,
             ));
-            let row = super::row_buttons(
-                row,
-                format!("fav-{i}"),
-                icon_button(
-                    SharedString::from(format!("unfav-{i}")),
-                    Icon::Close,
-                    "Remove from Favourites",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        this.favs.retain(|f| *f != gone);
-                        this.remember(cx);
-                        cx.notify();
-                    }),
-                ),
-                t,
-            );
-            let kids = self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx);
-            favs = favs.child(self.reorderable(row, list, i, shown_name, !kids.is_empty(), cx));
+            let row = super::row_buttons(row, format!("fav-{i}"), unfav, t);
+            let kids = self.side_kids(&format!("fav-{i}"), &src, &path, 0, cx);
+            favs = favs.child(self.reorderable(row, list, i, shown.into(), !kids.is_empty(), cx));
             favs = favs.children(
                 kids.into_iter()
                     .map(|k| Self::under_row(adds_folders(k), list, i, cx)),
@@ -151,14 +186,21 @@ impl Ferry {
     /// `can_drop` wouldn't let it through to the section, as GPUI ends a drag it refuses.
     pub(in crate::app) fn add_favs(&mut self, d: &crate::pane::Dragged, cx: &mut Context<Self>) {
         let at = self.dropped_at(crate::app::SideList::Favs);
-        if d.src != "pc" {
+        let key = self.place_key(&d.src);
+        if key.is_empty() {
             return;
         }
         let folders: Vec<String> = d
             .paths
             .iter()
-            .filter(|p| ferry_core::platform::native(p).is_dir())
-            .cloned()
+            .filter(|p| {
+                if d.src == "pc" {
+                    ferry_core::platform::native(p).is_dir()
+                } else {
+                    d.folders && !ferry_core::inside::is_inside(p)
+                }
+            })
+            .map(|p| super::fav_of(&key, p))
             .collect();
         if favs_with(&mut self.favs, &folders, at) {
             self.remember(cx);
@@ -638,6 +680,7 @@ mod tests {
         let drag = |src: &str, paths: Vec<String>| Dragged {
             src: src.into(),
             paths,
+            folders: false,
         };
         let folders = drag("pc", vec![app(&a), app(&b)]);
         assert!(fav_row_adds("fav-0", &folders));
@@ -662,5 +705,37 @@ mod tests {
         assert_eq!(favs, s(&["/c", "/x", "/y", "/b", "/a", "/z"]));
         assert!(!favs_with(&mut favs, &s(&["/z"]), None));
         assert!(!favs_with(&mut favs, &[], Some(2)));
+    }
+
+    /// A favourite on a phone or server is kept by the device's key, apart from the computer's
+    /// (Windows' "/C:/..." paths included), and only the computer's reach the file dialogs.
+    #[test]
+    fn a_favourite_names_its_device() {
+        use crate::app::sidebar::{fav_of, fav_parts, pc_favs};
+        assert_eq!(fav_of("pc", "/Users/me/Work"), "/Users/me/Work");
+        let on_phone = fav_of("adb:R58M", "/sdcard/DCIM");
+        assert_eq!(on_phone, "adb:R58M|/sdcard/DCIM");
+        assert_eq!(fav_parts(&on_phone), ("adb:R58M", "/sdcard/DCIM"));
+        assert_eq!(fav_parts("/C:/Users/me"), ("pc", "/C:/Users/me"));
+        assert_eq!(fav_parts("/odd|name"), ("pc", "/odd|name"));
+        assert_eq!(
+            fav_parts("sftp:me@host:22|/srv/a|b"),
+            ("sftp:me@host:22", "/srv/a|b")
+        );
+        let favs = vec!["/Users/me".to_string(), on_phone];
+        assert_eq!(pc_favs(&favs), ["/Users/me"]);
+    }
+
+    /// A phone's folders dragged in are taken as the list showed them, as it can't be asked.
+    #[test]
+    fn a_devices_folders_are_taken_as_listed() {
+        let d = |folders| Dragged {
+            src: "dev-3".into(),
+            paths: vec!["/sdcard/DCIM".into()],
+            folders,
+        };
+        assert!(d(true).all_folders());
+        assert!(!d(false).all_folders());
+        assert!(fav_row_adds("fav-1", &d(true)));
     }
 }

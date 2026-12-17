@@ -465,6 +465,33 @@ pub(in crate::app) fn on_hover(
     crate::widgets::hover_over(group, t.side, None, button)
 }
 
+/// A favourite as it's kept: a folder of the computer's by its path, one on a phone or server as
+/// "key|path", by the device's `key` (its kind and serial number or address), as sync pairs
+/// keep it, so it's found again however the device is connected next.
+pub(in crate::app) fn fav_of(key: &str, path: &str) -> String {
+    if key == "pc" {
+        path.to_string()
+    } else {
+        format!("{key}|{path}")
+    }
+}
+
+/// The favourites on the computer, for the open and save dialogs, which show only its folders.
+pub(in crate::app) fn pc_favs(favs: &[String]) -> Vec<String> {
+    favs.iter()
+        .filter(|f| fav_parts(f).0 == "pc")
+        .cloned()
+        .collect()
+}
+
+/// A favourite's device key and path. The computer's paths start with "/" (on Windows too).
+pub(in crate::app) fn fav_parts(fav: &str) -> (&str, &str) {
+    match fav.split_once('|') {
+        Some((key, path)) if !fav.starts_with('/') => (key, path),
+        _ => ("pc", fav),
+    }
+}
+
 /// Where something dragged in a list goes: a bar between its rows, as wide as their highlight.
 /// It's laid over the row below it (or under the last row), so nothing moves as it shows.
 fn drop_bar(t: crate::theme::Theme) -> gpui::Div {

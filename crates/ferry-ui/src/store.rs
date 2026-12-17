@@ -2,8 +2,8 @@
 //! (their folders, views and whether there were two). Kept in `ferry.settings.json` with the app's
 //! data.
 //!
-//! Only the computer's folders are remembered: a phone or server gets a new id each time it's
-//! connected, so a folder on one can't be found again by it.
+//! A phone or server gets a new id each time it's connected, so a folder on one is kept by the
+//! device's lasting key (`Device::key`), as favourites and sync pairs are, or not at all.
 
 use crate::pane::View;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,8 @@ use std::sync::Mutex;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
-    /// Favourite folders on the computer, as app paths, in the order they were added.
+    /// Favourite folders in the order kept: the computer's as app paths, a phone's or server's as
+    /// "key|path" (`sidebar::fav_of`).
     #[serde(default)]
     pub favs: Vec<String>,
     /// The panes, left to right.

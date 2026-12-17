@@ -39,9 +39,11 @@ impl Ferry {
                     }
                 }
             }
-            PaneEvent::AddFav(path) => {
-                if !self.favs.contains(path) {
-                    self.favs.push(path.clone());
+            PaneEvent::AddFav(src, path) => {
+                let key = self.place_key(src);
+                let fav = super::sidebar::fav_of(&key, path);
+                if !key.is_empty() && !self.favs.contains(&fav) {
+                    self.favs.push(fav);
                     self.remember(cx);
                     cx.notify();
                 }

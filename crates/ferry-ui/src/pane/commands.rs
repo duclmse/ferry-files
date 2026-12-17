@@ -891,14 +891,14 @@ impl Pane {
 
     /// Adds the selected folder (or, with none, the folder shown) to the Favourites.
     pub(super) fn add_fav(&mut self, _: &AddFav, _: &mut Window, cx: &mut Context<Self>) {
-        if self.src != "pc" {
+        if self.src.is_empty() || ferry_core::inside::is_inside(&self.path) {
             return;
         }
         let path = match self.chosen().as_slice() {
             [e] if e.dir => e.path.clone(),
             _ => self.path.clone(),
         };
-        cx.emit(PaneEvent::AddFav(path));
+        cx.emit(PaneEvent::AddFav(self.src.clone(), path));
     }
 
     /// Opens the selected folder in a new tab.
