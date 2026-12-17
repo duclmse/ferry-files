@@ -1,23 +1,25 @@
-//! The player, in a pane in place of the files: a video or a sound file decoded by ffmpeg
+//! The player, in the preview beside a pane's list: a video or a sound file decoded by ffmpeg
 //! (ferry-core's `ffmpeg::decode`), its pictures drawn as frames and its sound played through the
 //! system's output (rodio). Seeking starts ffmpeg again at the second asked for. The pictures
 //! follow the clock, which starts when the sound does.
 //!
-//! Also as there: the keys (Space or K, ← or J, → or L, M, F for full screen, C for subtitles),
-//! going on from where each file was stopped (`resume.json`, beside `ferry.settings.json`), the subtitle
-//! files beside a video (`subs::beside`), and a window of its own (pop-out). On the picture: click
-//! to play or pause, hold (or hold → or L) to play faster (Settings > Video), double-click the
-//! left side to go back and the right side to go forward. A video can be turned by quarters.
+//! The keys (Space or K, ← or J, → or L, M, F for full screen, C for subtitles), going on from
+//! where each file was stopped (`resume.json`, beside `ferry.settings.json`), the subtitle files
+//! beside a video (`subs::beside`), and a window of its own (pop-out). On the picture: click to
+//! play or pause, hold (or hold → or L) to play faster (Settings > Video), double-click the left
+//! side to go back and the right side to go forward. A video can be turned by quarters.
 //!
-//! It also plays in the preview beside a pane's list (`inline`, paused at first unless Settings >
-//! Video says to play), with a preview of the picture at the pointer over the seek bar (`still`),
-//! a bar that is dragged, words over the picture for a moment (`badge`), and, in full screen,
-//! controls laid over the picture that hide when the pointer is still (`controls`). The plain
-//! arithmetic is in `shape`.
+//! Opened (double-click, Return), a file plays at once; picked, it waits paused unless Settings >
+//! Video says to play (`inline`). With a preview of the picture at the pointer over the seek bar
+//! (`still`), a bar that is dragged, words over the picture for a moment (`badge`), and, in full
+//! screen, controls laid over the picture that hide when the pointer is still (`controls`). The
+//! plain arithmetic is in `shape`. A file renamed or moved while it plays is followed (`follow`): the
+//! player lets go of it meanwhile and plays on where it went.
 
 mod audio;
 mod badge;
 mod controls;
+mod follow;
 mod input;
 mod playback;
 mod resume;
@@ -32,6 +34,7 @@ use audio::play_sound;
 use ferry_core::device::Device;
 use ferry_core::preview::ffmpeg::decode::{self, Info, CHANNELS, FPS, RATE};
 use ferry_core::preview::subs;
+pub use follow::{follow, follow_moved, let_go_of, settle};
 use gpui::{
     actions, canvas, div, img, prelude::*, px, App, Bounds, Context, EventEmitter, FocusHandle,
     KeyBinding, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,
@@ -338,6 +341,10 @@ pub struct PlayerView {
     /// The pictures asked of ffmpeg, one at a time, and when the last was started.
     stills: Latest<(still::Kind, f64)>,
     still_at: Instant,
+    /// Stopped to let go of its file for a rename, and whether it was playing (`follow`).
+    parked: Option<bool>,
+    /// Renamed: a window of its own takes the new name as its title.
+    retitle: bool,
 }
 
 /// The seek bar dragged: the second it's at, and whether it was playing.
@@ -359,15 +366,10 @@ struct Carry {
 impl EventEmitter<PlayerEvent> for PlayerView {}
 
 impl PlayerView {
-    /// A player for `m`, starting at `start` seconds (None: where it was stopped last time).
-    pub fn new(m: Media, start: Option<f64>, popped: bool, cx: &mut Context<Self>) -> Self {
-        Self::open(m, start, popped, None, false, cx)
-    }
-
     /// A player for the preview: it waits, paused on its first picture, to be played, or
-    /// plays at once (Settings > Video).
-    pub fn inline(m: Media, cx: &mut Context<Self>) -> Self {
-        Self::open(m, None, false, None, true, cx)
+    /// plays at once (`play`: the file was opened, or Settings > Video says so).
+    pub fn inline(m: Media, play: bool, cx: &mut Context<Self>) -> Self {
+        Self::open(m, None, false, None, Some(play), cx)
     }
 
     fn open(
@@ -375,11 +377,17 @@ impl PlayerView {
         start: Option<f64>,
         popped: bool,
         carry: Option<Carry>,
-        inline: bool,
+        inline: Option<bool>,
         cx: &mut Context<Self>,
     ) -> Self {
         let plays_inline = crate::settings::prefs_ref(cx).preview_plays;
-        let play = carry.as_ref().map_or(!inline || plays_inline, |c| c.play);
+        let play = carry
+            .as_ref()
+            .map_or(inline.is_none_or(|opened| opened || plays_inline), |c| {
+                c.play
+            });
+        let inline = inline.is_some();
+        follow::note(cx.weak_entity(), cx);
         let (dev, path, size, on_computer) = (m.dev.clone(), m.path.clone(), m.size, m.on_computer);
         let part = m.part;
         let key = m.key();
@@ -549,6 +557,8 @@ impl PlayerView {
             thumb_painted: false,
             stills: Latest::default(),
             still_at: Instant::now(),
+            parked: None,
+            retitle: false,
         };
         // Subtitles carried from the window it was popped out of: shown as they were (the
         // files beside the video, once found, are added to these).
@@ -597,6 +607,9 @@ impl Render for PlayerView {
         let t = theme(cx);
         for old in std::mem::take(&mut self.freed) {
             cx.drop_image(old, Some(window));
+        }
+        if std::mem::take(&mut self.retitle) && self.popped {
+            window.set_window_title(&self.name);
         }
         // Full screen left some other way (the window's own button).
         if self.full && self.full_os && !window.is_fullscreen() {

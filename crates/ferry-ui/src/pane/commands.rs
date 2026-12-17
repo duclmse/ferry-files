@@ -38,7 +38,7 @@ impl Pane {
             doing,
             move || job().map(|m| (m, None)),
             None,
-            |_, _| {},
+            |_, _, _| {},
             false,
             cx,
         );
@@ -54,6 +54,24 @@ impl Pane {
         after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let after = move |this: &mut Self, worked, cx: &mut Context<Self>| {
+            if worked {
+                after(this, cx)
+            }
+        };
+        self.work_run(doing, job, select, after, true, cx);
+    }
+
+    /// As `work_after`, `after` running whether the job worked or not (it's told which).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn work_either(
+        &mut self,
+        doing: String,
+        job: impl FnOnce() -> Result<(Option<String>, Option<(String, Undo)>), String> + Send + 'static,
+        select: Option<String>,
+        after: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.work_run(doing, job, select, after, true, cx);
     }
 
@@ -63,7 +81,7 @@ impl Pane {
         doing: String,
         job: impl FnOnce() -> Result<(Option<String>, Option<(String, Undo)>), String> + Send + 'static,
         select: Option<String>,
-        after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        after: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         relist: bool,
         cx: &mut Context<Self>,
     ) {
@@ -89,9 +107,7 @@ impl Pane {
                     this.selected.clear();
                     this.pending_select = Some(p);
                 }
-                if worked {
-                    after(this, cx);
-                }
+                after(this, worked, cx);
                 if relist {
                     this.changed_in(dir, cx);
                 } else {
@@ -344,10 +360,13 @@ impl Pane {
                 let renamed = join(&dirname(&path), &name);
                 let src = self.src.clone();
                 let (old, new) = (path.clone(), renamed.clone());
-                self.work_after(
+                // A video playing it lets go of it first, and plays on at its new name.
+                let held = crate::player::let_go_of(&dev, &path, cx);
+                let followed = dev.clone();
+                self.work_either(
                     format!("Renaming to {name}"),
                     move || {
-                        let now = dev.rename(&path, &name).map_err(|e| e.to_string())?;
+                        let now = renamed_letting_go(&dev, &path, &name, held)?;
                         let old = basename(&path).to_string();
                         let what = format!("Renamed {old} to {name}");
                         let u = Undo::Renames {
@@ -357,7 +376,13 @@ impl Pane {
                         Ok((None, Some((what, u))))
                     },
                     Some(renamed),
-                    move |this, cx| this.doc_moved(&old, &new, cx),
+                    move |this, worked, cx| {
+                        let to = if worked { &new } else { &old };
+                        crate::player::follow(&followed, &old, to, cx);
+                        if worked {
+                            this.doc_moved(&old, &new, cx);
+                        }
+                    },
                     cx,
                 );
             }
@@ -906,6 +931,26 @@ impl Pane {
         if let [e] = self.chosen().as_slice() {
             if e.dir {
                 cx.emit(PaneEvent::OpenTab(e.path.clone()));
+            }
+        }
+    }
+}
+
+/// `path` on `dev` renamed `name`, giving its new path. When a player had it open (`held`), it
+/// lets go on another thread, and Windows refuses to rename a file still open: tried again
+/// for a moment.
+fn renamed_letting_go(dev: &Device, path: &str, name: &str, held: bool) -> Result<String, String> {
+    let mut tries = if held { 10 } else { 1 };
+    loop {
+        match dev.rename(path, name) {
+            Ok(now) => return Ok(now),
+            Err(e) => {
+                tries -= 1;
+                if tries == 0 {
+                    return Err(e.to_string());
+                }
+                ferry_core::preview::ffmpeg::decode::let_go();
+                std::thread::sleep(std::time::Duration::from_millis(250));
             }
         }
     }

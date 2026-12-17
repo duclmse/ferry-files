@@ -29,11 +29,32 @@ impl Preview {
         matches!(&self.shown, Shown::Player(_, v) if v.read(cx).playing())
     }
 
-    /// Pauses what plays in the preview: it was hidden.
-    pub fn pause_media(&mut self, cx: &mut Context<Self>) {
-        if let Shown::Player(_, v) = &self.shown {
-            v.update(cx, |p, cx| p.pause_now(cx));
+    /// The preview was hidden: its player closes, letting go of the file (it goes on from
+    /// there when shown again), and it's shown afresh then.
+    pub fn let_go_media(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.shown, Shown::Player(..) | Shown::ToPlayer(_)) {
+            self.free_picture(cx);
+            self.view_sub = None;
+            self.showing = None;
+            self.shown = Shown::Nothing;
+            cx.notify();
         }
+    }
+
+    /// Plays the file at `path`, opened: at once when the player is on it already, else once
+    /// its player is made.
+    pub fn play_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Shown::Player(_, v) = &self.shown {
+            if v.read(cx).path() == path {
+                v.update(cx, |p, cx| {
+                    if !p.playing() {
+                        p.toggle(cx);
+                    }
+                });
+                return;
+            }
+        }
+        self.play_next = Some(path.to_string());
     }
 
     /// The player for `e`, made on the UI thread.
@@ -64,7 +85,8 @@ impl Preview {
     /// the preview says so.
     pub(super) fn player_for(&mut self, m: Media, cx: &mut Context<Self>) -> Shown {
         let name = m.name.clone();
-        let view = cx.new(|cx| PlayerView::inline(m, cx));
+        let play = self.play_next.take().is_some_and(|p| p == m.path);
+        let view = cx.new(|cx| PlayerView::inline(m, play, cx));
         let shown = name.clone();
         // Popped out to a window of its own: the player here closes.
         self.view_sub = Some(cx.subscribe(&view, move |this, _, ev: &PlayerEvent, cx| {

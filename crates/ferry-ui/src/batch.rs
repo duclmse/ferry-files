@@ -8,7 +8,7 @@ use crate::split::{self, From, Part};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{field_box, icon, icon_button, search_box, toggle_button, word_button};
-use ferry_core::device::{dirname, Device, Entry};
+use ferry_core::device::{dirname, join, Device, Entry};
 use ferry_core::rename::{self, Row, Rule, Swap, CASES};
 use ferry_core::undo::Undo;
 use gpui::{
@@ -220,12 +220,31 @@ impl BatchView {
         cx.notify();
         let dev = self.dev.clone();
         let src = self.src.clone();
+        // Videos playing them let go first, and play on at their new names.
+        let mut held = false;
+        for (path, _) in &items {
+            held |= crate::player::let_go_of(&dev, path, cx);
+        }
+        let olds: Vec<String> = items.iter().map(|(p, _)| p.clone()).collect();
+        let followed = dev.clone();
         cx.spawn(async move |this, cx| {
             let (done, error) = cx
                 .background_executor()
-                .spawn(async move { rename::rename_all(&dev, items) })
+                .spawn(async move {
+                    crate::player::settle(held);
+                    rename::rename_all(&dev, items)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // Each followed once: a player that went on already isn't moved again by a name
+                // another item had.
+                for (now, before) in &done {
+                    let old = join(&dirname(now), before);
+                    crate::player::follow(&followed, &old, now, cx);
+                }
+                for old in &olds {
+                    crate::player::follow(&followed, old, old, cx);
+                }
                 this.busy = false;
                 let n = done.len();
                 let undo = (n > 0).then(|| Undo::Renames {

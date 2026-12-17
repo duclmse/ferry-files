@@ -438,8 +438,6 @@ pub struct Pane {
     dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
     /// A book open to read or edit, shown in place of the files.
     book: Option<(Entity<crate::books::BookView>, Subscription)>,
-    /// A video or sound file playing, shown in place of the files.
-    player: Option<(Entity<crate::player::PlayerView>, Subscription)>,
     /// The terminal under the files, and the device it runs on; kept running while hidden.
     term: Option<(Entity<TermView>, String, Subscription)>,
     /// A script running or run, in a sheet at the bottom as the terminal is.
@@ -691,7 +689,6 @@ impl Pane {
             term: None,
             script_run: None,
             term_on: false,
-            player: None,
             book: None,
             dbv: None,
             hidden: crate::settings::prefs(cx).hidden,
@@ -1114,12 +1111,9 @@ impl Pane {
         }
     }
 
-    /// Whether a video or sound plays in the tab: in its player or its preview.
+    /// Whether a video or sound plays in the tab's preview.
     pub fn playing(&self, cx: &App) -> bool {
-        self.player
-            .as_ref()
-            .is_some_and(|(p, _)| p.read(cx).playing())
-            || (self.preview_on && self.preview.read(cx).playing(cx))
+        self.preview_on && self.preview.read(cx).playing(cx)
     }
 
     /// What the tab shows.
@@ -1133,11 +1127,10 @@ impl Pane {
         }
     }
 
-    /// Whether the files are hidden behind what's read or played: a book, the player, or the
-    /// preview filling the pane.
+    /// Whether the files are hidden behind what's read: a book, or the preview filling the
+    /// pane.
     pub fn covered(&self, cx: &App) -> bool {
         self.book.is_some()
-            || self.player.is_some()
             || (self.preview_shown() && self.view != View::Code && self.preview.read(cx).max)
     }
 
@@ -1289,20 +1282,17 @@ impl Render for Pane {
         if std::mem::take(&mut self.focus_next) {
             // Tabs left open in the Editor aren't shown in the other views.
             let doc = self.doc().filter(|_| self.view == View::Code);
-            match (doc, &self.player) {
-                (Some(ed), _) => ed.read(cx).focus(window, cx),
-                (None, Some((p, _))) if self.book.is_none() => window.focus(&p.read(cx).focus),
-                _ => window.focus(&self.focus),
+            match doc {
+                Some(ed) => ed.read(cx).focus(window, cx),
+                None => window.focus(&self.focus),
             }
         }
         let shown: Option<gpui::AnyView> = self
             .book
             .as_ref()
             .map(|b| b.0.clone().into())
-            .or_else(|| self.player.as_ref().map(|p| p.0.clone().into()))
             .or_else(|| self.dbv.as_ref().map(|d| d.0.clone().into()));
         if let Some(pl) = shown {
-            // The player takes its keys itself (`player.rs`), once it has the focus.
             return div()
                 .track_focus(&self.focus)
                 .size_full()

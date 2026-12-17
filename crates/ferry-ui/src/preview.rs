@@ -425,6 +425,8 @@ pub struct Preview {
     refocus_text: bool,
     /// The preview was just opened: what it shows takes the keyboard once it's there.
     pub focus_shown: bool,
+    /// The file opened to be played: its player plays at once rather than waiting.
+    play_next: Option<String>,
 }
 
 impl Preview {
@@ -495,6 +497,7 @@ impl Preview {
             widest: Default::default(),
             refocus_text: false,
             focus_shown: false,
+            play_next: None,
         }
     }
 
@@ -608,6 +611,17 @@ impl Preview {
         let id = (key.clone(), e.path.clone(), e.size, e.mtime);
         if self.showing.as_ref() == Some(&id) {
             return;
+        }
+        // Its file renamed: the player followed it (`player::follow`), and plays on.
+        let renamed = self.last.as_ref().is_some_and(|l| l.2.path != e.path);
+        if let Shown::Player(name, v) = &mut self.shown {
+            if renamed && v.read(cx).path() == e.path {
+                *name = e.name.clone();
+                self.showing = Some(id);
+                self.last = Some((key, dev, e));
+                cx.notify();
+                return;
+            }
         }
         // A file opened from this ZIP's listing stays until the way back is taken.
         if let Some((_, _, z)) = &self.zip_from {

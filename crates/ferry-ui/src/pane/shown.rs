@@ -539,10 +539,11 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         self.preview_on = !self.preview_on;
-        // Hidden, what it plays stops: there'd be no way to see or pause it.
+        // Hidden, what it plays closes and lets go of its file: there'd be no way to see or
+        // pause it, and the file can be renamed or deleted.
         if !self.preview_on {
             self.preview.update(cx, |p, cx| {
-                p.pause_media(cx);
+                p.let_go_media(cx);
                 p.focus_shown = false;
             });
         }

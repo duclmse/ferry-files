@@ -104,6 +104,14 @@ impl Ferry {
             resume,
             verify: prefs(cx).verify,
         };
+        // Videos playing what's moved let go first, and play on where it went.
+        let mut held = false;
+        if moving {
+            for p in &paths {
+                held |= crate::player::let_go_of(&a, p, cx);
+            }
+        }
+        let followed = (a.clone(), b.clone(), paths.clone());
         cx.notify();
         let ticking = self.jobs.len() == 1;
         cx.spawn(async move |this, cx| {
@@ -111,6 +119,7 @@ impl Ferry {
             let done = cx
                 .background_executor()
                 .spawn(async move {
+                    crate::player::settle(held);
                     transfer::run_transfer(&a, &b, same, id, &paths, &to_dir2, opts, &stop, |p| {
                         if let Ok(mut slot) = progress.lock() {
                             *slot = Some(p);
@@ -119,6 +128,18 @@ impl Ferry {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if held {
+                    let (a, b, moved) = &followed;
+                    let made: &[String] = done.as_ref().map_or(&[], |r| &r.made);
+                    for p in moved {
+                        let new = ferry_core::device::join(&to_dir, basename(p));
+                        if made.contains(&new) {
+                            crate::player::follow_moved(a, p, (&to_src, b), &new, cx);
+                        }
+                        // Not moved (or moved into a folder already there): where it was.
+                        crate::player::follow(a, p, p, cx);
+                    }
+                }
                 this.jobs.retain(|j| j.id != id);
                 // Finished, stopped or failed: no longer kept for the next launch.
                 this.remember(cx);

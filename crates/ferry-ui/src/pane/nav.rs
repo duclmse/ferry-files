@@ -100,7 +100,7 @@ impl Pane {
     }
 
     /// Opens file `e`: as text in the Editor view, a database, a book or something to play in
-    /// the pane, else in the computer's app for it.
+    /// the preview, else in the computer's app for it.
     /// Whether Open shows file `e` in Ferry (the Editor, a database, a book, the player) rather
     /// than in the computer's app for it.
     pub(super) fn opens_inside(&self, e: &Entry) -> bool {
@@ -145,11 +145,11 @@ impl Pane {
         }
     }
 
-    /// Opens file `e`, not text, a database or a book: something to play in the pane, else in
-    /// the computer's app for it.
+    /// Opens file `e`, not text, a database or a book: something to play in the preview, else
+    /// in the computer's app for it.
     fn open_other(&mut self, e: Entry, cx: &mut Context<Self>) {
         if crate::player::plays(&e.name) {
-            self.play(e, cx);
+            self.play(e, false, cx);
             return;
         }
         self.open_outside(e, cx);
@@ -168,7 +168,7 @@ impl Pane {
         }
     }
 
-    /// Open as video: file `e` in the pane's player, whatever its name says it is.
+    /// Open as video: the file picked played in the preview, whatever its name says it is.
     pub(super) fn open_as_video(
         &mut self,
         _: &OpenAsVideo,
@@ -178,60 +178,47 @@ impl Pane {
         if let [e] = self.chosen().as_slice() {
             if !e.dir {
                 let e = e.clone();
-                self.play(e, cx);
+                self.play(e, true, cx);
             }
         }
     }
 
-    /// Plays file `e` in the pane, or says why it can't (no ffmpeg) and shows its preview.
-    pub(super) fn play(&mut self, e: Entry, cx: &mut Context<Self>) {
-        if !ferry_core::preview::ffmpeg::available() {
+    /// Plays file `e` in the preview, which is turned on for it (`as_video`: whatever its name
+    /// says it is); without ffmpeg, says why it can't and shows the preview, which can open it
+    /// in its app.
+    pub(super) fn play(&mut self, e: Entry, as_video: bool, cx: &mut Context<Self>) {
+        let ffmpeg = ferry_core::preview::ffmpeg::available();
+        if !ffmpeg {
             // Said plainly rather than opened elsewhere unasked: the preview has the button.
             self.notice = Some(Notice::Error(
                 "Ferry can't play this: ffmpeg isn't installed. The preview can open it in its app."
                     .into(),
             ));
-            if !self.preview_on {
-                self.preview_on = true;
-                cx.emit(PaneEvent::Moved);
-            }
-            self.show_preview(cx);
-            cx.notify();
-            return;
         }
-        let m = crate::player::Media {
-            dev: self.dev.clone(),
-            path: e.path.clone(),
-            size: e.size,
-            mtime: e.mtime,
-            on_computer: self.on_disk(),
-            name: e.name.clone(),
-            src: self.src.clone(),
-            mac: self.st.pc.clone(),
-            part: None,
-        };
-        let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
-        let sub = cx.subscribe(&v, |this, _, ev: &crate::player::PlayerEvent, cx| {
-            if !matches!(ev, crate::player::PlayerEvent::Close) {
-                return;
+        // The one picked, so the preview shows it.
+        match self.entries.iter().position(|x| x.path == e.path) {
+            Some(i) if self.selected.len() != 1 || !self.selected.contains(&i) => {
+                self.select_only(i, cx)
             }
-            this.player = None;
-            this.focus_next = true;
-            cx.notify();
-        });
-        // An older player replaced without closing: its pictures are freed once this update
-        // ends. `drop_image` here would miss this window (it's leased out), and nothing
-        // renders the old player again; deferred, the window is back in place.
-        if let Some((old, _)) = self.player.take() {
-            let images = old.update(cx, |p, _| p.take_images());
-            cx.defer(move |cx| {
-                for i in images {
-                    cx.drop_image(i, None);
+            _ => {}
+        }
+        if !self.preview_on {
+            self.preview_on = true;
+            cx.emit(PaneEvent::Moved);
+        }
+        self.show_preview(cx);
+        if ffmpeg {
+            let path = e.path.clone();
+            // A file its name says plays is shown as a video already.
+            let force = as_video && !crate::player::plays(&e.name);
+            self.preview.update(cx, |p, cx| {
+                p.play_file(&path, cx);
+                if force {
+                    p.show_forced(Some(crate::preview::As::Video), cx);
                 }
+                p.focus_when_shown(cx);
             });
         }
-        self.player = Some((v, sub));
-        self.focus_next = true;
         cx.notify();
     }
 
