@@ -36,7 +36,7 @@ impl Ferry {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .pl(side_icon_pl(0))
+                        .pl(side_pl(1))
                         .pr_2()
                         .child(icon(Icon::Columns, t.muted))
                         .child(div().flex_1().min_w_0().child(f.clone())),
@@ -52,7 +52,7 @@ impl Ferry {
                 .items_center()
                 .gap_2()
                 // Its icon under the section's name.
-                .pl(side_icon_pl(0))
+                .pl(side_pl(1))
                 .pr_2()
                 .h(px(26.))
                 .rounded(crate::theme::size::r8())
@@ -210,7 +210,7 @@ impl Ferry {
                 .items_center()
                 .gap_2()
                 // Its icon under the section's name.
-                .pl(side_icon_pl(0))
+                .pl(side_pl(1))
                 .pr_2()
                 .h(px(26.))
                 .rounded(crate::theme::size::r8())

@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// A row of Favourites, or a folder opened under one: while folders of the computer's are dragged
+/// it lets them through to Favourites, which adds them, rather than taking them into its folder.
+fn adds_folders(row: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    row.can_drop(|_, _, cx| !crate::pane::folder_dragging(cx))
+        .drag_over::<crate::pane::Dragged>(|s, _, _, cx| {
+            if crate::pane::folder_dragging(cx) {
+                s.bg(gpui::transparent_black())
+            } else {
+                s
+            }
+        })
+}
+
 impl Ferry {
     /// The first time, puts the computer's usual folders but the home folder (which is under
     /// the computer's heading) at the top of Favourites, as favourites like any other.
@@ -23,10 +36,21 @@ impl Ferry {
         self.remember(cx);
     }
 
-    /// Favourites: folders kept, each opening out into its folders.
+    /// Favourites: folders kept, each opening out into its folders. Folders of the computer's
+    /// dropped anywhere in it are added; other items dropped on a row go into its folder.
     pub(in crate::app) fn favs_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
-        let mut favs = div().flex().flex_col();
+        let mut favs = div()
+            .flex()
+            .flex_col()
+            .drag_over::<crate::pane::Dragged>(|s, _, _, cx| {
+                if crate::pane::folder_dragging(cx) {
+                    s.bg(theme(cx).selected)
+                } else {
+                    s
+                }
+            })
+            .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)));
         for (i, path) in self.favs.iter().enumerate() {
             let gone = path.clone();
             let name = match ferry_core::device::basename(path) {
@@ -36,7 +60,7 @@ impl Ferry {
             // The computer's usual folders, as they're named under its heading.
             let usual = self.places.iter().find(|p| p.path == *path);
             let shown_name: SharedString = usual.map_or(name.clone(), |p| p.name.clone()).into();
-            let row = self.side_item(
+            let row = adds_folders(self.side_item(
                 format!("fav-{i}").into(),
                 if usual.is_some() {
                     Icon::Folder
@@ -49,7 +73,7 @@ impl Ferry {
                 0,
                 true,
                 cx,
-            );
+            ));
             let row = super::row_buttons(
                 row,
                 format!("fav-{i}"),
@@ -74,11 +98,11 @@ impl Ferry {
                 shown_name,
                 cx,
             ));
-            favs = favs.children(self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx));
+            let kids = self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx);
+            favs = favs.children(kids.into_iter().map(adds_folders));
         }
-        // The room under the list, where folders dragged from a list are added: a line of
-        // room always, and while a folder is dragged a box saying so (a favourite itself
-        // takes what's dropped on it into its folder).
+        // A line of room under the list always, and while a folder is dragged a box saying
+        // it's added.
         let dragging = crate::pane::folder_dragging(cx);
         favs.child(
             div()
@@ -87,7 +111,7 @@ impl Ferry {
                 .when(!dragging, |d| d.h(px(6.)))
                 .when(dragging, |d| {
                     d.my_1()
-                        .pl(side_icon_pl(1) - px(SIDE_MX))
+                        .pl(side_pl(1) - px(SIDE_MX))
                         .pr_2()
                         .h(px(crate::theme::size::row()))
                         .flex()
@@ -100,13 +124,8 @@ impl Ferry {
                         .text_xs()
                         .text_color(t.subtle)
                         .child(icon(Icon::Star, t.subtle))
-                        .child("Drop a folder here to add it")
-                })
-                .drag_over::<crate::pane::Dragged>(move |s, _, _, cx| {
-                    let t = theme(cx);
-                    s.bg(t.selected).border_color(t.accent)
-                })
-                .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx))),
+                        .child("Drop a folder in Favourites to add it")
+                }),
         )
     }
 

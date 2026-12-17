@@ -713,7 +713,7 @@ fn row(
         .items_center()
         .gap(px(6.))
         .mx(px(super::sidebar::SIDE_MX))
-        .pl(super::sidebar::side_icon_pl(0))
+        .pl(super::sidebar::side_pl(1))
         .pr_2()
         .h(px(crate::theme::size::row()))
         .rounded(crate::theme::size::r8())
@@ -739,7 +739,8 @@ fn prefs_ref_conns(cx: &gpui::App) -> &[crate::db::connect::Saved] {
     &crate::settings::prefs_ref(cx).db_conns
 }
 
-/// A database's row: a twisty when it's open (`fold`: which view, and whether its tree is
+/// A database's row (its icon under the section's name, or its twisty when it has one): a
+/// twisty when it's open (`fold`: which view, and whether its tree is
 /// shown), its name and driver; `picked`, it's highlighted.
 fn db_row(
     id: impl Into<gpui::ElementId>,
@@ -757,7 +758,7 @@ fn db_row(
         .items_center()
         .gap(px(6.))
         .mx(px(super::sidebar::SIDE_MX))
-        .pl(super::sidebar::side_pl(0))
+        .pl(super::sidebar::side_pl(1))
         .pr_2()
         .h(px(crate::theme::size::row()))
         .rounded(crate::theme::size::r8())
@@ -765,22 +766,22 @@ fn db_row(
         .when(!picked, |d| d.hover(|s| s.bg(t.hover)))
         .active(|s| s.bg(t.hover_strong))
         .cursor_pointer()
-        .child(
-            div()
-                .id("twisty")
-                .size(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(crate::theme::size::r4())
-                .when_some(fold, |d, (view, open)| {
-                    let tip = if open {
-                        "Hide its tables"
-                    } else {
-                        "Show its tables"
-                    };
-                    d.child(crate::widgets::sized_icon(
+        .when_some(fold, |d, (view, open)| {
+            let tip = if open {
+                "Hide its tables"
+            } else {
+                "Show its tables"
+            };
+            d.child(
+                div()
+                    .id("twisty")
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(crate::theme::size::r4())
+                    .child(crate::widgets::sized_icon(
                         if open { Icon::Down } else { Icon::Right },
                         12.,
                         t.muted,
@@ -790,9 +791,9 @@ fn db_row(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.fold_db(view, cx)
-                    }))
-                }),
-        )
+                    })),
+            )
+        })
         .child(icon(
             Icon::Database,
             if fold.is_some() { t.accent } else { t.subtle },
@@ -818,6 +819,12 @@ fn db_tree(
     view: &Entity<crate::db::DbView>,
     cx: &mut Context<Ferry>,
 ) -> impl IntoElement {
-    let rows = view.update(cx, |v, cx| v.side_rows(1, cx));
-    div().id(id).flex().flex_col().children(rows)
+    // Its rows' twisties under the database's icon (the tree's own rows start 8 px in).
+    let rows = view.update(cx, |v, cx| v.side_rows(0, cx));
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .pl(px(super::sidebar::side_at(2) - 8.))
+        .children(rows)
 }

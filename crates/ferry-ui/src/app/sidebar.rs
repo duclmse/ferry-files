@@ -9,33 +9,27 @@ mod servers;
 mod tree;
 
 // Sidebar rows go in by level: a section's heading is level 0, its rows level 1, the folders
-// opened under those 2, and so on. Each row has room for a twisty first (empty when nothing
-// opens under it), then its icon and name, so rows of a level line up whether they open or not.
+// opened under those 2, and so on. A level starts where the name of the row it's under does:
+// a row's twisty there when something opens under it, else its icon.
 // Rows sit `SIDE_MX` in from the sidebar's edges, where their highlight ends.
 pub(in crate::app) const SIDE_MX: f32 = 4.;
-const SIDE_STEP: f32 = 16.;
 const SIDE_TWISTY: f32 = 16.;
 const SIDE_GAP: f32 = 6.;
 
-/// Where a row of `level` starts, from the sidebar's edge: its twisty's room.
-fn side_at(level: usize) -> f32 {
-    8. + level as f32 * SIDE_STEP
+/// Where a row of `level` starts, from the sidebar's edge.
+pub(in crate::app) fn side_at(level: usize) -> f32 {
+    8. + level as f32 * (SIDE_TWISTY + SIDE_GAP)
 }
 
-/// The left padding of a row of `level` (inside its `SIDE_MX` margin), to its twisty's room.
+/// The left padding of a row of `level` (inside its `SIDE_MX` margin).
 pub(in crate::app) fn side_pl(level: usize) -> gpui::Pixels {
     px(side_at(level) - SIDE_MX)
-}
-
-/// The left padding of a row of `level` with no twisty's room, so its icon lines up.
-pub(in crate::app) fn side_icon_pl(level: usize) -> gpui::Pixels {
-    px(side_at(level) + SIDE_TWISTY + SIDE_GAP - SIDE_MX)
 }
 
 /// Where a note under a section's rows starts, from the sidebar's edge: under the section's
 /// name.
 pub(in crate::app) fn side_note_pl() -> gpui::Pixels {
-    px(side_at(0) + SIDE_TWISTY + SIDE_GAP)
+    px(side_at(1))
 }
 
 impl Ferry {

@@ -152,7 +152,7 @@ impl Ferry {
                 .items_center()
                 .gap(px(SIDE_GAP))
                 .mx(px(SIDE_MX))
-                .pl(side_icon_pl(1))
+                .pl(side_pl(1))
                 .pr_2()
                 .h(px(crate::theme::size::row()))
                 .rounded(crate::theme::size::r8())

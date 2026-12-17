@@ -95,12 +95,9 @@ impl Ferry {
             .when(!here, |d| {
                 d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
             })
-            // Twisty room on every row, so a level's icons line up.
-            .child(match (fold, twisty) {
-                (Some(f), _) => f,
-                (None, Some(tw)) => tw,
-                (None, None) => div().size(px(SIDE_TWISTY)).flex_none().into_any_element(),
-            })
+            // A twisty first when something opens under it, else the icon: either under the
+            // name of the row above.
+            .children(fold.or(twisty))
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(match renaming {
                 // Pressing in the field places the caret; it doesn't open the folder.
@@ -264,26 +261,23 @@ impl Ferry {
         path: &str,
         depth: usize,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
+    ) -> Vec<gpui::Stateful<gpui::Div>> {
         let mut out = vec![];
         let Some(Some(kids)) = self.side_open.get(&(src.to_string(), path.to_string())) else {
             return out;
         };
         for (name, p) in kids.clone() {
             let row = format!("{id}/{name}");
-            out.push(
-                self.side_item(
-                    row.clone().into(),
-                    Icon::Folder,
-                    name,
-                    src.into(),
-                    p.clone(),
-                    depth + 1,
-                    true,
-                    cx,
-                )
-                .into_any_element(),
-            );
+            out.push(self.side_item(
+                row.clone().into(),
+                Icon::Folder,
+                name,
+                src.into(),
+                p.clone(),
+                depth + 1,
+                true,
+                cx,
+            ));
             out.extend(self.side_kids(&row, src, &p, depth + 1, cx));
         }
         out
