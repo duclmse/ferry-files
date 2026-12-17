@@ -808,6 +808,25 @@ function Get-Value([string]$key) {
 
 function Test-Running { [bool](Get-Value "data_dir") }
 
+# What fs says when the fsd on this config speaks another protocol (an older service, say), which
+# Test-Running can't tell from none; $null otherwise. A new fsd started beside it would stop at once.
+# The pid of the fsd running on this config, from the process list: one speaking another protocol
+# doesn't answer `fs info`.
+function Get-ConfigPid {
+    $p = Get-CimInstance Win32_Process -Filter "Name = 'fsd.exe' OR Name = 'ferry-fsd.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($script:Config) } | Select-Object -First 1
+    if ($p) { return $p.ProcessId }
+    return 'unknown'
+}
+
+function Get-OtherVersion {
+    $ErrorActionPreference = 'Continue'
+    $said = & $script:Fs --config $script:Config config get data_dir 2>&1 |
+        ForEach-Object { "$_" } | Where-Object { $_ -like '*protocol version*' } | Select-Object -First 1
+    if ($said) { return ($said -replace '^config error: ', '') }
+    return $null
+}
+
 function Get-Url {
     $bind = Get-Value "api.rest_bind"
     $port = Get-Value "api.rest_port"
@@ -970,9 +989,15 @@ function Run-App([string[]]$list) {
             Write-Host "==> Starting target\debug\fsd.exe; it stops when the app quits"
             Start-Fsd $fsd
         } elseif ($script:FsdBuilt -and (Test-Running)) { Restart-BuiltFsd $fsd }
+        $other = if (Test-Running) { $null } else { Get-OtherVersion }
         if (Test-Running) {
             Write-Host "==> fsd is running on this config"
             Test-Page (Get-Url)
+        } elseif ($other) {
+            Write-Warning ("the fsd on this config (pid $(Get-ConfigPid)) is another build: $other. No second fsd is started on its " +
+                "index. If it's Ferry Service, install it again in Ferry's Settings > Search to run this build; " +
+                "-RebuildFsd runs a debug fsd on its own index and pipe instead.")
+            $o.web = $false
         } else {
             Write-Host "==> fsd isn't running on this config: starting libs\fsd\bin\fsd.exe"
             Start-Fsd $fsd $true
@@ -1003,6 +1028,8 @@ function Run-Web([string[]]$list) {
     try {
         if (Test-Running) {
             Write-Host "==> fsd is running on this config"
+        } elseif ($other = Get-OtherVersion) {
+            throw "the fsd on this config (pid $(Get-ConfigPid)) is another build: $other. Install it again (Ferry's Settings > Search), or give run web another -Config."
         } else {
             Write-Host "==> fsd isn't running on this config: starting target\debug\fsd.exe"
             Push-Location $root

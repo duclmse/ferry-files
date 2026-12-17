@@ -80,6 +80,15 @@ fn flagged_hidden(m: &fs::Metadata) -> bool {
     }
 }
 
+/// Whether the computer's `path` is hidden, as a folder's listing would say: a dot name, or
+/// marked hidden by the system. False for one that can't be looked at.
+#[cfg(feature = "fsd")]
+pub(crate) fn hidden_on_disk(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
+        || fs::symlink_metadata(path).is_ok_and(|m| flagged_hidden(&m))
+}
+
 fn entry(path: &str, m: &fs::Metadata) -> Entry {
     Entry {
         name: basename(path).to_string(),

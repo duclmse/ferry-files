@@ -103,11 +103,52 @@ pub fn folder_size(dir: &Path) -> (u64, u64) {
 /// `folder_size`, given up once `stop` is set (`None`): what's left isn't looked at, so a
 /// large folder no longer wanted stops taking every core.
 pub fn folder_size_or_stop(dir: &Path, stop: &std::sync::atomic::AtomicBool) -> Option<(u64, u64)> {
-    #[cfg(target_os = "macos")]
-    let size = bulk::folder_size(dir, stop);
-    #[cfg(not(target_os = "macos"))]
-    let size = walk_size(dir, stop);
+    folders_size_or_stop(std::slice::from_ref(&dir), stop)
+}
+
+/// `folder_size_or_stop` of several folders together, all on every core at once: one after
+/// another, each one's last few folders would leave most cores idle.
+fn folders_size_or_stop(
+    dirs: &[impl AsRef<Path> + Sync],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Option<(u64, u64)> {
+    use rayon::prelude::*;
+    let size = dirs
+        .par_iter()
+        .map(|d| {
+            #[cfg(target_os = "macos")]
+            let size = bulk::folder_size(d.as_ref(), stop);
+            #[cfg(not(target_os = "macos"))]
+            let size = walk_size(d.as_ref(), stop);
+            size
+        })
+        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     (!stop.load(std::sync::atomic::Ordering::Relaxed)).then_some(size)
+}
+
+/// `folder_size_or_stop`, from fsd's index when it has all of `dir` (`fsd::folder_size`): only
+/// the folders whose contents fsd leaves out (`target`, `.git` …) are walked, which may still be
+/// most of it. `indexed` is told fsd's part first, files and bytes, when there are such folders
+/// left to walk. Files fsd's exclusions leave out one at a time (`.DS_Store`) aren't counted.
+pub fn folder_size_indexed_or_stop(
+    dir: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+    indexed: impl FnOnce((u64, u64)),
+) -> Option<(u64, u64)> {
+    #[cfg(feature = "fsd")]
+    if let Some(s) = crate::fsd::folder_size(&crate::platform::app_path(dir)) {
+        let mut total = (s.files, s.bytes);
+        if s.skipped.is_empty() {
+            return Some(total);
+        }
+        indexed(total);
+        let (f, b) = folders_size_or_stop(&s.skipped, stop)?;
+        total = (total.0 + f, total.1 + b);
+        return Some(total);
+    }
+    #[cfg(not(feature = "fsd"))]
+    let _ = indexed;
+    folder_size_or_stop(dir, stop)
 }
 
 /// `folder_size` by a look at each entry, on every core: everywhere but a Mac, and on one for

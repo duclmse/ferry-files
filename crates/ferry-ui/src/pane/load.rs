@@ -161,8 +161,8 @@ impl Pane {
                         this.global = None;
                         this.listed = None;
                         this.refilter();
-                        if let Some((q, found, complete)) = this.pending_found.take() {
-                            this.put_found(q, found, complete);
+                        if let Some((q, found, next, took)) = this.pending_found.take() {
+                            this.put_found(q, found, next, took);
                         }
                         if let Some(r) = this.reopen.take() {
                             this.reopen_now(r, cx);

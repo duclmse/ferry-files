@@ -226,20 +226,8 @@ const SAME_SIZE_TIME: Duration = Duration::from_secs(60);
 const SAME_SIZE_PAGE: u32 = 10_000;
 
 async fn same_size_in(dir: &str, min_size: u64, max: usize) -> Option<Vec<Entry>> {
-    use fs_protocol::ipc_protocol::RootState;
     let native = crate::platform::native(dir).to_string_lossy().into_owned();
-    let mut fsd = Client::connect().await.ok()?;
-    let Response::Roots(r) = fsd.request(Request::Roots).await.ok()? else {
-        return None;
-    };
-    let ready = r
-        .roots
-        .iter()
-        .zip(&r.status)
-        .any(|(root, s)| s.state == RootState::Ready && covers(root, &native));
-    if !r.crawled || !ready {
-        return None;
-    }
+    let mut fsd = covering(&native).await?;
     let query = format!(
         "{} sizedupe: file: size:>={}",
         scope_term(&native)?,
@@ -275,6 +263,226 @@ async fn same_size_in(dir: &str, min_size: u64, max: usize) -> Option<Vec<Entry>
             return Some(out);
         }
     }
+}
+
+/// A connection to fsd when it has indexed all of `native` (the computer's path): it's running,
+/// speaks this protocol, has crawled once, and a watch path holding `native` is ready. None
+/// otherwise, for the caller to look at the disk itself.
+async fn covering(native: &str) -> Option<Client> {
+    use fs_protocol::ipc_protocol::RootState;
+    let mut fsd = Client::connect().await.ok()?;
+    let Response::Roots(r) = fsd.request(Request::Roots).await.ok()? else {
+        return None;
+    };
+    let ready = r
+        .roots
+        .iter()
+        .zip(&r.status)
+        .any(|(root, s)| s.state == RootState::Ready && covers(root, native));
+    (r.crawled && ready).then_some(fsd)
+}
+
+/// A folder's contents as fsd's index has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSize {
+    /// Files at any depth.
+    pub files: u64,
+    /// Their bytes.
+    pub bytes: u64,
+    /// Folders in it whose contents fsd leaves out (its exclusions: `target`, `.git` …), the
+    /// computer's paths: not counted, for the caller to measure.
+    pub skipped: Vec<std::path::PathBuf>,
+}
+
+/// How long fsd has to sum a folder.
+const FOLDER_SIZE_TIME: Duration = Duration::from_secs(30);
+
+/// How many files `dir` (an app path on the computer) holds at any depth, and their bytes, from
+/// fsd's index, without walking it. None when fsd can't say for all of `dir` (it isn't running,
+/// is older, doesn't index it, is still crawling it, or won't show it), so the caller walks it.
+pub fn folder_size(dir: &str) -> Option<FolderSize> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        tokio::time::timeout(FOLDER_SIZE_TIME, folder_size_in(dir))
+            .await
+            .ok()
+            .flatten()
+    })
+}
+
+async fn folder_size_in(dir: &str) -> Option<FolderSize> {
+    let native = crate::platform::native(dir).to_string_lossy().into_owned();
+    let mut fsd = covering(&native).await?;
+    let Response::FolderSize(r) = fsd
+        .request(Request::FolderSize { path: native })
+        .await
+        .ok()?
+    else {
+        return None;
+    };
+    (r.indexed || !r.skipped.is_empty()).then(|| FolderSize {
+        files: r.files,
+        bytes: r.bytes,
+        skipped: r.skipped.into_iter().map(Into::into).collect(),
+    })
+}
+
+/// What fsd found under a folder (`find_under`).
+pub struct Under {
+    pub entries: Vec<Entry>,
+    /// False when there were more than asked for, or time ran out.
+    pub complete: bool,
+}
+
+/// Hits asked for at a time by `find_under`, most of which `keep` may drop.
+const UNDER_PAGE: u32 = 2_000;
+
+/// Up to `max` of the files and folders under `dir` (an app path on the computer) that fsd finds
+/// for `text` (its syntax) and `keep` takes, from fsd's index: a pane's search of its folder,
+/// without walking it. Hidden items, and everything in a hidden folder, are left out unless
+/// `hidden`, as a walk leaves them. `text` only narrows what fsd sends; `keep` decides. None
+/// when fsd can't say for all of `dir` (see `folder_size`), can't read `text`, or `dir` is in a
+/// folder fsd's exclusions leave out, so the caller walks it. fsd leaves out its exclusions'
+/// folders' contents (`target`, `.git` …) where a walk would look.
+pub fn find_under(
+    dir: &str,
+    text: &str,
+    hidden: bool,
+    keep: impl Fn(&Entry) -> bool,
+    max: usize,
+    time: Duration,
+) -> Option<Under> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    let start = std::time::Instant::now();
+    rt.block_on(async {
+        tokio::time::timeout(
+            time,
+            find_under_in(dir, text, hidden, &keep, max, start, time),
+        )
+        .await
+        .ok()
+        .flatten()
+    })
+}
+
+async fn find_under_in(
+    dir: &str,
+    text: &str,
+    hidden: bool,
+    keep: &dyn Fn(&Entry) -> bool,
+    max: usize,
+    start: std::time::Instant,
+    time: Duration,
+) -> Option<Under> {
+    let native = crate::platform::native(dir).to_string_lossy().into_owned();
+    let mut fsd = covering(&native).await?;
+    let text = fs_protocol::query_paths::expand(text.trim());
+    let query = format!("{} {}", scope_term(&native)?, text)
+        .trim()
+        .to_string();
+    let inside = format!(
+        "{}{}",
+        native.trim_end_matches(std::path::MAIN_SEPARATOR),
+        std::path::MAIN_SEPARATOR
+    );
+    let mut seen_hidden = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    let mut offset = 0;
+    loop {
+        // The page's time is left for the next: a slow one ends with what was found.
+        if start.elapsed() >= time.saturating_sub(Duration::from_secs(1)) {
+            return Some(Under {
+                entries: out,
+                complete: false,
+            });
+        }
+        let (hits, _) = page(&mut fsd, &query, offset, UNDER_PAGE).await.ok()?;
+        let full = hits.len() as u32 >= UNDER_PAGE;
+        offset += hits.len() as u32;
+        for h in hits {
+            if h.archive_path.is_some() || !starts_with(&h.path, &inside) {
+                continue;
+            }
+            let e = Entry {
+                path: app_path(Path::new(&h.path)),
+                name: h.name,
+                hidden: h.attrib_bitmask & fs_protocol::attrib::HIDDEN != 0,
+                dir: h.is_dir,
+                size: h.size_bytes,
+                mtime: h.mtime,
+            };
+            if !keep(&e) || (!hidden && hidden_below(&native, &h.path, &mut seen_hidden)) {
+                continue;
+            }
+            if out.len() >= max {
+                return Some(Under {
+                    entries: out,
+                    complete: false,
+                });
+            }
+            out.push(e);
+        }
+        if !full {
+            break;
+        }
+    }
+    // Nothing, when `dir` is in a folder whose contents fsd leaves out, isn't an answer.
+    if out.is_empty() {
+        let Response::FolderSize(r) = fsd
+            .request(Request::FolderSize {
+                path: native.clone(),
+            })
+            .await
+            .ok()?
+        else {
+            return None;
+        };
+        if !r.indexed
+            || r.skipped.iter().any(|s| {
+                s.trim_end_matches(std::path::MAIN_SEPARATOR)
+                    == native.trim_end_matches(std::path::MAIN_SEPARATOR)
+            })
+        {
+            return None;
+        }
+    }
+    Some(Under {
+        entries: out,
+        complete: true,
+    })
+}
+
+/// Whether `path`, or a folder between `dir` and it, is hidden (`local::hidden_on_disk`), as a
+/// walk of `dir` that skips hidden items would never reach it. Folders already looked at are in
+/// `seen`.
+fn hidden_below(
+    dir: &str,
+    path: &str,
+    seen: &mut std::collections::HashMap<std::path::PathBuf, bool>,
+) -> bool {
+    let dir = Path::new(dir);
+    let mut at = Some(Path::new(path));
+    while let Some(p) = at.filter(|p| *p != dir && p.starts_with(dir)) {
+        let hidden = match seen.get(p) {
+            Some(&h) => h,
+            None => {
+                let h = crate::local::hidden_on_disk(p);
+                seen.insert(p.to_path_buf(), h);
+                h
+            }
+        };
+        if hidden {
+            return true;
+        }
+        at = p.parent();
+    }
+    false
 }
 
 /// How far fsd's index is, for Settings > Search.
@@ -605,6 +813,28 @@ fn plain_query_error(e: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hit_under_a_hidden_folder_is_hidden() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("top");
+        std::fs::create_dir_all(top.join(".cache/deep")).unwrap();
+        std::fs::create_dir_all(top.join("seen")).unwrap();
+        let (dir, s) = (top.to_str().unwrap(), |p: &str| {
+            top.join(p).to_string_lossy().into_owned()
+        });
+        let mut seen = std::collections::HashMap::new();
+        assert!(hidden_below(dir, &s(".cache/deep/a.txt"), &mut seen));
+        assert!(hidden_below(dir, &s(".cache"), &mut seen));
+        assert!(!hidden_below(dir, &s("seen/a.txt"), &mut seen));
+        // The searched folder may be a hidden one itself: what's in it is asked for.
+        let inner = top.join(".cache");
+        assert!(!hidden_below(
+            inner.to_str().unwrap(),
+            &s(".cache/deep/a.txt"),
+            &mut seen
+        ));
+    }
 
     #[test]
     fn notices_gather() {

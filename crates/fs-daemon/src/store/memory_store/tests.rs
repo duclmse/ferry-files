@@ -138,6 +138,43 @@ fn paths_under_returns_subtree() {
 }
 
 #[test]
+fn folder_totals_sum_files_at_any_depth() {
+    let store = make_store();
+    let dir = |p: &str| FileRecord {
+        is_dir: true,
+        size_bytes: 0,
+        extension: None,
+        ..sample(p)
+    };
+    for d in ["/root", "/root/a", "/root/a/b", "/root/empty", "/root/c"] {
+        store.upsert_file(&dir(d));
+    }
+    store.upsert_file(&sample("/root/a/x.rs"));
+    store.upsert_file(&FileRecord {
+        size_bytes: 5_000_000_000,
+        ..sample("/root/a/b/big.rs")
+    });
+    store.upsert_file(&sample("/root/c/z.zip"));
+    store.upsert_file(&FileRecord {
+        archive_path: Some("/root/c/z.zip".into()),
+        ..sample("/root/c/z.zip!/in.rs")
+    });
+    store.upsert_file(&sample("/other/w.rs"));
+    let t = store.folder_totals("/ROOT/");
+    assert_eq!((t.files, t.folders), (3, 4), "{t:?}");
+    assert_eq!(
+        t.bytes,
+        5_000_000_000 + 2 * 1024,
+        "wide sizes are read whole"
+    );
+    assert!(t.indexed);
+    assert_eq!(t.bare, vec!["/root/empty".to_owned()]);
+    let all = store.folder_totals("/");
+    assert_eq!(all.files, 4);
+    assert!(!store.folder_totals("/nowhere").indexed);
+}
+
+#[test]
 fn like_match_wildcards() {
     assert!(like_match("hello world", "%world"));
     assert!(like_match("hello world", "hello%"));

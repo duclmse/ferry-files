@@ -124,6 +124,44 @@ pub fn narrowed_to(e: &Entry, (k, s, t): (usize, usize, usize), now: i64) -> boo
         && (days >= 0 || e.mtime < now + days * day)
 }
 
+/// fsd's query for a folder search of `q` with the find options `o` and the kind, size and date
+/// `narrow`, the folder aside (`fsd::find_under`): it only narrows what fsd sends, as
+/// `Query::fits` and `narrowed_to` still decide, so a term fsd can't take is left out. None when
+/// `q` has a character fsd's syntax reads as its own (`| ! < > " :`), which would have it find
+/// less than the walk: the folder is walked then.
+pub fn fsd_text(
+    q: &str,
+    o: crate::find::FindOpts,
+    (k, s, _): (usize, usize, usize),
+) -> Option<String> {
+    let q = q.trim();
+    if !o.regex && q.contains(['|', '!', '<', '>', '"', ':']) {
+        return None;
+    }
+    let mut terms = vec![if o == Default::default() {
+        q.to_string()
+    } else {
+        crate::fsd_query::fsd_query(q, o)
+    }];
+    match KINDS.get(k).map_or(&[][..], |x| x.1) {
+        [] => {}
+        ["/"] => terms.push("folder:".into()),
+        exts => terms.push(format!("file: ext:{}", exts.join(";"))),
+    }
+    match SIZES.get(s) {
+        Some((_, Some(min), _)) => terms.push(format!("file: size:>={min}")),
+        Some((_, None, Some(_))) => terms.push("file:".into()),
+        _ => {}
+    }
+    Some(
+        terms
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// How `walk` goes through a folder.
 pub struct Walk {
     /// Takes hidden items, and goes into hidden folders.
@@ -228,5 +266,38 @@ pub fn find_where(
             entries: vec![],
             complete: true,
         },
+    }
+}
+
+#[cfg(test)]
+mod fsd_text_tests {
+    use super::fsd_text;
+    use crate::find::FindOpts;
+
+    #[test]
+    fn the_filter_becomes_fsd_words() {
+        let plain = FindOpts::default();
+        assert_eq!(
+            fsd_text(" ferr sh ", plain, (0, 0, 0)).as_deref(),
+            Some("ferr sh")
+        );
+        assert_eq!(
+            fsd_text("a", plain, (1, 0, 0)).as_deref(),
+            Some("a folder:")
+        );
+        assert_eq!(
+            fsd_text("a", plain, (3, 0, 0)).as_deref(),
+            Some("a file: ext:mp4;m4v;mov;webm;3gp;mkv;avi")
+        );
+        assert_eq!(
+            fsd_text("a", plain, (0, 3, 0)).as_deref(),
+            Some(format!("a file: size:>={}", 100 * super::MB).as_str())
+        );
+        assert_eq!(fsd_text("a", plain, (0, 1, 0)).as_deref(), Some("a file:"));
+        assert_eq!(fsd_text("", plain, (1, 0, 0)).as_deref(), Some("folder:"));
+        // fsd would read these as its own syntax; the walk finds them as typed.
+        for q in ["a|b", "!a", "a<b", "\"a\"", "c:"] {
+            assert_eq!(fsd_text(q, plain, (0, 0, 0)), None, "{q}");
+        }
     }
 }

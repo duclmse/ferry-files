@@ -54,7 +54,7 @@ search, from the user's own environment rather than that of the account fsd runs
 as (`fs_protocol::query_paths`): `~` at the start of a path is the home folder,
 and environment variables are written as the system writes them, `%NAME%` on
 Windows and `$NAME` or `${NAME}` elsewhere. Only paths are touched: the value of
-`parent:` (`dir:`, `infolder:`, `nosubfolders:`), `under:` and `archiveof:`, and a term
+`parent:` (`dir:`), `under:` (`ancestor:`) and `archiveof:`, and a term
 containing `/` or `\`, so `parent:~/Documents`, `~/src/*.rs` and
 `%APPDATA%\Code` work, while `~notes`, `$HOME` alone, `regex:` patterns and
 `content:` text stay as typed. Variables that aren't set stay as typed too. A
@@ -66,6 +66,10 @@ modifier). With `path:` they match the whole path, so `path: */src/*.rs` finds
 `.rs` files anywhere under a `src` directory (`*` also matches `/`).
 
 ### 1.3 Modifiers
+
+Keywords, modifiers and functions alike, ignore case and hyphens, as
+Everything's do: `no-path:` is `nopath:`, `parent-count:` is `parentcount:`.
+A word whose keyword is none of them is searched as typed (`a-b:c`).
 
 A modifier applies to the term after it (`case: Foo`) or to a value attached to
 it (`case:Foo`, `archive:*.rs`). `dir:` and `regex:` with an attached value are
@@ -116,13 +120,13 @@ functions instead (`dir:` is then `parent:`), and a single letter with a value
 | Function           | Aliases                              | Description                                                                                                                 |
 | ------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | `ext:<list>`       |                                      | Extension, semicolon-delimited: `ext:jpg;png;gif`                                                                           |
-| `parent:<path>`    | `infolder:`, `nosubfolders:`, `dir:` | Files in exactly this folder, not its subfolders. Ignores ASCII case, so `parent:c:\windows` finds `C:\Windows\notepad.exe` |
-| `under:<path>`     |                                      | Everything inside this folder and its subfolders, not the folder itself: a path prefix ending in a separator, ignoring ASCII case. An fsd addition |
+| `parent:<path>`    | `dir:`                               | Files in exactly this folder, not its subfolders. Ignores ASCII case, so `parent:c:\windows` finds `C:\Windows\notepad.exe` |
+| `under:<path>`     | `ancestor:`                          | Everything inside this folder and its subfolders, not the folder itself: a path prefix ending in a separator, ignoring ASCII case. Everything 1.5 calls it `ancestor:` |
 | `child:<name>`     |                                      | Folders containing a child with this name                                                                                   |
 | `startwith:<text>` | `startswith:`                        | Filename starts with text (ignores case unless `case:`)                                                                     |
 | `endwith:<text>`   | `endswith:`                          | Filename ends with text (ignores case unless `case:`)                                                                       |
 | `len:<n>`          | `length:`                            | Filename length in characters; `len:5..10` for a range                                                                      |
-| `depth:<n>`        | `parents:`                           | Folder depth from root; `depth:1..2` for a range                                                                            |
+| `depth:<n>`        | `parents:`, `parent-count:`          | Folder depth from root; `depth:1..2` for a range                                                                            |
 | `root:`            |                                      | Top-level entries (one level below the filesystem root)                                                                     |
 
 #### Attribute Functions

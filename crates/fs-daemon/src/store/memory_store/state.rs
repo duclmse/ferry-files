@@ -827,6 +827,11 @@ impl IndexState {
         })
     }
 
+    /// Whether anything live is directly in entry `i`.
+    pub(super) fn has_live_child(&self, i: u32) -> bool {
+        self.linked(i).any(|c| self.is_live(c))
+    }
+
     /// The live entries directly in folder `dir`: what `e.under(dir) ==
     /// Some(true)` picks, found from `dir`'s links and the few entries with
     /// no parent rather than by reading every entry.

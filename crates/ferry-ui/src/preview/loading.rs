@@ -17,7 +17,10 @@ impl Preview {
         if let Some(stop) = self.dir_stop.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             // Stopped part way, it's counted again when asked.
-            if matches!(self.dir_size, Some((_, None))) {
+            if matches!(
+                self.dir_size,
+                Some((_, None | Some(Counted { more: true, .. })))
+            ) {
                 self.dir_size = None;
             }
         }
@@ -326,19 +329,37 @@ impl Preview {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.dir_stop = Some(stop.clone());
         let (path, dir) = (e.path.clone(), ferry_core::platform::native(&e.path));
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Counted>();
+        let counting = cx.background_executor().spawn(async move {
+            let first = |(files, bytes)| {
+                let _ = tx.unbounded_send(Counted {
+                    files,
+                    bytes,
+                    more: true,
+                });
+            };
+            let size = ferry_core::settings::folder_size_indexed_or_stop(&dir, &stop, first);
+            if let Some((files, bytes)) = size {
+                let _ = tx.unbounded_send(Counted {
+                    files,
+                    bytes,
+                    more: false,
+                });
+            }
+        });
         cx.spawn(async move |this, cx| {
-            let size = cx
-                .background_executor()
-                .spawn(async move { ferry_core::settings::folder_size_or_stop(&dir, &stop) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let (Some(size), Some((p, counted))) = (size, this.dir_size.as_mut()) {
-                    if *p == path {
-                        *counted = Some(size);
-                        cx.notify();
+            use futures::StreamExt;
+            while let Some(c) = rx.next().await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some((p, counted)) = this.dir_size.as_mut() {
+                        if *p == path {
+                            *counted = Some(c);
+                            cx.notify();
+                        }
                     }
-                }
-            });
+                });
+            }
+            counting.await;
         })
         .detach();
         cx.notify();

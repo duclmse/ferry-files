@@ -14,18 +14,19 @@ pub(super) const FILTER_HINT: &str = "Filter by name; Enter searches the subfold
 
 impl Pane {
     /// Shows what fsd found for `query` (anywhere on the computer) in place of the folder, once
-    /// the folder being listed is in.
+    /// the folder being listed is in; `next`, where fsd's next page starts, for Load more.
     pub fn show_found(
         &mut self,
         query: String,
         found: Vec<Entry>,
-        complete: bool,
+        next: Option<u32>,
+        took: Option<std::time::Duration>,
         cx: &mut Context<Self>,
     ) {
         if self.loading {
-            self.pending_found = Some((query, found, complete));
+            self.pending_found = Some((query, found, next, took));
         } else {
-            self.put_found(query, found, complete);
+            self.put_found(query, found, next, took);
         }
         cx.notify();
     }
@@ -38,7 +39,9 @@ impl Pane {
             Reopen::Search(q) => {
                 // A Search tab from the start, empty while fsd answers.
                 self.found = Some((q.clone(), false));
+                self.found_took = None;
                 self.global = Some(q.clone());
+                self.found_next = None;
                 self.found_all.clear();
                 self.place(vec![]);
                 self.searching = true;
@@ -49,10 +52,12 @@ impl Pane {
                         .spawn(async move {
                             // Run again just after a change made from the tab, fsd may not have
                             // seen it yet: what's gone isn't shown.
-                            fsd_find(&ask, 0).map(|(mut found, next)| {
-                                found.retain(|e| platform::native(&e.path).exists());
-                                (found, next)
-                            })
+                            crate::palette::timed(|| fsd_find(&ask, 0)).map(
+                                |((mut found, next), took)| {
+                                    found.retain(|e| platform::native(&e.path).exists());
+                                    (found, next, took)
+                                },
+                            )
                         })
                         .await;
                     let _ = this.update(cx, |this, cx| {
@@ -61,7 +66,7 @@ impl Pane {
                         }
                         this.searching = false;
                         match got {
-                            Ok((found, next)) => this.put_found(q, found, next.is_none()),
+                            Ok((found, next, took)) => this.put_found(q, found, next, Some(took)),
                             Err(e) => {
                                 this.notice = Some(Notice::Error(format!(
                                     "Couldn't search for {q} again: {e}"
@@ -80,6 +85,7 @@ impl Pane {
                     self.place(vec![]);
                 }
                 self.found = Some((l.title.to_string(), true));
+                self.found_took = None;
                 self.listed = Some(l.clone());
                 self.searching = true;
                 let dev = self.dev.clone();
@@ -177,9 +183,18 @@ impl Pane {
         cx.notify();
     }
 
-    pub(super) fn put_found(&mut self, query: String, found: Vec<Entry>, complete: bool) {
-        let n = found.len();
+    pub(super) fn put_found(
+        &mut self,
+        query: String,
+        found: Vec<Entry>,
+        next: Option<u32>,
+        took: Option<std::time::Duration>,
+    ) {
+        let complete = next.is_none();
+        self.found_took = took;
         self.found = Some((query.clone(), complete));
+        self.found_next = next;
+        self.loading_more = false;
         self.in_folder = None;
         self.listed = None;
         self.global = Some(query.clone());
@@ -188,13 +203,97 @@ impl Pane {
         self.place_found();
         self.selected.clear();
         self.cursor = None;
+        self.say_found();
+    }
+
+    /// How many fsd found, in the notice over a Search tab.
+    fn say_found(&mut self) {
+        let Some(query) = self.global.clone() else {
+            return;
+        };
         self.notice = Some(Notice::Found(
             format!(
-                "{n} found on this computer for {query}{}.",
-                if complete { "" } else { " (the first ones)" }
+                "{} found on this computer for {query}{}.",
+                grouped(self.found_all.len() as u64),
+                if self.found_next.is_none() {
+                    ""
+                } else {
+                    " (the first ones)"
+                }
             ),
-            query.clone(),
+            query,
         ));
+    }
+
+    /// Adds fsd's next page of a Search tab's results to it.
+    pub(super) fn load_found_more(&mut self, cx: &mut Context<Self>) {
+        let (Some(q), Some(offset), false) =
+            (self.global.clone(), self.found_next, self.loading_more)
+        else {
+            return;
+        };
+        self.loading_more = true;
+        cx.notify();
+        let asked = self.asked;
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn({
+                    let q = q.clone();
+                    async move { crate::palette::timed(|| fsd_find(&q, offset)) }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked || this.global.as_deref() != Some(&q) {
+                    return;
+                }
+                this.loading_more = false;
+                match got {
+                    Ok(((more, next), took)) => {
+                        this.found_took = this.found_took.map(|t| t + took);
+                        // Seen already when the index changed between the pages.
+                        let had: std::collections::HashSet<String> =
+                            this.found_all.iter().map(|e| e.path.clone()).collect();
+                        this.found_all
+                            .extend(more.into_iter().filter(|e| !had.contains(&e.path)));
+                        this.found_next = next;
+                        this.found = Some((q, next.is_none()));
+                        this.place_found();
+                        this.say_found();
+                    }
+                    Err(e) => this.notice = Some(Notice::Error(format!("Couldn't load more: {e}"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Under a Search tab's results while fsd has more: Load more, the list's width.
+    pub(super) fn found_more_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.found_next.filter(|_| self.global.is_some())?;
+        let t = theme(cx);
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .px_2()
+                .py_1p5()
+                .border_t_1()
+                .border_color(t.line)
+                .text_xs()
+                .debug_selector(|| "found-more".into())
+                .child(crate::widgets::wide_word_button(
+                    "found-more",
+                    if self.loading_more {
+                        "Loading more…".to_string()
+                    } else {
+                        format!("Load {} more", grouped(FSD_PAGE as u64))
+                    },
+                    t,
+                    cx.listener(|this, _, _, cx| this.load_found_more(cx)),
+                )),
+        )
     }
 
     /// Shows what a script listed (`ferry.show`) in place of the folder, which needn't have been
@@ -208,6 +307,7 @@ impl Pane {
         self.global = None;
         self.in_folder = None;
         self.found = Some((list.title.clone(), true));
+        self.found_took = None;
         self.listed = Some(Listed {
             title: list.title.into(),
             paths: Arc::new(list.entries.iter().map(|e| e.path.clone()).collect()),
@@ -699,35 +799,41 @@ impl Pane {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    match dev.search(&dir, &q, o.regex, o.case, false, SEARCH_MAX) {
-                        Some(r) => r.map_err(|e| e.to_string()),
-                        None => {
-                            use ferry_core::files::find::Query;
-                            let query = if o == Default::default() {
-                                Query::text(&q)
-                            } else {
-                                Query::Filter(
-                                    ferry_core::find::NameFilter::new(&q, o)
-                                        .map_err(|e| format!("Not a pattern: {e}"))?,
-                                )
-                            };
-                            // The kind, size and date are taken while walking, so the first
-                            // ones found all fit them as well as the name.
-                            let now = chrono::Utc::now().timestamp();
-                            let m = ferry_core::files::find::find_where(
-                                &dev,
-                                &dir,
-                                |e| {
+                    crate::palette::timed(|| {
+                        match dev.search(&dir, &q, o.regex, o.case, false, SEARCH_MAX) {
+                            Some(r) => r.map_err(|e| e.to_string()),
+                            None => {
+                                use ferry_core::files::find::Query;
+                                let query = if o == Default::default() {
+                                    Query::text(&q)
+                                } else {
+                                    Query::Filter(
+                                        ferry_core::find::NameFilter::new(&q, o)
+                                            .map_err(|e| format!("Not a pattern: {e}"))?,
+                                    )
+                                };
+                                // The kind, size and date are taken while looking, so the first
+                                // ones found all fit them as well as the name.
+                                let now = chrono::Utc::now().timestamp();
+                                let keep = |e: &ferry_core::device::Entry| {
                                     query.fits(&e.name)
                                         && ferry_core::files::find::narrowed_to(e, narrow, now)
-                                },
-                                false,
-                                SEARCH_MAX,
-                                SEARCH_TIME,
-                            );
-                            Ok((m.entries, m.complete))
+                                };
+                                if let Some(found) = indexed(&dev, &dir, &q, o, narrow, &keep) {
+                                    return Ok(found);
+                                }
+                                let m = ferry_core::files::find::find_where(
+                                    &dev,
+                                    &dir,
+                                    keep,
+                                    false,
+                                    SEARCH_MAX,
+                                    SEARCH_TIME,
+                                );
+                                Ok((m.entries, m.complete))
+                            }
                         }
-                    }
+                    })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -736,7 +842,8 @@ impl Pane {
                 }
                 this.searching = false;
                 match found {
-                    Ok((mut entries, complete)) => {
+                    Ok(((mut entries, complete), took)) => {
+                        this.found_took = Some(took);
                         folder::sort(&mut entries, this.sort);
                         this.found = Some((text, complete));
                         this.found_all = entries;
@@ -1071,15 +1178,50 @@ impl Pane {
 /// What the kind (0), size (1) and time (2) choices are.
 const NARROW_TITLES: [&str; 3] = ["Kind of item", "Size", "Date modified"];
 
+/// How many of fsd's results a Search tab reads at a time.
+const FSD_PAGE: u32 = 200;
+
 /// A page of what fsd finds for `q` anywhere on the computer, from its `offset`th, and where the
 /// next page starts.
 #[cfg(feature = "fsd")]
 fn fsd_find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
-    let f = ferry_core::fsd::find(q, offset, 200)?;
+    let f = ferry_core::fsd::find(q, offset, FSD_PAGE)?;
     Ok((f.entries, f.next))
 }
 
 #[cfg(not(feature = "fsd"))]
 fn fsd_find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
     Err("This build can't search with Ferry Service: build it with --features fsd.".into())
+}
+
+/// The folder search from fsd's index, when the folder is on the computer and fsd has all of it
+/// (`fsd::find_under`): `keep` decides, fsd's query only narrows what it sends. The items and
+/// whether they're all; None to walk.
+#[cfg(feature = "fsd")]
+fn indexed(
+    dev: &ferry_core::device::Device,
+    dir: &str,
+    q: &str,
+    o: ferry_core::find::FindOpts,
+    narrow: (usize, usize, usize),
+    keep: &dyn Fn(&ferry_core::device::Entry) -> bool,
+) -> Option<(Vec<ferry_core::device::Entry>, bool)> {
+    if dev.kind() != "pc" || ferry_core::inside::is_inside(dir) {
+        return None;
+    }
+    let text = ferry_core::files::find::fsd_text(q, o, narrow)?;
+    let u = ferry_core::fsd::find_under(dir, &text, false, keep, SEARCH_MAX, SEARCH_TIME)?;
+    Some((u.entries, u.complete))
+}
+
+#[cfg(not(feature = "fsd"))]
+fn indexed(
+    _: &ferry_core::device::Device,
+    _: &str,
+    _: &str,
+    _: ferry_core::find::FindOpts,
+    _: (usize, usize, usize),
+    _: &dyn Fn(&ferry_core::device::Entry) -> bool,
+) -> Option<(Vec<ferry_core::device::Entry>, bool)> {
+    None
 }

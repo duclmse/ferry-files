@@ -376,9 +376,11 @@ impl Pane {
         let t = theme(cx);
         // Closed groups' items count too.
         let n = self.entries.len() + self.folded_out;
-        let mut words = match n {
-            1 => "1 item".to_string(),
-            n => format!("{n} items"),
+        let mut words = match (n, self.found.as_ref().and(self.found_took)) {
+            // A search's results say how long it took.
+            (n, Some(took)) => format!("{n} found in {}", super::super::helpers::took_text(took)),
+            (1, None) => "1 item".to_string(),
+            (n, None) => format!("{n} items"),
         };
         let (count, bytes) = self.chosen_totals();
         if count > 0 {

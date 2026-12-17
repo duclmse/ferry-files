@@ -12,7 +12,7 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon_button, toggle_button, word_button};
+use crate::widgets::{icon_button, toggle_button};
 use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
 use gpui::{
@@ -74,13 +74,16 @@ pub struct Choice {
 pub enum PaletteEvent {
     Close,
     Run(Cmd),
-    /// Show what fsd found in a tab of its own: its query, what's found so far, and whether
-    /// that's all of it.
+    /// Show what fsd found in a tab of its own: its query, what's found so far, and where the
+    /// rest starts.
     #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
     OpenTab {
         query: String,
         found: Vec<Entry>,
-        complete: bool,
+        /// Where fsd's next page starts; None when it's all there.
+        next: Option<u32>,
+        /// How long fsd took for what's found.
+        took: std::time::Duration,
     },
 }
 
@@ -100,6 +103,8 @@ pub struct PaletteView {
     /// Where fsd's next page starts, and whether it's being asked for.
     next: Option<u32>,
     more_busy: bool,
+    /// How long fsd took for the pages shown, all together.
+    took: std::time::Duration,
     opts: FindOpts,
     inside: bool,
     at: usize,
@@ -315,6 +320,7 @@ impl PaletteView {
             asked: 0,
             next: None,
             more_busy: false,
+            took: Default::default(),
             opts,
             inside,
             at: 0,
@@ -530,14 +536,15 @@ impl PaletteView {
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
-                .spawn(async move { find(&q, 0) })
+                .spawn(async move { timed(|| find(&q, 0)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked != asked {
                     return;
                 }
                 match got {
-                    Ok((found, next)) => {
+                    Ok(((found, next), took)) => {
+                        this.took = took;
                         // Commands listed, an empty find says nothing.
                         this.finding = (found.is_empty() && this.cmds.is_empty())
                             .then(|| "Nothing found.".to_string());
@@ -565,7 +572,7 @@ impl PaletteView {
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
-                .spawn(async move { find(&q, offset) })
+                .spawn(async move { timed(|| find(&q, offset)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked != asked {
@@ -573,7 +580,8 @@ impl PaletteView {
                 }
                 this.more_busy = false;
                 match got {
-                    Ok((found, next)) => {
+                    Ok(((found, next), took)) => {
+                        this.took += took;
                         this.found.extend(found);
                         this.next = next;
                         this.shown = (0..this.found.len()).collect();
@@ -597,7 +605,8 @@ impl PaletteView {
         cx.emit(PaletteEvent::OpenTab {
             query,
             found: std::mem::take(&mut self.found),
-            complete: self.next.is_none(),
+            next: self.next,
+            took: self.took,
         });
     }
 
@@ -779,6 +788,12 @@ impl PaletteView {
     }
 }
 
+/// What `f` found and how long it took: a search's time, shown beside its results.
+pub(crate) fn timed<T, E>(f: impl FnOnce() -> Result<T, E>) -> Result<(T, std::time::Duration), E> {
+    let start = std::time::Instant::now();
+    f().map(|r| (r, start.elapsed()))
+}
+
 /// A page of what fsd finds for `q`, from its `offset`th, and where the next one starts.
 #[cfg(feature = "fsd")]
 fn find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
@@ -865,27 +880,21 @@ impl Render for PaletteView {
                 ))
         };
         // Below what fsd found: the rest of it.
-        let files_row = (self.files.is_some() && self.next.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .px_1()
-                .child(div().flex_1())
-                .child(word_button(
-                    "pal-more",
-                    None,
-                    if self.more_busy {
-                        "Finding more…".to_string()
-                    } else {
-                        format!("Show {FIND_PAGE} more")
-                    },
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.more(cx)),
-                ))
-        });
+        let files_row =
+            (self.files.is_some() && self.next.is_some()).then(|| {
+                div().flex().flex_row().items_center().px_1().child(
+                    crate::widgets::wide_word_button(
+                        "pal-more",
+                        if self.more_busy {
+                            "Loading more…".to_string()
+                        } else {
+                            format!("Load {FIND_PAGE} more")
+                        },
+                        t,
+                        cx.listener(|this, _, _, cx| this.more(cx)),
+                    ),
+                )
+            });
         // Under the field: what the word being typed can become, the first taken with Tab.
         let hints_row = self.hints.as_ref().map(|c| {
             div()

@@ -132,7 +132,9 @@ impl Parser {
 
             // Split on first colon
             if let Some(colon) = tok.find(':') {
-                let kw = tok[..colon].to_ascii_lowercase();
+                let written = tok[..colon].to_ascii_lowercase();
+                // Everything lets a name's hyphens out: `no-path:` is `nopath:`.
+                let kw = written.replace('-', "");
                 let raw_val = tok[colon + 1..].to_owned();
 
                 if let Some(m) = modifier_from_kw(&kw, &raw_val) {
@@ -152,7 +154,7 @@ impl Parser {
                 };
 
                 // Function or type macro - build expression and return
-                return build_predicate(&kw, &val, mods);
+                return build_predicate(&kw, &written, &val, mods);
             }
 
             // Plain word - Term predicate

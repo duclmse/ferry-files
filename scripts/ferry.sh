@@ -1093,6 +1093,18 @@ value() {
 
 running() { [ -n "$(value data_dir)" ]; }
 
+# What fs says when the fsd on this config speaks another protocol (an older service, say), which
+# `running` can't tell from none; empty otherwise. A new fsd started beside it would stop at once.
+# The pid of the fsd daemon running on this config, from the process list: one speaking another
+# protocol doesn't answer `fs info`.
+config_pid() {
+  ps -axo pid=,args= | grep -F -- "--config $config daemon" | grep -v grep | awk '{print $1}' | head -1
+}
+
+other_version() {
+  "${fs[@]}" config get data_dir 2>&1 >/dev/null | grep -F 'protocol version' | head -1 || true
+}
+
 url_of() {
   local bind port
   bind="$(value api.rest_bind)"
@@ -1301,6 +1313,12 @@ if [ "$rebuild_fsd" = 1 ]; then
 elif running; then
   echo "==> fsd is running on this config"
   check_page
+elif [ -n "$(other_version)" ]; then
+  echo "warning: the fsd on this config (pid $(config_pid)) is another build: $(other_version | sed 's/^config error: //')" >&2
+  echo "         No second fsd is started on its index. If it's Ferry Service, install it again in" >&2
+  echo "         Ferry's Settings > Search to run this build; --rebuild-fsd runs a debug fsd on its own" >&2
+  echo "         index and pipe instead." >&2
+  with_page=0
 else
   echo "==> fsd isn't running on this config: starting libs/fsd/bin/fsd"
   start_fsd "$libs/fsd/bin/fsd$ext" keep
@@ -1336,6 +1354,10 @@ fs_cli
 pid=""
 if running; then
   echo "==> fsd is running on this config"
+elif [ -n "$(other_version)" ]; then
+  echo "the fsd on this config (pid $(config_pid)) is another build: $(other_version | sed 's/^config error: //')" >&2
+  echo "Install it again (Ferry's Settings > Search), or give run web another --config." >&2
+  exit 1
 else
   echo "==> fsd isn't running on this config: starting target/debug/fsd"
   (cd "$root" && cargo build -q -p fs-daemon)

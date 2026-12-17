@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 12;
+pub const PROTOCOL_VERSION: u16 = 13;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -111,6 +111,11 @@ pub enum IpcRequest {
     /// copy of that file holds every change so far (`fsd export-index`).
     /// Answered with `IndexSaved`.
     SaveIndex,
+    /// How many files and folders `path` holds at any depth, and the files'
+    /// bytes, summed from the index. Answered with `FolderSize`.
+    FolderSize {
+        path: String,
+    },
 }
 
 /// A change to the daemon's config.
@@ -159,6 +164,25 @@ pub enum IpcResponse {
         path: String,
         entries: u64,
     },
+    FolderSize(FolderSize),
+}
+
+/// A folder's contents, from the index: what the daemon indexes under it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderSize {
+    /// Files at any depth, symlinks counted as files, archive members not.
+    pub files: u64,
+    /// Folders at any depth, the folder itself not.
+    pub folders: u64,
+    /// The files' bytes.
+    pub bytes: u64,
+    /// Folders under `path` (or `path` itself) whose contents the daemon
+    /// leaves out of its index, by its exclusions: a client that wants
+    /// every byte measures these itself. Files left out one at a time by a
+    /// file pattern (`**/.DS_Store`) are not named.
+    pub skipped: Vec<String>,
+    /// Whether the folder was found in the index at all.
+    pub indexed: bool,
 }
 
 /// What tidying the index removed.
@@ -505,7 +529,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x0c\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x0d\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -513,7 +537,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x0c\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x0d\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -521,7 +545,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x0c\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x0d\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 
@@ -694,8 +718,8 @@ mod tests {
     #[test]
     fn version_checked_before_message() {
         // A later version, with a message variant this version doesn't have.
-        let err = decode_payload(b"ZFS1\x0d\x01\x01\x7f").unwrap_err();
-        assert!(matches!(err, DecodeError::VersionMismatch(13)), "{err}");
+        let err = decode_payload(b"ZFS1\x0e\x01\x01\x7f").unwrap_err();
+        assert!(matches!(err, DecodeError::VersionMismatch(14)), "{err}");
         let err = decode_payload(b"XXXX\x09").unwrap_err();
         assert!(matches!(err, DecodeError::BadMagic(_)), "{err}");
     }

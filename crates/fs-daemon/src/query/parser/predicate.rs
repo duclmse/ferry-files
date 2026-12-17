@@ -10,7 +10,8 @@ use crate::query::size::parse_size_value;
 // Build an Expr from a recognised keyword:value token
 // ---------------------------------------------------------------------------
 
-pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Expr> {
+/// `kw` is the keyword without hyphens; `written` is as typed, for a term that is no keyword.
+pub(super) fn build_predicate(kw: &str, written: &str, val: &str, mods: Modifiers) -> Result<Expr> {
     // Type macros
     if let Some(tm) = keyword_to_type_macro(kw) {
         return Ok(Expr::Predicate(Predicate {
@@ -44,8 +45,8 @@ pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Ex
                 .collect();
             Function::Ext(exts)
         }
-        "parent" | "dir" | "infolder" | "nosubfolders" => Function::Parent(val.to_owned()),
-        "under" => Function::Path(folder_prefix(val)?),
+        "parent" | "dir" => Function::Parent(val.to_owned()),
+        "under" | "ancestor" => Function::Path(folder_prefix(kw, val)?),
         "content" | "utf8content" | "ansicontent" => Function::Content(val.to_owned()),
         "root" if val.is_empty() => Function::Depth(CmpOp::Eq, 1),
         // Documented for Everything compatibility but not backed by the index;
@@ -100,7 +101,7 @@ pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Ex
         }
         "sort" => Function::Sort(parse_sort(val)?),
         "len" | "length" => return count_predicate(val, mods, Function::Len),
-        "depth" | "parents" => return count_predicate(val, mods, Function::Depth),
+        "depth" | "parents" | "parentcount" => return count_predicate(val, mods, Function::Depth),
         "attrib" => Function::Attrib(attrib_mask(val)?),
         "child" => Function::Child(val.to_owned()),
         "startwith" | "startswith" => Function::StartWith(val.to_owned()),
@@ -109,7 +110,7 @@ pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Ex
         _ => {
             // Unknown keyword - treat "keyword:value" as a literal term
             return Ok(Expr::Predicate(Predicate {
-                kind: PredicateKind::Term(format!("{kw}:{val}")),
+                kind: PredicateKind::Term(format!("{written}:{val}")),
                 modifiers: mods,
             }));
         }
@@ -127,11 +128,11 @@ pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Ex
 
 /// `under:`'s folder as the path prefix of what is inside it: with its
 /// separator, so `under:/a/b` leaves out `/a/bc`.
-fn folder_prefix(dir: &str) -> Result<String> {
+fn folder_prefix(kw: &str, dir: &str) -> Result<String> {
     if dir.is_empty() {
-        return Err(AppError::Query(
-            "`under:` needs a folder (`under:/home/me`)".into(),
-        ));
+        return Err(AppError::Query(format!(
+            "`{kw}:` needs a folder (`{kw}:/home/me`)"
+        )));
     }
     // A Windows folder (`C:`, `C:/x`, `\\\\server\\share`) is stored with
     // backslashes alone.

@@ -390,13 +390,14 @@ impl Ferry {
                 PaletteEvent::OpenTab {
                     query,
                     found,
-                    complete,
+                    next,
+                    took,
                 } => {
                     this.panel = None;
                     this.open_tab(Some(("pc".into(), places::home())), window, cx);
-                    let (q, f, c) = (query.clone(), found.clone(), *complete);
+                    let (q, f, n, t) = (query.clone(), found.clone(), *next, *took);
                     this.active_pane()
-                        .update(cx, |p, cx| p.show_found(q, f, c, cx));
+                        .update(cx, |p, cx| p.show_found(q, f, n, Some(t), cx));
                 }
             }
             cx.notify();

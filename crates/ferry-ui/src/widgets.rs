@@ -514,6 +514,18 @@ pub fn word_toggle(
         .child(word_button_in(id, None, label, false, fg, t, on_click))
 }
 
+/// [`word_button`] as wide as what it's in, its words in the middle: Load more under a list.
+pub fn wide_word_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    word_button_in(id, None, label, false, t.text, t, on_click)
+        .flex_1()
+        .justify_center()
+}
+
 fn word_button_in(
     id: impl Into<ElementId>,
     i: Option<Icon>,
@@ -522,7 +534,7 @@ fn word_button_in(
     weak_fg: gpui::Rgba,
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let fg = if strong { t.on_accent } else { weak_fg };
     div()
         .id(id)

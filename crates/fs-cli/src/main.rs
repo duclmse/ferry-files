@@ -101,6 +101,16 @@ enum Command {
         json: bool,
     },
 
+    /// Show how many files a folder holds at any depth and their size, from
+    /// the index, and the folders under it the exclusions leave out
+    Size {
+        /// The folder, as the index names it
+        path: std::path::PathBuf,
+        /// Print the answer as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Tidy the index: drop what the config no longer covers (paths the
     /// exclusions leave out, outside every watch path and file list, inside
     /// archives that are gone) and give back the room removed entries hold
@@ -238,6 +248,12 @@ async fn main() {
         Command::Logs { lines, follow } => {
             if let Err(e) = run_logs(cli.config, lines, follow).await {
                 eprintln!("logs error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Command::Size { path, json } => {
+            if let Err(e) = run_size(cli.config, &path, json).await {
+                eprintln!("size error: {e}");
                 std::process::exit(1);
             }
         }
@@ -519,6 +535,43 @@ async fn run_memory(config_path: Option<std::path::PathBuf>, json: bool) -> anyh
         IpcResponse::Memory(m) if json => println!("{}", serde_json::to_string_pretty(&m)?),
         IpcResponse::Memory(m) => print!("{}", memory_lines(&m)),
         other => anyhow::bail!("unexpected answer: {other:?}"),
+    }
+    Ok(())
+}
+
+async fn run_size(
+    config_path: Option<std::path::PathBuf>,
+    path: &std::path::Path,
+    json: bool,
+) -> anyhow::Result<()> {
+    let path = std::path::absolute(path)?.to_string_lossy().into_owned();
+    let mut client = ipc_client_for(config_path).await?;
+    let asked = std::time::Instant::now();
+    let r = match client
+        .request(IpcRequest::FolderSize { path })
+        .await
+        .map_err(said)?
+    {
+        IpcResponse::FolderSize(r) => r,
+        other => anyhow::bail!("unexpected answer: {other:?}"),
+    };
+    let took = asked.elapsed();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r)?);
+        return Ok(());
+    }
+    if !r.indexed && r.skipped.is_empty() {
+        anyhow::bail!("that folder isn't in the index");
+    }
+    println!(
+        "{} files in {} folders, {} ({} ms)",
+        r.files,
+        r.folders,
+        bytes_text(r.bytes),
+        took.as_millis()
+    );
+    for d in &r.skipped {
+        println!("not indexed: {d}");
     }
     Ok(())
 }

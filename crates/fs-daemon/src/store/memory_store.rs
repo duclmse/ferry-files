@@ -27,10 +27,12 @@ mod sort;
 mod state;
 #[cfg(test)]
 mod tests;
+mod totals;
 
 pub use crud::SNAPSHOT;
 use state::IndexState;
 pub use state::MemoryPart;
+pub use totals::FolderTotals;
 
 // ---------------------------------------------------------------------------
 

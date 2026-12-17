@@ -573,15 +573,19 @@ fn children_words((folders, files): (u64, u64)) -> String {
 }
 
 /// A folder's size for its card: "1.2 GB in 3,456 files", or that it's still being counted.
-fn folder_size_words(size: Option<(u64, u64)>) -> String {
-    match size {
-        None => "Counting…".into(),
-        Some((1, bytes)) => format!("{} in 1 file", folder::human_size(bytes)),
-        Some((files, bytes)) => format!(
-            "{} in {} files",
-            folder::human_size(bytes),
-            crate::pane::grouped(files)
-        ),
+fn folder_size_words(size: Option<Counted>) -> String {
+    let Some(c) = size else {
+        return "Counting…".into();
+    };
+    let files = match c.files {
+        1 => "1 file".to_string(),
+        n => format!("{} files", crate::pane::grouped(n)),
+    };
+    let size = folder::human_size(c.bytes);
+    if c.more {
+        format!("At least {size} in {files}, from the index; counting the folders it leaves out…")
+    } else {
+        format!("{size} in {files}")
     }
 }
 
@@ -589,11 +593,18 @@ fn folder_size_words(size: Option<(u64, u64)>) -> String {
 mod size_tests {
     #[test]
     fn a_folder_size_is_said_in_words() {
+        let counted = |files, bytes, more| Some(super::Counted { files, bytes, more });
         assert_eq!(super::folder_size_words(None), "Counting…");
-        let one = super::folder_size_words(Some((1, 10)));
+        let one = super::folder_size_words(counted(1, 10, false));
         assert!(one.ends_with(" in 1 file"), "{one}");
-        let many = super::folder_size_words(Some((12_345, 5_000_000)));
+        let many = super::folder_size_words(counted(12_345, 5_000_000, false));
         assert!(many.ends_with(" in 12,345 files"), "{many}");
+        let part = super::folder_size_words(counted(12_345, 5_000_000, true));
+        assert!(part.starts_with("At least "), "{part}");
+        assert!(
+            part.ends_with("counting the folders it leaves out…"),
+            "{part}"
+        );
         assert_eq!(super::children_words((0, 0)), "Nothing");
         assert_eq!(super::children_words((1, 0)), "1 folder");
         assert_eq!(super::children_words((0, 1)), "1 file");

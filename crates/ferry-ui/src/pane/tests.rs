@@ -306,7 +306,7 @@ fn a_result_opens_in_the_search_tab(cx: &mut gpui::TestAppContext) {
     for to in [sub, path.clone()] {
         cx.run_until_parked();
         pane.update(cx, |p, cx| {
-            p.put_found("words".into(), vec![], true);
+            p.put_found("words".into(), vec![], None, None);
             assert!(p.kind() == TabKind::Search);
             p.go("pc", to.clone(), cx);
         });
@@ -415,7 +415,7 @@ fn a_folder_opened_from_elsewhere_starts_the_columns(cx: &mut gpui::TestAppConte
     pane.update(cx, |p, cx| p.open_place("pc", path.clone(), cx));
     cx.run_until_parked();
     pane.update(cx, |p, cx| {
-        p.put_found("words".into(), vec![], true);
+        p.put_found("words".into(), vec![], None, None);
         p.go("pc", a.clone(), cx);
     });
     cx.run_until_parked();
@@ -459,7 +459,12 @@ fn a_script_runs_on_a_searchs_results_and_lists_its_own(cx: &mut gpui::TestAppCo
         assert!(items.is_empty() && searched.is_none());
     });
     pane.update(cx, |p, cx| {
-        p.put_found("ext:txt".into(), vec![one.clone(), two.clone()], false);
+        p.put_found(
+            "ext:txt".into(),
+            vec![one.clone(), two.clone()],
+            Some(2),
+            None,
+        );
         let (items, searched) = p.script_items().unwrap();
         assert_eq!(items, [one.path.clone(), two.path.clone()]);
         let s = searched.unwrap();
@@ -487,7 +492,7 @@ fn a_script_runs_on_a_searchs_results_and_lists_its_own(cx: &mut gpui::TestAppCo
         p.searching = true;
         assert!(p.script_items().is_err());
         p.searching = false;
-        p.put_found("none".into(), vec![], true);
+        p.put_found("none".into(), vec![], None, None);
         assert!(p.script_items().is_err());
     });
     // A search from the path bar is of the folder shown.
@@ -581,11 +586,11 @@ fn what_a_search_found_can_be_saved_from_its_notification(cx: &mut gpui::TestApp
     cx.update(|cx| cx.set_global(crate::settings::Prefs::default()));
     let pane = cx.update(|cx| cx.new(|cx| super::Pane::new(Default::default(), "/".into(), cx)));
     pane.update(cx, |p, _| {
-        p.put_found("one".into(), vec![], true);
+        p.put_found("one".into(), vec![], None, None);
         let said = p.take_said().unwrap();
         assert_eq!(said.found.as_deref(), Some("one"));
         assert!(p.shows_search(said.found.as_deref()));
-        p.put_found("two".into(), vec![], true);
+        p.put_found("two".into(), vec![], None, None);
         assert!(!p.shows_search(said.found.as_deref()));
         // A message without a search has nothing to save.
         assert!(!p.shows_search(None));
@@ -772,4 +777,71 @@ fn all_of_a_server_is_searched(cx: &mut gpui::TestAppContext) {
     // In a folder the box is for that folder again.
     pane.update(cx, |p, cx| p.go(&info.id, "/C:".into(), cx));
     field.read_with(cx, |f, _| assert_eq!(f.hint(), super::filter::FILTER_HINT));
+}
+
+/// A Search tab with more of fsd's results to come has Load more under them, the list's width;
+/// with all of them, none.
+#[gpui::test]
+fn a_search_with_more_to_come_has_load_more(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = ferry_core::platform::app_path(dir.path());
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), path.clone(), cx));
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    let found = |n: usize| -> Vec<super::Entry> {
+        (0..n)
+            .map(|i| super::Entry {
+                name: format!("ferry{i}.txt"),
+                path: format!("{path}/ferry{i}.txt"),
+                ..Default::default()
+            })
+            .collect()
+    };
+    // Bounds from an earlier frame stay when what they were for is gone: the bar's width
+    // follows the window's only while it's drawn.
+    let width = |cx: &mut gpui::VisualTestContext, w: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(600.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear()
+            });
+        }
+        cx.debug_bounds("found-more").map(|b| b.size.width)
+    };
+    pane.update(cx, |p, cx| {
+        p.show_found("ferry".into(), found(3), Some(3), None, cx)
+    });
+    assert_eq!(width(cx, 900.), Some(gpui::px(900.)));
+    assert_eq!(width(cx, 700.), Some(gpui::px(700.)));
+    pane.read_with(cx, |p, _| {
+        assert!(matches!(&p.notice, Some(super::Notice::Found(s, _)) if s.contains("first ones")))
+    });
+    pane.update(cx, |p, cx| {
+        p.show_found("ferry".into(), found(3), None, None, cx)
+    });
+    let left = width(cx, 700.);
+    assert_eq!(width(cx, 900.), left);
+}
+
+/// A search's time in the status bar.
+#[test]
+fn a_search_says_how_long_it_took() {
+    use super::helpers::took_text;
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    assert_eq!(took_text(Duration::from_micros(300)), "under 1 ms");
+    assert_eq!(took_text(ms(8)), "8 ms");
+    assert_eq!(took_text(ms(999)), "999 ms");
+    assert_eq!(took_text(ms(1234)), "1.2 s");
+    assert_eq!(took_text(ms(125_400)), "2 min 5 s");
 }

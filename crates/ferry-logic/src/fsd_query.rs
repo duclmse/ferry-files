@@ -60,7 +60,7 @@ pub fn fsd_query(text: &str, o: FindOpts) -> String {
                     term = !w.is_empty() || !chained;
                     break;
                 };
-                let kw = w[..colon].to_ascii_lowercase();
+                let kw = keyword(&w[..colon]);
                 let val = &w[colon + 1..];
                 match modifier(&kw, val) {
                     Some(m) => {
@@ -153,9 +153,8 @@ const FUNCTIONS: &[&str] = &[
     "ext",
     "type",
     "parent",
-    "infolder",
-    "nosubfolders",
     "under",
+    "ancestor",
     "dir",
     "child",
     "startwith",
@@ -166,6 +165,7 @@ const FUNCTIONS: &[&str] = &[
     "length",
     "depth",
     "parents",
+    "parentcount",
     "root",
     "attrib",
     "content",
@@ -211,7 +211,7 @@ pub fn is_search(text: &str) -> bool {
             let w = &text[t.start..t.end];
             w.contains(['*', '?'])
                 || w.split_once(':').is_some_and(|(kw, val)| {
-                    let kw = kw.to_ascii_lowercase();
+                    let kw = keyword(kw);
                     modifier(&kw, val).is_some() || FUNCTIONS.contains(&kw.as_str())
                 })
         }
@@ -290,6 +290,12 @@ enum Mod {
     Other,
 }
 
+/// A keyword as fsd looks it up: in lower case, without hyphens (Everything's `no-path:` is
+/// `nopath:`).
+fn keyword(written: &str) -> String {
+    written.to_ascii_lowercase().replace('-', "")
+}
+
 /// The modifier `kw:` is, as fsd's `modifier_from_kw` reads it; None for a function.
 fn modifier(kw: &str, val: &str) -> Option<Mod> {
     if !val.is_empty() && (kw.len() == 1 || matches!(kw, "dir" | "regex" | "archive" | "noarchive"))
@@ -351,6 +357,8 @@ mod tests {
         assert_eq!(fsd_query("nocase:Foo bar", CASE), "nocase:Foo case: bar");
         assert_eq!(fsd_query("noww: foo", BOTH), "case: noww: foo");
         assert_eq!(fsd_query("regex: a.b", BOTH), "case: regex: a.b");
+        assert_eq!(fsd_query("no-case:Foo bar", CASE), "no-case:Foo case: bar");
+        assert_eq!(fsd_query("no-ww: foo", BOTH), "case: no-ww: foo");
     }
 
     #[test]
@@ -406,6 +414,9 @@ mod tests {
             "<a b>",
             "\"my notes\"",
             "/Users/me *.rs",
+            "ancestor:/Users/me",
+            "no-path:src",
+            "parent-count:2",
         ] {
             assert!(is_search(s), "{s}");
         }
@@ -417,6 +428,7 @@ mod tests {
             "/C:/Users",
             "/Volumes/Backup (old)",
             "/tmp/a:b",
+            "infolder:/a",
             "",
         ] {
             assert!(!is_search(s), "{s}");

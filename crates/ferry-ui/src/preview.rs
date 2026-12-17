@@ -292,6 +292,15 @@ type Read = (Pic, Option<(u32, u32)>);
 
 impl gpui::EventEmitter<PreviewEvent> for Preview {}
 
+/// A folder's files and bytes as counted so far (`Preview::count_size`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Counted {
+    pub files: u64,
+    pub bytes: u64,
+    /// fsd's index gave these, and folders it leaves out (`target`, `.git` …) are still counted.
+    pub more: bool,
+}
+
 pub struct Preview {
     /// Shown as wide as the list (the pane watches this), rather than narrow beside it.
     pub wide: bool,
@@ -342,7 +351,7 @@ pub struct Preview {
     /// The thumbnail on the card, and the file's path it's for.
     about_thumb: Option<(String, Arc<gpui::RenderImage>)>,
     /// The folder on the card's files and bytes, and its path; `None` while they're counted.
-    dir_size: Option<(String, Option<(u64, u64)>)>,
+    dir_size: Option<(String, Option<Counted>)>,
     /// The folder on the card's own folders and other items, and its path.
     dir_kids: Option<(String, (u64, u64))>,
     /// Set to stop the count of `dir_size`, once something else is shown.

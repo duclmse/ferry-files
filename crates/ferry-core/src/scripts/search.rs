@@ -154,6 +154,28 @@ impl Wanted {
         })
     }
 
+    /// fsd's query for `name` with these, the folder aside: it only narrows what fsd sends
+    /// (`fits` decides). None when the name has a character fsd reads as its own syntax.
+    #[cfg(feature = "fsd")]
+    fn fsd_text(&self, name: &str, o: FindOpts) -> Option<String> {
+        let mut text = crate::files::find::fsd_text(name, o, (0, 0, 0))?;
+        let mut add = |t: &str| {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(t);
+        };
+        match self.dir {
+            Some(true) => add("folder:"),
+            Some(false) => add("file:"),
+            None => {}
+        }
+        if !self.exts.is_empty() && self.exts.iter().all(|x| !x.contains([';', '"', ' '])) {
+            add(&format!("ext:{}", self.exts.join(";")));
+        }
+        Some(text)
+    }
+
     fn fits(&self, e: &Entry) -> bool {
         if self.dir.is_some_and(|d| d != e.dir) {
             return false;
@@ -240,10 +262,26 @@ fn find(
             }
         }
     }
+    #[cfg(feature = "fsd")]
+    if let Some(text) = wanted
+        .fsd_text(&name, opts)
+        .filter(|_| how.depth.is_none() && dev.kind() == "pc" && !crate::inside::is_inside(dir))
+    {
+        if let Some(u) =
+            crate::fsd::find_under(dir, &text, how.hidden, keep, how.max, FROM_INDEX_TIME)
+        {
+            stopped(stop).map_err(fail)?;
+            return Ok((u.entries, u.complete));
+        }
+    }
     let w = walk(dev, dir, &how, keep, || stop.load(Ordering::Relaxed)).map_err(fail)?;
     stopped(stop).map_err(fail)?;
     Ok((w.entries, !w.stopped && w.unread == 0))
 }
+
+/// How long `ferry.find` waits for fsd's index before giving what it has.
+#[cfg(feature = "fsd")]
+const FROM_INDEX_TIME: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// `ferry.search(query)`: what the index of the device has for `query`, in the index's own
 /// syntax, and whether that's all of it.

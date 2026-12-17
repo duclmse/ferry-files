@@ -192,6 +192,17 @@ impl ExclusionEngine {
         Ok(engine)
     }
 
+    /// fsd's own folders and those macOS keeps it out of, under `dir`:
+    /// left out whole, the folder itself too.
+    pub fn out_under(&self, dir: &Path) -> Vec<PathBuf> {
+        self.own
+            .iter()
+            .chain(&self.kept_out)
+            .filter(|d| d.starts_with(dir))
+            .cloned()
+            .collect()
+    }
+
     /// Returns true if this path should be excluded from indexing.
     pub fn should_exclude(&self, path: &Path, is_hidden: bool) -> bool {
         self.kept_out.iter().any(|d| path.starts_with(d)) || self.skips(path, is_hidden)

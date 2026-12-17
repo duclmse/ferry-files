@@ -428,6 +428,29 @@ fn under_is_a_prefix_of_what_is_inside_the_folder() {
         r#"[PathLike("C:\\\\w\\\\src\\\\%")]"#
     );
     assert!(parse("under:", &MacroConfig::default()).is_err());
+    // Everything's name for it.
+    assert_eq!(conds("ancestor:/a/b"), r#"[PathLike("/a/b/%")]"#);
+    assert!(parse("ancestor:", &MacroConfig::default()).is_err());
+}
+
+#[test]
+fn keywords_may_be_written_with_hyphens_as_in_everything() {
+    let plan = |q: &str| format!("{:?}", parse_plan(q).sql_conditions);
+    assert_eq!(plan("parent-count:2"), plan("depth:2"));
+    assert_eq!(plan("Date-Modified:today"), plan("dm:today"));
+    let mods = |q: &str| match parse(q, &MacroConfig::default()).unwrap() {
+        crate::query::ast::Expr::Predicate(p) => (p.modifiers, p.kind),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(mods("no-path:src").0.match_path, Some(false));
+    assert_eq!(mods("whole-word:a").0.whole_word, Some(true));
+    assert_eq!(mods("no-case:a").0.case_sensitive, Some(false));
+    // Not a keyword even without them: the text as typed.
+    assert!(matches!(mods("a-b:c").1, crate::query::ast::PredicateKind::Term(t) if t == "a-b:c"));
+    assert!(
+        parse("child-count:2", &MacroConfig::default()).is_err(),
+        "refused as childcount: is"
+    );
 }
 
 #[test]
@@ -690,12 +713,25 @@ mod functions_end_to_end {
             ),
             ("parent:/r/src", src_children),
             ("parent:/r/src/", src_children),
-            ("infolder:/r/src", src_children),
-            ("nosubfolders:/r/src", src_children),
+            // Not fsd's: searched as text, which no name holds.
+            ("infolder:/r/src", &[]),
+            ("nosubfolders:/r/src", &[]),
             ("parent:/r/a_b", &["/r/a_b/in.txt"]),
             ("parent:/R/Src", src_children),
             ("parent:/", &["/r"]),
             ("parents:2", &["/r/aXb", "/r/a_b", "/r/docs", "/r/src"]),
+            ("parent-count:2", &["/r/aXb", "/r/a_b", "/r/docs", "/r/src"]),
+            (
+                "ancestor:/r/src",
+                &[
+                    "/r/src/Main.RS",
+                    "/r/src/lib.rs",
+                    "/r/src/sub",
+                    "/r/src/sub/x.rs",
+                ],
+            ),
+            ("file: ancestor:/r/src no-path:sub", &[]),
+            ("file: ancestor:/r/src path:sub", &["/r/src/sub/x.rs"]),
             ("root:", &["/r"]),
             (
                 "folder:",

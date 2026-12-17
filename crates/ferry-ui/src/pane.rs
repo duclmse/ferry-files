@@ -59,6 +59,9 @@ use self::words::*;
 pub use self::words::{keys, trash_name, PROPERTIES, QUICK_LOOK};
 
 /// Most a search of the subfolders finds, and how long it looks.
+/// What fsd found for a Search tab: its query, results, where its next page starts and how long
+/// it took.
+type Found = (String, Vec<Entry>, Option<u32>, Option<std::time::Duration>);
 const SEARCH_MAX: usize = 1000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 /// A tile in the thumbnail view: its picture and the tile's padding either side.
@@ -532,7 +535,11 @@ pub struct Pane {
     /// What to open again once the folder is listed: a tab put back from the last run.
     pub reopen: Option<Reopen>,
     /// Results waiting for the folder being listed, to be shown in its place.
-    pending_found: Option<(String, Vec<Entry>, bool)>,
+    pending_found: Option<Found>,
+    /// Where fsd's next page of a Search tab's results starts (Load more); None: all are here.
+    found_next: Option<u32>,
+    /// How long the search shown took, its pages loaded since included: in the status bar.
+    found_took: Option<std::time::Duration>,
     /// Selected once the folder is listed again: what was just made or renamed.
     pending_select: Option<String>,
     /// Done to what `pending_select` picks once it's listed: a sidebar folder's Rename or Delete.
@@ -736,6 +743,8 @@ impl Pane {
             listed: None,
             reopen: None,
             pending_found: None,
+            found_next: None,
+            found_took: None,
             pending_act: None,
             act_now: None,
 
@@ -1385,7 +1394,8 @@ impl Render for Pane {
                 d.children((self.view != View::Thumbs).then(|| self.header(cx)))
             })
             .child(self.list(cx))
-            .children(self.more_bar(cx));
+            .children(self.more_bar(cx))
+            .children(self.found_more_bar(cx));
         // In columns, the folders on the way and the one shown are a strip that scrolls sideways
         // when they don't fit.
         let files = if columns {

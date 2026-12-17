@@ -68,6 +68,7 @@ fn write_test_config(
     rest_port: u16,
     grpc_port: u16,
     ipc: &str,
+    extra: &str,
 ) -> std::path::PathBuf {
     let watch = watch_dir.to_string_lossy().replace('\\', "/");
     let data = dir.join("data").to_string_lossy().replace('\\', "/");
@@ -100,7 +101,7 @@ rs   = 524288
 toml = 65536
 txt  = 131072
 "*"  = 32768
-"#
+{extra}"#
     );
 
     let config_path = dir.join("config.toml");
@@ -126,6 +127,11 @@ struct TestDaemon {
 
 impl TestDaemon {
     async fn start(watch_dir: &Path, dir: TempDir) -> Self {
+        Self::start_with(watch_dir, dir, "").await
+    }
+
+    /// `start`, with `extra` added to the end of the config.
+    async fn start_with(watch_dir: &Path, dir: TempDir, extra: &str) -> Self {
         // Serialize daemon startups: acquire before spawning threads.
         let _permit = test_gate().acquire_owned().await.unwrap();
         fs_daemon::api::open::skip_os_open();
@@ -135,7 +141,8 @@ impl TestDaemon {
         let grpc_port = free_port();
         let ipc = ipc_path_for(id);
 
-        let config_path = write_test_config(watch_dir, dir.path(), rest_port, grpc_port, &ipc);
+        let config_path =
+            write_test_config(watch_dir, dir.path(), rest_port, grpc_port, &ipc, extra);
 
         let shutdown = CancellationToken::new();
         let shutdown_c = shutdown.clone();
@@ -626,6 +633,60 @@ async fn ipc_moves_and_stops_without_a_restart() {
     assert!(!Path::new(&moved).exists(), "still listening");
     // REST still answers.
     daemon.stats().await;
+}
+
+/// A folder's size from the index, the folders whose contents the
+/// exclusions leave out named for the client to measure.
+#[tokio::test]
+async fn test_folder_size_over_ipc() {
+    use fs_protocol::ipc_client::IpcClient;
+    use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
+
+    let dir = TempDir::new().unwrap();
+    let watch_dir = TempDir::new().unwrap();
+    // The index holds real paths: `/private/var`, not `/var`, on a Mac.
+    #[cfg(unix)]
+    let real = watch_dir.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let real = watch_dir.path().to_path_buf();
+    let w = real.as_path();
+    std::fs::create_dir_all(w.join("a/b")).unwrap();
+    std::fs::create_dir_all(w.join("a/target/debug")).unwrap();
+    std::fs::create_dir_all(w.join("a/empty")).unwrap();
+    std::fs::write(w.join("a/one.txt"), vec![0u8; 10]).unwrap();
+    std::fs::write(w.join("a/b/two.txt"), vec![0u8; 32]).unwrap();
+    std::fs::write(w.join("a/target/debug/big"), vec![0u8; 1000]).unwrap();
+
+    let daemon = TestDaemon::start_with(
+        w,
+        dir,
+        "\n[exclusions]\npath_patterns = [\"**/target/**\"]\n",
+    )
+    .await;
+    daemon
+        .wait_until(Duration::from_secs(30), |s| s.last_crawl_secs > 0)
+        .await;
+    let mut client = IpcClient::connect(Path::new(&daemon.ipc)).await.unwrap();
+    let mut ask = async |p: &Path| {
+        let path = p.to_string_lossy().into_owned();
+        match client
+            .request(IpcRequest::FolderSize { path })
+            .await
+            .unwrap()
+        {
+            IpcResponse::FolderSize(r) => r,
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    let a = ask(&w.join("a")).await;
+    assert!(a.indexed);
+    assert_eq!((a.files, a.bytes), (2, 42), "{a:?}");
+    assert_eq!(a.folders, 3, "b, target and empty: {a:?}");
+    let target = w.join("a/target").to_string_lossy().into_owned();
+    assert_eq!(a.skipped, vec![target.clone()]);
+    let inside = ask(&w.join("a/target/debug")).await;
+    assert_eq!((inside.files, inside.skipped.len()), (0, 1), "{inside:?}");
+    assert!(!ask(&w.join("nowhere")).await.indexed);
 }
 
 /// Watch paths change over IPC (the `fs watch` commands) and REST, and the

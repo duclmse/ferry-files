@@ -74,6 +74,16 @@ impl Hidden {
             .all(|r| !under(path, &r.dir) || r.keep.iter().any(|k| same(path, k) || under(path, k)))
     }
 
+    /// Whether everything under `path`, and `path` itself, may be shown:
+    /// totals over a folder holding a hidden one would tell what it holds.
+    pub fn shows_all_under(&self, path: &str) -> bool {
+        let path = path.trim_end_matches(['/', '\\']);
+        self.shows(path)
+            && self.rules.iter().all(|r| {
+                r.keep.iter().any(|k| same(path, k) || under(path, k)) || !holds(path, &r.dir)
+            })
+    }
+
     /// The same rule as [`Hidden::shows`] in SQL, added to a query's
     /// conditions so that the store leaves the rows out and pages stay
     /// whole.
@@ -146,6 +156,11 @@ fn under(path: &str, dir: &str) -> bool {
         && path.is_char_boundary(dir.len())
         && same(&path[..dir.len()], dir)
         && matches!(path.as_bytes()[dir.len()], b'/' | b'\\')
+}
+
+/// `dir` is `inner` or holds it; an empty `dir` is the root.
+fn holds(dir: &str, inner: &str) -> bool {
+    dir.is_empty() || same(dir, inner) || under(inner, dir)
 }
 
 /// The folders that hold home folders here, with their shared folders.
@@ -332,6 +347,20 @@ mod tests {
             "a prefix isn't a folder"
         );
         assert!(!h.shows("/var/root/.ssh"));
+    }
+
+    #[test]
+    fn totals_are_shown_only_for_a_folder_holding_no_hidden_one() {
+        let h = Hidden::new(UNIX, Some("/Users/ann"));
+        assert!(h.shows_all_under("/Users/ann/projects"));
+        assert!(h.shows_all_under("/Users/ann/"));
+        assert!(h.shows_all_under("/Users/Shared"));
+        assert!(h.shows_all_under("/Applications"));
+        assert!(!h.shows_all_under("/Users"));
+        assert!(!h.shows_all_under("/"));
+        assert!(!h.shows_all_under("/var"));
+        assert!(!h.shows_all_under("/Users/bob"));
+        assert!(Hidden::none().shows_all_under("/"));
     }
 
     #[test]

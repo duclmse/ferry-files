@@ -62,8 +62,9 @@ const DUPES: Values = &[
 const NONE: Values = &[];
 
 /// The parameters offered, in the order they're listed: what each does and the values it takes.
-/// Aliases fsd also reads (`datemodified:`) aren't offered; those Everything has and fsd refuses
-/// (`rc:`, `childcount:`) aren't either.
+/// Aliases fsd also reads (`datemodified:`) aren't offered, but for Everything's names of
+/// fsd's own (`ancestor:`, `parent-count:`); those Everything has and fsd refuses (`rc:`,
+/// `childcount:`) aren't either. A name may be typed with hyphens or without (`no-case:`).
 const PARAMS: &[(&str, &str, Values)] = &[
     ("ext:", "by extension: ext:pdf;docx", NONE),
     ("size:", "by size: size:>1mb, size:large", SIZES),
@@ -74,6 +75,11 @@ const PARAMS: &[(&str, &str, Values)] = &[
     ("folder:", "folders only", NONE),
     ("parent:", "in this folder, not its subfolders", NONE),
     ("under:", "in this folder or its subfolders", NONE),
+    (
+        "ancestor:",
+        "in this folder or its subfolders, as Everything names it",
+        NONE,
+    ),
     ("path:", "match the whole path, not only the name", NONE),
     (
         "content:",
@@ -90,6 +96,11 @@ const PARAMS: &[(&str, &str, Values)] = &[
     ("endwith:", "names ending with", NONE),
     ("len:", "name length: len:>40", NONE),
     ("depth:", "folders deep: depth:<3", NONE),
+    (
+        "parent-count:",
+        "folders deep, as Everything names it",
+        NONE,
+    ),
     ("dupe:", "with duplicates", DUPES),
     ("sort:", "the order found", SORTS),
     ("count:", "at most this many", NONE),
@@ -129,7 +140,10 @@ pub fn complete(text: &str) -> Option<Completion> {
     let lower = word.to_ascii_lowercase();
     let hints: Vec<Hint> = match lower.split_once(':') {
         Some((key, val)) => {
-            let (name, _, values) = PARAMS.iter().find(|(n, _, _)| n[..n.len() - 1] == *key)?;
+            let key = key.replace('-', "");
+            let (name, _, values) = PARAMS
+                .iter()
+                .find(|(n, _, _)| n[..n.len() - 1].replace('-', "") == key)?;
             values
                 .iter()
                 .filter(|(v, _)| v.starts_with(val) && *v != val)
@@ -141,7 +155,9 @@ pub fn complete(text: &str) -> Option<Completion> {
         }
         None if lower.chars().count() >= 2 => PARAMS
             .iter()
-            .filter(|(n, _, _)| n.starts_with(&lower))
+            .filter(|(n, _, _)| {
+                n.starts_with(&lower) || n.replace('-', "").starts_with(&lower.replace('-', ""))
+            })
             .map(|(n, about, _)| Hint {
                 word: n.to_string(),
                 about,
@@ -176,6 +192,10 @@ mod tests {
         );
         assert_eq!(words("dupe"), ["dupe:"]);
         assert_eq!(words("report"), Vec::<String>::new());
+        assert_eq!(words("ances"), ["ancestor:"]);
+        assert_eq!(words("parent-c"), ["parent-count:"]);
+        assert_eq!(words("parentc"), ["parent-count:"]);
+        assert_eq!(words("no-ca"), ["nocase:"], "Everything's hyphens");
     }
 
     #[test]

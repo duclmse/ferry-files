@@ -27,9 +27,9 @@ use crate::query::{evaluator, parser};
 use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
 
 use fs_protocol::ipc_protocol::{
-    decode_payload, encode_frame, DecodeError, IpcEnvelope, IpcMessage, IpcRequest, IpcResponse,
-    NoticeKind, RootStatus, RootsResponse, SearchHitDto, SearchResponse, StatsResponse,
-    MAX_FRAME_BYTES,
+    decode_payload, encode_frame, DecodeError, FolderSize, IpcEnvelope, IpcMessage, IpcRequest,
+    IpcResponse, NoticeKind, RootStatus, RootsResponse, SearchHitDto, SearchResponse,
+    StatsResponse, MAX_FRAME_BYTES,
 };
 
 /// What `Info` tells a client about the daemon beyond its config: how it
@@ -487,6 +487,69 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
             Err(e) => error_response(request_id, "BUSY", e),
         },
         IpcRequest::SaveIndex => save_index_handler(request_id, ctx).await,
+        IpcRequest::FolderSize { path } => folder_size_handler(request_id, path, ctx).await,
+    }
+}
+
+/// Sums a folder from the index, naming the folders under it whose
+/// contents the exclusions leave out, for the client to measure itself.
+async fn folder_size_handler(request_id: u128, path: String, ctx: &ConnCtx) -> IpcEnvelope {
+    if ctx.shared && !hidden(ctx).await.shows_all_under(&path) {
+        return error_response(
+            request_id,
+            "NOT_ALLOWED",
+            "That folder holds other users' home folders, which this service doesn't show you.",
+        );
+    }
+    let engine = {
+        let cfg = ctx.cfg.read().await;
+        crate::indexer::exclusions::ExclusionEngine::shared(&cfg)
+    };
+    let engine = match engine {
+        Ok(e) => e,
+        Err(e) => return error_response(request_id, "internal", e.to_string()),
+    };
+    let store = Arc::clone(&ctx.store);
+    let summed = tokio::task::spawn_blocking(move || {
+        let dir = std::path::Path::new(&path);
+        // A probe name stands for anything inside: patterns such as
+        // `**/target/**` leave a folder in and its contents out.
+        let inside_out = |d: &std::path::Path| engine.should_exclude(&d.join("x"), false);
+        if inside_out(dir) {
+            return FolderSize {
+                skipped: vec![path],
+                ..FolderSize::default()
+            };
+        }
+        let mut t = store.0.folder_totals(&path);
+        let mut skipped: Vec<String> = std::mem::take(&mut t.bare)
+            .into_iter()
+            .filter(|d| inside_out(std::path::Path::new(d)))
+            .collect();
+        for out in engine.out_under(dir) {
+            let out = out.to_string_lossy().into_owned();
+            // What was indexed there before fsd was kept out stays, and the
+            // client measures the folder itself.
+            let stale = store.0.folder_totals(&out);
+            t.files = t.files.saturating_sub(stale.files);
+            t.folders = t.folders.saturating_sub(stale.folders);
+            t.bytes = t.bytes.saturating_sub(stale.bytes);
+            skipped.push(out);
+        }
+        skipped.sort();
+        skipped.dedup();
+        FolderSize {
+            files: t.files,
+            folders: t.folders,
+            bytes: t.bytes,
+            skipped,
+            indexed: t.indexed,
+        }
+    })
+    .await;
+    match summed {
+        Ok(r) => IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::FolderSize(r))),
+        Err(e) => error_response(request_id, "internal", e.to_string()),
     }
 }
 

@@ -2,7 +2,7 @@
 //!
 //! fsd may run as a service under another account, whose home folder and environment aren't
 //! the user's, so `~` and environment variables are the client's to expand. Only paths are
-//! touched: the value of `parent:` (`dir:`, `infolder:`, `nosubfolders:`) and `archiveof:`, and
+//! touched: the value of `parent:` (`dir:`), `under:` (`ancestor:`) and `archiveof:`, and
 //! a term with `/` or `\` in it, which fsd matches against full paths. A name that really holds
 //! `~` or `$` is left alone, and so are `regex:`, `content:` and the other functions' values.
 
@@ -81,14 +81,7 @@ fn word_end(s: &str) -> usize {
 }
 
 /// The functions whose value is a path.
-const PATH_FUNCTIONS: &[&str] = &[
-    "parent",
-    "dir",
-    "infolder",
-    "nosubfolders",
-    "under",
-    "archiveof",
-];
+const PATH_FUNCTIONS: &[&str] = &["parent", "dir", "under", "ancestor", "archiveof"];
 
 /// fsd's modifiers, which may sit before a term or have it attached (`path:~/src`).
 const MODIFIERS: &[&str] = &[
@@ -141,7 +134,8 @@ impl Shorthand<'_> {
         loop {
             let rest = &word[at..];
             let Some(colon) = rest.find(':') else { break };
-            let kw = rest[..colon].to_ascii_lowercase();
+            // fsd reads a keyword without its hyphens (`no-path:`).
+            let kw = rest[..colon].to_ascii_lowercase().replace('-', "");
             let value = &rest[colon + 1..];
             if kw.is_empty() || !kw.bytes().all(|b| b.is_ascii_alphabetic()) {
                 break;
@@ -322,6 +316,9 @@ mod tests {
         assert_eq!(unix("path:$HOME/notes"), "path:/Users/me/notes");
         assert_eq!(unix("case:path:${HOME}/x"), "case:path:/Users/me/x");
         assert_eq!(unix("archiveof:~/a.zip"), "archiveof:/Users/me/a.zip");
+        assert_eq!(unix("ancestor:~/src"), "ancestor:/Users/me/src");
+        assert_eq!(unix("no-path:~/src"), "no-path:/Users/me/src");
+        assert_eq!(unix("infolder:~/src"), "infolder:~/src", "not fsd's");
         assert_eq!(
             unix("<~/a|~/b> !~/c/"),
             "</Users/me/a|/Users/me/b> !/Users/me/c/"
