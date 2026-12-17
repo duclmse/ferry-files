@@ -23,6 +23,12 @@ pub enum FormEvent {
         place: Place,
     },
     Cancel,
+    /// Try `conn` with `password` (empty: the one saved), keeping neither: `tested` says how it
+    /// went.
+    Test {
+        conn: Box<Conn>,
+        password: String,
+    },
 }
 
 pub struct ServerForm {
@@ -47,6 +53,9 @@ pub struct ServerForm {
     /// Where its password is kept.
     place: Place,
     error: Option<String>,
+    /// A test of the settings under way, and the word when one worked.
+    testing: bool,
+    worked: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -160,6 +169,8 @@ impl ServerForm {
             key_file,
             password,
             error: None,
+            testing: false,
+            worked: false,
             _subs: subs,
         };
         this.hints(cx);
@@ -309,6 +320,42 @@ impl ServerForm {
 
     /// Says why not, or asks the window to keep and connect it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        if let Some((c, password)) = self.read(cx) {
+            cx.emit(FormEvent::Save {
+                conn: Box::new(c),
+                password,
+                place: self.place,
+            });
+        }
+    }
+
+    /// Says why not, or asks the window to try the settings as they are, keeping nothing.
+    pub fn test(&mut self, cx: &mut Context<Self>) {
+        if self.testing {
+            return;
+        }
+        self.worked = false;
+        if let Some((c, password)) = self.read(cx) {
+            self.testing = true;
+            self.error = None;
+            cx.notify();
+            cx.emit(FormEvent::Test {
+                conn: Box::new(c),
+                password,
+            });
+        }
+    }
+
+    /// How a test went.
+    pub fn tested(&mut self, got: Result<(), String>, cx: &mut Context<Self>) {
+        self.testing = false;
+        self.worked = got.is_ok();
+        self.error = got.err();
+        cx.notify();
+    }
+
+    /// The connection as the form says, and the password typed; else says what's missing.
+    fn read(&mut self, cx: &mut Context<Self>) -> Option<(Conn, String)> {
         let text = |f: &Entity<TextField>, cx: &Context<Self>| f.read(cx).text().trim().to_string();
         let mut c = self.conn.clone();
         c.label = text(&self.label, cx);
@@ -316,7 +363,7 @@ impl ServerForm {
         if let Err(e) = self.read_server(&mut c, cx) {
             self.error = Some(e.into());
             cx.notify();
-            return;
+            return None;
         }
         c.user = text(&self.user, cx);
         // Not shown, so not kept: the address would name a user that isn't used.
@@ -329,7 +376,7 @@ impl ServerForm {
         if let Some(p) = c.problem() {
             self.error = Some(p.into());
             cx.notify();
-            return;
+            return None;
         }
         let password = self.password.read(cx).text().to_string();
         let needs_new = self.other_secret() || (c.auth == Auth::Account && !c.saved);
@@ -341,13 +388,9 @@ impl ServerForm {
             };
             self.error = Some(what.into());
             cx.notify();
-            return;
+            return None;
         }
-        cx.emit(FormEvent::Save {
-            conn: Box::new(c),
-            password,
-            place: self.place,
-        });
+        Some((c, password))
     }
 
     /// Shown by the window when keeping it failed (a duplicate, the keychain).
@@ -400,12 +443,12 @@ pub fn place_choice(
                 .flex_row()
                 .flex_wrap()
                 .gap_1()
+                .child(button("place-ferry", "Ferry, encrypted", Place::Ferry))
                 .child(button(
                     "place-keychain",
                     "The system's keychain",
                     Place::Keychain,
-                ))
-                .child(button("place-ferry", "Ferry, encrypted", Place::Ferry)),
+                )),
         )
         .when(place == Place::Ferry, |d| {
             d.child(label(
@@ -414,6 +457,26 @@ pub fn place_choice(
                 t,
             ))
         })
+}
+
+/// A yes or no: a check box before its words, both clicked.
+fn ticked(
+    id: &'static str,
+    words: &'static str,
+    on: bool,
+    t: Theme,
+    flip: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .child(crate::widgets::check_box(on, t))
+        .child(words)
+        .on_click(flip)
 }
 
 /// A choice among a few, as a row of buttons with the chosen one marked.
@@ -426,16 +489,24 @@ fn choice(
 ) -> impl IntoElement {
     let id: SharedString = id.into();
     div()
-        .id(id)
+        .id(id.clone())
+        .flex_none()
         .px_2()
-        .h(px(24.))
+        // As tall as the form's Cancel and Save.
+        .h(px(crate::theme::size::CTL_SM))
         .flex()
         .items_center()
+        // One line each, so a long one isn't squeezed onto two in a box of one's height.
+        .whitespace_nowrap()
         .rounded(crate::theme::size::r6())
         .border_1()
         .border_color(if chosen { t.accent } else { t.line_strong })
         .when(chosen, |d| d.bg(t.selected))
         .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))
+        .debug_selector({
+            let id = id.clone();
+            move || id.to_string()
+        })
         .child(words)
         .on_click(pick)
 }
@@ -575,7 +646,7 @@ impl Render for ServerForm {
             form = form.child(row("Region", self.region.clone(), t));
         }
         if c.kind == ConnKind::Ftp {
-            form = form.child(choice(
+            form = form.child(ticked(
                 "tls",
                 "Encrypted (FTPS)",
                 c.tls,
@@ -588,7 +659,7 @@ impl Render for ServerForm {
             ));
         }
         if self.encrypted(cx) {
-            form = form.child(choice(
+            form = form.child(ticked(
                 "trust",
                 "Trust this server's certificate",
                 c.trust,
@@ -656,12 +727,34 @@ impl Render for ServerForm {
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().text_color(t.danger).child(e))
             })
+            .when(self.worked, |d| {
+                d.child(
+                    div()
+                        .text_color(t.muted)
+                        .child("Connected: these settings work."),
+                )
+            })
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .justify_end()
                     .gap_2()
+                    // A share would be mounted to be tried: Add does that.
+                    .when(!c.kind.mounted(), |d| {
+                        d.child(word_button(
+                            "form-test",
+                            Some(Icon::Check),
+                            if self.testing {
+                                "Connecting…"
+                            } else {
+                                "Test connection"
+                            },
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| this.test(cx)),
+                        ))
+                    })
+                    .child(div().flex_1())
                     .child(word_button(
                         "form-cancel",
                         None,
@@ -792,5 +885,81 @@ mod tests {
                 ("pw".to_string(), Place::Keychain)
             ]
         );
+    }
+
+    /// The ways to sign in are buttons of one height, however long their words, and Cancel and
+    /// Add are as tall.
+    #[gpui::test]
+    fn the_forms_buttons_are_one_height(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        let (_form, cx) = cx.add_window_view(|window, cx| {
+            ServerForm::new(Conn::new(ConnKind::Sftp), true, window, cx)
+        });
+        cx.run_until_parked();
+        let h: Vec<f32> = auth_choices(ConnKind::Sftp)
+            .iter()
+            .map(|(_, w)| {
+                let id: &'static str = format!("auth-{w}").leak();
+                f32::from(cx.debug_bounds(id).unwrap().size.height)
+            })
+            .collect();
+        assert!(h.iter().all(|x| (x - h[0]).abs() < 0.5), "{h:?}");
+        let b: Vec<f32> = ["word-Cancel", "word-Add"]
+            .iter()
+            .map(|id| f32::from(cx.debug_bounds(id).unwrap().size.height))
+            .collect();
+        assert_eq!(b, [h[0], h[0]], "Cancel and Add as tall as the choices");
+    }
+
+    /// Test connection asks the window to try what's typed, password and all, and says how it
+    /// went; nothing is kept.
+    #[gpui::test]
+    fn a_test_tries_what_is_typed(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            let mut c = Conn::from_address("me@box");
+            c.auth = Auth::Password;
+            ServerForm::new(c, true, window, cx)
+        });
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let got = asked.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&form, move |_, ev: &FormEvent, _| match ev {
+                FormEvent::Test { conn, password } => {
+                    got.borrow_mut().push((conn.addr(), password.clone()))
+                }
+                FormEvent::Save { .. } => panic!("a test keeps nothing"),
+                FormEvent::Cancel => {}
+            })
+        });
+        form.update(cx, |f, cx| {
+            f.password.update(cx, |p, cx| p.set_text("pw", cx));
+            f.test(cx);
+            assert!(f.testing);
+            // Clicked again meanwhile: once is enough.
+            f.test(cx);
+            f.tested(Err("No answer.".into()), cx);
+            assert_eq!(f.error.as_deref(), Some("No answer."));
+            assert!(!f.testing && !f.worked);
+            f.test(cx);
+            f.tested(Ok(()), cx);
+            assert!(f.worked && f.error.is_none());
+        });
+        cx.run_until_parked();
+        let a = asked.borrow();
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].1, "pw");
     }
 }

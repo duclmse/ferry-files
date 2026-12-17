@@ -121,7 +121,7 @@ impl Ferry {
         let is_new = conn.is_none();
         let conn = conn.unwrap_or_else(|| match address {
             Some(a) => Conn::from_address(&a),
-            None => Conn::new(conns::ConnKind::Sftp),
+            None => Conn::new(conns::ConnKind::Fsd),
         });
         let form = cx.new(|cx| ServerForm::new(conn, is_new, window, cx));
         let sub = cx.subscribe(&form, |this, form, ev: &FormEvent, cx| match ev {
@@ -134,6 +134,17 @@ impl Ferry {
                 password,
                 place,
             } => this.save_server(form, (**conn).clone(), (password.clone(), *place), cx),
+            FormEvent::Test { conn, password } => {
+                let (st, c, pw) = (this.st.clone(), (**conn).clone(), password.clone());
+                cx.spawn(async move |_, cx| {
+                    let got = cx
+                        .background_executor()
+                        .spawn(async move { conns::test(&st, &c, &pw) })
+                        .await;
+                    let _ = form.update(cx, |f, cx| f.tested(got, cx));
+                })
+                .detach();
+            }
         });
         self.form = Some((form, id, sub));
         cx.notify();

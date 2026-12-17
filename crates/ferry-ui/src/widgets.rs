@@ -536,8 +536,14 @@ fn word_button_in(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let fg = if strong { t.on_accent } else { weak_fg };
+    let label: SharedString = label.into();
     div()
         .id(id)
+        // Tests find a button by its words ("word-Cancel").
+        .debug_selector({
+            let label = label.clone();
+            move || format!("word-{label}")
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -559,7 +565,7 @@ fn word_button_in(
                 .active(|s| s.bg(t.hover_strong))
         })
         .when_some(i, |d, i| d.child(icon(i, fg)))
-        .child(label.into())
+        .child(label)
         .on_click(on_click)
 }
 

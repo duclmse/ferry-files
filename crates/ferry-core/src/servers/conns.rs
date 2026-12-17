@@ -26,15 +26,16 @@ pub enum ConnKind {
 }
 
 impl ConnKind {
+    /// As the connection form lists them: Ferry's own first, the others by their labels.
     pub const ALL: [ConnKind; 8] = [
+        ConnKind::Fsd,
+        ConnKind::Everything,
+        ConnKind::Ftp,
+        ConnKind::Nfs,
+        ConnKind::S3,
         ConnKind::Sftp,
         ConnKind::Smb,
-        ConnKind::Nfs,
         ConnKind::WebDav,
-        ConnKind::Ftp,
-        ConnKind::S3,
-        ConnKind::Everything,
-        ConnKind::Fsd,
     ];
 
     /// What the backend calls it in a device's `transport` ("sftp").
@@ -539,6 +540,42 @@ pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
     Ok(Connected::Device(info))
 }
 
+/// Tries `c` without keeping it: connects, then lets go at once. A password typed in its form
+/// (`password`; empty: the one saved) is kept only meanwhile, sealed in Ferry's file under an id
+/// of its own, as `ssh` asks the app for it by id. A share the system mounts isn't tried: that
+/// would mount it.
+pub fn test(st: &AppState, c: &Conn, password: &str) -> Result<(), String> {
+    use crate::servers::secrets;
+    if c.kind.mounted() {
+        return Err("A share is tried by connecting it.".into());
+    }
+    if let Some(p) = c.problem() {
+        return Err(p.into());
+    }
+    let mut c = c.clone();
+    let typed = !password.is_empty() && c.auth != Auth::System;
+    if typed {
+        c.id = format!("{}-test", c.id);
+        secrets::set(&c.id, password, secrets::Place::Ferry)?;
+        c.saved = true;
+    }
+    let got = connect(st, &c);
+    if typed {
+        let _ = secrets::clear(&c.id);
+    }
+    match got {
+        Ok(Connected::Device(info)) => {
+            st.close(&[info.id]);
+            Ok(())
+        }
+        Ok(Connected::Mounted(_)) => Ok(()),
+        Err(e) if e.contains("already added") => {
+            Err("It's connected already: disconnect it to try these settings.".into())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Where the connections are kept: with the app's data.
 pub fn file() -> PathBuf {
     dirs::data_dir()
@@ -576,6 +613,15 @@ pub fn save(at: &Path, list: &[Conn]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ferry_comes_first_then_the_types_by_name() {
+        let labels: Vec<&str> = ConnKind::ALL.iter().map(|k| k.label()).collect();
+        assert_eq!(labels[0], "Ferry");
+        let mut rest = labels[1..].to_vec();
+        rest.sort_by_key(|l| l.to_lowercase());
+        assert_eq!(labels[1..], rest[..]);
+    }
 
     fn conn(kind: ConnKind, host: &str, user: &str, port: Option<u16>, share: &str) -> Conn {
         let mut c = Conn::new(kind);
@@ -723,6 +769,36 @@ mod tests {
             .unwrap();
         let e = connect(&AppState::default(), &c).err().unwrap();
         assert!(e.contains("doesn't speak https"), "{e}");
+    }
+
+    #[test]
+    fn a_test_keeps_no_password_typed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut s in listener.incoming().flatten() {
+                let _ = s.read(&mut [0; 4096]);
+                let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let mut c = Conn::new(ConnKind::WebDav);
+        c.set_web_address(&format!("https://127.0.0.1:{port}"))
+            .unwrap();
+        c.auth = Auth::Password;
+        c.user = "me".into();
+        let st = AppState::default();
+        assert!(test(&st, &c, "pw").is_err());
+        assert_eq!(
+            crate::servers::secrets::get(&format!("{}-test", c.id)),
+            None
+        );
+        assert!(st.devs().is_empty(), "nothing stays connected");
+        // Mounting isn't trying.
+        let e = test(&st, &conn(ConnKind::Smb, "nas", "", None, "photos"), "")
+            .err()
+            .unwrap();
+        assert!(e.contains("connecting it"), "{e}");
     }
 
     #[test]
