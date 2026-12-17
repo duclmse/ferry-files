@@ -36,13 +36,18 @@ impl Ferry {
     pub(in crate::app) fn devices_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let mut devs = div().flex().flex_col();
-        let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
+        let list = crate::app::SideList::Devices;
+        let phones: Vec<&Info> = self.conns.iter().filter(|i| super::is_phone(i)).collect();
+        let order = self.row_order(list, cx);
         let follow = prefs(cx).follow_folder;
         let (here_src, here_path) = {
             let p = self.active_pane().read(cx);
             (p.src.clone(), p.path.clone())
         };
-        for c in self.conns.iter().filter(phones) {
+        for (at, n) in order.iter().copied().enumerate() {
+            let Some(c) = phones.get(n).copied() else {
+                continue;
+            };
             let id = c.id.clone();
             // Its folders fold away under its name, remembered for the device; showing the
             // current folder, they show while the active pane is in one of them.
@@ -80,7 +85,7 @@ impl Ferry {
                 Some(badge(format!("how-{}", c.id), c.transport, true, t).into_any_element()),
                 cx,
             );
-            devs = devs.child(super::row_buttons(
+            let row = super::row_buttons(
                 row,
                 format!("dev-row-{}", c.id),
                 icon_button(
@@ -92,10 +97,12 @@ impl Ferry {
                     cx.listener(move |this, _, _, cx| this.disconnect(id.clone(), cx)),
                 ),
                 t,
-            ));
+            );
+            let open = !folded && !c.quick_dirs.is_empty();
+            devs = devs.child(self.reorderable(row, list, at, c.label.clone().into(), open, cx));
             for (j, (name, path)) in c.quick_dirs.iter().enumerate().filter(|_| !folded) {
                 let id = format!("dev-{}-{j}", c.id);
-                devs = devs.child(self.side_item(
+                let mut rows = vec![self.side_item(
                     id.clone().into(),
                     Icon::Folder,
                     name.clone(),
@@ -104,10 +111,16 @@ impl Ferry {
                     1,
                     true,
                     cx,
-                ));
-                devs = devs.children(self.side_kids(&id, &c.id, path, 1, cx));
+                )];
+                rows.extend(self.side_kids(&id, &c.id, path, 1, cx));
+                devs = devs.children(rows.into_iter().map(|r| Self::under_row(r, list, at, cx)));
             }
         }
+        // Phones not connected stay under those connected, as they come.
+        let mut devs = div()
+            .flex()
+            .flex_col()
+            .child(self.drop_list(devs, list, order.len(), cx));
         for f in &self.devices.found {
             let busy = self.connecting.contains(&f.usb);
             let (transport, which, serial) =
@@ -202,10 +215,7 @@ impl Ferry {
                     )),
             );
         }
-        if !self.conns.iter().any(|i| phones(&i))
-            && self.devices.found.is_empty()
-            && away.is_empty()
-        {
+        if phones.is_empty() && self.devices.found.is_empty() && away.is_empty() {
             devs = devs.child(
                 div()
                     .pl(side_note_pl())

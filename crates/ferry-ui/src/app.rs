@@ -521,6 +521,9 @@ pub struct Ferry {
     /// A sidebar folder's menu: where it opened, the row's id, its device and path.
     place_menu: Option<(gpui::Point<gpui::Pixels>, SharedString, String, String)>,
     /// A sidebar folder being renamed in its row: the row's id and the field for its name.
+    /// Where a row or folder being dragged in the sidebar would go: a list, and the place in it
+    /// (0 before its first row), where a bar shows. Found again at each move of the pointer.
+    side_drop: Option<(SideList, usize)>,
     side_rename: Option<(
         SharedString,
         Entity<crate::text_field::TextField>,
@@ -595,6 +598,22 @@ pub enum SideList {
     Favs,
     Workspaces,
     Pairs,
+    /// The computer's home folder and disks, kept in `Prefs::side_rows` by path.
+    Computer,
+    /// The phones connected, kept in `Prefs::side_rows` by `place_key`.
+    Devices,
+    Servers,
+}
+
+impl SideList {
+    /// Its key in `Prefs::side_rows`, for a list kept there.
+    pub fn rows_key(self) -> &'static str {
+        match self {
+            SideList::Computer => "pc",
+            SideList::Devices => "devices",
+            _ => "",
+        }
+    }
 }
 
 /// Row `1` of list `0` (its place there), named `2`, being dragged to another place in it.
@@ -607,14 +626,45 @@ impl Render for DraggedRow {
     }
 }
 
-/// `v` with its item `from` moved to `to`, the place of the one it was dropped on.
-pub fn moved<T>(v: &mut Vec<T>, from: usize, to: usize) -> bool {
-    if from == to || from >= v.len() || to >= v.len() {
+/// `v` with its item `from` put at `at`, a place between items (0 before the first, `len`
+/// after the last), as the bar showing where it goes stands. False when it stays where it was.
+pub fn moved_to<T>(v: &mut Vec<T>, from: usize, at: usize) -> bool {
+    if from >= v.len() || at > v.len() || at == from || at == from + 1 {
         return false;
     }
     let x = v.remove(from);
-    v.insert(to, x);
+    v.insert(if at > from { at - 1 } else { at }, x);
     true
+}
+
+/// The places of `keys` (rows in the order they come in) in the order `stored` puts them: those
+/// it names first, as it has them, then the others as they come.
+pub fn in_order(keys: &[String], stored: &[String]) -> Vec<usize> {
+    let mut out: Vec<usize> = stored
+        .iter()
+        .filter_map(|s| keys.iter().position(|k| k == s))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|i| seen.insert(*i));
+    out.extend((0..keys.len()).filter(|i| !seen.contains(i)));
+    out
+}
+
+/// `stored` after the row `from` of `shown` (the keys in the order shown) is put at `at`: the
+/// rows shown in their new order, then those it kept that aren't there now (a disk unplugged),
+/// so they come back where they were.
+pub fn rows_moved(
+    shown: &[String],
+    stored: &[String],
+    from: usize,
+    at: usize,
+) -> Option<Vec<String>> {
+    let mut v = shown.to_vec();
+    if !moved_to(&mut v, from, at) {
+        return None;
+    }
+    v.extend(stored.iter().filter(|s| !shown.contains(s)).cloned());
+    Some(v)
 }
 
 /// What a sidebar row or heading being dragged looks like under the pointer: its name.
@@ -811,6 +861,7 @@ impl Ferry {
             tab_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
+            side_drop: None,
             side_rename: None,
             _subs: vec![
                 appearance,
@@ -1364,6 +1415,45 @@ pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
 
 #[cfg(test)]
 mod tests {
+    /// A row goes where the bar is, between rows: dropped next to itself it stays.
+    #[test]
+    fn a_row_goes_where_the_bar_is() {
+        use super::moved_to;
+        let put = |from, at| {
+            let mut v = vec!["a", "b", "c", "d"];
+            let done = moved_to(&mut v, from, at);
+            (done, v.concat())
+        };
+        assert_eq!(put(0, 2), (true, "bacd".into()));
+        assert_eq!(put(0, 4), (true, "bcda".into()));
+        assert_eq!(put(3, 0), (true, "dabc".into()));
+        assert_eq!(put(2, 1), (true, "acbd".into()));
+        assert_eq!(put(1, 1), (false, "abcd".into()));
+        assert_eq!(put(1, 2), (false, "abcd".into()));
+        assert_eq!(put(1, 5), (false, "abcd".into()));
+    }
+
+    /// Disks and phones come in the order dragged to; new ones after, and one away keeps its
+    /// place for when it's back.
+    #[test]
+    fn rows_kept_in_order_come_in_it() {
+        use super::{in_order, rows_moved};
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let keys = s(&["/home", "/Volumes/A", "/Volumes/B"]);
+        assert_eq!(in_order(&keys, &[]), [0, 1, 2]);
+        assert_eq!(
+            in_order(&keys, &s(&["/Volumes/B", "/gone", "/home"])),
+            [2, 0, 1]
+        );
+        let stored = s(&["/Volumes/B", "/gone", "/home"]);
+        let shown = s(&["/Volumes/B", "/home", "/Volumes/A"]);
+        assert_eq!(
+            rows_moved(&shown, &stored, 2, 0).unwrap(),
+            s(&["/Volumes/A", "/Volumes/B", "/home", "/gone"])
+        );
+        assert_eq!(rows_moved(&shown, &stored, 0, 1), None);
+    }
+
     #[test]
     fn a_closed_tab_opens_again_where_it_was() {
         use super::reopen_place;

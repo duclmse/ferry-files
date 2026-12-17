@@ -2,17 +2,42 @@
 
 use super::*;
 
-/// A row of Favourites, or a folder opened under one: while folders of the computer's are dragged
-/// it lets them through to Favourites, which adds them, rather than taking them into its folder.
-fn adds_folders(row: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
-    row.can_drop(|_, _, cx| !crate::pane::folder_dragging(cx))
-        .drag_over::<crate::pane::Dragged>(|s, _, _, cx| {
-            if crate::pane::folder_dragging(cx) {
-                s.bg(gpui::transparent_black())
-            } else {
-                s
+/// `favs` with `folders` put at place `at` (0 before the first; `None`, after the last), in
+/// their order: one there already is moved there. False when nothing changed.
+fn favs_with(favs: &mut Vec<String>, folders: &[String], at: Option<usize>) -> bool {
+    let before = favs.clone();
+    let mut at = at.unwrap_or(favs.len()).min(favs.len());
+    for f in folders {
+        if let Some(j) = favs.iter().position(|x| x == f) {
+            favs.remove(j);
+            if j < at {
+                at -= 1;
             }
-        })
+        }
+        favs.insert(at, f.clone());
+        at += 1;
+    }
+    *favs != before
+}
+
+/// Whether items dropped on sidebar row `row` are added to Favourites rather than taken into its
+/// folder: folders of the computer's, all of them, on a row of Favourites or a folder opened
+/// under one.
+pub(in crate::app) fn fav_row_adds(row: &str, d: &crate::pane::Dragged) -> bool {
+    row.starts_with("fav-") && d.all_folders()
+}
+
+/// A row of Favourites, or a folder opened under one: while folders of the computer's are dragged
+/// it shows Favourites' highlight rather than its own, as they're added to it (`fav_row_adds`),
+/// not taken into its folder.
+fn adds_folders(row: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    row.drag_over::<crate::pane::Dragged>(|s, _, _, cx| {
+        if crate::pane::folder_dragging(cx) {
+            s.bg(gpui::transparent_black())
+        } else {
+            s
+        }
+    })
 }
 
 impl Ferry {
@@ -37,20 +62,12 @@ impl Ferry {
     }
 
     /// Favourites: folders kept, each opening out into its folders. Folders of the computer's
-    /// dropped anywhere in it are added; other items dropped on a row go into its folder.
+    /// dropped anywhere in it are added where the bar shows; other items dropped on a row go
+    /// into its folder.
     pub(in crate::app) fn favs_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
-        let mut favs = div()
-            .flex()
-            .flex_col()
-            .drag_over::<crate::pane::Dragged>(|s, _, _, cx| {
-                if crate::pane::folder_dragging(cx) {
-                    s.bg(theme(cx).selected)
-                } else {
-                    s
-                }
-            })
-            .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)));
+        let mut favs = div().flex().flex_col();
+        let list = crate::app::SideList::Favs;
         for (i, path) in self.favs.iter().enumerate() {
             let gone = path.clone();
             let name = match ferry_core::device::basename(path) {
@@ -91,20 +108,20 @@ impl Ferry {
                 ),
                 t,
             );
-            favs = favs.child(super::reorderable(
-                row,
-                crate::app::SideList::Favs,
-                i,
-                shown_name,
-                cx,
-            ));
             let kids = self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx);
-            favs = favs.children(kids.into_iter().map(adds_folders));
+            favs = favs.child(self.reorderable(row, list, i, shown_name, !kids.is_empty(), cx));
+            favs = favs.children(
+                kids.into_iter()
+                    .map(|k| Self::under_row(adds_folders(k), list, i, cx)),
+            );
         }
+        let favs = self
+            .drop_list(favs, list, self.favs.len(), cx)
+            .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)));
         // A line of room under the list always, and while a folder is dragged a box saying
         // it's added.
         let dragging = crate::pane::folder_dragging(cx);
-        favs.child(
+        div().flex().flex_col().child(favs).child(
             div()
                 .id("fav-add")
                 .mx(px(SIDE_MX))
@@ -129,37 +146,40 @@ impl Ferry {
         )
     }
 
-    /// Adds the folders among `d`, dragged from a list on the computer, to the Favourites.
+    /// Adds the folders among `d`, dragged from a list on the computer, to the Favourites. A
+    /// row of Favourites calls this itself (`fav_row_adds`): a row refusing the drop with
+    /// `can_drop` wouldn't let it through to the section, as GPUI ends a drag it refuses.
     pub(in crate::app) fn add_favs(&mut self, d: &crate::pane::Dragged, cx: &mut Context<Self>) {
+        let at = self.dropped_at(crate::app::SideList::Favs);
         if d.src != "pc" {
             return;
         }
-        let mut added = false;
-        for p in &d.paths {
-            let folder = ferry_core::platform::native(p).is_dir();
-            if folder && !self.favs.contains(p) {
-                self.favs.push(p.clone());
-                added = true;
-            }
-        }
-        if added {
+        let folders: Vec<String> = d
+            .paths
+            .iter()
+            .filter(|p| ferry_core::platform::native(p).is_dir())
+            .cloned()
+            .collect();
+        if favs_with(&mut self.favs, &folders, at) {
             self.remember(cx);
-            cx.notify();
         }
+        cx.notify();
     }
 
     /// The computer's home folder (its other usual folders are put in Favourites) and disks.
     pub(in crate::app) fn mac_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
-        let mut mac = div().flex().flex_col();
+        let list = crate::app::SideList::Computer;
         let home = crate::places::home();
+        // Each row with the folders opened under it, as `natural_keys` has them.
+        let mut rows: Vec<Option<(gpui::Stateful<gpui::Div>, SharedString, Vec<_>)>> = vec![];
         for (i, p) in self
             .places
             .iter()
             .enumerate()
             .filter(|(_, p)| p.path == home)
         {
-            mac = mac.child(self.side_item(
+            let row = self.side_item(
                 format!("place-{i}").into(),
                 Icon::Folder,
                 p.name.clone(),
@@ -168,8 +188,9 @@ impl Ferry {
                 0,
                 true,
                 cx,
-            ));
-            mac = mac.children(self.side_kids(&format!("place-{i}"), "pc", &p.path, 0, cx));
+            );
+            let kids = self.side_kids(&format!("place-{i}"), "pc", &p.path, 0, cx);
+            rows.push(Some((row, p.name.clone().into(), kids)));
         }
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
             let ejectable = self.devices.ejectable.contains(path);
@@ -185,7 +206,7 @@ impl Ferry {
                 cx,
             );
             // Eject shows while the pointer is over the drive, as Favourites' buttons do.
-            mac = mac.child(if ejectable {
+            let row = if ejectable {
                 super::row_buttons(
                     row,
                     format!("drive-row-{i}"),
@@ -201,10 +222,21 @@ impl Ferry {
                 )
             } else {
                 row
-            });
-            mac = mac.children(self.side_kids(&format!("drive-{i}"), "pc", path, 0, cx));
+            };
+            let kids = self.side_kids(&format!("drive-{i}"), "pc", path, 0, cx);
+            rows.push(Some((row, name.clone().into(), kids)));
         }
-        mac
+        let mut mac = div().flex().flex_col();
+        let order = self.row_order(list, cx);
+        let len = order.len();
+        for (at, n) in order.into_iter().enumerate() {
+            let Some((row, name, kids)) = rows.get_mut(n).and_then(Option::take) else {
+                continue;
+            };
+            mac = mac.child(self.reorderable(row, list, at, name, !kids.is_empty(), cx));
+            mac = mac.children(kids.into_iter().map(|k| Self::under_row(k, list, at, cx)));
+        }
+        div().child(self.drop_list(mac, list, len, cx))
     }
 
     /// A field in place of a sidebar folder's name, to type a new one: the row stays where it
@@ -581,5 +613,54 @@ impl Ferry {
             )
             .with_priority(1),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fav_row_adds, favs_with};
+    use crate::pane::Dragged;
+
+    /// Folders of the computer's dropped on a row of Favourites, or a folder opened under one,
+    /// are added; a file among them, or a phone's folder, goes into the row's folder instead.
+    #[test]
+    fn folders_dropped_on_a_favourites_row_are_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b, f) = (
+            dir.path().join("a"),
+            dir.path().join("b"),
+            dir.path().join("f"),
+        );
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(&f, "x").unwrap();
+        let app = |p: &std::path::Path| ferry_core::platform::app_path(p);
+        let drag = |src: &str, paths: Vec<String>| Dragged {
+            src: src.into(),
+            paths,
+        };
+        let folders = drag("pc", vec![app(&a), app(&b)]);
+        assert!(fav_row_adds("fav-0", &folders));
+        assert!(fav_row_adds("fav-2/Projects/rust", &folders));
+        assert!(!fav_row_adds("place-0", &folders), "the home folder's row");
+        assert!(!fav_row_adds("fav-0", &drag("pc", vec![app(&a), app(&f)])));
+        assert!(!fav_row_adds("fav-0", &drag("phone", vec![app(&a)])));
+        assert!(!fav_row_adds("fav-0", &drag("pc", vec![])));
+    }
+
+    /// Folders dropped in Favourites go where the bar is, in their order; one there already
+    /// moves there rather than showing twice.
+    #[test]
+    fn folders_go_where_the_bar_is() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let mut favs = s(&["/a", "/b", "/c"]);
+        assert!(favs_with(&mut favs, &s(&["/x", "/y"]), Some(1)));
+        assert_eq!(favs, s(&["/a", "/x", "/y", "/b", "/c"]));
+        assert!(favs_with(&mut favs, &s(&["/c"]), Some(0)));
+        assert_eq!(favs, s(&["/c", "/a", "/x", "/y", "/b"]));
+        assert!(favs_with(&mut favs, &s(&["/a", "/z"]), None));
+        assert_eq!(favs, s(&["/c", "/x", "/y", "/b", "/a", "/z"]));
+        assert!(!favs_with(&mut favs, &s(&["/z"]), None));
+        assert!(!favs_with(&mut favs, &[], Some(2)));
     }
 }

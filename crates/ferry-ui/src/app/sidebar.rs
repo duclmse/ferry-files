@@ -206,7 +206,11 @@ impl Ferry {
                 continue;
             }
             let folded = prefs.side_folded.contains(key);
-            side = side.child(self.section_head(key, folded, first, buttons.remove(key), cx));
+            let mut head = self.section_head(key, folded, first, buttons.remove(key), cx);
+            if key == "favs" {
+                head = Self::drops_at(head, crate::app::SideList::Favs, |_, _| 0, cx);
+            }
+            side = side.child(head);
             first = false;
             if let Some(body) = bodies.remove(key).filter(|_| !folded) {
                 side = side.child(body);
@@ -214,6 +218,7 @@ impl Ferry {
         }
         // The menus go beside the list, not in it: in a list scrolled down GPUI moves what's
         // drawn over everything up by as much, so they opened at the window's top.
+        let side = self.follows_drags(side, cx);
         div()
             .size_full()
             .child(crate::scrollbar::div(side))
@@ -233,7 +238,7 @@ impl Ferry {
         first: bool,
         buttons: Option<gpui::AnyElement>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
         let title: SharedString = SECTIONS
             .iter()
@@ -276,12 +281,25 @@ impl Ferry {
             .relative()
             .group(SharedString::from(format!("section-{key}")))
             .children(buttons.map(|b| on_hover(format!("section-{key}"), b, t)))
-            // Folders from a list dropped on Favourites' heading are added to it.
+            // Folders from a list dropped on Favourites' heading are added to it, at the top, as a
+            // favourite dragged there goes; while it's folded the heading shows it takes them.
             .when(key == "favs", |d| {
-                d.drag_over::<crate::pane::Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
-                    .on_drop(
-                        cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)),
-                    )
+                d.drag_over::<crate::pane::Dragged>(move |s, _, _, cx| {
+                    if folded {
+                        s.bg(theme(cx).selected)
+                    } else {
+                        s
+                    }
+                })
+                .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)))
+                .on_drop(cx.listener(
+                    |this, d: &crate::app::DraggedRow, _, cx| {
+                        if d.0 == crate::app::SideList::Favs {
+                            let at = this.dropped_at(d.0).unwrap_or(0);
+                            this.put_row(d.0, d.1, at, cx);
+                        }
+                    },
+                ))
             })
             .on_drag(
                 DraggedSection(key, title),
@@ -447,49 +465,284 @@ pub(in crate::app) fn on_hover(
     crate::widgets::hover_over(group, t.side, None, button)
 }
 
-/// `row` (row `i` of `list`, named `name`) made to be put in another place by dragging it
-/// onto another of the list's rows, where it takes that one's place: a straight line shows on
-/// the side it lands (below the row going down the list, above it going up). The line is on a
-/// plain box around the row, not the row, whose round corners would bend it, and as wide as
-/// its highlight (the row's side margins are the box's); it's pulled over the neighbour by as
-/// much, so nothing moves.
-pub(in crate::app) fn reorderable(
-    row: gpui::Stateful<gpui::Div>,
-    list: crate::app::SideList,
-    i: usize,
-    name: SharedString,
-    cx: &mut Context<Ferry>,
-) -> gpui::Stateful<gpui::Div> {
-    use crate::app::DraggedRow;
+/// Where something dragged in a list goes: a bar between its rows, as wide as their highlight.
+/// It's laid over the row below it (or under the last row), so nothing moves as it shows.
+fn drop_bar(t: crate::theme::Theme) -> gpui::Div {
     div()
-        .id(SharedString::from(format!("{list:?}-drop-{i}")))
-        .mx(px(SIDE_MX))
-        .child(row.mx(px(0.)))
-        .on_drag(DraggedRow(list, i, name), |d: &DraggedRow, _, _, cx| {
-            cx.new(|_| d.clone())
-        })
-        .drag_over::<DraggedRow>(move |s, d, _, cx| {
-            let c = theme(cx).accent;
-            match (d.0 == list, d.1.cmp(&i)) {
-                (true, std::cmp::Ordering::Less) => s.border_b_2().mb(px(-2.)).border_color(c),
-                (true, std::cmp::Ordering::Greater) => s.border_t_2().mt(px(-2.)).border_color(c),
-                _ => s,
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(-1.))
+        .h(px(2.))
+        .rounded(px(1.))
+        .bg(t.accent)
+}
+
+/// Whether a connection is a phone's (or a camera's): Devices shows those.
+pub(in crate::app) fn is_phone(i: &Info) -> bool {
+    matches!(i.transport, "adb" | "mtp" | "iphone")
+}
+
+/// Whether what's dragged (row or folder) is put in `list` by dropping it there.
+fn takes(list: crate::app::SideList, row: Option<&crate::app::DraggedRow>, cx: &gpui::App) -> bool {
+    match row {
+        Some(r) => r.0 == list,
+        None => list == crate::app::SideList::Favs && crate::pane::folder_dragging(cx),
+    }
+}
+
+impl Ferry {
+    /// Where the bar is in `list`, while something is dragged.
+    pub(in crate::app) fn drop_at(
+        &self,
+        list: crate::app::SideList,
+        cx: &gpui::App,
+    ) -> Option<usize> {
+        self.side_drop
+            .filter(|(l, _)| *l == list && cx.has_active_drag())
+            .map(|(_, at)| at)
+    }
+
+    /// Where the bar was in `list` as something was dropped (GPUI ends the drag before it's
+    /// dropped), forgetting it.
+    pub(in crate::app) fn dropped_at(&mut self, list: crate::app::SideList) -> Option<usize> {
+        self.side_drop
+            .take()
+            .filter(|(l, _)| *l == list)
+            .map(|(_, at)| at)
+    }
+
+    /// The keys of the rows of `list` (kept in `Prefs::side_rows`) as they come, before they're
+    /// put in order: the computer's home folder and disks by path, phones by `place_key`.
+    pub(in crate::app) fn natural_keys(&self, list: crate::app::SideList) -> Vec<String> {
+        use crate::app::SideList;
+        match list {
+            SideList::Computer => {
+                let home = crate::places::home();
+                self.places
+                    .iter()
+                    .filter(|p| p.path == home)
+                    .map(|p| p.path.clone())
+                    .chain(self.devices.drives.iter().map(|(_, p)| p.clone()))
+                    .collect()
             }
-        })
-        .on_drop(cx.listener(move |this, d: &DraggedRow, _, cx| {
-            if d.0 != list {
-                return;
-            }
-            let done = match list {
-                crate::app::SideList::Favs => crate::app::moved(&mut this.favs, d.1, i),
-                crate::app::SideList::Workspaces => crate::app::moved(&mut this.workspaces, d.1, i),
-                crate::app::SideList::Pairs => crate::app::moved(&mut this.pairs, d.1, i),
-            };
-            if done {
-                this.remember(cx);
+            SideList::Devices => self
+                .conns
+                .iter()
+                .filter(|i| is_phone(i))
+                .map(|i| self.place_key(&i.id))
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    /// The places, in `natural_keys`, of the rows of `list` in the order shown.
+    pub(in crate::app) fn row_order(
+        &self,
+        list: crate::app::SideList,
+        cx: &gpui::App,
+    ) -> Vec<usize> {
+        let stored = crate::settings::prefs_ref(cx)
+            .side_rows
+            .get(list.rows_key())
+            .cloned()
+            .unwrap_or_default();
+        crate::app::in_order(&self.natural_keys(list), &stored)
+    }
+
+    /// The keys of the rows of `list` in the order shown.
+    fn side_keys(&self, list: crate::app::SideList, cx: &gpui::App) -> Vec<String> {
+        let keys = self.natural_keys(list);
+        self.row_order(list, cx)
+            .into_iter()
+            .map(|i| keys[i].clone())
+            .collect()
+    }
+
+    /// The pointer moved with something dragged: the place is found again, from nowhere, by
+    /// the lists and rows under it (their handlers run after this one, the sidebar's), and the
+    /// sidebar drawn again only when it changed.
+    fn side_drag_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.side_drop.take();
+        cx.defer_in(window, move |this, _, cx| {
+            if this.side_drop != before {
                 cx.notify();
             }
-        }))
+        });
+    }
+
+    /// The sidebar, following what's dragged over it to show where it would go.
+    pub(in crate::app) fn follows_drags(
+        &self,
+        side: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        side.on_drag_move(cx.listener(
+            |this, _: &gpui::DragMoveEvent<crate::app::DraggedRow>, window, cx| {
+                this.side_drag_moved(window, cx)
+            },
+        ))
+        .on_drag_move(cx.listener(
+            |this, _: &gpui::DragMoveEvent<crate::pane::Dragged>, window, cx| {
+                this.side_drag_moved(window, cx)
+            },
+        ))
+    }
+
+    /// `el` puts what's dragged over it in `list` at `place`: given the bounds of `el` and the
+    /// pointer, the place.
+    fn drops_at(
+        el: gpui::Stateful<gpui::Div>,
+        list: crate::app::SideList,
+        place: impl Fn(gpui::Bounds<gpui::Pixels>, gpui::Point<gpui::Pixels>) -> usize + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let p2 = place.clone();
+        el.on_drag_move(cx.listener(
+            move |this, e: &gpui::DragMoveEvent<crate::app::DraggedRow>, _, cx| {
+                if e.bounds.contains(&e.event.position) && takes(list, Some(e.drag(cx)), cx) {
+                    this.side_drop = Some((list, place(e.bounds, e.event.position)));
+                }
+            },
+        ))
+        .on_drag_move(cx.listener(
+            move |this, e: &gpui::DragMoveEvent<crate::pane::Dragged>, _, cx| {
+                if e.bounds.contains(&e.event.position) && takes(list, None, cx) {
+                    this.side_drop = Some((list, p2(e.bounds, e.event.position)));
+                }
+            },
+        ))
+    }
+
+    /// `body`, the rows of `list` (`len` of them), made a place to drop its rows: anywhere in it
+    /// but on a row, after the last; on a row, as `reorderable` says. The bar after the last row
+    /// goes at `body`'s end, so call this before adding what comes under the rows.
+    pub(in crate::app) fn drop_list(
+        &self,
+        body: gpui::Div,
+        list: crate::app::SideList,
+        len: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = theme(cx);
+        let end = (self.drop_at(list, cx) == Some(len)).then(|| {
+            div()
+                .relative()
+                .h(px(0.))
+                .mx(px(SIDE_MX))
+                .child(drop_bar(t))
+        });
+        let body = body
+            .id(SharedString::from(format!("{list:?}-list")))
+            .children(end)
+            .on_drop(cx.listener(move |this, d: &crate::app::DraggedRow, _, cx| {
+                if d.0 == list {
+                    let at = this.dropped_at(list).unwrap_or(len);
+                    this.put_row(list, d.1, at, cx);
+                }
+            }));
+        Self::drops_at(body, list, move |_, _| len, cx)
+    }
+
+    /// `row` (row `i` of `list`, named `name`) made to be put in another place by dragging it
+    /// along the list: over a row's upper half it goes before that row, over its lower half
+    /// after it (before it still when `rows_under`: folders opened under it, which the place
+    /// after it is under). A bar shows where.
+    pub(in crate::app) fn reorderable(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        list: crate::app::SideList,
+        i: usize,
+        name: SharedString,
+        rows_under: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::app::DraggedRow;
+        let t = theme(cx);
+        let bar = (self.drop_at(list, cx) == Some(i)).then(|| drop_bar(t));
+        let el = div()
+            .id(SharedString::from(format!("{list:?}-drop-{i}")))
+            .relative()
+            .mx(px(SIDE_MX))
+            .child(row.mx(px(0.)))
+            .children(bar)
+            .on_drag(DraggedRow(list, i, name), |d: &DraggedRow, _, _, cx| {
+                cx.new(|_| d.clone())
+            });
+        Self::drops_at(
+            el,
+            list,
+            move |b, at| {
+                if !rows_under && at.y > b.center().y {
+                    i + 1
+                } else {
+                    i
+                }
+            },
+            cx,
+        )
+    }
+
+    /// `row`, under row `i` of `list` (a folder opened under it): what's dragged over it goes
+    /// after row `i`, where a bar shows under the last of them. Its own bar, when it's the first
+    /// row of the next, shows over the row after these.
+    pub(in crate::app) fn under_row(
+        row: gpui::Stateful<gpui::Div>,
+        list: crate::app::SideList,
+        i: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        Self::drops_at(row, list, move |_, _| i + 1, cx)
+    }
+
+    /// Puts row `from` of `list` at place `at`, and keeps the order.
+    fn put_row(
+        &mut self,
+        list: crate::app::SideList,
+        from: usize,
+        at: usize,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::{moved_to, SideList};
+        let done = match list {
+            SideList::Favs => moved_to(&mut self.favs, from, at),
+            SideList::Workspaces => moved_to(&mut self.workspaces, from, at),
+            SideList::Pairs => moved_to(&mut self.pairs, from, at),
+            SideList::Servers => {
+                let done = moved_to(&mut self.servers, from, at);
+                if done {
+                    if let Err(e) = ferry_core::servers::conns::save(
+                        &ferry_core::servers::conns::file(),
+                        &self.servers,
+                    ) {
+                        self.note = Some((e, true));
+                    }
+                }
+                done
+            }
+            SideList::Computer | SideList::Devices => {
+                let shown = self.side_keys(list, cx);
+                let mut p = prefs(cx);
+                let stored = p
+                    .side_rows
+                    .get(list.rows_key())
+                    .cloned()
+                    .unwrap_or_default();
+                match crate::app::rows_moved(&shown, &stored, from, at) {
+                    Some(v) => {
+                        p.side_rows.insert(list.rows_key().into(), v);
+                        cx.set_global(p);
+                        true
+                    }
+                    None => false,
+                }
+            }
+        };
+        if done {
+            self.remember(cx);
+        }
+        cx.notify();
+    }
 }
 
 /// `row` with `buttons` at its right end, inside its highlight and shown only while the pointer

@@ -123,12 +123,16 @@ impl Ferry {
                     cx.notify();
                 })
             })
-            // Items dragged from a list drop into it.
+            // Items dragged from a list drop into it; folders onto Favourites are added there.
             .drag_over::<crate::pane::Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))
             .on_drop({
-                let (src, path) = (src.clone(), path.clone());
+                let (row, src, path) = (id.clone(), src.clone(), path.clone());
                 cx.listener(move |this, d: &crate::pane::Dragged, window, cx| {
-                    this.side_drop(d, src.clone(), path.clone(), window, cx)
+                    if super::places::fav_row_adds(&row, d) {
+                        this.add_favs(d, cx)
+                    } else {
+                        this.side_drop(d, src.clone(), path.clone(), window, cx)
+                    }
                 })
             })
             // A middle click opens the folder in a new tab.

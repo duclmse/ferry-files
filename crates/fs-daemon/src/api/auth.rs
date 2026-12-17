@@ -231,6 +231,46 @@ fn check(token_hash: Option<&str>, token: &str) -> Result<(), Denied> {
     }
 }
 
+/// How long a refused sign-in from one address, for one reason, isn't logged again: a client
+/// retrying every few seconds would fill the log.
+const REFUSAL_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// When each address was last logged as refused, and why.
+type Refusals = std::collections::HashMap<(Option<IpAddr>, String), std::time::Instant>;
+static REFUSALS: std::sync::Mutex<Option<Refusals>> = std::sync::Mutex::new(None);
+
+/// Whether a refusal is a sign-in that failed (a wrong token or password, a header fsd can't
+/// read): what a person setting up a client looks for in the log. Calls that send nothing
+/// aren't, as a browser or a probe makes them all the time.
+fn failed_sign_in(denied: &Denied) -> bool {
+    !matches!(denied, Denied::Missing | Denied::NotAdmin | Denied::Busy)
+}
+
+/// Logs a failed sign-in from `from`, once a minute for each address and reason.
+fn log_refused(s: &AuthSettings, from: Option<IpAddr>, denied: &Denied, now: std::time::Instant) {
+    if !failed_sign_in(denied) || !first_refusal(from, &denied.message(s), now) {
+        return;
+    }
+    let from = from.map_or_else(
+        || "an unknown address".to_string(),
+        |a| a.to_canonical().to_string(),
+    );
+    tracing::warn!("refused a sign-in from {from}: {}", denied.message(s));
+}
+
+/// Whether this address and reason weren't logged within `REFUSAL_QUIET` of `now`, noting them.
+fn first_refusal(from: Option<IpAddr>, why: &str, now: std::time::Instant) -> bool {
+    let mut seen = REFUSALS.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(Default::default);
+    seen.retain(|_, at| now.saturating_duration_since(*at) < REFUSAL_QUIET);
+    let key = (from, why.to_string());
+    if seen.contains_key(&key) {
+        return false;
+    }
+    seen.insert(key, now);
+    true
+}
+
 /// Whether a peer is on this computer. An IPv4 address written as IPv6
 /// (`::ffff:127.0.0.1`) counts.
 fn is_loopback(ip: IpAddr) -> bool {
@@ -358,11 +398,12 @@ pub async fn identify_caller(
 ) -> Response {
     let s = AuthSettings::from(&state.config.read().await.api);
     let by_page = asked_by_a_page(request.headers());
-    // No connect info (a test serving the router itself): not this computer.
-    let loopback = request
+    let peer = request
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
-        .is_some_and(|c| is_loopback(c.0.ip()));
+        .map(|c| c.0.ip());
+    // No connect info (a test serving the router itself): not this computer.
+    let loopback = peer.is_some_and(is_loopback);
     let header = request
         .headers()
         .get(AUTHORIZATION)
@@ -387,7 +428,10 @@ pub async fn identify_caller(
     };
     let caller = match caller.and_then(|c| admitted(&s, c)) {
         Ok(c) => c,
-        Err(denied) => return deny_rest(&s, by_page, denied),
+        Err(denied) => {
+            log_refused(&s, peer, &denied, std::time::Instant::now());
+            return deny_rest(&s, by_page, denied);
+        }
     };
     if caller.limited() && !limited_user_may(request.method(), request.uri().path()) {
         return deny_rest(&s, by_page, Denied::NotAdmin);
@@ -468,13 +512,17 @@ fn blocking<T>(f: impl FnOnce() -> T) -> T {
 fn grpc_identify(
     s: &AuthSettings,
     header: Option<&str>,
-    loopback: bool,
+    peer: Option<IpAddr>,
 ) -> Result<Caller, tonic::Status> {
+    let loopback = peer.is_some_and(is_loopback);
     let caller = match identify(s, header, loopback) {
         Identified::Done(caller) => caller,
         Identified::Check { user, password } => blocking(|| login(s, &user, &password)),
     };
-    caller.and_then(|c| admitted(s, c)).map_err(|d| d.grpc(s))
+    caller.and_then(|c| admitted(s, c)).map_err(|d| {
+        log_refused(s, peer, &d, std::time::Instant::now());
+        d.grpc(s)
+    })
 }
 
 /// Builds the interceptor for gRPC services. It leaves the `Caller` in the
@@ -495,12 +543,12 @@ pub fn grpc_interceptor(
                 .map_err(|_| tonic::Status::unavailable("config is reloading"))?
                 .api,
         );
-        let loopback = request.remote_addr().is_some_and(|a| is_loopback(a.ip()));
+        let peer = request.remote_addr().map(|a| a.ip());
         let header = request
             .metadata()
             .get("authorization")
             .and_then(|v| v.to_str().ok());
-        let caller = grpc_identify(&s, header, loopback)?;
+        let caller = grpc_identify(&s, header, peer)?;
         request.extensions_mut().insert(caller);
         Ok(request)
     }
@@ -576,6 +624,8 @@ mod tests {
         assert_eq!(check(Some(&hash), "secret"), Ok(()));
         assert_eq!(check(Some(&hash), "nope"), Err(Denied::BadToken));
         assert_eq!(check(None, "secret"), Err(Denied::NoTokenConfigured));
+        assert!(failed_sign_in(&Denied::BadToken));
+        assert!(!failed_sign_in(&Denied::Missing));
         assert_eq!(
             check(Some("not-hex"), "secret"),
             Err(Denied::NoTokenConfigured)
@@ -701,14 +751,14 @@ mod tests {
     fn grpc_lets_anyone_in_only_in_writes_mode() {
         let writes = settings(AuthMode::Writes, false);
         let all = settings(AuthMode::All, false);
-        assert!(grpc_identify(&writes, None, false).is_ok());
+        assert!(grpc_identify(&writes, None, None).is_ok());
         assert_eq!(
-            grpc_identify(&all, None, false).unwrap_err().code(),
+            grpc_identify(&all, None, None).unwrap_err().code(),
             tonic::Code::Unauthenticated
         );
-        assert!(grpc_identify(&all, Some("Bearer secret"), false).is_ok());
+        assert!(grpc_identify(&all, Some("Bearer secret"), None).is_ok());
         assert_eq!(
-            grpc_identify(&writes, Some("Bearer nope"), false)
+            grpc_identify(&writes, Some("Bearer nope"), None)
                 .unwrap_err()
                 .code(),
             tonic::Code::Unauthenticated,
@@ -742,5 +792,23 @@ mod tests {
                 .code(),
             tonic::Code::PermissionDenied
         );
+    }
+
+    /// A client sending a wrong token over and over is logged once a minute for each address
+    /// and reason, not on every call.
+    #[test]
+    fn a_refusal_is_logged_once_a_minute() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let now = std::time::Instant::now();
+        let from = Some(ip("192.0.2.7"));
+        assert!(first_refusal(from, "a-refusal-test", now));
+        assert!(!first_refusal(
+            from,
+            "a-refusal-test",
+            now + std::time::Duration::from_secs(30)
+        ));
+        assert!(first_refusal(Some(ip("192.0.2.8")), "a-refusal-test", now));
+        assert!(first_refusal(from, "a-refusal-test-other", now));
+        assert!(first_refusal(from, "a-refusal-test", now + REFUSAL_QUIET));
     }
 }

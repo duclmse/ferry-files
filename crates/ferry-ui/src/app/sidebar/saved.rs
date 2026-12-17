@@ -93,15 +93,17 @@ impl Ferry {
                 ),
                 t,
             );
-            ws = ws.child(super::reorderable(
+            ws = ws.child(self.reorderable(
                 row,
                 crate::app::SideList::Workspaces,
                 i,
                 name,
+                false,
                 cx,
             ));
         }
-        ws
+        let len = self.workspaces.len();
+        div().child(self.drop_list(ws, crate::app::SideList::Workspaces, len, cx))
     }
 
     /// A workspace's menu: open it, keep the tabs open now in it, rename it and remove it.
@@ -249,15 +251,11 @@ impl Ferry {
                 ),
                 t,
             );
-            pairs = pairs.child(super::reorderable(
-                row,
-                crate::app::SideList::Pairs,
-                i,
-                name,
-                cx,
-            ));
+            pairs =
+                pairs.child(self.reorderable(row, crate::app::SideList::Pairs, i, name, false, cx));
         }
-        pairs
+        let len = self.pairs.len();
+        div().child(self.drop_list(pairs, crate::app::SideList::Pairs, len, cx))
     }
 
     /// A sync pair's menu: each way to sync it, the other way round, and Remove. The ways open

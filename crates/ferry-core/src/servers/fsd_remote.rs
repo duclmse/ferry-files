@@ -150,6 +150,22 @@ struct Searched {
     result: Vec<Hit>,
 }
 
+/// The reason fsd gave with an error, in its `{"error": …}` answer.
+fn fsd_reason(res: web::Response) -> Option<String> {
+    web::text(res)
+        .ok()
+        .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["error"].as_str().map(str::to_string))
+}
+
+/// `what` and, after it, the reason fsd gave, when it gave one.
+fn with_reason(what: String, why: Option<String>) -> String {
+    match why {
+        Some(why) => format!("{what} It says: {why}."),
+        None => what,
+    }
+}
+
 fn entry(name: String, path: String, dir: bool, size: u64, mtime: i64) -> Entry {
     Entry {
         hidden: name.starts_with('.'),
@@ -242,27 +258,27 @@ impl FsdRemote {
     fn failed(&self, e: web::Error) -> String {
         let base = &self.base;
         match e {
-            web::Error::Status(401, _) => match &self.auth {
-                Some(a) if a.starts_with("Basic ") => format!(
-                    "Ferry at {base} didn't take the user name and password. Check them in \
-                     Settings > Connections, and that its api.os_login is on."
-                ),
-                Some(_) => format!(
-                    "Ferry at {base} didn't take the token. Check it in Settings > Connections."
-                ),
-                None => format!(
-                    "Ferry at {base} wants you to sign in. Choose how in Settings > Connections."
-                ),
-            },
+            web::Error::Status(401, res) => {
+                let what = match &self.auth {
+                    Some(a) if a.starts_with("Basic ") => format!(
+                        "Ferry at {base} didn't take the user name and password. Check them in \
+                         Settings > Connections, and that its api.os_login is on."
+                    ),
+                    Some(_) => format!(
+                        "Ferry at {base} didn't take the token. Check it in Settings > \
+                         Connections: a new token made there replaces the old one."
+                    ),
+                    None => format!(
+                        "Ferry at {base} wants you to sign in. Choose how in Settings > Connections."
+                    ),
+                };
+                with_reason(what, fsd_reason(*res))
+            }
             web::Error::Status(404, _) => {
                 format!("Ferry at {base} doesn't have that, or it was built without its REST API.")
             }
             web::Error::Status(code, res) => {
-                let why = web::text(*res)
-                    .ok()
-                    .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
-                    .and_then(|v| v["error"].as_str().map(str::to_string));
-                match why {
+                match fsd_reason(*res) {
                     Some(why) => format!("Ferry at {base} answered with error {code}: {why}."),
                     None => format!("Ferry at {base} answered with error {code}."),
                 }
@@ -633,6 +649,36 @@ pub fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A token fsd refuses: the message says what to check, and fsd's reason after it.
+    #[test]
+    fn a_refused_token_gives_fsds_reason() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = c.read(&mut buf);
+            let body = r#"{"error":"invalid bearer token"}"#;
+            let _ = write!(
+                c,
+                "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        let e = FsdRemote::open(
+            &format!("127.0.0.1:{port}"),
+            &Login::Token("old".into()),
+            false,
+        )
+        .err()
+        .unwrap();
+        server.join().unwrap();
+        assert!(e.contains("didn't take the token"), "{e}");
+        assert!(e.ends_with("It says: invalid bearer token."), "{e}");
+    }
 
     #[test]
     fn addresses() {

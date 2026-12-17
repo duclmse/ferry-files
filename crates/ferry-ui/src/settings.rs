@@ -128,6 +128,10 @@ pub struct Prefs {
     pub side_hidden: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub side_folded: std::collections::BTreeSet<String>,
+    /// The rows of sidebar sections put in order by dragging, by section (`SideList::rows_key`):
+    /// keys of the rows, first to last.
+    #[serde(default)]
+    pub side_rows: std::collections::BTreeMap<String, Vec<String>>,
     /// The sidebar opens the folders the active pane is in (Show the current folder).
     #[serde(default)]
     pub follow_folder: bool,
@@ -270,6 +274,7 @@ impl Default for Prefs {
             side_order: vec![],
             side_hidden: Default::default(),
             side_folded: Default::default(),
+            side_rows: Default::default(),
             follow_folder: false,
             usual_favs: false,
             list_cols: vec![],

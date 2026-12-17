@@ -89,6 +89,15 @@ pub struct Dragged {
     pub paths: Vec<String>,
 }
 
+impl Dragged {
+    /// Whether these are folders of the computer's, all of them: what Favourites takes.
+    pub fn all_folders(&self) -> bool {
+        self.src == "pc"
+            && !self.paths.is_empty()
+            && self.paths.iter().all(|p| platform::native(p).is_dir())
+    }
+}
+
 /// Whether the drag on now holds a folder of the computer's: set as items start to be dragged,
 /// so what takes only folders (Favourites) shows itself for them, not for every drag (an
 /// edge being resized). GPUI doesn't say what's dragged. Cleared as any drag ends.
@@ -103,9 +112,7 @@ pub fn folder_dragging(cx: &App) -> bool {
 
 /// The dragged items' view, marking whether a folder of the computer's is among them.
 pub(in crate::pane) fn start_drag(d: &Dragged, cx: &mut App) -> Entity<Dragged> {
-    let folder = d.src == "pc"
-        && !d.paths.is_empty()
-        && d.paths.iter().all(|p| platform::native(p).is_dir());
+    let folder = d.all_folders();
     cx.set_global(FolderDrag(folder));
     if folder {
         cx.refresh_windows();
