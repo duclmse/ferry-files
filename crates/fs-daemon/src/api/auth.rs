@@ -98,8 +98,8 @@ impl Denied {
                     .into()
             }
             Denied::NotLoopback => {
-                "a user name and password are taken only from this computer, since fsd has no TLS; \
-                 send the bearer token instead"
+                "a user name and password are taken only from this computer unless fsd uses TLS \
+                 (api.tls_cert and api.tls_key); send the bearer token instead"
                     .into()
             }
             Denied::BadLogin => "wrong user name or password".into(),
@@ -144,6 +144,9 @@ pub struct AuthSettings {
     mode: AuthMode,
     token_hash: Option<String>,
     os_login: bool,
+    /// The servers take TLS only, so a password from another computer
+    /// doesn't travel in the clear.
+    tls: bool,
     login: Settings,
 }
 
@@ -175,6 +178,7 @@ impl From<&ApiConfig> for AuthSettings {
             mode: api.auth_mode,
             token_hash: api.auth_token_hash.clone(),
             os_login: api.os_login,
+            tls: api.tls().is_some(),
             login: Settings {
                 pam_service: api.pam_service.clone(),
                 admin_group: api.admin_group.clone(),
@@ -293,7 +297,7 @@ fn identify(s: &AuthSettings, header: Option<&str>, loopback: bool) -> Identifie
         Presented::Bearer(token) => check(s.token_hash.as_deref(), &token).map(|()| Caller::Token),
         Presented::Malformed => Err(Denied::Malformed),
         Presented::Basic { .. } if !s.os_login => Err(Denied::LoginOff),
-        Presented::Basic { .. } if !loopback => Err(Denied::NotLoopback),
+        Presented::Basic { .. } if !loopback && !s.tls => Err(Denied::NotLoopback),
         Presented::Basic { user, password } => {
             match LOGINS.remembered(&user, &password, &s.login) {
                 Some(login) => Ok(Caller::User(login)),
@@ -630,6 +634,20 @@ mod tests {
             check(Some("not-hex"), "secret"),
             Err(Denied::NoTokenConfigured)
         );
+    }
+
+    #[test]
+    fn passwords_come_from_other_computers_over_tls() {
+        let tls = AuthSettings::from(&ApiConfig {
+            os_login: true,
+            tls_cert: Some("/c.pem".into()),
+            tls_key: Some("/k.pem".into()),
+            ..ApiConfig::default()
+        });
+        assert!(matches!(
+            identify(&tls, Some(&basic("ann", "pw")), false),
+            Identified::Check { .. }
+        ));
     }
 
     #[test]

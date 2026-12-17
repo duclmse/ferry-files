@@ -1,0 +1,769 @@
+//! fsd on another computer over its gRPC API (`api.grpc_port`, 7701 unless changed): its files
+//! listed, read and changed, and its index searched, as on this computer. fsd's own rules apply:
+//! a change needs its token or an administrator's sign-in, and never touches its config or
+//! extensions. Every write still goes through `Device::write`, which keeps a backup first.
+//!
+//! With https in its address the connection is TLS, checked as https and FTPS are
+//! (`servers::tls`): an unknown certificate is taken only when the user said to trust it, and is
+//! then pinned. The calls run on a small runtime of the connection's own, as the rest of the app
+//! calls a transport from plain threads.
+//!
+//! Paths are the app's, as `fsd_remote`'s are.
+
+use super::fsd_remote::{
+    app_path_of, entry, is_drive, native, places_of, search_query, under, Drive, Login, FIND_MAX,
+};
+use crate::device::{basename, dirname, err, Result, Space, Transport};
+use crate::*;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
+use std::time::Duration;
+use tonic::{Code, Status};
+
+mod pb {
+    tonic::include_proto!("fs");
+}
+use pb::file_search_client::FileSearchClient;
+
+/// The port fsd's gRPC API listens on unless its `api.grpc_port` says otherwise.
+pub const DEFAULT_PORT: u16 = 7701;
+/// How much of a file goes in one message: fsd sends its reads in pieces this size too.
+const CHUNK: usize = 256 << 10;
+
+/// The connection's stream: TCP, or TLS over it.
+trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> Io for T {}
+
+/// "https://nas:7701" from what was typed ("nas", "nas:9000", "https://nas"): https or not, the
+/// server and its port.
+fn parse_server(server: &str) -> std::result::Result<(bool, String, u16), String> {
+    let s = server.trim().trim_end_matches('/');
+    let (tls, rest) = match s.split_once("://") {
+        Some(("https", rest)) => (true, rest),
+        Some(("http", rest)) => (false, rest),
+        Some(_) => return Err("A Ferry server's address starts with http:// or https://.".into()),
+        None => (false, s),
+    };
+    if rest.contains('/') {
+        return Err("Ferry's gRPC API has no folder in its address: leave it out.".into());
+    }
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) if !h.ends_with(':') && !h.is_empty() => match p.parse::<u16>() {
+            Ok(p) if p > 0 => (h, p),
+            _ => return Err("The port is a number from 1 to 65535.".into()),
+        },
+        _ => (rest, DEFAULT_PORT),
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() {
+        return Err("Type the address of a computer running Ferry.".into());
+    }
+    Ok((tls, host.to_string(), port))
+}
+
+pub struct FsdGrpc {
+    /// "https://nas:7701", as it's named in messages.
+    base: String,
+    /// Dropped without waiting (`Drop`): a runtime can't be dropped inside another's task.
+    rt: Option<tokio::runtime::Runtime>,
+    client: FileSearchClient<tonic::transport::Channel>,
+    /// The Authorization header, when there's a login.
+    auth: Option<tonic::metadata::MetadataValue<tonic::metadata::Ascii>>,
+    /// Basic: a user name and password, rather than a token.
+    account: bool,
+    /// Why the certificate was refused, when it was.
+    why: Option<super::tls::Why>,
+    /// The places shown under it in the sidebar: Windows' drives, then the folders fsd indexes.
+    places: Mutex<Vec<(String, String)>>,
+    /// Windows' drives, with their space.
+    drives: Mutex<Vec<pb::Drive>>,
+    /// Whether it runs on Windows: it has drives.
+    windows: bool,
+}
+
+impl Drop for FsdGrpc {
+    fn drop(&mut self) {
+        if let Some(rt) = self.rt.take() {
+            rt.shutdown_background();
+        }
+    }
+}
+
+impl FsdGrpc {
+    /// Connects to the fsd at `server`: it must answer. `login` goes with every call.
+    pub fn open(server: &str, login: &Login, trust: bool) -> std::result::Result<Self, String> {
+        let (tls, host, port) = parse_server(server)?;
+        let base = format!("{}://{host}:{port}", if tls { "https" } else { "http" });
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("ferry-grpc")
+            .enable_all()
+            .build()
+            .map_err(|e| format!("Can't start the connection to Ferry at {base}: {e}"))?;
+        let (cfg, why) = if tls {
+            let (cfg, why) = super::tls::tls_config(trust, &host, port, super::tls::pin_file())?;
+            let mut cfg = (*cfg).clone();
+            // gRPC is HTTP/2, which a TLS server agrees to through ALPN.
+            cfg.alpn_protocols = vec![b"h2".to_vec()];
+            (Some(Arc::new(cfg)), Some(why))
+        } else {
+            (None, None)
+        };
+        let auth = match login.header() {
+            None => None,
+            Some(h) => Some(h.parse().map_err(|_| {
+                "The token or password has characters that can't be sent. Type it again in \
+                 Settings > Connections."
+                    .to_string()
+            })?),
+        };
+        // The address only names the server to tonic: the connector below makes the connection.
+        let endpoint = tonic::transport::Endpoint::from_shared(format!("http://{host}:{port}"))
+            .map_err(|e| format!("{base} isn't an address: {e}"))?
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(60))
+            .tcp_nodelay(true);
+        let connector = tower::service_fn(move |_: tonic::transport::Uri| {
+            let (host, cfg) = (host.clone(), cfg.clone());
+            async move {
+                let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
+                tcp.set_nodelay(true)?;
+                let io: Box<dyn Io> = match cfg {
+                    None => Box::new(tcp),
+                    Some(cfg) => {
+                        let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host)
+                            .map_err(|e| {
+                                std::io::Error::new(std::io::ErrorKind::InvalidInput, e)
+                            })?;
+                        let tls = tokio_rustls::TlsConnector::from(cfg);
+                        Box::new(tls.connect(name, tcp).await?)
+                    }
+                };
+                Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(io))
+            }
+        });
+        let channel = match rt.block_on(endpoint.connect_with_connector(connector)) {
+            Ok(c) => c,
+            Err(e) => {
+                rt.shutdown_background();
+                return Err(unreachable(&base, why.as_ref(), &format!("{e:?}")));
+            }
+        };
+        let mut fsd = FsdGrpc {
+            base,
+            client: FileSearchClient::new(channel),
+            rt: Some(rt),
+            auth,
+            account: matches!(login, Login::Account(..)),
+            why,
+            places: Mutex::new(vec![]),
+            drives: Mutex::new(vec![]),
+            windows: false,
+        };
+        let places = fsd.find_places()?;
+        fsd.windows = places.iter().any(|(_, p)| is_drive(p));
+        *fsd.places.lock().unwrap_or_else(|e| e.into_inner()) = places;
+        Ok(fsd)
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    /// Runs `f` on the connection's runtime and waits for it. From inside another runtime, as a
+    /// test's, it waits on a thread of its own, as `block_on` can't be called there.
+    fn run<F>(&self, f: F) -> F::Output
+    where
+        F: Future + Send,
+        F::Output: Send,
+    {
+        let Some(rt) = &self.rt else {
+            unreachable!("the runtime is only taken when it's dropped")
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| {
+                s.spawn(|| rt.block_on(f))
+                    .join()
+                    .unwrap_or_else(|p| std::panic::resume_unwind(p))
+            })
+        } else {
+            rt.block_on(f)
+        }
+    }
+
+    /// `message`, with the login.
+    fn req<T>(&self, message: T) -> tonic::Request<T> {
+        let mut r = tonic::Request::new(message);
+        if let Some(a) = &self.auth {
+            r.metadata_mut().insert("authorization", a.clone());
+        }
+        r
+    }
+
+    fn client(&self) -> FileSearchClient<tonic::transport::Channel> {
+        self.client.clone()
+    }
+
+    /// What went wrong, in words that say what to do. `path` is the file it was about.
+    fn failed(&self, s: Status, path: &str) -> DevError {
+        let base = &self.base;
+        let why = s.message().trim_end_matches('.');
+        let with_why = |what: String| match why {
+            "" => what,
+            why => format!("{what} It says: {why}."),
+        };
+        DevError::Msg(match s.code() {
+            Code::Unauthenticated => with_why(match (&self.auth, self.account) {
+                (Some(_), true) => format!(
+                    "Ferry at {base} didn't take the user name and password. Check them in \
+                     Settings > Connections, and that its api.os_login is on."
+                ),
+                (Some(_), false) => format!(
+                    "Ferry at {base} didn't take the token. Check it in Settings > Connections: \
+                     a new token made there replaces the old one."
+                ),
+                (None, _) => format!(
+                    "Ferry at {base} wants you to sign in. Choose how in Settings > Connections."
+                ),
+            }),
+            Code::PermissionDenied => with_why(format!("Ferry at {base} doesn't allow that.")),
+            Code::NotFound => format!("{path} isn't there any more."),
+            Code::AlreadyExists => format!("{path} is there already."),
+            Code::Unimplemented => format!(
+                "Ferry at {base} can't do that: it's older, or built without it. Update it."
+            ),
+            Code::InvalidArgument | Code::FailedPrecondition => {
+                with_why(format!("Ferry at {base} refused it."))
+            }
+            // The connection itself failed, as a plain one to a TLS server does on its first call.
+            Code::Unavailable => unreachable(base, self.why.as_ref(), &format!("{s:?}")),
+            Code::Unknown if s.message().contains("transport error") => {
+                unreachable(base, self.why.as_ref(), &format!("{s:?}"))
+            }
+            Code::DeadlineExceeded => format!("Ferry at {base} took too long to answer."),
+            _ => with_why(format!("Ferry at {base} couldn't do it.")),
+        })
+    }
+
+    fn find_places(&self) -> std::result::Result<Vec<(String, String)>, String> {
+        let msg = |e: DevError| e.to_string();
+        let drives = self
+            .run(
+                self.client()
+                    .list_drives(self.req(pb::ListDrivesRequest {})),
+            )
+            .map_err(|s| msg(self.failed(s, "/")))?
+            .into_inner()
+            .drives;
+        let roots = self
+            .run(
+                self.client()
+                    .list_watch_paths(self.req(pb::ListWatchPathsRequest {})),
+            )
+            .map_err(|s| msg(self.failed(s, "/")))?
+            .into_inner()
+            .watch_paths;
+        let letters = drives
+            .iter()
+            .map(|d| Drive {
+                letter: d.letter.clone(),
+            })
+            .collect();
+        *self.drives.lock().unwrap_or_else(|e| e.into_inner()) = drives;
+        Ok(places_of(letters, &roots))
+    }
+
+    fn places(&self) -> Vec<(String, String)> {
+        self.places
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn path(path: &str) -> pb::PathRequest {
+        pb::PathRequest { path: native(path) }
+    }
+
+    fn info_entry(i: pb::FileInfo) -> Entry {
+        let path = app_path_of(&i.path);
+        entry(i.name, path, i.is_dir, i.size, i.mtime_secs)
+    }
+
+    /// `ReadFile` from `offset`, `length` bytes (0: to the end), each piece given to `each`;
+    /// false from it stops.
+    fn read_pieces(
+        &self,
+        path: &str,
+        offset: u64,
+        length: u64,
+        each: &mut dyn FnMut(Vec<u8>) -> Result<bool>,
+    ) -> Result<()> {
+        let req = self.req(pb::ReadFileRequest {
+            path: native(path),
+            offset,
+            length,
+        });
+        let mut stream = self
+            .run(self.client().read_file(req))
+            .map_err(|s| self.failed(s, path))?
+            .into_inner();
+        while let Some(chunk) = self
+            .run(stream.message())
+            .map_err(|s| self.failed(s, path))?
+        {
+            if !each(chunk.data)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends a file, its pieces from `pieces`, and gives its version.
+    fn write(&self, path: &str, replace: bool, pieces: Pieces) -> Result<String> {
+        let first = pb::WriteChunk {
+            path: native(path),
+            replace,
+            data: vec![],
+        };
+        let req = self.req(Sent {
+            first: Some(first),
+            pieces,
+        });
+        let info = self
+            .run(self.client().write_file(req))
+            .map_err(|s| self.failed(s, path))?
+            .into_inner();
+        Ok(format!("{}:{}", info.size, info.mtime_secs))
+    }
+
+    fn move_path(&self, from: &str, to: &str) -> Result<()> {
+        let req = self.req(pb::MoveRequest {
+            from: native(from),
+            to: native(to),
+            replace: false,
+        });
+        self.run(self.client().move_path(req))
+            .map_err(|s| self.failed(s, from))?;
+        Ok(())
+    }
+
+    fn delete_path(&self, path: &str, trash: bool) -> Result<()> {
+        let req = self.req(pb::DeleteRequest {
+            path: native(path),
+            trash,
+        });
+        self.run(self.client().delete_path(req))
+            .map_err(|s| self.failed(s, path))?;
+        Ok(())
+    }
+}
+
+/// When `base` can't be reached: its certificate refused (`why`), or no answer. `detail` is the
+/// error, for telling a server that doesn't speak TLS.
+fn unreachable(base: &str, why: Option<&super::tls::Why>, detail: &str) -> String {
+    let refused = why.and_then(|w| w.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    if let Some(why) = refused {
+        return format!("Can't make a secure connection to {base}: {why}");
+    }
+    let low = detail.to_lowercase();
+    if low.contains("corrupt message") || low.contains("invalidcontenttype") {
+        return format!(
+            "Can't make a secure connection to {base}: it doesn't speak TLS on that port. Check \
+             the port, or use http:// in its address."
+        );
+    }
+    format!(
+        "Can't reach Ferry at {base}. Its gRPC API is on when api.grpc_enabled is, and answers \
+         other computers only when api.grpc_bind lets it. If it uses TLS, its address starts \
+         with https://."
+    )
+}
+
+/// Where a write's pieces come from.
+enum Pieces {
+    /// Already in memory.
+    Held(std::vec::IntoIter<Vec<u8>>),
+    /// Read from a file on this computer by a thread of their own.
+    Read(tokio::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>),
+}
+
+/// `WriteFile`'s messages: the one naming the file, then its pieces.
+struct Sent {
+    first: Option<pb::WriteChunk>,
+    pieces: Pieces,
+}
+
+impl futures_core::Stream for Sent {
+    type Item = pb::WriteChunk;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<pb::WriteChunk>> {
+        let data = |data| pb::WriteChunk {
+            data,
+            ..Default::default()
+        };
+        if let Some(first) = self.first.take() {
+            return Poll::Ready(Some(first));
+        }
+        match &mut self.pieces {
+            Pieces::Held(it) => Poll::Ready(it.next().map(data)),
+            // A file that can't be read ends the stream early, which fsd takes as the whole file:
+            // the reader's error is what the write gives (`replace_from`).
+            Pieces::Read(rx) => match rx.poll_recv(cx) {
+                Poll::Ready(Some(Ok(d))) => Poll::Ready(Some(data(d))),
+                Poll::Ready(Some(Err(_)) | None) => Poll::Ready(None),
+                Poll::Pending => Poll::Pending,
+            },
+        }
+    }
+}
+
+impl Transport for FsdGrpc {
+    fn kind(&self) -> &'static str {
+        "fsd"
+    }
+
+    fn label(&self) -> String {
+        self.base
+            .trim_start_matches("http://")
+            .trim_start_matches("https://")
+            .trim_end_matches(&format!(":{DEFAULT_PORT}"))
+            .to_string()
+    }
+
+    fn default_dir(&self) -> String {
+        self.places()
+            .into_iter()
+            .find(|(_, p)| !is_drive(p))
+            .or_else(|| self.places().into_iter().next())
+            .map(|(_, p)| p)
+            .unwrap_or_else(|| "/".into())
+    }
+
+    fn quick_dirs(&self) -> Vec<(String, String)> {
+        self.places()
+    }
+
+    fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
+        if path == "/" && self.windows {
+            return Ok(self
+                .places()
+                .into_iter()
+                .filter(|(_, p)| is_drive(p))
+                .map(|(name, path)| entry(name, path, true, 0, 0))
+                .collect());
+        }
+        let listed = self
+            .run(self.client().list_dir(self.req(Self::path(path))))
+            .map_err(|s| self.failed(s, path))?
+            .into_inner()
+            .entries;
+        let dir = path.trim_end_matches('/');
+        Ok(listed
+            .into_iter()
+            .map(|i| {
+                let p = format!("{dir}/{}", i.name);
+                entry(i.name, p, i.is_dir, i.size, i.mtime_secs)
+            })
+            .collect())
+    }
+
+    fn stat(&self, path: &str) -> Result<Option<Entry>> {
+        if path == "/" || is_drive(path) {
+            let name = basename(path).to_string();
+            return Ok(Some(entry(name, path.to_string(), true, 0, 0)));
+        }
+        match self.run(self.client().stat(self.req(Self::path(path)))) {
+            Ok(r) => {
+                let mut e = Self::info_entry(r.into_inner());
+                // Named as asked, as other transports do.
+                e.path = path.to_string();
+                Ok(Some(e))
+            }
+            Err(s) if s.code() == Code::NotFound => Ok(None),
+            Err(s) => Err(self.failed(s, path)),
+        }
+    }
+
+    fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
+        // The version first, so a change while it's read shows as a different one next time.
+        let version = self.version(path)?;
+        let mut data = vec![];
+        self.read_pieces(path, 0, 0, &mut |piece| {
+            data.extend_from_slice(&piece);
+            Ok(true)
+        })?;
+        let version = version.unwrap_or_else(|| format!("{}:0", data.len()));
+        Ok((data, version))
+    }
+
+    fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {
+        if len == 0 {
+            return Ok(vec![]);
+        }
+        let mut data = Vec::with_capacity(len.min(CHUNK as u64 * 4) as usize);
+        self.read_pieces(path, start, len, &mut |piece| {
+            data.extend_from_slice(&piece);
+            Ok((data.len() as u64) < len)
+        })?;
+        data.truncate(len as usize);
+        Ok(data)
+    }
+
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .stat(path)?
+            .filter(|e| !e.dir)
+            .map(|e| format!("{}:{}", e.size, e.mtime)))
+    }
+
+    fn read_to(
+        &self,
+        path: &str,
+        to: &std::path::Path,
+        read: &mut dyn FnMut(u64),
+        stop: &AtomicBool,
+    ) -> Result<String> {
+        use std::io::Write;
+        let Some(version) = self.version(path)? else {
+            return err(format!("No such file: {path}"));
+        };
+        let mut out = std::fs::File::create(to)
+            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+        self.read_pieces(path, 0, 0, &mut |piece| {
+            if stop.load(Ordering::Relaxed) {
+                return err("Cancelled.");
+            }
+            out.write_all(&piece)
+                .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+            read(piece.len() as u64);
+            Ok(true)
+        })?;
+        Ok(version)
+    }
+
+    fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String> {
+        let pieces: Vec<Vec<u8>> = data.chunks(CHUNK).map(<[u8]>::to_vec).collect();
+        self.write(path, exists, Pieces::Held(pieces.into_iter()))
+    }
+
+    /// Sent a piece at a time, so a big file isn't held in memory.
+    fn replace_from(&self, path: &str, from: &std::path::Path, exists: bool) -> Result<String> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(from)
+            .map_err(|e| DevError::Msg(format!("Can't read {}: {e}", from.display())))?;
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let reader = std::thread::spawn(move || -> std::io::Result<()> {
+            loop {
+                let mut buf = vec![0u8; CHUNK];
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    return Ok(());
+                }
+                buf.truncate(n);
+                if tx.blocking_send(Ok(buf)).is_err() {
+                    // The write ended: its error says why.
+                    return Ok(());
+                }
+            }
+        });
+        let written = self.write(path, exists, Pieces::Read(rx));
+        match reader.join() {
+            Ok(Ok(())) => written,
+            // fsd took what came before as the whole file: it's taken away again.
+            Ok(Err(e)) => {
+                if written.is_ok() {
+                    let _ = self.delete_path(path, false);
+                }
+                err(format!("Can't read {}: {e}", from.display()))
+            }
+            Err(_) => err(format!("Can't read {}.", from.display())),
+        }
+    }
+
+    fn delete(&self, path: &str, _is_dir: bool) -> Result<()> {
+        self.delete_path(path, false)
+    }
+
+    fn to_trash(&self, path: &str) -> Result<bool> {
+        self.delete_path(path, true).map(|()| true)
+    }
+
+    fn make_dir(&self, path: &str) -> Result<()> {
+        self.run(self.client().make_dir(self.req(Self::path(path))))
+            .map_err(|s| self.failed(s, path))?;
+        Ok(())
+    }
+
+    fn move_to(&self, from: &str, to: &str) -> Result<bool> {
+        self.move_path(from, to).map(|()| true)
+    }
+
+    fn rename(&self, path: &str, new_name: &str) -> Result<()> {
+        let to = match dirname(path).as_str() {
+            "/" => format!("/{new_name}"),
+            dir => format!("{dir}/{new_name}"),
+        };
+        self.move_path(path, &to)
+    }
+
+    fn space(&self) -> Vec<Space> {
+        self.drives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|d| d.total_bytes > 0)
+            .map(|d| {
+                let letter = d.letter.trim_end_matches(['\\', '/']).to_string();
+                Space {
+                    name: match d.label.as_str() {
+                        "" => letter.clone(),
+                        l => format!("{l} ({letter})"),
+                    },
+                    free: d.free_bytes,
+                    total: d.total_bytes,
+                    path: format!("/{letter}"),
+                }
+            })
+            .collect()
+    }
+
+    fn refresh(&self) {
+        if let Ok(p) = self.find_places() {
+            *self.places.lock().unwrap_or_else(|e| e.into_inner()) = p;
+        }
+    }
+
+    fn search(
+        &self,
+        dir: &str,
+        text: &str,
+        regex: bool,
+        case: bool,
+        typed: bool,
+        max: usize,
+    ) -> Option<Result<(Vec<Entry>, bool)>> {
+        let max = max.min(FIND_MAX);
+        let query = search_query(dir, text, regex, case, typed, self.windows);
+        let req = self.req(pb::SearchRequest {
+            query,
+            limit: max as i32,
+            offset: 0,
+        });
+        let found = match self.run(self.client().search(req)) {
+            Ok(r) => r.into_inner().results,
+            Err(s) => return Some(Err(self.failed(s, dir))),
+        };
+        let all = found.len() < max;
+        let under = under(dir);
+        Some(Ok((
+            found
+                .into_iter()
+                .filter(|h| h.archive_path.is_empty())
+                .map(|h| {
+                    let path = app_path_of(&h.path);
+                    entry(h.name, path, h.is_dir, h.size_bytes.max(0) as u64, h.mtime)
+                })
+                .filter(|e| e.path.starts_with(&under))
+                .collect(),
+            all,
+        )))
+    }
+}
+
+/// Connects the fsd at `server` over gRPC as a drive, with the password of `user` there, or its
+/// token, kept as `secret`. Slow: it asks the server.
+pub fn connect(
+    st: &crate::state::AppState,
+    server: &str,
+    user: Option<String>,
+    secret: Option<String>,
+    trust: bool,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let login = super::fsd_remote::login(user, secret)?;
+    let fsd = FsdGrpc::open(server, &login, trust)?;
+    let (usb, taken) = (
+        format!("fsd-grpc:{}", fsd.base()),
+        format!("Ferry at {} is already added.", fsd.base()),
+    );
+    crate::servers::add_new(st, Device::new(Box::new(fsd)), usb, taken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses() {
+        let p = parse_server;
+        assert_eq!(p("pc").unwrap(), (false, "pc".into(), 7701));
+        assert_eq!(p(" pc:9000/ ").unwrap(), (false, "pc".into(), 9000));
+        assert_eq!(p("https://nas").unwrap(), (true, "nas".into(), 7701));
+        assert_eq!(p("http://[::1]:7701").unwrap(), (false, "::1".into(), 7701));
+        assert!(p("").is_err());
+        assert!(p("nas/fsd").is_err());
+        assert!(p("ftp://pc").is_err());
+        assert!(p("pc:0").is_err());
+    }
+
+    /// Nothing listening: the message says where to look, quickly.
+    #[test]
+    fn a_server_not_there_says_so() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let e = FsdGrpc::open(&format!("127.0.0.1:{port}"), &Login::None, false)
+            .err()
+            .unwrap();
+        assert!(
+            e.starts_with("Can't reach Ferry at http://127.0.0.1:"),
+            "{e}"
+        );
+    }
+
+    /// Against a scratch fsd's gRPC API: FERRY_FSD_GRPC is its address ("https://…" for TLS,
+    /// trusted on first use), FERRY_FSD_TOKEN its token, FERRY_FSD_DIR a scratch folder it may
+    /// change. Everything made in that folder is removed again.
+    #[test]
+    #[ignore]
+    fn reads_and_changes_a_live_fsd() {
+        let at = std::env::var("FERRY_FSD_GRPC").unwrap();
+        let token = std::env::var("FERRY_FSD_TOKEN").unwrap_or_default();
+        let dir = std::env::var("FERRY_FSD_DIR").unwrap();
+        let refused = FsdGrpc::open(&at, &Login::Token("wrong".into()), true)
+            .err()
+            .unwrap();
+        assert!(refused.contains("didn't take the token"), "{refused}");
+        if let Some(plain) = at.strip_prefix("https://") {
+            let e = FsdGrpc::open(plain, &Login::Token(token.clone()), true)
+                .err()
+                .unwrap();
+            assert!(e.starts_with("Can't"), "{e}");
+            eprintln!("plain client to a TLS server: {e}");
+        }
+        let fsd = FsdGrpc::open(&at, &Login::Token(token), true).unwrap();
+        assert!(
+            fsd.quick_dirs().iter().any(|(_, p)| *p == dir),
+            "{:?}",
+            fsd.quick_dirs()
+        );
+        let file = format!("{dir}/ferry-grpc-test.txt");
+        let v = fsd.replace(&file, b"hello over grpc", false).unwrap();
+        assert!(v.starts_with("15:"), "{v}");
+        assert!(fsd.replace(&file, b"again", false).is_err());
+        assert_eq!(fsd.read(&file).unwrap().0, b"hello over grpc");
+        assert_eq!(fsd.read_range(&file, 6, 4).unwrap(), b"over");
+        assert!(fsd.listdir(&dir).unwrap().iter().any(|e| e.path == file));
+        fsd.rename(&file, "moved.txt").unwrap();
+        let moved = format!("{dir}/moved.txt");
+        assert!(fsd.stat(&file).unwrap().is_none());
+        assert_eq!(fsd.stat(&moved).unwrap().unwrap().size, 15);
+        fsd.make_dir(&format!("{dir}/sub")).unwrap();
+        fsd.delete(&format!("{dir}/sub"), true).unwrap();
+        fsd.delete(&moved, false).unwrap();
+        assert!(fsd.stat(&moved).unwrap().is_none());
+    }
+}

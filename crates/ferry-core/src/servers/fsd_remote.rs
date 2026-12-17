@@ -47,7 +47,7 @@ fn base_url(server: &str) -> std::result::Result<String, String> {
 const DEFAULT_PORT: u16 = 7700;
 
 /// The app's "/C:/Users/me" as Windows' "C:\Users\me" (a drive as "C:\"); other paths as they are.
-fn native(path: &str) -> String {
+pub(super) fn native(path: &str) -> String {
     let p = path.trim_start_matches('/');
     let b = p.as_bytes();
     if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/')
@@ -64,7 +64,7 @@ fn native(path: &str) -> String {
 }
 
 /// fsd's path ("C:\Users\me" or "/home/me") as the app's ("/C:/Users/me" or "/home/me").
-fn app_path_of(native: &str) -> String {
+pub(super) fn app_path_of(native: &str) -> String {
     let b = native.as_bytes();
     if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
         let p = native.replace('\\', "/");
@@ -78,7 +78,7 @@ fn app_path_of(native: &str) -> String {
 }
 
 /// Whether the app's `path` is a Windows drive ("/C:").
-fn is_drive(path: &str) -> bool {
+pub(super) fn is_drive(path: &str) -> bool {
     let b = path.as_bytes();
     b.len() == 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':'
 }
@@ -96,13 +96,13 @@ struct Listed {
 
 /// A drive, as `/fs/drives` gives it (only on Windows).
 #[derive(Deserialize)]
-struct Drive {
-    letter: String,
+pub(super) struct Drive {
+    pub(super) letter: String,
 }
 
 /// The places to show, named: the drives, then the folders indexed that aren't one of them. The
 /// root has no name of its own, so it's "/".
-fn places_of(drives: Vec<Drive>, roots: &[String]) -> Vec<(String, String)> {
+pub(super) fn places_of(drives: Vec<Drive>, roots: &[String]) -> Vec<(String, String)> {
     let mut places: Vec<(String, String)> = drives
         .into_iter()
         .map(|d| {
@@ -166,7 +166,7 @@ fn with_reason(what: String, why: Option<String>) -> String {
     }
 }
 
-fn entry(name: String, path: String, dir: bool, size: u64, mtime: i64) -> Entry {
+pub(super) fn entry(name: String, path: String, dir: bool, size: u64, mtime: i64) -> Entry {
     Entry {
         hidden: name.starts_with('.'),
         name,
@@ -190,7 +190,7 @@ fn enc(s: &str) -> String {
 }
 
 /// Most names one search gives.
-const FIND_MAX: usize = 1000;
+pub(super) const FIND_MAX: usize = 1000;
 /// How long a folder listing is reused for its pages and for looking up the files in it.
 const KEEP: Duration = Duration::from_secs(10);
 
@@ -204,7 +204,7 @@ pub enum Login {
 
 impl Login {
     /// The Authorization header.
-    fn header(&self) -> Option<String> {
+    pub(super) fn header(&self) -> Option<String> {
         use base64::Engine;
         match self {
             Login::None => None,
@@ -385,34 +385,8 @@ impl FsdRemote {
         typed: bool,
         max: usize,
     ) -> Result<(Vec<Entry>, bool)> {
-        let term = if typed {
-            // In < > so an | in it doesn't leave the folder out of one side.
-            if dir == "/" {
-                text.trim().to_string()
-            } else {
-                format!("<{}>", text.trim())
-            }
-        } else {
-            let text = text.trim().replace('"', "");
-            let case = if case { "case: " } else { "" };
-            if regex {
-                format!("{case}regex: \"{text}\"")
-            } else {
-                format!("{case}\"{text}\"")
-            }
-        };
-        let under = if dir == "/" {
-            "/".to_string()
-        } else {
-            format!("{}/", dir.trim_end_matches('/'))
-        };
-        // The folder in quotes: a path anywhere in the path, checked again below.
-        let query = if dir == "/" {
-            term
-        } else {
-            let sep = if self.windows { '\\' } else { '/' };
-            format!("\"{}{sep}\" {term}", native(dir).trim_end_matches(sep))
-        };
+        let query = search_query(dir, text, regex, case, typed, self.windows);
+        let under = under(dir);
         let route = format!("/search?q={}&limit={max}", enc(&query));
         let found: Searched = self.json(&route).map_err(DevError::Msg)?;
         let all = found.result.len() < max;
@@ -615,8 +589,68 @@ impl Transport for FsdRemote {
     }
 }
 
+/// fsd's query for `text` below `dir`: typed in its syntax, or a name to find (a regex, or
+/// matching case). The folder is in quotes, a path anywhere in the path: what's found is checked
+/// against `under` too.
+pub(super) fn search_query(
+    dir: &str,
+    text: &str,
+    regex: bool,
+    case: bool,
+    typed: bool,
+    windows: bool,
+) -> String {
+    let term = if typed {
+        // In < > so an | in it doesn't leave the folder out of one side.
+        if dir == "/" {
+            text.trim().to_string()
+        } else {
+            format!("<{}>", text.trim())
+        }
+    } else {
+        let text = text.trim().replace('"', "");
+        let case = if case { "case: " } else { "" };
+        if regex {
+            format!("{case}regex: \"{text}\"")
+        } else {
+            format!("{case}\"{text}\"")
+        }
+    };
+    if dir == "/" {
+        term
+    } else {
+        let sep = if windows { '\\' } else { '/' };
+        format!("\"{}{sep}\" {term}", native(dir).trim_end_matches(sep))
+    }
+}
+
+/// What the paths below `dir` start with.
+pub(super) fn under(dir: &str) -> String {
+    if dir == "/" {
+        "/".to_string()
+    } else {
+        format!("{}/", dir.trim_end_matches('/'))
+    }
+}
+
 fn read_only<T>() -> Result<T> {
     err("Files on a computer reached through Ferry can only be read. Copy them to this computer to change them.")
+}
+
+/// The login for `user`'s password, or a token, kept as `secret`.
+pub(super) fn login(
+    user: Option<String>,
+    secret: Option<String>,
+) -> std::result::Result<Login, String> {
+    let kept = secret.as_deref().and_then(crate::servers::secrets::get);
+    Ok(match (user, kept) {
+        (Some(user), Some(password)) => Login::Account(user, password),
+        (Some(_), None) => {
+            return Err("No password is saved for it. Type it in Settings > Connections.".into())
+        }
+        (None, Some(token)) => Login::Token(token),
+        (None, None) => Login::None,
+    })
 }
 
 /// Connects the fsd at `server` as a drive, with the password of `user` there, or its token,
@@ -629,16 +663,7 @@ pub fn connect(
     secret: Option<String>,
     trust: bool,
 ) -> std::result::Result<crate::devices::connect::Info, String> {
-    let kept = secret.as_deref().and_then(crate::servers::secrets::get);
-    let login = match (user, kept) {
-        (Some(user), Some(password)) => Login::Account(user, password),
-        (Some(_), None) => {
-            return Err("No password is saved for it. Type it in Settings > Connections.".into())
-        }
-        (None, Some(token)) => Login::Token(token),
-        (None, None) => Login::None,
-    };
-    let fsd = FsdRemote::open(server, &login, trust)?;
+    let fsd = FsdRemote::open(server, &login(user, secret)?, trust)?;
     let (usb, taken) = (
         format!("fsd:{}", fsd.base()),
         format!("Ferry at {} is already added.", fsd.base()),

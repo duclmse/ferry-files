@@ -70,6 +70,7 @@ impl FileSearch for FileSearchService {
 
     type SearchStreamStream = ReceiverStream<Result<SearchResult, Status>>;
     type SubscribeStream = ReceiverStream<Result<NoticeMsg, Status>>;
+    type ReadFileStream = ReceiverStream<Result<proto::FileChunk, Status>>;
 
     async fn subscribe(
         &self,
@@ -269,6 +270,62 @@ impl FileSearch for FileSearchService {
             reloaded: a.reloaded,
             problems: a.problems,
         }))
+    }
+
+    async fn list_drives(
+        &self,
+        request: Request<proto::ListDrivesRequest>,
+    ) -> Result<Response<proto::Drives>, Status> {
+        self.list_drives_call(request).await
+    }
+
+    async fn list_dir(
+        &self,
+        request: Request<proto::PathRequest>,
+    ) -> Result<Response<proto::Listing>, Status> {
+        self.list_dir_call(request).await
+    }
+
+    async fn stat(
+        &self,
+        request: Request<proto::PathRequest>,
+    ) -> Result<Response<proto::FileInfo>, Status> {
+        self.stat_call(request).await
+    }
+
+    async fn read_file(
+        &self,
+        request: Request<proto::ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        self.read_file_call(request).await
+    }
+
+    async fn write_file(
+        &self,
+        request: Request<tonic::Streaming<proto::WriteChunk>>,
+    ) -> Result<Response<proto::FileInfo>, Status> {
+        self.write_file_call(request).await
+    }
+
+    async fn make_dir(
+        &self,
+        request: Request<proto::PathRequest>,
+    ) -> Result<Response<proto::Done>, Status> {
+        self.make_dir_call(request).await
+    }
+
+    async fn move_path(
+        &self,
+        request: Request<proto::MoveRequest>,
+    ) -> Result<Response<proto::Done>, Status> {
+        self.move_path_call(request).await
+    }
+
+    async fn delete_path(
+        &self,
+        request: Request<proto::DeleteRequest>,
+    ) -> Result<Response<proto::Done>, Status> {
+        self.delete_path_call(request).await
     }
 }
 

@@ -17,10 +17,14 @@ fn main() {
 
         tonic_prost_build::configure()
             .build_server(true)
-            .build_client(false)
+            // The tests call the server through it; nothing else in fsd does.
+            .build_client(true)
             // Emit a file descriptor set so tonic-reflection can enumerate RPCs.
             .file_descriptor_set_path(out_dir.join("fs_descriptor.bin"))
-            .compile_protos(&["proto/fs.proto"], &["proto"])
+            .compile_protos(
+                &["../fs-protocol/proto/fs.proto"],
+                &["../fs-protocol/proto"],
+            )
             .unwrap_or_else(|e| panic!("tonic_prost_build failed: {e}"));
     }
 }

@@ -7,7 +7,7 @@ use std::io;
 use std::path::Path;
 
 /// Renames `src` to `dst` unless something is at `dst`: `ErrorKind::AlreadyExists` then.
-pub(super) fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
+pub fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
     match os_rename_new(src, dst) {
         Some(r) => r,
         None => {
@@ -85,7 +85,7 @@ fn os_rename_new(_src: &Path, _dst: &Path) -> Option<io::Result<()>> {
 
 /// Whether `dst` differs from `src` only in case and names the same file: a rename a case-blind
 /// file system sees as onto a taken name, though it replaces nothing.
-pub(super) fn case_only(src: &Path, dst: &Path) -> bool {
+pub fn case_only(src: &Path, dst: &Path) -> bool {
     src != dst
         && src.to_string_lossy().to_lowercase() == dst.to_string_lossy().to_lowercase()
         && same_file::is_same_file(src, dst).unwrap_or(false)

@@ -55,6 +55,18 @@ enum Command {
     /// Generate a token for the REST file-change routes
     GenerateToken,
 
+    /// Make a self-signed certificate and key for TLS (cert.pem and key.pem
+    /// beside the config), to name in api.tls_cert and api.tls_key
+    #[cfg(any(feature = "http", feature = "grpc"))]
+    GenerateCert {
+        /// A name or address clients reach this computer by; repeat for more
+        #[arg(long = "name", default_value = "localhost")]
+        names: Vec<String>,
+        /// The folder to write them in, instead of the config's
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+    },
+
     /// Run fsd as a service: Windows service, systemd unit or launchd job.
     /// Starts it now and at every boot (--system) or sign-in (--user)
     InstallService {
@@ -154,6 +166,28 @@ async fn main() {
             println!("  {token}");
             println!("Add under [api] in the config:");
             println!("  auth_token_hash = \"{hash}\"");
+        }
+        #[cfg(any(feature = "http", feature = "grpc"))]
+        Command::GenerateCert { names, dir } => {
+            let dir = dir.unwrap_or_else(|| {
+                cli.config
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_default()
+            });
+            match fs_daemon::api::tls::generate_cert(&dir, names) {
+                Ok(made) => {
+                    println!("Add under [api] in the config, then restart fsd:");
+                    println!("  tls_cert = {:?}", made.cert.display().to_string());
+                    println!("  tls_key = {:?}", made.key.display().to_string());
+                    println!("Its fingerprint, which clients that trust it will show:");
+                    println!("  {}", made.fingerprint);
+                }
+                Err(e) => {
+                    eprintln!("generate-cert: {e}");
+                    std::process::exit(1);
+                }
+            }
         }
         Command::Stop { wait } => {
             use fs_daemon::stop::{stop, Outcome};

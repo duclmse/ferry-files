@@ -9,6 +9,19 @@ description = "Ferry's backend: devices, servers, previews, books, databases and
 # Searches of the computer from the index of fsd (the fs project's search daemon), and folders
 # that list again when fsd sees them change.
 fsd = ["dep:fs-protocol"]
+# Another computer's fsd over gRPC (`servers::fsd_grpc`): its files read and changed, and its index
+# searched. Its client is built from fsd's own fs.proto with a bundled protoc.
+grpc = [
+    "dep:tonic",
+    "dep:tonic-prost",
+    "dep:prost",
+    "dep:tokio-rustls",
+    "dep:hyper-util",
+    "dep:tower",
+    "dep:tonic-prost-build",
+    "dep:protoc-bin-vendored",
+    "tokio/rt-multi-thread",
+]
 # RAR, 7z and tar archives shown and read by scripts as a ZIP is, and made ZIPs
 # (`preview::packed`). UnRAR is C++, so building it needs a C++ compiler.
 archive = ["dep:ferry-ext-archive"]
@@ -114,6 +127,20 @@ tokio = { version = "1", features = ["rt", "io-util", "net", "time", "sync"] }
 ferry-db-protocol = { path = "../db/ferry-db-protocol" }
 # fsd's IPC protocol and client (feature `fsd`), from the fs crates in this repo.
 fs-protocol = { path = "../fs-protocol", optional = true }
+# fsd's gRPC API (feature `grpc`). TLS goes through tokio-rustls with the rustls suppaftp brings,
+# so a pinned certificate is checked as for FTPS and https (`servers::tls`).
+tonic = { version = "0.14", optional = true, default-features = false, features = [
+    "channel",
+    "codegen",
+] }
+tonic-prost = { version = "0.14", optional = true }
+prost = { version = "0.14", optional = true }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = [
+    "ring",
+    "tls12",
+] }
+hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
+tower = { version = "0.5", optional = true, features = ["util"] }
 # RAR, 7z and tar archives (feature `archive`).
 ferry-ext-archive = { path = "../ext/ferry-ext-archive", optional = true }
 plist = "1.8"
@@ -161,6 +188,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+tonic-prost-build = { version = "0.14", optional = true }
+protoc-bin-vendored = { version = "3", optional = true }
 
 [dev-dependencies]
 # The EPUB tests here start from its sample book.

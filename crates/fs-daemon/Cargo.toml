@@ -12,8 +12,8 @@ path = "src/main.rs"
 # so at startup; `grpc` also drops tonic and the bundled protoc from the build.
 [features]
 default = ["http", "grpc", "ipc"]
-http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:trash", "dep:objc2-foundation", "dep:image", "dep:portable-pty", "os-login"]
-grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
+http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:rustls", "dep:tokio-rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "dep:image", "dep:portable-pty", "os-login"]
+grpc    = ["dep:rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "tonic/tls-ring", "dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
 ipc     = []
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
 os-login = ["dep:base64", "dep:libloading", "dep:libc"]
@@ -51,6 +51,13 @@ tonic            = { version = "0.14", optional = true }
 tonic-prost      = { version = "0.14", optional = true }
 tonic-reflection = { version = "0.14", optional = true }
 prost            = { version = "0.14", optional = true }
+
+# TLS for REST and gRPC (api.tls_cert, api.tls_key): rustls with ring, as Ferry's.
+rustls       = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"], optional = true }
+# `fsd generate-cert`: a self-signed certificate, for a client that trusts it by fingerprint.
+rcgen        = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"], optional = true }
+sha2         = { version = "0.11", optional = true }
 
 # REST
 axum       = { version = "0.8", features = ["macros", "ws"], optional = true }

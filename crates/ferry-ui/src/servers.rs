@@ -193,6 +193,7 @@ impl ServerForm {
         hint(&self.label, "Its address when empty".into(), cx);
         let address = match c.kind {
             ConnKind::S3 => "https://s3.us-east-1.amazonaws.com",
+            ConnKind::Fsd if c.grpc => "http://nas.local:7701",
             ConnKind::Fsd => "http://nas.local:7700",
             _ => "https://nas.local:8443/remote.php/dav/files/me",
         };
@@ -653,6 +654,19 @@ impl Render for ServerForm {
                 t,
                 cx.listener(|this, _, _, cx| {
                     this.conn.tls = !this.conn.tls;
+                    this.hints(cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        if c.kind == ConnKind::Fsd {
+            form = form.child(ticked(
+                "grpc",
+                "Through its gRPC API, which also changes files (port 7701)",
+                c.grpc,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.conn.grpc = !this.conn.grpc;
                     this.hints(cx);
                     cx.notify();
                 }),

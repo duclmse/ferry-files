@@ -337,10 +337,19 @@ pub struct ApiConfig {
 
     /// REST and gRPC also take a user name and password of this computer
     /// (HTTP Basic, or gRPC's `authorization` metadata), checked by PAM on
-    /// Linux and macOS and by Windows. Only from this computer, as fsd has
-    /// no TLS and would otherwise receive passwords in the clear.
+    /// Linux and macOS and by Windows. Only from this computer unless the
+    /// servers use TLS (`tls_cert`), as passwords would otherwise travel in
+    /// the clear.
     #[serde(default)]
     pub os_login: bool,
+
+    /// A certificate (PEM, the server's first, then any it was issued
+    /// under) and its private key (PEM). With both, REST serves https and
+    /// gRPC takes TLS only; one without the other keeps both servers off.
+    #[serde(default)]
+    pub tls_cert: Option<PathBuf>,
+    #[serde(default)]
+    pub tls_key: Option<PathBuf>,
 
     /// Whether whoever may change files may also open a shell from the web page
     /// (`api/terminal.rs`). It runs as the account fsd runs as, root or SYSTEM
@@ -352,6 +361,13 @@ pub struct ApiConfig {
     /// The PAM service that checks `os_login` passwords (`/etc/pam.d/…`).
     #[serde(default = "default_pam_service")]
     pub pam_service: String,
+}
+
+impl ApiConfig {
+    /// The certificate and key REST and gRPC serve TLS with, when both are set.
+    pub fn tls(&self) -> Option<(PathBuf, PathBuf)> {
+        Some((self.tls_cert.clone()?, self.tls_key.clone()?))
+    }
 }
 
 fn default_pam_service() -> String {
@@ -412,6 +428,8 @@ impl Default for ApiConfig {
             ipc_enabled: true,
             admin_group: None,
             os_login: false,
+            tls_cert: None,
+            tls_key: None,
             terminal: false,
             pam_service: default_pam_service(),
         }
@@ -766,6 +784,19 @@ pub fn validate(cfg: &Config) -> Vec<String> {
             ));
         } else if dir.exists() && !dir.is_dir() {
             errors.push(format!("api.web_dir is not a folder: {}", dir.display()));
+        }
+    }
+    match (&cfg.api.tls_cert, &cfg.api.tls_key) {
+        (Some(_), None) => errors.push("api.tls_cert needs api.tls_key, its private key".into()),
+        (None, Some(_)) => errors.push("api.tls_key needs api.tls_cert, its certificate".into()),
+        _ => {}
+    }
+    for p in cfg.api.tls_cert.iter().chain(&cfg.api.tls_key) {
+        if !p.is_absolute() {
+            errors.push(format!(
+                "api.tls_cert and api.tls_key are absolute paths: {}",
+                p.display()
+            ));
         }
     }
     if cfg.api.os_login && cfg.api.pam_service.trim().is_empty() {

@@ -3,6 +3,8 @@
 
 pub mod conns;
 pub mod everything;
+#[cfg(feature = "grpc")]
+pub mod fsd_grpc;
 pub mod fsd_remote;
 pub mod ftp;
 pub mod s3;

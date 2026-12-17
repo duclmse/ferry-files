@@ -268,30 +268,20 @@ async fn next_part(mut p: Parts) -> Option<(std::io::Result<bytes::Bytes>, Parts
 // ---------------------------------------------------------------------------
 
 async fn list_dir(path: &Path) -> Response {
-    let mut rd = match tokio::fs::read_dir(path).await {
-        Ok(rd) => rd,
-        Err(e) => return internal(e.to_string()).into_response(),
-    };
-    let mut entries: Vec<DirEntry> = Vec::new();
-    loop {
-        match rd.next_entry().await {
-            Ok(Some(entry)) => {
-                let meta = match entry.metadata().await {
-                    Ok(m) => m,
-                    Err(_) => continue,
-                };
-                let fm = extract_meta(&meta);
-                entries.push(DirEntry {
-                    name: entry.file_name().to_string_lossy().into_owned(),
-                    path: entry.path().to_string_lossy().into_owned(),
-                    is_dir: fm.is_dir,
-                    size: (!fm.is_dir).then_some(fm.size),
-                    mtime_secs: fm.mtime_secs,
-                });
-            }
-            Ok(None) => break,
-            Err(e) => return internal(e.to_string()).into_response(),
-        }
+    match crate::api::files::list_dir(path).await {
+        Ok(items) => Json(
+            items
+                .into_iter()
+                .map(|i| DirEntry {
+                    name: i.name,
+                    path: i.path,
+                    is_dir: i.meta.is_dir,
+                    size: (!i.meta.is_dir).then_some(i.meta.size),
+                    mtime_secs: i.meta.mtime_secs,
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => internal(e.to_string()).into_response(),
     }
-    Json(entries).into_response()
 }

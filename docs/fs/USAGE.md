@@ -352,6 +352,7 @@ fsd [--config <file>] <command>      # --config defaults to ./config.toml
 | `import-index <file>`                  | Replaces the index with one `export-index` wrote; fsd must be stopped. The old one is kept as `index.fsid.before-import`  |
 | `validate-config`                      | Checks the config, including each extension's section, and prints every problem                                           |
 | `generate-token`                       | Prints a new bearer token, and the digest to put in `api.auth_token_hash`                                                 |
+| `generate-cert [--name N]... [--dir D]` | Writes a self-signed `cert.pem` and `key.pem` (beside the config unless `--dir`) for `--name`s (default `localhost`), and prints the config lines and the fingerprint (section 9.1) |
 | `install-service [--user\|--system]`   | Registers fsd with the service manager and starts it (section 8)                                                          |
 | `uninstall-service [--user\|--system]` | Stops and removes it                                                                                                      |
 | `zidx build <zip> [-o <out>]`          | Builds a `.zidx` index for a ZIP (section 10)                                                                             |
@@ -450,9 +451,9 @@ Basic <base64 of user:password>` metadata). PAM checks them on Linux and
 macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 `user`). The bearer token keeps working alongside.
 
-- **Only from this computer.** fsd has no TLS, so a password from any other
-  address is refused (403) rather than read off the network. To sign in
-  from elsewhere, put a TLS proxy on the same computer in front of fsd.
+- **Only from this computer, unless fsd uses TLS** (below). Without it, a
+  password from any other address is refused (403) rather than read off
+  the network.
 - **Who may do what.** An administrator (root or a member of
   `api.admin_group` on Unix, a member of Administrators on Windows) or the
   account fsd runs as may do what the token may. Any other user may only
@@ -470,6 +471,27 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
   rules that need a terminal; if sign-ins fail, make an `/etc/pam.d/fsd`
   with only the `auth` and `account` lines you want and set
   `pam_service = "fsd"`.
+
+#### TLS
+
+```sh
+fsd generate-cert --name nas.local --name 192.168.1.20   # cert.pem and key.pem beside the config
+```
+
+```toml
+[api]
+tls_cert = "/etc/fsd/cert.pem"
+tls_key  = "/etc/fsd/key.pem"
+```
+
+With both set, REST answers over https only and gRPC over TLS only, on the
+same ports; one without the other is a config error. A certificate of your own
+(PEM, any CA) works the same. `generate-cert` never writes over a file, and
+prints the certificate's SHA-256 fingerprint: a client that doesn't know the
+certificate's signer (Ferry's "Trust this server's certificate") should show
+the same one. Tokens and passwords then cross the network encrypted, and
+`api.os_login` takes passwords from other computers. fsd warns at start when
+REST or gRPC is reachable from the network without TLS.
 
 ### 9.2 REST
 
@@ -588,8 +610,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 ### 9.3 gRPC
 
 The service is `fs.FileSearch` in
-[`crates/fs-daemon/proto/fs.proto`](../../crates/fs-daemon/proto/fs.proto), with
-reflection, so `grpcurl` needs no proto file.
+[`crates/fs-protocol/proto/fs.proto`](../../crates/fs-protocol/proto/fs.proto),
+with reflection, so `grpcurl` needs no proto file. fsd serves it and Ferry
+calls it; each builds it from that file.
 
 | Call                                                | Does                                           |
 | --------------------------------------------------- | ---------------------------------------------- |
@@ -599,12 +622,33 @@ reflection, so `grpcurl` needs no proto file.
 | `ListWatchPaths`, `AddWatchPath`, `RemoveWatchPath` | Watch paths; add and remove need the token     |
 | `Subscribe`                                         | What changes, as a stream (section 9.5)        |
 | `GetConfig`, `ChangeConfig`                         | The config (section 3); both need the token    |
+| `ListDrives`, `ListDir`, `Stat`, `ReadFile`         | Files, as `/fs/read` and `/fs/drives` read them; `ReadFile` streams a range |
+| `WriteFile`, `MakeDir`, `MovePath`, `DeletePath`    | Changes, as `/fs/*`'s; they need the token     |
+
+The file calls check paths as `/fs/*` does: absolute, without `..`, never the
+config file or the extensions folder (`PERMISSION_DENIED`). A limited user
+(section 9.1) may not read files. `WriteFile` is a stream: the first message
+names the file (and `replace`), every one may carry data; the file appears
+whole when the stream ends, or not at all. A file or folder already at the
+destination is `ALREADY_EXISTS` unless `replace` is set; a missing one
+`NOT_FOUND`.
+
+Ferry reaches another computer's fsd this way when its connection (Settings >
+Connections, type Ferry) has "Through its gRPC API" ticked: its files are
+listed, read and changed there, Ferry keeping a backup on this computer of
+what it changes or deletes.
+Without the tick, Ferry uses the REST API and only reads. An address starting
+with `https://` connects with TLS; a self-signed certificate is taken once
+"Trust this server's certificate" is ticked, and remembered by its fingerprint.
 
 ```sh
 grpcurl -plaintext 127.0.0.1:7701 list
 grpcurl -plaintext -d '{"query": "*.rs", "limit": 50}' 127.0.0.1:7701 fs.FileSearch/Search
 grpcurl -plaintext -H "authorization: Bearer $TOKEN" -d '{"path": "D:/Data"}' \
         127.0.0.1:7701 fs.FileSearch/AddWatchPath
+# With TLS: -cacert instead of -plaintext (or -insecure)
+grpcurl -cacert cert.pem -H "authorization: Bearer $TOKEN" -d '{"path": "/home/me"}' \
+        nas.local:7701 fs.FileSearch/ListDir
 ```
 
 ### 9.4 IPC

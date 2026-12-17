@@ -1,7 +1,7 @@
 use super::common::{parse_ranges, validate_path, MOST_RANGES};
-#[cfg(windows)]
-use super::drives::list_drives;
 use super::*;
+#[cfg(windows)]
+use crate::api::files::drives::list_drives;
 
 use axum::{
     body::Body,

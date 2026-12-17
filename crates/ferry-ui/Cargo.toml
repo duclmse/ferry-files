@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [features]
 # All on unless built with --no-default-features.
-default = ["fsd", "archive", "libav"]
+default = ["fsd", "archive", "libav", "grpc"]
 # fsd's search of the computer (the palette's `:`) and folders that list again when fsd sees
 # them change.
 fsd = ["ferry-core/fsd"]
@@ -21,6 +21,9 @@ archive = ["ferry-core/archive"]
 # Videos and sounds decoded in the app with ffmpeg's LGPL libraries, loaded at runtime, not by
 # an ffmpeg process each; without them, the ffmpeg program is run as before.
 libav = ["ferry-core/libav"]
+# Ferry servers reached through fsd's gRPC API, which also changes their files (tonic, and a
+# bundled protoc to build its client).
+grpc = ["ferry-core/grpc"]
 
 [build-dependencies]
 # The app's icon in the Windows exe (build.rs).

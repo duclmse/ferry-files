@@ -1,3 +1,5 @@
+// fsd's gRPC API. fsd serves it (crates/fs-daemon/build.rs) and Ferry calls it
+// (crates/ferry-core/build.rs); fs-protocol only keeps the file.
 syntax = "proto3";
 package fs;
 
@@ -17,7 +19,79 @@ service FileSearch {
   // api.auth_mode is: the config may hold passwords.
   rpc GetConfig       (GetConfigRequest)      returns (ConfigValue);
   rpc ChangeConfig    (ChangeConfigRequest)   returns (ConfigApplied);
+
+  // Files, as REST's /fs/* routes. Paths are absolute, without "..". Reading
+  // needs what searching needs, but not a limited user's sign-in, as fsd may
+  // read what that user can't. Changes need the bearer token or an
+  // administrator whatever api.auth_mode is, and never touch the config file
+  // or the extensions folder.
+  rpc ListDrives (ListDrivesRequest) returns (Drives);
+  rpc ListDir    (PathRequest)       returns (Listing);
+  // NOT_FOUND when nothing is there.
+  rpc Stat       (PathRequest)       returns (FileInfo);
+  rpc ReadFile   (ReadFileRequest)   returns (stream FileChunk);
+  // The first message names the file; every message may carry data. The file
+  // appears whole when the stream ends, or not at all.
+  rpc WriteFile  (stream WriteChunk) returns (FileInfo);
+  rpc MakeDir    (PathRequest)       returns (Done);
+  rpc MovePath   (MoveRequest)       returns (Done);
+  rpc DeletePath (DeleteRequest)     returns (Done);
 }
+
+message ListDrivesRequest {}
+message Drive {
+  // "C:\" on Windows.
+  string letter = 1;
+  string label = 2;
+  uint64 total_bytes = 3;
+  uint64 free_bytes = 4;
+}
+message Drives { repeated Drive drives = 1; }
+
+message PathRequest { string path = 1; }
+
+message FileInfo {
+  string name = 1;
+  string path = 2;
+  bool is_dir = 3;
+  uint64 size = 4;
+  int64 mtime_secs = 5;
+  // Unix permission bits in octal, or Windows attributes in hex.
+  string mode = 6;
+}
+message Listing { repeated FileInfo entries = 1; }
+
+message ReadFileRequest {
+  string path = 1;
+  uint64 offset = 2;
+  // 0: to the end.
+  uint64 length = 3;
+}
+message FileChunk { bytes data = 1; }
+
+message WriteChunk {
+  // First message only.
+  string path = 1;
+  // First message only: write over a file that's there; otherwise
+  // ALREADY_EXISTS.
+  bool replace = 2;
+  bytes data = 3;
+}
+
+message MoveRequest {
+  string from = 1;
+  string to = 2;
+  // Take the place of what's at `to`; otherwise ALREADY_EXISTS.
+  bool replace = 3;
+}
+
+message DeleteRequest {
+  string path = 1;
+  // To the system's trash instead of gone for good.
+  bool trash = 2;
+}
+
+message Done {}
 
 message SearchRequest {
   string query  = 1;

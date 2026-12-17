@@ -15,6 +15,8 @@ what the app does and how the code is laid out.
 ```sh
 cargo test -p ferry-core                      # the backend
 cargo test -p ferry-core --features fsd       # and its fsd client
+cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
+FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc reads_and_changes_a_live_fsd -- --ignored   # against a scratch fsd it may change
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
@@ -56,7 +58,10 @@ fsd searches are the `fsd` cargo feature of ferry-core. It's on by default in
 `crates/ferry-ui` (`cargo build --no-default-features` there leaves it off); in
 ferry-core it's off, so add `--features fsd` to build and test it. RAR, 7z and
 tar archives are ferry-core's `archive` feature the same way (on in ferry-ui,
-off in ferry-core), and so is `libav`, ffmpeg's libraries in the app. Keep both
+off in ferry-core), and so is `libav`, ffmpeg's libraries in the app, and `grpc`, a
+Ferry server reached through fsd's gRPC API (`servers/fsd_grpc.rs`, its client built
+from `crates/fs-protocol/proto/fs.proto` with a bundled protoc), which also changes
+that computer's files; its REST connection (`fsd_remote.rs`) only reads them. Keep both
 ways building without warnings.
 
 `scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:

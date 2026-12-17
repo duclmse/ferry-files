@@ -19,7 +19,8 @@ use super::common::{
     bad_request, conflict, ensure_unprotected, ensure_vacant, internal, not_found, validate_path,
     OkResponse, PathParam, ProgressEvent, StreamParam,
 };
-use super::no_replace::{case_only, rename_new};
+use crate::api::files::no_replace::{case_only, rename_new};
+use crate::api::files::{copy_recursive, write_new};
 
 // ---------------------------------------------------------------------------
 // PUT /fs/write?path=[&replace=true]
@@ -81,17 +82,6 @@ pub(super) async fn write_handler(
     }
 
     Json(WriteResponse { written }).into_response()
-}
-
-async fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use tokio::io::AsyncWriteExt as _;
-    let mut f = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await?;
-    f.write_all(bytes).await?;
-    f.flush().await
 }
 
 // ---------------------------------------------------------------------------
@@ -309,7 +299,7 @@ pub(super) async fn delete_handler(
     };
 
     if params.trash {
-        let r = tokio::task::spawn_blocking(move || super::trash::to_trash(&path))
+        let r = tokio::task::spawn_blocking(move || crate::api::files::trash::to_trash(&path))
             .await
             .map_err(|e| e.to_string());
         return match r {
@@ -481,29 +471,6 @@ fn copy_file_tracked(src: &Path, dst: &Path, len: u64, t: &mut Tracker) -> Resul
     }
     t.bytes_done += len;
     Ok(())
-}
-
-fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    let meta = std::fs::metadata(src).map_err(|e| format!("cannot read source: {e}"))?;
-    if meta.is_file() {
-        if let Some(p) = dst.parent() {
-            std::fs::create_dir_all(p)
-                .map_err(|e| format!("cannot create destination directory: {e}"))?;
-        }
-        std::fs::copy(src, dst)
-            .map(|_| ())
-            .map_err(|e| format!("copy failed: {e}"))
-    } else if meta.is_dir() {
-        std::fs::create_dir_all(dst)
-            .map_err(|e| format!("cannot create destination directory: {e}"))?;
-        for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        Err("source is neither a file nor a directory".into())
-    }
 }
 
 fn copy_recursive_tracked(src: &Path, dst: &Path, t: &mut Tracker) -> Result<(), String> {

@@ -3,10 +3,14 @@ pub mod archive;
 pub mod auth;
 #[cfg(any(feature = "http", feature = "grpc"))]
 pub mod dto;
+#[cfg(any(feature = "http", feature = "grpc"))]
+pub mod files;
 #[cfg(feature = "http")]
 pub mod fs;
 #[cfg(feature = "grpc")]
 pub mod grpc;
+#[cfg(feature = "grpc")]
+mod grpc_files;
 #[cfg(feature = "ipc")]
 pub mod ipc_server;
 #[cfg(any(feature = "http", feature = "ipc"))]
@@ -21,3 +25,5 @@ pub mod rest;
 pub mod session;
 #[cfg(feature = "http")]
 pub mod terminal;
+#[cfg(any(feature = "http", feature = "grpc"))]
+pub mod tls;

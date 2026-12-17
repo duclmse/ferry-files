@@ -150,6 +150,28 @@ async fn bind(addr: std::net::SocketAddr) -> Result<tokio::net::TcpListener, Str
         .map_err(|e| format!("cannot listen on {addr}: {e}"))
 }
 
+/// A server reachable from the network that sends tokens and passwords in the clear.
+#[cfg(any(feature = "http", feature = "grpc"))]
+fn warn_if_plain(addr: std::net::SocketAddr, tls: bool, what: &str) {
+    if !addr.ip().is_loopback() && !tls {
+        tracing::warn!(
+            "{what} is reachable from the network without TLS, so its token travels in the \
+             clear; set api.tls_cert and api.tls_key"
+        );
+    }
+}
+
+/// The certificate and key `tls` names, read; None without TLS.
+#[cfg(any(feature = "http", feature = "grpc"))]
+async fn tls_files(
+    tls: &Option<(std::path::PathBuf, std::path::PathBuf)>,
+) -> Result<Option<crate::api::tls::Pem>, String> {
+    match tls {
+        Some((cert, key)) => crate::api::tls::read(cert, key).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 #[cfg(feature = "http")]
 pub(crate) struct Rest(pub crate::api::rest::AppState);
 
@@ -158,6 +180,7 @@ pub(crate) struct Rest(pub crate::api::rest::AppState);
 pub(crate) struct RestWanted {
     addr: std::net::SocketAddr,
     cors: Vec<String>,
+    tls: Option<(std::path::PathBuf, std::path::PathBuf)>,
 }
 
 #[cfg(feature = "http")]
@@ -174,6 +197,7 @@ impl Server for Rest {
         api.rest_enabled.then(|| RestWanted {
             addr: std::net::SocketAddr::new(api.rest_bind, api.rest_port),
             cors: api.rest_cors_origins.clone(),
+            tls: api.tls(),
         })
     }
 
@@ -185,8 +209,14 @@ impl Server for Rest {
     ) -> Result<JoinHandle<()>, String> {
         use crate::api::rest::{cors_layer, router, ServerStop};
         let addr = wanted.addr;
+        let tls = match tls_files(&wanted.tls).await? {
+            Some(pem) => Some(crate::api::tls::server_config(&pem)?),
+            None => None,
+        };
         let listener = bind(addr).await?;
-        tracing::info!("REST listening on {addr}");
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        tracing::info!("REST listening on {scheme}://{addr}");
+        warn_if_plain(addr, tls.is_some(), "REST");
         warn_if_open(
             addr,
             api,
@@ -199,6 +229,23 @@ impl Server for Rest {
         // The peer's address tells api.os_login whether a password came from
         // this computer.
         let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let Some(tls) = tls else {
+            return Ok(tokio::spawn(async move {
+                if let Err(e) = axum::serve(listener, service)
+                    .with_graceful_shutdown(stop.cancelled_owned())
+                    .await
+                {
+                    tracing::error!("REST server error: {e}");
+                }
+                tracing::debug!("REST server on {addr} stopped");
+            }));
+        };
+        use axum::serve::ListenerExt as _;
+        // tap_io gives the peer's address to `into_make_service_with_connect_info`, which takes
+        // it from a plain TcpListener only otherwise.
+        let listener = crate::api::tls::TlsListener::new(listener, tls, stop.clone())
+            .map_err(|e| format!("cannot listen on {addr}: {e}"))?
+            .tap_io(|_| {});
         Ok(tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, service)
                 .with_graceful_shutdown(stop.cancelled_owned())
@@ -215,31 +262,55 @@ impl Server for Rest {
 pub(crate) struct Grpc(pub crate::api::grpc::FileSearchService);
 
 #[cfg(feature = "grpc")]
+#[derive(Clone, PartialEq)]
+pub(crate) struct GrpcWanted {
+    addr: std::net::SocketAddr,
+    tls: Option<(std::path::PathBuf, std::path::PathBuf)>,
+}
+
+#[cfg(feature = "grpc")]
 impl Server for Grpc {
-    type Wanted = std::net::SocketAddr;
+    type Wanted = GrpcWanted;
     const NAME: &'static str = "gRPC";
     const WAIT_FOR_STOP: bool = false;
 
-    fn wanted(api: &ApiConfig) -> Option<std::net::SocketAddr> {
-        api.grpc_enabled
-            .then(|| std::net::SocketAddr::new(api.grpc_bind, api.grpc_port))
+    fn same_place(old: &GrpcWanted, new: &GrpcWanted) -> bool {
+        old.addr == new.addr
+    }
+
+    fn wanted(api: &ApiConfig) -> Option<GrpcWanted> {
+        api.grpc_enabled.then(|| GrpcWanted {
+            addr: std::net::SocketAddr::new(api.grpc_bind, api.grpc_port),
+            tls: api.tls(),
+        })
     }
 
     async fn start(
         &self,
-        addr: &std::net::SocketAddr,
+        wanted: &GrpcWanted,
         api: &ApiConfig,
         stop: CancellationToken,
     ) -> Result<JoinHandle<()>, String> {
         use crate::api::grpc;
         use tonic::codegen::InterceptedService;
-        let addr = *addr;
+        let addr = wanted.addr;
+        let mut builder = tonic::transport::Server::builder();
+        let tls = tls_files(&wanted.tls).await?;
+        if let Some(pem) = &tls {
+            crate::api::tls::install_provider();
+            let identity = tonic::transport::Identity::from_pem(&pem.cert, &pem.key);
+            builder = builder
+                .tls_config(tonic::transport::ServerTlsConfig::new().identity(identity))
+                .map_err(|e| format!("api.tls_cert and api.tls_key: {e}"))?;
+        }
         let reflection = tonic_reflection::server::Builder::configure()
             .register_encoded_file_descriptor_set(grpc::proto::FILE_DESCRIPTOR_SET)
             .build_v1()
             .map_err(|e| format!("cannot describe the gRPC service: {e}"))?;
         let listener = bind(addr).await?;
-        tracing::info!("gRPC listening on {addr}");
+        let with = if tls.is_some() { " with TLS" } else { "" };
+        tracing::info!("gRPC listening on {addr}{with}");
+        warn_if_plain(addr, tls.is_some(), "gRPC");
         warn_if_open(
             addr,
             api,
@@ -253,7 +324,7 @@ impl Server for Grpc {
         let interceptor = crate::api::auth::grpc_interceptor(std::sync::Arc::clone(&svc.config));
         let incoming = tonic::transport::server::TcpIncoming::from(listener);
         Ok(tokio::spawn(async move {
-            if let Err(e) = tonic::transport::Server::builder()
+            if let Err(e) = builder
                 .add_service(grpc::service(svc, interceptor.clone()))
                 .add_service(InterceptedService::new(reflection, interceptor))
                 .serve_with_incoming_shutdown(incoming, stop.cancelled_owned())
@@ -299,3 +370,7 @@ impl Server for Ipc {
         }
     }
 }
+
+#[cfg(all(test, feature = "grpc"))]
+#[path = "servers_grpc_tests.rs"]
+mod grpc_tests;

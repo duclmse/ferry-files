@@ -37,7 +37,6 @@ use crate::api::rest::AppState;
 mod common;
 pub(super) use common::drive_root;
 mod drives;
-mod no_replace;
 mod read;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -53,9 +52,9 @@ use trash::restore_handler;
 use write::{copy_handler, delete_handler, mkdir_handler, move_handler, write_handler};
 use zipfile::zip_handler;
 
+pub use crate::api::files::drives::DriveInfo;
 pub(crate) use common::parse_range;
 pub use common::ProgressEvent;
-pub use drives::DriveInfo;
 
 // ---------------------------------------------------------------------------
 // Router

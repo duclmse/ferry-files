@@ -2,7 +2,7 @@
 
 A map of `crates/fs-daemon/src`, the daemon `fsd`. Each file's own doc comment
 has the details; `crates/fs-daemon/config.toml` documents every setting, and
-`proto/fs.proto` the gRPC service.
+`crates/fs-protocol/proto/fs.proto` the gRPC service.
 
 ## Startup and shutdown (`daemon.rs`)
 
@@ -27,7 +27,7 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 
 | Path                                              | What it does                                                                                                                                                                                      |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`                                         | `fsd` subcommands: `daemon`, `stop`, `validate-config`, `generate-token`, `install-service`, `uninstall-service`, `service-status`, `zidx`                                                        |
+| `main.rs`                                         | `fsd` subcommands: `daemon`, `stop`, `validate-config`, `generate-token`, `generate-cert`, `install-service`, `uninstall-service`, `service-status`, `zidx`                                                        |
 | `config.rs`, `config_edit.rs`                     | The config, its defaults and checks; changes made through the APIs, written back to the file                                                                                                      |
 | `daemon.rs`, `daemon/`                            | Lifecycle (above); crawl spawning, polled roots, the skip list, watch-path changes, upkeep loops, the API servers                                                                                                            |
 | `watch_list.rs`                                   | Adding and removing watch paths while running                                                                                                                                                     |
@@ -48,7 +48,9 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 | `api/rest.rs`                                     | HTTP: `/search`, `/stats`, `/metrics`, `/health`, `/file`, `/open`, `/events`, `/watch_paths`, `/reindex`, `/config`; `api.web_dir`'s pages, else fsd's own page (`web/index.html` and `web/logic.wasm`, built in)                                                        |
 | `api/fs.rs`                                       | HTTP `/fs/*`: read, a zip's directory (`fs/zipfile.rs`), drives, write, copy, move, delete (or to the Trash), restore from the Trash (`fs/trash.rs`), mkdir (writes need the token)                                                      |
 | `api/terminal.rs`                                 | HTTP `/terminal`: a shell for the web page, in a pseudo-terminal over a WebSocket, off unless `api.terminal` is set |
-| `api/grpc.rs`                                     | gRPC `FileSearch` service (tonic, with reflection)                                                                                                                                                |
+| `api/files.rs`, `files/`                          | What `/fs/*` and gRPC's file calls share: path checks, protected paths, listing, copying, drives, the Trash, renames that never replace |
+| `api/grpc.rs`, `grpc_files.rs`                    | gRPC `FileSearch` service (tonic, with reflection); its file calls                                                                                                                                |
+| `api/tls.rs`                                      | TLS for REST and gRPC (`api.tls_cert`, `api.tls_key`) and `fsd generate-cert`                                                                                                                   |
 | `api/auth.rs`, `os_login.rs`, `privacy.rs`        | Bearer token or OS account sign-in; what a shared daemon shows each user                                                                                                                          |
 | `api/open.rs`                                     | Opening a file (or one inside a ZIP, through a temporary copy) in its default app                                                                                                                 |
 | `api/archive/`, `archive/`, `zidx/`, `scheduler/` | The archive service: registry and `/archive/*` routes, streaming inflate and `.dzx`, `.zidx`, request scheduling ([archive-formats.md](archive-formats.md))                                       |

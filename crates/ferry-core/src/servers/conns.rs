@@ -78,6 +78,8 @@ impl ConnKind {
 
 /// The port fsd's REST API listens on unless its `api.rest_port` says otherwise.
 pub const FSD_PORT: u16 = 7700;
+/// The port fsd's gRPC API listens on unless its `api.grpc_port` says otherwise.
+pub const FSD_GRPC_PORT: u16 = 7701;
 
 /// How a connection logs in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +136,10 @@ pub struct Conn {
     /// The name it was given, if any ("Home NAS"): shown in place of its address.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// fsd only: through its gRPC API (`api.grpc_port`, 7701), which also changes files, rather
+    /// than its REST API, which Ferry only reads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grpc: bool,
 }
 
 /// What connecting gave: a device, or a share mounted as a folder on the computer.
@@ -165,6 +171,7 @@ impl Conn {
             key_file: String::new(),
             saved: false,
             label: String::new(),
+            grpc: false,
         };
         c.set_kind(kind);
         c
@@ -173,6 +180,7 @@ impl Conn {
     /// Changes its type, and what goes with it: how it logs in, and https for WebDAV and S3.
     pub fn set_kind(&mut self, kind: ConnKind) {
         self.kind = kind;
+        self.grpc &= kind == ConnKind::Fsd;
         self.tls = matches!(kind, ConnKind::WebDav | ConnKind::S3);
         if kind == ConnKind::S3 {
             self.auth = Auth::Password;
@@ -186,7 +194,11 @@ impl Conn {
     /// "https://host:port", for the kinds at a web address; fsd's with its own port when none
     /// is kept, as the backend names it.
     fn web_base(&self) -> String {
-        let own = (self.kind == ConnKind::Fsd).then_some(FSD_PORT);
+        let own = (self.kind == ConnKind::Fsd).then_some(if self.grpc {
+            FSD_GRPC_PORT
+        } else {
+            FSD_PORT
+        });
         let port = self.port.or(own);
         let port = port.map(|p| format!(":{p}")).unwrap_or_default();
         format!(
@@ -340,6 +352,9 @@ impl Conn {
             return Some(
                 "A Ferry server takes a user name and password only on its own computer, or over https. Use its token.",
             );
+        }
+        if self.grpc && !self.share.trim_matches('/').is_empty() {
+            return Some("Ferry's gRPC API has no folder in its address: leave it out.");
         }
         if self.auth == Auth::Key && self.key_file.trim().is_empty() {
             return Some("Enter the key file's path, like ~/.ssh/id_ed25519.");
@@ -508,7 +523,19 @@ pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
         ConnKind::Everything => everything::connect(st, &addr, user, c.secret())?,
         ConnKind::Fsd => {
             let user = (c.auth == Auth::Account).then(|| c.user.trim().to_string());
-            fsd_remote::connect(st, &addr, user, c.secret(), trust)?
+            if c.grpc {
+                #[cfg(feature = "grpc")]
+                {
+                    fsd_grpc::connect(st, &addr, user, c.secret(), trust)?
+                }
+                #[cfg(not(feature = "grpc"))]
+                return Err(
+                    "This copy of Ferry was built without gRPC. Use the server's REST API instead."
+                        .into(),
+                );
+            } else {
+                fsd_remote::connect(st, &addr, user, c.secret(), trust)?
+            }
         }
         ConnKind::Sftp => {
             let key = (c.auth == Auth::Key).then(|| c.key_file.clone());
@@ -833,6 +860,24 @@ mod tests {
         c.auth = Auth::Account;
         c.set_kind(ConnKind::WebDav);
         assert_eq!(c.auth, Auth::Password);
+    }
+
+    #[test]
+    fn fsd_over_grpc_has_its_own_port_and_no_folder() {
+        let mut c = conn(ConnKind::Fsd, "pc", "", None, "");
+        assert_eq!(c.addr(), "http://pc:7700");
+        c.grpc = true;
+        assert_eq!(c.addr(), "http://pc:7701");
+        c.set_web_address("https://pc:9000").unwrap();
+        assert_eq!(c.addr(), "https://pc:9000");
+        assert_eq!(c.problem(), None);
+        c.set_web_address("http://pc/fsd").unwrap();
+        assert!(c.problem().unwrap().contains("no folder"));
+        // Kept only when on, so older lists read the same; another type drops it.
+        let saved = serde_json::to_string(&conn(ConnKind::Fsd, "pc", "", None, "")).unwrap();
+        assert!(!saved.contains("grpc"));
+        c.set_kind(ConnKind::WebDav);
+        assert!(!c.grpc);
     }
 
     #[test]

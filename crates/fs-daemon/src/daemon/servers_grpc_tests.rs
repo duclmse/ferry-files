@@ -1,0 +1,339 @@
+//! gRPC's file calls through a real server and client, plain and over TLS.
+
+use super::*;
+use crate::api::grpc::proto::{
+    file_search_client::FileSearchClient, DeleteRequest, MoveRequest, PathRequest, ReadFileRequest,
+    WriteChunk,
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint};
+use tonic::{Code, Request};
+
+const TOKEN: &str = "secret";
+
+struct Served {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    port: u16,
+    cert: Option<String>,
+    stop: CancellationToken,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+async fn serve(tls: bool) -> Served {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for d in ["data", "extensions", "tantivy"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let port = free_port();
+    let mut text = format!(
+        "data_dir = {:?}\nlog_dir = {:?}\nextensions_dir = {:?}\n\n[api]\nauth_token_hash = \"{}\"\n\
+         rest_enabled = false\ngrpc_enabled = true\ngrpc_port = {port}\n",
+        root.join("data").display().to_string(),
+        root.join("data").display().to_string(),
+        root.join("extensions").display().to_string(),
+        blake3::hash(TOKEN.as_bytes()).to_hex(),
+    );
+    let mut cert = None;
+    if tls {
+        let made = crate::api::tls::generate_cert(&root, vec!["localhost".into()]).unwrap();
+        text += &format!(
+            "tls_cert = {:?}\ntls_key = {:?}\n",
+            made.cert.display().to_string(),
+            made.key.display().to_string()
+        );
+        cert = Some(std::fs::read_to_string(&made.cert).unwrap());
+    }
+    let file = root.join("config.toml");
+    std::fs::write(&file, text).unwrap();
+    let cfg = Arc::new(tokio::sync::RwLock::new(
+        crate::config::load(&file).unwrap(),
+    ));
+    let svc = crate::api::grpc::FileSearchService {
+        store: Arc::new(crate::store::FileStore::empty()),
+        tantivy: Arc::new(
+            crate::store::tantivy_store::TantivyStore::new(&root.join("tantivy")).unwrap(),
+        ),
+        config: Arc::clone(&cfg),
+        metrics: crate::indexer::crawler::IndexMetrics::new(),
+        reindex_tx: tokio::sync::watch::channel(false).0,
+        watch_list: crate::watch_list::WatchList::new(Arc::clone(&cfg)),
+        stop: CancellationToken::new(),
+    };
+    let api = cfg.read().await.api.clone();
+    let wanted = Grpc::wanted(&api).unwrap();
+    let stop = CancellationToken::new();
+    Grpc(svc).start(&wanted, &api, stop.clone()).await.unwrap();
+    Served {
+        _dir: dir,
+        root,
+        port,
+        cert,
+        stop,
+    }
+}
+
+async fn client(s: &Served, tls: bool) -> Result<FileSearchClient<Channel>, String> {
+    let scheme = if tls { "https" } else { "http" };
+    let mut endpoint = Endpoint::from_shared(format!("{scheme}://127.0.0.1:{}", s.port))
+        .map_err(|e| e.to_string())?;
+    if tls {
+        crate::api::tls::install_provider();
+        let pem = s.cert.clone().unwrap_or_default();
+        endpoint = endpoint
+            .tls_config(
+                ClientTlsConfig::new()
+                    .ca_certificate(Certificate::from_pem(pem))
+                    .domain_name("localhost"),
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
+    Ok(FileSearchClient::new(channel))
+}
+
+fn signed<T>(message: T) -> Request<T> {
+    let mut r = Request::new(message);
+    r.metadata_mut()
+        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    r
+}
+
+fn path(p: &Path) -> String {
+    p.display().to_string()
+}
+
+fn chunks(to: &Path, replace: bool, parts: &[&[u8]]) -> Vec<WriteChunk> {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, d)| WriteChunk {
+            path: if i == 0 { path(to) } else { String::new() },
+            replace: i == 0 && replace,
+            data: d.to_vec(),
+        })
+        .collect()
+}
+
+async fn write(
+    c: &mut FileSearchClient<Channel>,
+    to: &Path,
+    replace: bool,
+    parts: &[&[u8]],
+) -> Result<u64, Code> {
+    let stream = tokio_stream::iter(chunks(to, replace, parts));
+    c.write_file(signed(stream))
+        .await
+        .map(|r| r.into_inner().size)
+        .map_err(|s| s.code())
+}
+
+async fn read(c: &mut FileSearchClient<Channel>, p: &Path, offset: u64, length: u64) -> Vec<u8> {
+    let mut stream = c
+        .read_file(signed(ReadFileRequest {
+            path: path(p),
+            offset,
+            length,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let mut out = vec![];
+    while let Some(chunk) = stream.message().await.unwrap() {
+        out.extend(chunk.data);
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_read_and_changed_over_grpc() {
+    let s = serve(false).await;
+    let mut c = client(&s, false).await.unwrap();
+    let file = s.root.join("work/a.txt");
+
+    assert_eq!(
+        write(&mut c, &file, false, &[b"hello ", b"world"]).await,
+        Ok(11)
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"hello world");
+    assert_eq!(
+        write(&mut c, &file, false, &[b"again"]).await,
+        Err(Code::AlreadyExists)
+    );
+    assert_eq!(write(&mut c, &file, true, &[b"Hello!"]).await, Ok(6));
+    assert_eq!(read(&mut c, &file, 0, 0).await, b"Hello!");
+    assert_eq!(read(&mut c, &file, 1, 3).await, b"ell");
+
+    // A big file comes in more than one chunk, whole.
+    let big: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+    let big_file = s.root.join("work/big.bin");
+    assert_eq!(
+        write(&mut c, &big_file, false, &[&big]).await,
+        Ok(big.len() as u64)
+    );
+    assert_eq!(read(&mut c, &big_file, 0, 0).await, big);
+
+    let listed = c
+        .list_dir(signed(PathRequest {
+            path: path(&s.root.join("work")),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .entries;
+    let mut names: Vec<_> = listed.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    // No piece of a write is left behind.
+    assert_eq!(names, ["a.txt", "big.bin"]);
+
+    let moved = s.root.join("work/sub/b.txt");
+    c.move_path(signed(MoveRequest {
+        from: path(&file),
+        to: path(&moved),
+        replace: false,
+    }))
+    .await
+    .unwrap();
+    let gone = c
+        .stat(signed(PathRequest { path: path(&file) }))
+        .await
+        .unwrap_err();
+    assert_eq!(gone.code(), Code::NotFound);
+    let st = c
+        .stat(signed(PathRequest { path: path(&moved) }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((st.name.as_str(), st.size, st.is_dir), ("b.txt", 6, false));
+    let taken = c
+        .move_path(signed(MoveRequest {
+            from: path(&big_file),
+            to: path(&moved),
+            replace: false,
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(taken.code(), Code::AlreadyExists);
+
+    let folder = s.root.join("work/new/deeper");
+    c.make_dir(signed(PathRequest {
+        path: path(&folder),
+    }))
+    .await
+    .unwrap();
+    assert!(folder.is_dir());
+    c.delete_path(signed(DeleteRequest {
+        path: path(&s.root.join("work/new")),
+        trash: false,
+    }))
+    .await
+    .unwrap();
+    assert!(!s.root.join("work/new").exists());
+    c.delete_path(signed(DeleteRequest {
+        path: path(&moved),
+        trash: false,
+    }))
+    .await
+    .unwrap();
+    assert!(!moved.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_changes_need_the_token_and_spare_protected_paths() {
+    let s = serve(false).await;
+    let mut c = client(&s, false).await.unwrap();
+    let file = s.root.join("f.txt");
+    std::fs::write(&file, b"x").unwrap();
+
+    let unsigned = c
+        .make_dir(PathRequest {
+            path: path(&s.root.join("d")),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unsigned.code(), Code::Unauthenticated);
+    let unsigned = c
+        .write_file(tokio_stream::iter(chunks(
+            &s.root.join("w"),
+            false,
+            &[b"x"],
+        )))
+        .await
+        .unwrap_err();
+    assert_eq!(unsigned.code(), Code::Unauthenticated);
+    assert!(!s.root.join("d").exists() && !s.root.join("w").exists());
+
+    let planted = s.root.join("extensions/evil");
+    assert_eq!(
+        write(&mut c, &planted, false, &[b"x"]).await,
+        Err(Code::PermissionDenied)
+    );
+    let moved_in = c
+        .move_path(signed(MoveRequest {
+            from: path(&file),
+            to: path(&planted),
+            replace: false,
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(moved_in.code(), Code::PermissionDenied);
+    let removed = c
+        .delete_path(signed(DeleteRequest {
+            path: path(&s.root),
+            trash: false,
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(removed.code(), Code::PermissionDenied);
+    assert!(file.exists());
+
+    let relative = c
+        .stat(signed(PathRequest {
+            path: "a/../b".into(),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(relative.code(), Code::InvalidArgument);
+    let climbing = c
+        .stat(signed(PathRequest {
+            path: format!("{}/../x", path(&s.root)),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(climbing.code(), Code::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_takes_tls_only_when_it_has_a_certificate() {
+    let s = serve(true).await;
+    let mut c = client(&s, true).await.unwrap();
+    let file = s.root.join("t.txt");
+    assert_eq!(write(&mut c, &file, false, &[b"secure"]).await, Ok(6));
+    assert_eq!(read(&mut c, &file, 0, 0).await, b"secure");
+
+    // A plain client gets no answer.
+    let plain = match client(&s, false).await {
+        Ok(mut c) => c
+            .stat(signed(PathRequest { path: path(&file) }))
+            .await
+            .map(|_| ())
+            .map_err(|e| e.code()),
+        Err(_) => Err(Code::Unavailable),
+    };
+    assert!(plain.is_err(), "{plain:?}");
+}
