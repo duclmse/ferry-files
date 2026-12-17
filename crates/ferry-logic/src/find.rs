@@ -213,18 +213,28 @@ fn expand(with: &str, group: Group) -> String {
 
 /// Which names a filter box lets through: text the name contains (any case unless Match case), a
 /// pattern for the whole name when it has * or ? (any run of characters, one), else what the find
-/// options say.
+/// options say. Words apart are each looked for, in any order, as fsd's search does ("ferr sh"
+/// lets ferry.sh through); a regular expression is taken whole.
 pub enum NameFilter {
     All,
     Text(String),
     Glob(Vec<char>, bool),
     Match(Regex, bool),
+    /// Every one of them, a filter per word.
+    Words(Vec<NameFilter>),
 }
 
 impl NameFilter {
     /// The filter for `q`; Err is what's wrong with a regular expression.
     pub fn new(q: &str, o: FindOpts) -> Result<NameFilter, String> {
         let q = q.trim();
+        if !o.regex && q.contains(char::is_whitespace) {
+            return Ok(NameFilter::Words(
+                q.split_whitespace()
+                    .map(|w| NameFilter::new(w, o))
+                    .collect::<Result<_, _>>()?,
+            ));
+        }
         Ok(if q.is_empty() {
             NameFilter::All
         } else if !o.regex && (q.contains('*') || q.contains('?')) {
@@ -244,6 +254,7 @@ impl NameFilter {
     pub fn fits(&self, name: &str) -> bool {
         match self {
             NameFilter::All => true,
+            NameFilter::Words(all) => all.iter().all(|f| f.fits(name)),
             NameFilter::Text(q) => name.to_lowercase().contains(q.as_str()),
             NameFilter::Glob(p, case) => {
                 let n: Vec<char> = if *case {
@@ -412,5 +423,13 @@ mod tests {
         assert!(!fits(r"^\d+\.png$", o(false, false, true), "a12.png"));
         assert!(NameFilter::new("(", o(false, false, true)).is_err());
         assert!(fits("", o(true, true, true), "anything"));
+        // Words apart are each looked for, in any order; a regex is whole.
+        assert!(fits("ferr sh", o(false, false, false), "ferry.sh"));
+        assert!(fits("sh  FERR", o(false, false, false), "ferry.sh"));
+        assert!(!fits("ferr ps1", o(false, false, false), "ferry.sh"));
+        assert!(fits("f* sh", o(false, false, false), "ferry.sh"));
+        assert!(!fits("ferr sh", o(false, true, false), "ferry.sh"));
+        assert!(fits("ferry sh", o(false, true, false), "ferry.sh"));
+        assert!(!fits("ferr sh", o(false, false, true), "ferry.sh"));
     }
 }

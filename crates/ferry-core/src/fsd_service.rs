@@ -1008,7 +1008,7 @@ pub fn set_settings(settings: &FsdSettings) -> Result<FsdSaved, String> {
     {
         if let Some(r) = registered().filter(|r| !ours(r)) {
             return Err(format!(
-                "fsd runs as a service with its own settings ({}). Change them there.",
+                "Another search service runs with its own settings ({}). Change them there.",
                 r.place
             ));
         }
@@ -1072,7 +1072,7 @@ fn ask(s: &mut FsdStatus) {
     if let Ok(Some(i)) = crate::fsd::about() {
         if s.ours && !is_ferrys_config(&i.config_path) {
             s.warnings.push(format!(
-                "The fsd answering was started with {}, not Ferry Service's settings. Restart Ferry \
+                "The search service answering was started with {}, not Ferry Service's settings. Restart Ferry \
                  Service to put it back.",
                 i.config_path
             ));
@@ -1126,7 +1126,7 @@ pub fn install() -> Result<FsdStatus, String> {
         })?;
         if let Some(r) = registered().filter(|r| !ours(r)) {
             return Err(format!(
-                "fsd already runs as a service with its own settings ({}). Ferry Files leaves it alone and searches with it.",
+                "Another search service already runs with its own settings ({}). Ferry Files leaves it alone and searches with it.",
                 r.place
             ));
         }
@@ -1152,7 +1152,7 @@ pub fn uninstall() -> Result<FsdStatus, String> {
         };
         if !ours(&r) {
             return Err(format!(
-                "This fsd service ({}) wasn't installed by Ferry Files, so it's left as it is. Remove it with: fsd uninstall-service",
+                "This search service ({}) wasn't installed by Ferry Files, so it's left as it is. Remove it with: fsd uninstall-service",
                 r.place
             ));
         }
@@ -1176,7 +1176,7 @@ pub fn restart() -> Result<FsdStatus, String> {
     };
     if !ours(&r) {
         return Err(format!(
-            "This fsd service ({}) wasn't installed by Ferry Files, so it's left as it is. Restart it with: fsd restart-service",
+            "This search service ({}) wasn't installed by Ferry Files, so it's left as it is. Restart it with: fsd restart-service",
             r.place
         ));
     }

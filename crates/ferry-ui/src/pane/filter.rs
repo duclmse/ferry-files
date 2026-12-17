@@ -781,22 +781,10 @@ impl Pane {
         let words = if self.searching {
             Some("Searching…".to_string())
         } else {
-            self.found.as_ref().map(|(q, complete)| {
+            self.found.as_ref().map(|_| {
                 // What was found, not the open folders' items under it in the tree.
                 let n = self.entries.len() - self.depth.iter().filter(|d| **d > 0).count();
-                let what = if q.is_empty() {
-                    String::new()
-                } else {
-                    format!(" for {q}")
-                };
-                format!(
-                    "{n} found{what}{}",
-                    if *complete {
-                        ""
-                    } else {
-                        ", the first ones only"
-                    }
-                )
+                format!("{n} found")
             })
         };
         // The field, with its find options inside its box.

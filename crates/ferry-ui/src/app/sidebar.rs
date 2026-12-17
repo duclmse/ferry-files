@@ -182,7 +182,7 @@ impl Ferry {
                     .child(icon_button(
                         "add-server",
                         Icon::Plus,
-                        "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
+                        "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or Ferry",
                         true,
                         t,
                         cx.listener(|this, _, window, cx| this.open_form(None, None, window, cx)),

@@ -55,7 +55,7 @@ impl Ferry {
         let here = {
             let p = self.active_pane().read(cx);
             p.src == src && p.path == path
-        };
+        } && !(depth == 0 && self.place_row_of(&src, &path));
         let renaming = self
             .side_rename
             .as_ref()
@@ -150,6 +150,18 @@ impl Ferry {
                     this.go(src.clone(), path.clone(), window, cx)
                 }
             }))
+    }
+
+    /// Whether `path` is one of phone or server `src`'s places, which has a row of its own
+    /// under the device's: that row is the one highlighted, not the device's, whose folder
+    /// (fsd's first place, a phone's storage) can be the same.
+    fn place_row_of(&self, src: &str, path: &str) -> bool {
+        src != "pc"
+            && self
+                .conns
+                .iter()
+                .find(|c| c.id == src)
+                .is_some_and(|c| c.quick_dirs.iter().any(|(_, d)| d == path))
     }
 
     /// The arrow before a row that shows or hides what's under it.

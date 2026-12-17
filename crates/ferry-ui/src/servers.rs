@@ -335,7 +335,7 @@ impl ServerForm {
         let needs_new = self.other_secret() || (c.auth == Auth::Account && !c.saved);
         if needs_new && c.auth != Auth::System && password.is_empty() {
             let what = if c.kind == ConnKind::Fsd && c.auth == Auth::Password {
-                "Enter fsd's token."
+                "Enter the Ferry server's token."
             } else {
                 "Enter the password."
             };

@@ -158,7 +158,7 @@ impl Index {
         if !head.starts_with(MAGIC) {
             if !efu::looks_like(&head) {
                 return Err(
-                    "That file isn't an fsd index (.fsid) or an Everything file list (.efu)."
+                    "That file isn't a Ferry index (.fsid) or an Everything file list (.efu)."
                         .into(),
                 );
             }
@@ -175,7 +175,7 @@ impl Index {
                 if version > VERSION {
                     "Update the driver."
                 } else {
-                    "Let a newer fsd save the index again."
+                    "Let a newer Ferry save the index again."
                 }
             ));
         }
@@ -564,8 +564,8 @@ pub mod tests {
     #[test]
     fn other_files_and_versions_are_refused() {
         let why = |b: &[u8]| open(b).err().unwrap();
-        assert!(why(b"SQLite format 3\0").contains("isn't an fsd index"));
-        assert!(why(b"").contains("isn't an fsd index"));
+        assert!(why(b"SQLite format 3\0").contains("isn't a Ferry index"));
+        assert!(why(b"").contains("isn't a Ferry index"));
         assert!(why(&file(6, &body(&ROWS))).contains("version 6"));
         assert!(why(&file(VERSION, &body(&ROWS))[..HEADER - 2]).contains("ends too soon"));
     }

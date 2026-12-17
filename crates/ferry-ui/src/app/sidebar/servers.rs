@@ -135,8 +135,9 @@ impl Ferry {
                     .children(kids);
                 continue;
             }
-            // Not connected: no folders open under it, so no twisty, and its icon under the
-            // section's name. Why it failed is in its tooltip; its name is red then.
+            // Not connected: no folders open under it, so no twisty, but its room kept, so its
+            // icon lines up with a connected server's. Why it failed is in its tooltip; its name
+            // is red then.
             let (status, bad) = match self.server_state.get(&id) {
                 Some(Server::Connecting) => ("Connecting…".to_string(), false),
                 Some(Server::Failed(e)) => (format!("{e} Click it to try again."), true),
@@ -151,7 +152,7 @@ impl Ferry {
                 .items_center()
                 .gap(px(SIDE_GAP))
                 .mx(px(SIDE_MX))
-                .pl(side_icon_pl(0))
+                .pl(side_icon_pl(1))
                 .pr_2()
                 .h(px(crate::theme::size::row()))
                 .rounded(crate::theme::size::r8())

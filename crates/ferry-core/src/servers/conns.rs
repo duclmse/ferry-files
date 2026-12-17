@@ -60,7 +60,7 @@ impl ConnKind {
             ConnKind::Ftp => "FTP",
             ConnKind::S3 => "S3",
             ConnKind::Everything => "Everything",
-            ConnKind::Fsd => "fsd",
+            ConnKind::Fsd => "Ferry",
         }
     }
 
@@ -337,7 +337,7 @@ impl Conn {
         // unencrypted.
         if self.auth == Auth::Account && !self.tls && !is_this_computer(&self.host) {
             return Some(
-                "fsd takes a user name and password only on its own computer, or over https. Use its token.",
+                "A Ferry server takes a user name and password only on its own computer, or over https. Use its token.",
             );
         }
         if self.auth == Auth::Key && self.key_file.trim().is_empty() {

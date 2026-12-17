@@ -24,11 +24,11 @@ use std::time::{Duration, Instant};
 fn base_url(server: &str) -> std::result::Result<String, String> {
     let s = server.trim().trim_end_matches('/');
     if s.is_empty() {
-        return Err("Type the address of a computer running fsd.".into());
+        return Err("Type the address of a computer running Ferry.".into());
     }
     let (scheme, rest) = match s.split_once("://") {
         Some((sc, rest)) if sc == "http" || sc == "https" => (sc, rest),
-        Some(_) => return Err("fsd's address starts with http:// or https://.".into()),
+        Some(_) => return Err("A Ferry server's address starts with http:// or https://.".into()),
         None => ("http", s),
     };
     // No port: fsd's own.
@@ -244,18 +244,18 @@ impl FsdRemote {
         match e {
             web::Error::Status(401, _) => match &self.auth {
                 Some(a) if a.starts_with("Basic ") => format!(
-                    "fsd at {base} didn't take the user name and password. Check them in \
+                    "Ferry at {base} didn't take the user name and password. Check them in \
                      Settings > Connections, and that its api.os_login is on."
                 ),
                 Some(_) => format!(
-                    "fsd at {base} didn't take the token. Check it in Settings > Connections."
+                    "Ferry at {base} didn't take the token. Check it in Settings > Connections."
                 ),
                 None => format!(
-                    "fsd at {base} wants you to sign in. Choose how in Settings > Connections."
+                    "Ferry at {base} wants you to sign in. Choose how in Settings > Connections."
                 ),
             },
             web::Error::Status(404, _) => {
-                format!("fsd at {base} doesn't have that, or it was built without its REST API.")
+                format!("Ferry at {base} doesn't have that, or it was built without its REST API.")
             }
             web::Error::Status(code, res) => {
                 let why = web::text(*res)
@@ -263,12 +263,12 @@ impl FsdRemote {
                     .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
                     .and_then(|v| v["error"].as_str().map(str::to_string));
                 match why {
-                    Some(why) => format!("fsd at {base} answered with error {code}: {why}."),
-                    None => format!("fsd at {base} answered with error {code}."),
+                    Some(why) => format!("Ferry at {base} answered with error {code}: {why}."),
+                    None => format!("Ferry at {base} answered with error {code}."),
                 }
             }
             web::Error::Transport(t) => web::insecure(&t, base).unwrap_or_else(|| {
-                format!("Can't reach fsd at {base}. Its REST API answers other computers only when api.rest_bind lets it.")
+                format!("Can't reach Ferry at {base}. Its REST API answers other computers only when api.rest_bind lets it.")
             }),
         }
     }
@@ -291,10 +291,10 @@ impl FsdRemote {
 
     fn json<T: serde::de::DeserializeOwned>(&self, route: &str) -> std::result::Result<T, String> {
         let res = self.get(route, None).map_err(|e| self.failed(e))?;
-        let body = web::text(res).map_err(|e| format!("Couldn't read fsd's answer: {e}"))?;
+        let body = web::text(res).map_err(|e| format!("Couldn't read Ferry's answer: {e}"))?;
         serde_json::from_str(&body).map_err(|_| {
             format!(
-                "fsd at {} answered something else. Is the address fsd's REST API?",
+                "Ferry at {} answered something else. Is the address its REST API?",
                 self.base
             )
         })
@@ -515,7 +515,7 @@ impl Transport for FsdRemote {
         let mut data = vec![];
         web::reader(res)
             .read_to_end(&mut data)
-            .map_err(|e| DevError::Msg(format!("Couldn't read {path} from fsd: {e}")))?;
+            .map_err(|e| DevError::Msg(format!("Couldn't read {path} from Ferry: {e}")))?;
         let version = self
             .version(path)
             .ok()
@@ -535,7 +535,7 @@ impl Transport for FsdRemote {
         reader
             .take(len)
             .read_to_end(&mut data)
-            .map_err(|e| DevError::Msg(format!("Couldn't read {path} from fsd: {e}")))?;
+            .map_err(|e| DevError::Msg(format!("Couldn't read {path} from Ferry: {e}")))?;
         Ok(data)
     }
 
@@ -555,7 +555,7 @@ impl Transport for FsdRemote {
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
         let mut r = web::reader(self.open_file(path, None)?);
-        let total = crate::device::pour(&mut r, to, &format!("{path} from fsd"), read, stop)?;
+        let total = crate::device::pour(&mut r, to, &format!("{path} from Ferry"), read, stop)?;
         Ok(self
             .version(path)
             .ok()
@@ -600,7 +600,7 @@ impl Transport for FsdRemote {
 }
 
 fn read_only<T>() -> Result<T> {
-    err("Files on a computer reached through fsd can only be read. Copy them to this computer to change them.")
+    err("Files on a computer reached through Ferry can only be read. Copy them to this computer to change them.")
 }
 
 /// Connects the fsd at `server` as a drive, with the password of `user` there, or its token,
@@ -625,7 +625,7 @@ pub fn connect(
     let fsd = FsdRemote::open(server, &login, trust)?;
     let (usb, taken) = (
         format!("fsd:{}", fsd.base()),
-        format!("fsd at {} is already added.", fsd.base()),
+        format!("Ferry at {} is already added.", fsd.base()),
     );
     crate::servers::add_new(st, Device::new(Box::new(fsd)), usb, taken)
 }
