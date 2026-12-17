@@ -1,6 +1,7 @@
 //! Colours from tree-sitter grammars, for the languages where it was measured many times faster
 //! than syntect: 300 KB of Java, Go, Rust, JavaScript, TypeScript, Python or JSON parses and
 //! colours in 20–70 ms, where syntect took 60 ms to 1 s. An edit parses again only what it touched.
+//! PowerShell is here because the syntect grammars Ferry has (two-face's) leave it out.
 //! SQL and XML stay with syntect: the SQL grammar fails on much real SQL, and XML was as quick.
 //!
 //! A capture's colour is the last pattern of the query that matches its node, as in
@@ -33,9 +34,11 @@ enum Which {
     Tsx,
     Python,
     Json,
+    Toml,
+    PowerShell,
 }
 
-const ALL: [Which; 8] = [
+const ALL: [Which; 10] = [
     Which::Java,
     Which::Go,
     Which::Rust,
@@ -44,21 +47,69 @@ const ALL: [Which; 8] = [
     Which::Tsx,
     Which::Python,
     Which::Json,
+    Which::Toml,
+    Which::PowerShell,
 ];
 
-/// The language of a file by its extension (only its own: a Kotlin file isn't parsed as Java).
+/// TOML's colours: the crate's own query gives a quoted key a value's colour, and dates none.
+const TOML: &str = r#"
+(table [(bare_key) (quoted_key) (dotted_key)] @type)
+(table_array_element [(bare_key) (quoted_key) (dotted_key)] @type)
+(pair [(bare_key) (quoted_key) (dotted_key)] @attribute)
+(string) @string
+(comment) @comment
+[(integer) (float) (boolean)] @number
+[(offset_date_time) (local_date_time) (local_date) (local_time)] @number
+"#;
+
+/// PowerShell's colours, over the crate's own query. The grammar gives the words `class` and
+/// `enum` no node: the whole statement is a keyword, with everything else in it painted over.
+const POWERSHELL: &str = r#"
+[(class_statement) (enum_statement)] @keyword
+(class_statement (_) @variable)
+(class_statement ["{" "}" ":" "," ";"] @variable)
+(enum_statement (_) @variable)
+(enum_statement ["{" "}"] @variable)
+(class_statement . (simple_name) @type)
+(enum_statement . (simple_name) @type)
+(class_method_definition (simple_name) @function)
+(attribute_name) @attribute
+(type_literal) @type
+["in" "-parallel"] @keyword
+"#;
+
+/// The language of a file by its extension (only its own: a Kotlin file isn't parsed as Java), or
+/// by its name, for files whose name says nothing else of what's in them.
 fn which(name: &str) -> Option<Which> {
     let file = name.rsplit('/').next().unwrap_or(name);
-    let ext = file.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match ext.as_str() {
+    // In capitals only: a "build" is as likely a shell script.
+    if matches!(file, "BUILD" | "WORKSPACE") {
+        return Some(Which::Python);
+    }
+    let file = file.to_ascii_lowercase();
+    match file.as_str() {
+        "cargo.lock" | "poetry.lock" | "uv.lock" | "pdm.lock" | "pipfile" => {
+            return Some(Which::Toml)
+        }
+        "composer.lock" | "pipfile.lock" | "flake.lock" | "deno.lock" | "bun.lock"
+        | "package.resolved" | ".babelrc" | ".eslintrc" | ".jshintrc" | ".swcrc" => {
+            return Some(Which::Json)
+        }
+        _ => {}
+    }
+    let ext = file.rsplit_once('.')?.1;
+    Some(match ext {
         "java" => Which::Java,
         "go" => Which::Go,
         "rs" => Which::Rust,
         "js" | "mjs" | "cjs" | "jsx" => Which::Js,
         "ts" | "mts" | "cts" => Which::Ts,
         "tsx" => Which::Tsx,
-        "py" | "pyi" | "pyw" => Which::Python,
-        "json" | "jsonc" => Which::Json,
+        "py" | "pyi" | "pyw" | "bzl" | "bazel" | "star" => Which::Python,
+        "json" | "jsonc" | "jsonl" | "ndjson" | "geojson" | "ipynb" | "webmanifest" | "map"
+        | "har" | "tfstate" | "code-workspace" => Which::Json,
+        "toml" => Which::Toml,
+        "ps1" | "psm1" | "psd1" => Which::PowerShell,
         _ => return None,
     })
 }
@@ -74,6 +125,8 @@ pub(super) fn language(name: &str) -> Option<&'static str> {
         Which::Tsx => "tsx",
         Which::Python => "py",
         Which::Json => "json",
+        Which::Toml => "toml",
+        Which::PowerShell => "ps1",
     })
 }
 
@@ -126,6 +179,11 @@ fn make(w: Which) -> Option<Grammar> {
                 "(string) @string\n{}",
                 tree_sitter_json::HIGHLIGHTS_QUERY.replace("(string) @string", "")
             ),
+        ),
+        Which::Toml => (tree_sitter_toml_ng::LANGUAGE.into(), TOML.into()),
+        Which::PowerShell => (
+            tree_sitter_powershell::LANGUAGE.into(),
+            format!("{POWERSHELL}\n{}", tree_sitter_powershell::HIGHLIGHTS_QUERY),
         ),
     };
     let query = Query::new(&lang, &query).ok()?;
@@ -397,11 +455,33 @@ mod tests {
     #[test]
     fn every_grammar_and_its_query_load() {
         for name in [
-            "a.java", "a.go", "a.rs", "a.js", "a.jsx", "a.ts", "a.tsx", "a.py", "a.json",
+            "a.java",
+            "a.go",
+            "a.rs",
+            "a.js",
+            "a.jsx",
+            "a.ts",
+            "a.tsx",
+            "a.py",
+            "a.json",
+            "Cargo.toml",
+            "Cargo.lock",
+            "Pipfile",
+            "a.ps1",
+            "composer.lock",
+            "x.geojson",
+            "BUILD",
         ] {
             assert!(grammar(name).is_some(), "{name}");
         }
-        for name in ["a.sql", "a.xml", "Main.kt", "notes.txt", "Makefile"] {
+        for name in [
+            "a.sql",
+            "a.xml",
+            "Main.kt",
+            "notes.txt",
+            "Makefile",
+            "build",
+        ] {
             assert!(grammar(name).is_none(), "{name}");
         }
     }
@@ -456,6 +536,103 @@ mod tests {
                 "{name}: {want:?} as {kind:?} in {got:?}"
             );
         }
+    }
+
+    #[test]
+    fn toml_is_coloured_by_kind() {
+        let g = grammar("a.toml").unwrap();
+        let of = |text: &str, kind: Kind| -> Vec<String> {
+            let ls: Vec<String> = text.split('\n').map(String::from).collect();
+            let c = colour_tree(g, None, &ls, 0..0).unwrap();
+            ls.iter()
+                .zip(&c.runs)
+                .flat_map(|(l, r)| of_kind(l, r, kind))
+                .collect()
+        };
+        let text = r##"# top
+[package.metadata]
+name = "a # b" # why
+"quoted key" = 'x'
+a.b.c = [1, 0xff, 2.5e3, true]
+on = 1979-05-27T07:32:00Z
+serde = { version = "1\n", features = [] }
+long = """
+[not a table]
+# not a comment"""
+[[bin]]
+path = "m"
+"##;
+        assert_eq!(of(text, Kind::Comment), ["# top", "# why"]);
+        assert_eq!(of(text, Kind::Type), ["package.metadata", "bin"]);
+        assert_eq!(
+            of(text, Kind::Attr),
+            [
+                "name",
+                "\"quoted key\"",
+                "a.b.c",
+                "on",
+                "serde",
+                "version",
+                "features",
+                "long",
+                "path"
+            ]
+        );
+        assert_eq!(
+            of(text, Kind::Number),
+            ["1", "0xff", "2.5e3", "true", "1979-05-27T07:32:00Z"]
+        );
+        assert_eq!(
+            of(text, Kind::Str),
+            [
+                "\"a # b\"",
+                "'x'",
+                "\"1\\n\"",
+                "\"\"\"",
+                "[not a table]",
+                "# not a comment\"\"\"",
+                "\"m\""
+            ]
+        );
+        // TOML 1.1's inline table over several lines, which the grammar doesn't know, and a line
+        // half typed: what's around them keeps its colours.
+        let odd = "a = {\n  b = 1,\n}\nc =\n[next]\nd = \"e\"";
+        assert_eq!(of(odd, Kind::Type), ["next"]);
+        assert_eq!(of(odd, Kind::Str), ["\"e\""]);
+    }
+
+    #[test]
+    fn powershell_is_coloured_by_kind() {
+        let g = grammar("a.ps1").unwrap();
+        let of = |text: &str, kind: Kind| -> Vec<String> {
+            let ls: Vec<String> = text.split('\n').map(String::from).collect();
+            let c = colour_tree(g, None, &ls, 0..0).unwrap();
+            ls.iter()
+                .zip(&c.runs)
+                .flat_map(|(l, r)| of_kind(l, r, kind))
+                .collect()
+        };
+        // As shell script, `<#` wasn't a comment and its apostrophe opened a string to the end.
+        let text = r#"<# it's
+#>
+function Go-It([int]$N = 1) { if ($N -eq 1) { Write-Host 'a' } else { return "b $N" } }
+class Foo : Base {
+  [string] Name() { return "x" }
+}"#;
+        assert_eq!(of(text, Kind::Comment), ["<# it's", "#>"]);
+        // (The spaces between a class's parts are the statement's, a keyword: they don't show.)
+        let words: Vec<String> = of(text, Kind::Keyword)
+            .iter()
+            .map(|w| w.trim().to_string())
+            .filter(|w| !w.is_empty())
+            .collect();
+        assert_eq!(
+            words,
+            ["function", "if", "else", "return", "class", "return"]
+        );
+        assert_eq!(of(text, Kind::Function), ["Go-It", "Write-Host", "Name"]);
+        assert_eq!(of(text, Kind::Str), ["'a'", "\"b ", "\"", "\"x\""]);
+        assert_eq!(of(text, Kind::Type), ["[int]", "Foo", "[string]"]);
     }
 
     #[test]

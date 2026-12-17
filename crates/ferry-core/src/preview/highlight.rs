@@ -6,10 +6,12 @@
 //! kind from its theme, so the colours follow light and dark mode.
 //!
 //! To stay quick: lines longer than `LONG_LINE` are left plain (minified files), colours stop after
-//! `COLOUR_MAX` bytes or when a piece takes longer than `BUDGET`.
+//! `COLOUR_MAX` bytes or when a piece takes longer than `BUDGET`. The text is shown before its
+//! colours, so the budget only bounds the work.
 //!
-//! Java, Go, Rust, JavaScript, TypeScript, Python and JSON are coloured from tree-sitter's
-//! grammars instead (`tree`), many times faster.
+//! Java, Go, Rust, JavaScript, TypeScript, Python, JSON, TOML and PowerShell are coloured from tree-sitter's
+//! grammars instead (`tree`), many times faster. The other languages' are two-face's, the ones
+//! `bat` uses.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,8 +27,10 @@ pub use tree::{colour_tree, grammar, Grammar, Parsed, TreeColoured};
 const LONG_LINE: usize = 5_000;
 /// Colours stop this far into a file.
 pub const COLOUR_MAX: u64 = 2 * 1024 * 1024;
-/// The most time a piece may take to colour; past it the rest of the file is plain.
-const BUDGET: Duration = Duration::from_millis(400);
+/// The most time a piece may take to colour; past it the rest of the file is plain. A grammar's
+/// first use compiles its regexes (a Vue file's took 250 ms), and SCSS colours about 80 KB a
+/// second, so a 64 KB piece needs most of it.
+const BUDGET: Duration = Duration::from_secs(1);
 /// How many files' states are kept for their next piece.
 const KEPT: usize = 8;
 
@@ -79,6 +83,13 @@ const RULES: &[(&str, Option<Kind>)] = &[
     ("markup.italic", Some(Kind::Italic)),
     ("markup.quote", Some(Kind::Quote)),
     ("markup.raw", Some(Kind::Code)),
+    // A fence's backticks and language.
+    ("meta.code-fence", Some(Kind::Code)),
+    // A diff's lines.
+    ("markup.inserted", Some(Kind::Str)),
+    ("markup.deleted", Some(Kind::LogError)),
+    ("meta.diff.range", Some(Kind::Keyword)),
+    ("meta.diff.header", Some(Kind::Comment)),
     ("meta.separator", Some(Kind::Comment)),
     ("comment", Some(Kind::Comment)),
     ("string", Some(Kind::Str)),
@@ -114,7 +125,7 @@ fn syntaxes() -> Arc<SyntaxSet> {
         *used = Instant::now();
         return set.clone();
     }
-    let set = Arc::new(SyntaxSet::load_defaults_newlines());
+    let set = Arc::new(two_face::syntax::extra_newlines());
     *s = Some((set.clone(), Instant::now()));
     // Files' parser states go with the grammars; their next pieces start afresh.
     crate::idle::drop_when_idle(&SET, IDLE, || {
@@ -128,42 +139,77 @@ fn syntaxes() -> Arc<SyntaxSet> {
 fn syntax_for<'a>(ss: &'a SyntaxSet, name: &str, first_line: &str) -> Option<&'a SyntaxReference> {
     let file = name.rsplit('/').next().unwrap_or(name);
     let lower = file.to_ascii_lowercase();
-    // Files known by name that no grammar lists.
+    let plain = |s: &&SyntaxReference| s.name != "Plain Text";
+    // A script with no extension is what its first line says: many grammars list plain words
+    // ("build", "help") that are as likely a script's name.
+    if !file.contains('.') && first_line.starts_with("#!") {
+        if let Some(s) = ss.find_syntax_by_first_line(first_line).filter(plain) {
+            return Some(s);
+        }
+    }
+    // Files known by a name that no grammar lists, or lists as another language.
     let by_name = match lower.as_str() {
         "podfile" | "fastfile" => Some("rb"),
         "justfile" | "gnumakefile" => Some("mk"),
-        ".zshrc" | ".zprofile" | ".zshenv" | ".envrc" => Some("sh"),
+        // direnv's, a shell script.
+        ".envrc" => Some("sh"),
+        ".clang-format" | ".clang-tidy" | ".clangd" | ".prettierrc" | ".yamllint"
+        | "pubspec.lock" => Some("yaml"),
+        ".npmrc" | ".yarnrc" | ".flake8" | ".pypirc" | ".wslconfig" => Some("ini"),
+        ".dockerignore" | ".npmignore" | ".prettierignore" | ".eslintignore" | ".ignore"
+        | ".rgignore" | ".fdignore" | "codeowners" => Some("gitignore"),
         n if n == "dockerfile"
             || n == "containerfile"
             || n.starts_with("dockerfile.")
             || n.ends_with(".dockerfile") =>
         {
-            Some("sh")
+            Some("Dockerfile")
         }
-        n if n == ".env" || n.starts_with(".env.") => Some("sh"),
+        n if n == ".env" || n.starts_with(".env.") => Some("env"),
+        n if n.starts_with("requirements") && n.ends_with(".txt") => Some("pip"),
         _ => None,
     };
     let ext = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    // Languages without a grammar of their own take the closest one there is: comments, strings and
+    // Extensions no grammar lists, or lists as another language (F#'s .fs is also a shader's).
+    // Those without a grammar of their own take the closest one there is: comments, strings and
     // numbers come out right, and most keywords.
-    let ext = ext.map(|e| match e.as_str() {
-        "ts" | "tsx" | "mts" | "cts" | "jsx" | "mjs" | "cjs" => "js".to_string(),
-        "jsonc" | "json5" | "webmanifest" => "json".to_string(),
-        "kt" | "kts" | "dart" | "proto" => "java".to_string(),
-        "swift" => "go".to_string(),
-        "zig" => "rs".to_string(),
-        "nim" | "jl" => "py".to_string(),
-        "ex" | "exs" => "rb".to_string(),
-        "fs" | "fsx" | "fsi" => "ml".to_string(),
-        "cljs" | "cljc" | "edn" => "clj".to_string(),
-        "sc" => "scala".to_string(),
-        "ino" => "cpp".to_string(),
-        "zsh" | "fish" | "command" | "ps1" | "psm1" | "env" => "sh".to_string(),
-        "scss" | "less" => "css".to_string(),
-        "htm" | "xhtml" | "vue" | "svelte" => "html".to_string(),
-        "opf" | "ncx" | "svg" | "plist" | "xsl" => "xml".to_string(),
-        "toml" | "ini" | "cfg" => "properties".to_string(),
-        _ => e,
+    let ext = ext.and_then(|e| {
+        Some(match e.as_str() {
+            "jsx" | "mjs" | "cjs" => "js".to_string(),
+            "json5" => "json".to_string(),
+            "fs" => "fsx".to_string(),
+            // Objective-C++ has the words of C, C++ and Objective-C.
+            "h" => "mm".to_string(),
+            "ino" | "cu" | "cuh" | "metal" => "cpp".to_string(),
+            "hlsl" | "fx" | "shader" => "glsl".to_string(),
+            "s" => "asm".to_string(),
+            "vb" | "vbs" | "bas" => "asa".to_string(),
+            "command" | "bats" | "ksh" | "mksh" => "sh".to_string(),
+            "htm" | "xhtml" | "hbs" | "mustache" | "astro" | "cshtml" | "razor" => {
+                "html".to_string()
+            }
+            "ejs" => "erb".to_string(),
+            "eex" | "heex" | "leex" => "html.eex".to_string(),
+            "liquid" | "njk" => "twig".to_string(),
+            "mdx" | "rmd" | "qmd" => "md".to_string(),
+            "opf" | "ncx" | "plist" | "xsl" | "csproj" | "fsproj" | "vbproj" | "vcxproj"
+            | "props" | "targets" | "nuspec" | "resx" | "xib" | "storyboard" | "entitlements"
+            | "wsdl" | "fb2" | "kml" | "gpx" | "atom" | "xliff" | "xlf" | "iml" => {
+                "xml".to_string()
+            }
+            "cff" | "ksy" => "yaml".to_string(),
+            "service" | "socket" | "timer" | "mount" => "ini".to_string(),
+            "psql" | "pgsql" | "plsql" => "sql".to_string(),
+            "wat" | "wast" => "lisp".to_string(),
+            // A manual page, or an old copy ("notes.1"): a page starts with a command.
+            n if n.len() == 1
+                && n.as_bytes()[0].is_ascii_digit()
+                && !first_line.starts_with(['.', '\'']) =>
+            {
+                return None
+            }
+            _ => e,
+        })
     });
     by_name
         .and_then(|e| ss.find_syntax_by_extension(e))
@@ -171,51 +217,90 @@ fn syntax_for<'a>(ss: &'a SyntaxSet, name: &str, first_line: &str) -> Option<&'a
         .or_else(|| ss.find_syntax_by_extension(&lower))
         .or_else(|| ext.and_then(|e| ss.find_syntax_by_extension(&e)))
         .or_else(|| ss.find_syntax_by_first_line(first_line))
-        .filter(|s| s.name != "Plain Text")
+        .filter(plain)
 }
 
 /// The languages a file can be shown as, whatever its name says: each one's name, and an
 /// extension that picks its grammar. Plain text first.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("Plain text", "txt"),
+    ("Assembly", "asm"),
+    ("AWK", "awk"),
     ("Bash", "sh"),
     ("Batch", "bat"),
+    ("BibTeX", "bib"),
     ("C", "c"),
     ("C#", "cs"),
     ("C++", "cpp"),
     ("Clojure", "clj"),
+    ("CMake", "cmake"),
+    ("CoffeeScript", "coffee"),
+    ("Crystal", "cr"),
     ("CSS", "css"),
+    ("CSV", "csv"),
     ("D", "d"),
+    ("Dart", "dart"),
     ("Diff", "diff"),
+    ("Dockerfile", "Dockerfile"),
+    ("Elixir", "ex"),
+    ("Elm", "elm"),
     ("Erlang", "erl"),
+    ("F#", "fsx"),
+    ("Fish", "fish"),
+    ("Fortran", "f90"),
+    ("GLSL", "glsl"),
     ("Go", "go"),
+    ("GraphQL", "graphql"),
     ("Groovy", "groovy"),
     ("Haskell", "hs"),
     ("HTML", "html"),
+    ("INI", "ini"),
     ("Java", "java"),
     ("JavaScript", "js"),
+    ("Jinja", "j2"),
     ("JSON", "json"),
+    ("Julia", "jl"),
+    ("Kotlin", "kt"),
     ("LaTeX", "tex"),
+    ("Less", "less"),
     ("Lisp", "lisp"),
     ("Lua", "lua"),
     ("Makefile", "mk"),
     ("Markdown", "md"),
+    ("MATLAB", "matlab"),
+    ("nginx", "conf"),
+    ("Nim", "nim"),
+    ("Nix", "nix"),
     ("Objective-C", "m"),
+    ("Objective-C++", "mm"),
     ("OCaml", "ml"),
     ("Pascal", "pas"),
     ("Perl", "pl"),
     ("PHP", "php"),
-    ("Properties, TOML, INI", "properties"),
+    ("PowerShell", "ps1"),
+    ("Properties", "properties"),
+    ("Protobuf", "proto"),
     ("Python", "py"),
     ("R", "r"),
+    ("reStructuredText", "rst"),
     ("Ruby", "rb"),
     ("Rust", "rs"),
+    ("Sass", "sass"),
     ("Scala", "scala"),
+    ("SCSS", "scss"),
+    ("Solidity", "sol"),
     ("SQL", "sql"),
+    ("Svelte", "svelte"),
+    ("Swift", "swift"),
+    ("Terraform", "tf"),
+    ("TOML", "toml"),
     ("TypeScript", "ts"),
     ("TSX", "tsx"),
+    ("Vim script", "vim"),
+    ("Vue", "vue"),
     ("XML", "xml"),
     ("YAML", "yaml"),
+    ("Zig", "zig"),
 ];
 
 /// The name to colour a file named `name` by when it's shown as the language with extension
@@ -604,7 +689,7 @@ mod tests {
         );
         assert_eq!(
             syntax_for(ss, "App.TSX", "").map(|s| s.name.as_str()),
-            Some("JavaScript")
+            Some("TypeScriptReact")
         );
         assert_eq!(
             syntax_for(ss, "Makefile", "").map(|s| s.name.as_str()),
@@ -616,22 +701,47 @@ mod tests {
         );
         assert!(syntax_for(ss, "notes.txt", "hello").is_none());
         let name = |n: &str| syntax_for(ss, n, "").map(|s| s.name.clone());
-        assert_eq!(name("gnumakefile").as_deref(), Some("Makefile"));
+        let cases = [
+            ("gnumakefile", "Makefile"),
+            ("Dockerfile.dev", "Dockerfile"),
+            (".env.local", "DotENV"),
+            (".envrc", "Bourne Again Shell (bash)"),
+            ("Podfile", "Ruby"),
+            ("Main.kt", "Kotlin"),
+            ("App.swift", "Swift"),
+            ("lib.zig", "Zig"),
+            ("App.vue", "Vue Component"),
+            ("setup.cfg", "INI"),
+            (".npmrc", "INI"),
+            ("x.service", "INI"),
+            ("main.c", "C"),
+            ("x.go", "Go"),
+            ("x.fs", "F#"),
+            ("x.h", "Objective-C++"),
+            ("a.scss", "SCSS"),
+            ("CMakeLists.txt", "CMake"),
+            ("main.tf", "Terraform"),
+            ("api.proto", "Protocol Buffer"),
+            ("q.graphql", "GraphQL"),
+            ("x.jl", "Julia"),
+            (".clang-format", "YAML"),
+            ("App.csproj", "XML"),
+            ("CODEOWNERS", "Git Ignore"),
+            ("requirements-dev.txt", "Requirements.txt"),
+            ("Jenkinsfile", "Groovy"),
+            ("boot.s", "x86_64 Assembly"),
+        ];
+        for (file, grammar) in cases {
+            assert_eq!(name(file).as_deref(), Some(grammar), "{file}");
+        }
+        // A script's first line says what it is, whatever a grammar lists its name as.
         assert_eq!(
-            name("Dockerfile.dev").as_deref(),
+            syntax_for(ss, "a/build", "#!/bin/sh").map(|s| s.name.as_str()),
             Some("Bourne Again Shell (bash)")
         );
-        assert_eq!(
-            name(".env.local").as_deref(),
-            Some("Bourne Again Shell (bash)")
-        );
-        assert_eq!(name("Podfile").as_deref(), Some("Ruby"));
-        assert_eq!(name("Main.kt").as_deref(), Some("Java"));
-        assert_eq!(name("lib.zig").as_deref(), Some("Rust"));
-        assert_eq!(name("App.vue").as_deref(), Some("HTML"));
-        assert_eq!(name("Cargo.toml").as_deref(), Some("Java Properties"));
-        assert_eq!(name("main.c").as_deref(), Some("C"));
-        assert_eq!(name("x.go").as_deref(), Some("Go"));
+        // A digit for an extension is a manual page only when it starts like one.
+        assert!(syntax_for(ss, "notes.1", "old notes").is_none());
+        assert!(syntax_for(ss, "ls.1", ".TH LS 1").is_some());
         assert_eq!(
             colour("t1", "notes.txt", 0, "hello\n", None),
             Colours::default()
@@ -668,6 +778,24 @@ mod tests {
         assert_eq!(of_kind(md, &c, Kind::Link), ["[text](", ")", "<", ">"]);
         assert_eq!(of_kind(md, &c, Kind::Url), ["http://a.b", "http://c.d"]);
         assert_eq!(of_kind(md, &c, Kind::Quote), ["> said\n"]);
+    }
+
+    #[test]
+    fn diffs_scss_and_shell_comments() {
+        let diff = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n ctx\n-old\n+new\n";
+        let c = colour("t6", "a.diff", 0, diff, None);
+        assert_eq!(of_kind(diff, &c, Kind::Comment), ["--- a/x\n+++ b/x\n"]);
+        assert_eq!(of_kind(diff, &c, Kind::Keyword), ["@@ -1 +1 @@\n"]);
+        assert_eq!(of_kind(diff, &c, Kind::LogError), ["-old\n"]);
+        assert_eq!(of_kind(diff, &c, Kind::Str), ["+new\n"]);
+        // As CSS, `//` wasn't a comment and its apostrophe opened a string.
+        let scss = "// it's\n$c: #fff;\n.a { &:hover { margin: 1px; } }\n";
+        let c = colour("t7", "a.scss", 0, scss, None);
+        assert_eq!(of_kind(scss, &c, Kind::Comment), ["// it's\n"]);
+        assert!(of_kind(scss, &c, Kind::Str).is_empty());
+        let fish = "# c\nfunction go\n  echo 'x'\nend\n";
+        let c = colour("t8", "a.fish", 0, fish, None);
+        assert_eq!(of_kind(fish, &c, Kind::Keyword), ["function", "end"]);
     }
 
     #[test]

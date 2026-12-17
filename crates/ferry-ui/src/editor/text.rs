@@ -14,6 +14,11 @@ const CODE_NAMES: &[(&str, &str)] = &[
     ("podfile", "Ruby"),
     ("vagrantfile", "Ruby"),
     ("justfile", "Makefile"),
+    ("cargo.lock", "TOML"),
+    ("poetry.lock", "TOML"),
+    ("uv.lock", "TOML"),
+    ("pdm.lock", "TOML"),
+    ("pipfile", "TOML"),
 ];
 const CODE_EXTS: &[(&[&str], &str)] = &[
     (&["rs"], "Rust"),
