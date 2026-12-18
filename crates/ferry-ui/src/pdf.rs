@@ -379,6 +379,20 @@ impl PdfView {
                 }
             }
         });
+        // A reader going away without the preview taking its pages first (its tab closed) frees
+        // them from the atlas itself (deferred: the window may be in the middle of an update,
+        // which `drop_image` can't reach). Those the preview took are freed at its render.
+        cx.on_release(|v: &mut PdfView, cx| {
+            let pages = v.take_images();
+            if !pages.is_empty() {
+                cx.defer(move |cx| {
+                    for p in pages {
+                        cx.drop_image(p, None);
+                    }
+                });
+            }
+        })
+        .detach();
         let night = crate::settings::prefs(cx).pdf_night;
         let key = places::key(&src.key.src, &src.key.path, src.key.size, src.key.mtime);
         let place = places::find(&key).filter(|p| p.page < n);
