@@ -98,6 +98,13 @@ resvg = { version = "0.45", default-features = false }
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]
+# GPUI's patched copy is a dependency, not a member: not linted or formatted with Ferry.
+exclude = ["vendor"]
+
+# GPUI 0.2.2 with its Metal atlas fixed (an image drawn after it was freed, then freed again,
+# freed a texture still in use): vendor/gpui/PATCHED.md.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
 
 # A debug build optimises every dependency (GPUI, ferry-core and what they use), as the root
 # workspace does; only this crate is left as it is, to debug. Unoptimised, a photo of a few dozen MB

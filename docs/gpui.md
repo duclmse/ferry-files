@@ -390,7 +390,11 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
 
 GPUI is before 1.0 and pinned (`=0.2.2`). Updating it is a change of its own,
 made with the crate's source and examples (`~/.cargo/registry/src/*/gpui-*/`)
-open beside you.
+open beside you. The app builds a patched copy, `crates/ferry-ui/vendor/gpui`
+(`[patch.crates-io]`), whose Metal atlas frees an image's tile once however
+often it's drawn and freed: `vendor/gpui/PATCHED.md` says what differs and how
+to carry it to a new version. Ferry still frees each picture once, after the
+last frame that draws it (a view's `doomed` list, freed in its render).
 
 ## Platform notes
 

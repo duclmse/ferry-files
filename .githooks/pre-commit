@@ -15,7 +15,8 @@ status=0
 tmp=$(mktemp) || exit 1
 trap 'rm -f "$tmp"' EXIT
 
-git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs' | while IFS= read -r -d '' f; do
+# Vendored crates (crates/ferry-ui/vendor) keep their own formatting.
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs' ':!:*/vendor/*' | while IFS= read -r -d '' f; do
     if ! "$fmt" < "$f" > "$tmp"; then
         echo "pre-commit: couldn't format $f; fix it, or commit with --no-verify." >&2
         exit 1
