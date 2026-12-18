@@ -160,12 +160,13 @@ pub const COMMANDS: &[Command] = &[
         "secondary-p",
         &[("space", TYPING)],
     ),
-    c(
+    ce(
         "preview_max",
         "Maximize or restore the preview",
         "pane::ToggleMaximizePreview",
         "Pane",
         "secondary-m",
+        &[("shift-enter", crate::pane::keys::NOT_TYPING_CONTEXT)],
     ),
     c(
         "preview_focus",
@@ -798,6 +799,41 @@ mod tests {
         assert!(at(&["Ferry", "Settings"]));
         for typing in ["TextField", "Editor", "Terminal", "PathField", "BookType"] {
             assert!(!at(&["Ferry", "Pane", typing]), "{typing} gets the ?");
+        }
+    }
+
+    #[test]
+    fn shift_return_maximizes_the_preview_where_nothing_else_takes_it() {
+        let keymap = gpui::Keymap::new(vec![
+            gpui::KeyBinding::new(
+                "shift-enter",
+                crate::pane::keys::ToggleMaximizePreview,
+                Some(crate::pane::keys::NOT_TYPING_CONTEXT),
+            ),
+            gpui::KeyBinding::new("shift-enter", crate::pdf::FindPrevious, Some("PdfView")),
+        ]);
+        let key = [gpui::Keystroke::parse("shift-enter").unwrap()];
+        let first = |path: &[&str]| {
+            let stack: Vec<gpui::KeyContext> = path
+                .iter()
+                .map(|c| gpui::KeyContext::parse(c).unwrap())
+                .collect();
+            keymap
+                .bindings_for_input(&key, &stack)
+                .0
+                .first()
+                .map(|b| b.action().name())
+        };
+        assert_eq!(
+            first(&["Ferry", "Pane"]),
+            Some("pane::ToggleMaximizePreview")
+        );
+        assert_eq!(
+            first(&["Ferry", "Pane", "PdfView"]),
+            Some("pdf::FindPrevious")
+        );
+        for typing in ["TextField", "Editor", "Terminal", "PathField", "BookType"] {
+            assert_eq!(first(&["Ferry", "Pane", typing]), None, "{typing} gets it");
         }
     }
 

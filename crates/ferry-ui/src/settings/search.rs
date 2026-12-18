@@ -154,6 +154,7 @@ impl SettingsView {
         let mut line = |label, text: String| {
             rows.push((label, div().child(text).into_any_element()));
         };
+        line("Service", service_words(st));
         let mem = match &self.search.memory {
             Some(Ok(Some(m))) => Some(m),
             _ => None,
@@ -729,7 +730,6 @@ impl SettingsView {
             .flex_col()
             .gap_2()
             .child(div().child(state_words(st)))
-            .child(div().text_color(t.muted).child(service_words(st)))
             .when(st.exe.is_none(), |d| {
                 d.child(
                     div()
@@ -1518,14 +1518,15 @@ fn http_words(h: &svc::FsdHttp, account: bool) -> String {
 
 /// On macOS, what Ferry's fsd service needs to search the folders macOS keeps it out of, until it
 /// has shown it can look in them.
-fn state_words(st: &FsdStatus) -> &'static str {
-    match st.state {
+fn state_words(st: &FsdStatus) -> String {
+    let state = match st.state {
         "ready" => "Running, index complete",
         "indexing" => "Running, indexing",
         "off" => "Not running",
         "asking" => "Asking…",
         _ => "Unknown: this build can't ask it",
-    }
+    };
+    format!("Ferry Service: {state}")
 }
 
 fn service_words(st: &FsdStatus) -> String {

@@ -34,7 +34,7 @@ mod drag;
 mod filter;
 mod helpers;
 pub(crate) use helpers::{grouped, took_text};
-mod keys;
+pub(crate) mod keys;
 mod load;
 mod menu;
 mod nav;

@@ -77,6 +77,10 @@ pub const CONTEXT: &str = "Pane";
 /// Where the pane's keys that type a letter, go around or delete work: not in a text field
 /// inside it.
 pub const KEYS_CONTEXT: &str = "Pane && !TextField";
+/// Where a key the editor, the terminal or a field would type with reaches the pane: none of them
+/// has the keyboard. A PDF's or a find bar's own Shift+Return comes first, being bound inside.
+pub const NOT_TYPING_CONTEXT: &str =
+    "Pane && !TextField && !Editor && !Terminal && !PathField && !BookType";
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
@@ -148,4 +152,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("/", Find, typing),
         KeyBinding::new("shift-tab", SwitchPreviewFocus, typing),
     ]);
+    cx.bind_keys([KeyBinding::new(
+        "shift-enter",
+        ToggleMaximizePreview,
+        Some(NOT_TYPING_CONTEXT),
+    )]);
 }

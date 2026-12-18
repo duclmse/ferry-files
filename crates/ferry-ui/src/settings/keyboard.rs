@@ -28,6 +28,8 @@ pub(super) struct Keyboard {
     /// A column's left edge being dragged: which (0 Keys, 1 Context), where the pointer started,
     /// and the column's width then.
     resizing: Option<(usize, f32, f32)>,
+    /// The row under the pointer, whose keys grow a button to remove them.
+    hot_row: crate::widgets::Hot,
 }
 
 /// A Keys or Context column's left edge being dragged (`Keyboard::resizing` says which).
@@ -438,28 +440,32 @@ impl SettingsView {
                 );
                 let id = c.id;
                 let group = SharedString::from(format!("key-row-{i}"));
-                // Each key with a button to remove it, shown while the row is pointed at.
+                let row_id = gpui::ElementId::from(("key-row", i));
+                let row_hot = self.keyboard.hot_row.is(&row_id);
+                // Each key, grown to hold a button that removes it while its row is pointed at
+                // (GPUI can't add the button on a hover style alone, so the view follows the
+                // pointer).
                 let cap = |j: usize, k: String, fg, cx: &mut Context<Self>| {
-                    key_cap(keys::shown(&k), fg, t).pr_0().child(
-                        div()
-                            .opacity(0.)
-                            .group_hover(group.clone(), |s| s.opacity(1.))
-                            .child(icon_button(
-                                SharedString::from(format!("key-drop-{i}-{j}")),
-                                Icon::Close,
-                                "Remove this key",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.drop_key(id, k.clone(), cx)
-                                }),
-                            )),
-                    )
+                    key_cap(keys::shown(&k), fg, t).when(row_hot, |d| {
+                        d.pr_0().child(icon_button(
+                            SharedString::from(format!("key-drop-{i}-{j}")),
+                            Icon::Close,
+                            "Remove this key",
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.drop_key(id, k.clone(), cx)),
+                        ))
+                    })
                 };
                 div()
-                    .id(("key-row", i))
+                    .id(row_id.clone())
                     .group(group.clone())
                     .hover(|s| s.bg(t.hover))
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if this.keyboard.hot_row.follow(row_id.clone(), *on) {
+                            cx.notify()
+                        }
+                    }))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -717,8 +723,11 @@ fn main_context(p: &Prefs, c: &keys::Command) -> String {
 }
 
 /// A key, as on a keycap: its words in a box, in `fg`.
+/// A key as a cap: as tall as the button that removes it, so a row doesn't grow when its keys
+/// show that button.
 fn key_cap(words: impl Into<SharedString>, fg: gpui::Rgba, t: crate::theme::Theme) -> gpui::Div {
     div()
+        .min_h(px(crate::theme::size::CTL_SM))
         .flex()
         .flex_row()
         .items_center()
