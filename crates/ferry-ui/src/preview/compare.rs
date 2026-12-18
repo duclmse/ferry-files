@@ -120,7 +120,7 @@ impl Preview {
     }
 
     /// Frees the pictures compared.
-    pub(super) fn free_compared(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn free_compared(&mut self, cx: &mut gpui::App) {
         if let Shown::Compare(list) = &self.shown {
             for c in list {
                 if let Some(p) = &c.pic {

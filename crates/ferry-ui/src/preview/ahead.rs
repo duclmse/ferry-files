@@ -36,6 +36,11 @@ impl<K: PartialEq, V: Clone> Kept<K, V> {
         Some(v)
     }
 
+    /// Gives every value kept, keeping none.
+    pub fn drain(&mut self) -> Vec<V> {
+        self.items.drain(..).map(|(_, v)| v).collect()
+    }
+
     /// Keeps `v` for `k`; gives what was dropped to make room.
     pub fn put(&mut self, k: K, v: V) -> Vec<V> {
         let mut out = vec![];
@@ -87,5 +92,14 @@ mod tests {
         assert_eq!(c.put("a", 3), vec![1]);
         assert_eq!(c.get(&"a"), Some(3));
         assert!(c.has(&"a") && c.has(&"b"));
+    }
+
+    #[test]
+    fn drain_gives_all_and_keeps_none() {
+        let mut c = Kept::new(3);
+        c.put(1, 'a');
+        c.put(2, 'b');
+        assert_eq!(c.drain(), vec!['a', 'b']);
+        assert!(!c.has(&1) && !c.has(&2));
     }
 }

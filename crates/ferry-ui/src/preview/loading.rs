@@ -160,7 +160,7 @@ impl Preview {
     }
 
     /// Forgets a picture waiting to be decoded, freeing it.
-    pub(super) fn drop_pending(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn drop_pending(&mut self, cx: &mut gpui::App) {
         if let Some(Pending {
             shown: Shown::Picture(_, pic, _),
             ..

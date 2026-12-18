@@ -431,6 +431,19 @@ pub struct Preview {
 
 impl Preview {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // A preview going away (its tab closed) frees its pictures from the atlas, deferred: the
+        // window may be in the middle of an update, which `drop_image` can't reach.
+        cx.on_release(|this: &mut Preview, cx| {
+            let pictures = this.let_go_all(cx);
+            if !pictures.is_empty() {
+                cx.defer(move |cx| {
+                    for p in pictures {
+                        cx.drop_image(p, None);
+                    }
+                });
+            }
+        })
+        .detach();
         Preview {
             full: false,
             full_os: false,
@@ -501,8 +514,31 @@ impl Preview {
         }
     }
 
+    /// Every picture this preview put on the atlas, once each, for the caller to free as the
+    /// preview goes away: the one shown and its copies, the one waiting, those kept to show
+    /// again, the photo strip's and those waiting to be freed at the next render.
+    fn let_go_all(&mut self, cx: &mut gpui::App) -> Vec<Arc<gpui::RenderImage>> {
+        self.drop_pending(cx);
+        self.free_picture(cx);
+        for (pic, _) in self.ahead.drain() {
+            pic.forget(cx);
+            if let Pic::Pixels(r) = pic {
+                self.doomed.push(r);
+            }
+        }
+        let strip = std::mem::take(&mut self.tools.strip_thumbs);
+        self.doomed.extend(strip.into_values().flatten());
+        let mut all: Vec<Arc<gpui::RenderImage>> = vec![];
+        for r in std::mem::take(&mut self.doomed) {
+            if !all.iter().any(|a| Arc::ptr_eq(a, &r)) {
+                all.push(r);
+            }
+        }
+        all
+    }
+
     /// Frees the picture shown (and its turned copy) before something else is shown.
-    pub(super) fn free_picture(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn free_picture(&mut self, cx: &mut gpui::App) {
         if let Shown::Picture(_, pic, _) = &self.shown {
             pic.forget(cx);
         }
