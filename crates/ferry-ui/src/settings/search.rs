@@ -275,19 +275,19 @@ impl SettingsView {
         let (title, body, yes, icon) = match what {
             "install" if again => (
                 "Install Ferry Service again?",
-                "It's installed again from this copy of Ferry Files and restarts. Its settings                  and index stay.",
+                "It's installed again from this copy of Ferry Files and restarts. Its settings and index stay.",
                 "Reinstall",
                 Icon::Plug,
             ),
             "install" => (
                 "Install Ferry Service?",
-                "It runs in the background as a service and indexes the folders below, so                  searches find files at once.",
+                "It runs in the background as a service and indexes the folders below, so searches find files at once.",
                 "Install",
                 Icon::Plug,
             ),
             "remove" => (
                 "Remove Ferry Service?",
-                "It stops and isn't started again. Its settings and index stay, for installing                  it again.",
+                "It stops and isn't started again. Its settings and index stay, for installing it again.",
                 "Remove",
                 Icon::Trash,
             ),
