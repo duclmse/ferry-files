@@ -506,8 +506,12 @@ impl Preview {
         if let Shown::Picture(_, pic, _) = &self.shown {
             pic.forget(cx);
         }
+        // Pixels kept to show again (`ahead`) stay on the atlas: freed when they leave that
+        // instead, as an image drawn after it's freed throws GPUI's atlas out of count.
         if let Some(r) = self.pic_render.take() {
-            self.doomed.push(r);
+            if !self.ahead.holds(|(p, _)| p.is_pixels(&r)) {
+                self.doomed.push(r);
+            }
         }
         if let Some((_, r)) = self.about_thumb.take() {
             self.doomed.push(r);
@@ -533,6 +537,21 @@ impl Preview {
             self.leave_os_full |= view.read(cx).full_os();
             let frames = view.update(cx, |v, _| v.take_images());
             self.doomed.extend(frames);
+        }
+    }
+
+    /// Keeps a picture read to show it again, freeing what that pushed out.
+    pub(super) fn keep_ahead(&mut self, id: FileId, read: Read) {
+        for (pic, _) in self.ahead.put(id, read) {
+            let Pic::Pixels(r) = pic else { continue };
+            // On show or about to be, it goes when it's let go of (`free_picture`) instead.
+            let shown = |s: &Shown| matches!(s, Shown::Picture(_, p, _) if p.is_pixels(&r));
+            let in_use = shown(&self.shown)
+                || self.next_pic.as_ref().is_some_and(|p| shown(&p.shown))
+                || self.pic_render.as_ref().is_some_and(|p| Arc::ptr_eq(p, &r));
+            if !in_use {
+                self.doomed.push(r);
+            }
         }
     }
 

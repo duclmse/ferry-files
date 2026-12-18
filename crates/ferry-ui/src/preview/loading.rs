@@ -68,7 +68,7 @@ impl Preview {
                 }
                 if let Shown::Picture(_, image, dims) = &shown {
                     if let Some(id) = this.showing.clone() {
-                        this.ahead.put(id, (image.clone(), *dims));
+                        this.keep_ahead(id, (image.clone(), *dims));
                     }
                     this.picture_ready(shown, cx);
                     return;
@@ -167,6 +167,14 @@ impl Preview {
         }) = self.next_pic.take()
         {
             pic.forget(cx);
+            // Pushed out of `ahead` while it waited (`keep_ahead` left it): freed now, unless
+            // it's the one on show.
+            if let Pic::Pixels(r) = &pic {
+                let shown = matches!(&self.shown, Shown::Picture(_, p, _) if p.is_pixels(r));
+                if !shown && !self.ahead.holds(|(p, _)| p.is_pixels(r)) {
+                    self.doomed.push(r.clone());
+                }
+            }
         }
     }
 
@@ -216,7 +224,7 @@ impl Preview {
                         // Another picture came up meanwhile: what's next to it is wanted now.
                         let same = this.asked == asked;
                         if let Shown::Picture(_, image, dims) = got {
-                            this.ahead.put(id, (image, dims));
+                            this.keep_ahead(id, (image, dims));
                         }
                         same
                     })

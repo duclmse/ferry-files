@@ -66,6 +66,11 @@ impl Pic {
         }
     }
 
+    /// Whether these are the pixels `r`.
+    pub fn is_pixels(&self, r: &Arc<gpui::RenderImage>) -> bool {
+        matches!(self, Pic::Pixels(p) if Arc::ptr_eq(p, r))
+    }
+
     /// Lets GPUI forget a file's decoded copy. (What's drawn leaves the atlas through
     /// `doomed`, as `render` gave it.)
     pub fn forget(&self, cx: &mut gpui::App) {

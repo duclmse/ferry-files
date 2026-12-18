@@ -22,6 +22,11 @@ impl<K: PartialEq, V: Clone> Kept<K, V> {
         self.items.iter().any(|(x, _)| x == k)
     }
 
+    /// Whether any value kept is one `is` says it is.
+    pub fn holds(&self, is: impl Fn(&V) -> bool) -> bool {
+        self.items.iter().any(|(_, v)| is(v))
+    }
+
     /// The value kept for `k`, now the most recently used.
     pub fn get(&mut self, k: &K) -> Option<V> {
         let at = self.items.iter().position(|(x, _)| x == k)?;
@@ -61,6 +66,17 @@ mod tests {
         assert!(!c.has(&2));
         assert!(c.has(&1) && c.has(&3) && c.has(&4));
         assert_eq!(c.get(&2), None);
+    }
+
+    #[test]
+    fn holds_what_is_kept_and_not_what_went() {
+        let mut c = Kept::new(2);
+        c.put(1, 10);
+        c.put(2, 20);
+        assert!(c.holds(|v| *v == 10));
+        assert_eq!(c.put(3, 30), vec![10]);
+        assert!(!c.holds(|v| *v == 10));
+        assert!(c.holds(|v| *v == 30));
     }
 
     #[test]
