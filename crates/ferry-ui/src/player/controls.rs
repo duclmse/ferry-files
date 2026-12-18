@@ -1,6 +1,6 @@
 //! The player's controls: play, the time, the seek bar (hovered for a preview, dragged to move),
 //! volume, subtitles, turning, pop-out and full screen. They run along the picture's bottom, or
-//! (Settings > Video) along the edge a turned video's bottom has gone to.
+//! (Settings > Media) along the edge a turned video's bottom has gone to.
 
 use super::shape::{self, clock, Edge};
 use super::*;

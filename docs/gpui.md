@@ -60,7 +60,7 @@ Things to know:
   frame (`ffmpeg::decode::still`, one run at a time, newest ask wins) and is
   dragged to scrub; badges fade after a second; in full screen the controls
   overlay the picture and hide when the pointer rests (GPUI 0.2.2 can't hide the
-  pointer itself). Settings > Video "Turn the controls with the video" moves the
+  pointer itself). Settings > Media "Turn the controls with the video" moves the
   controls to the edge the video's bottom went to (they aren't rotated). Pop-out
   is a `WindowKind::PopUp` (always on top on macOS), sized to the video, with
   the subtitles carried.

@@ -121,25 +121,25 @@ impl Ferry {
             act(
                 "Here",
                 "Show as a list",
-                k("⌘1", "Ctrl+1"),
+                k("⇧⌘1", "Ctrl+Shift+1"),
                 Box::new(p::ViewList),
             ),
             act(
                 "Here",
                 "Show as thumbnails",
-                k("⌘2", "Ctrl+2"),
+                k("⇧⌘2", "Ctrl+Shift+2"),
                 Box::new(p::ViewThumbs),
             ),
             act(
                 "Here",
                 "Show as columns",
-                k("⌘3", "Ctrl+3"),
+                k("⇧⌘3", "Ctrl+Shift+3"),
                 Box::new(p::ViewColumns),
             ),
             act(
                 "Here",
                 "Show as code (the Editor)",
-                k("⌘4", "Ctrl+4"),
+                k("⇧⌘4", "Ctrl+Shift+4"),
                 Box::new(p::ViewCode),
             ),
             act("Here", "Terminal", "Ctrl+`", Box::new(p::ToggleTerminal)),
@@ -198,13 +198,13 @@ impl Ferry {
             act(
                 "App",
                 "File browser",
-                k("⇧⌘1", "Ctrl+Shift+1"),
+                k("⌘1", "Ctrl+1"),
                 Box::new(ToggleSidebar),
             ),
             act(
                 "App",
                 "Developer: databases and scripts",
-                k("⇧⌘2", "Ctrl+Shift+2"),
+                k("⌘2", "Ctrl+2"),
                 Box::new(OpenDeveloper),
             ),
         ];

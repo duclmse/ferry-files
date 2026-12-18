@@ -124,10 +124,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("ctrl-shift-tab", PrevTab, c),
         KeyBinding::new("tab", OtherPane, c),
         KeyBinding::new("secondary-\\", Split, c),
-        KeyBinding::new("secondary-shift-1", ToggleSidebar, c),
-        KeyBinding::new("secondary-!", ToggleSidebar, c),
-        KeyBinding::new("secondary-shift-2", OpenDeveloper, c),
-        KeyBinding::new("secondary-@", OpenDeveloper, c),
+        KeyBinding::new("secondary-1", ToggleSidebar, c),
+        KeyBinding::new("secondary-2", OpenDeveloper, c),
         KeyBinding::new("secondary-z", UndoLast, c),
         KeyBinding::new("secondary-shift-p", OpenPalette, c),
         KeyBinding::new("secondary-o", QuickOpen, c),
@@ -462,7 +460,7 @@ pub struct Ferry {
     form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
     /// Favourite folders on the computer, as app paths.
     favs: Vec<String>,
-    /// The sidebar is shown (File browser, ⇧⌘1, hides it).
+    /// The sidebar is shown (File browser, ⌘1, hides it).
     sidebar_on: bool,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,

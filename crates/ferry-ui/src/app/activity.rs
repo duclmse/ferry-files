@@ -81,9 +81,9 @@ impl Ferry {
                 "act-files",
                 Icon::Folder,
                 if on == "files" && self.sidebar_on {
-                    format!("Hide the file browser ({})", k("⇧⌘1", "Ctrl+Shift+1"))
+                    format!("Hide the file browser ({})", k("⌘1", "Ctrl+1"))
                 } else {
-                    format!("File browser ({})", k("⇧⌘1", "Ctrl+Shift+1"))
+                    format!("File browser ({})", k("⌘1", "Ctrl+1"))
                 },
                 lit == "files",
                 Box::new(|this, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
@@ -93,9 +93,9 @@ impl Ferry {
                 "act-dev",
                 Icon::Code,
                 if on == "developer" {
-                    format!("Hide Developer ({})", k("⇧⌘2", "Ctrl+Shift+2"))
+                    format!("Hide Developer ({})", k("⌘2", "Ctrl+2"))
                 } else {
-                    format!("Developer ({})", k("⇧⌘2", "Ctrl+Shift+2"))
+                    format!("Developer ({})", k("⌘2", "Ctrl+2"))
                 },
                 lit == "developer",
                 Box::new(|this, _, cx| this.open_developer(cx)),

@@ -203,7 +203,7 @@ impl PlayerView {
         self.set_shown(on, cx);
     }
 
-    /// The subtitle files shown first: one in each of the languages in Settings > Video, in
+    /// The subtitle files shown first: one in each of the languages in Settings > Media, in
     /// that order; none of them there, the first file.
     pub(super) fn first_tracks(&self, cx: &App) -> Vec<usize> {
         let langs: Vec<Option<String>> = self.tracks.iter().map(|t| t.lang.clone()).collect();

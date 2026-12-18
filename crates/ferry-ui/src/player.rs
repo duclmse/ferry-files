@@ -6,7 +6,7 @@
 //! The keys (Space or K, ← or J, → or L, M, F for full screen, C for subtitles), going on from
 //! where each file was stopped (`resume.json`, beside `ferry.settings.json`), the subtitle files
 //! beside a video (`subs::beside`), and a window of its own (pop-out). On the picture: click to
-//! play or pause, hold (or hold → or L) to play faster (Settings > Video), double-click the left
+//! play or pause, hold (or hold → or L) to play faster (Settings > Media), double-click the left
 //! side to go back and the right side to go forward. A video can be turned by quarters.
 //!
 //! Opened (double-click, Return), a file plays at once; picked, it waits paused unless Settings >
@@ -89,7 +89,7 @@ pub fn bind_keys(cx: &mut App) {
 
 /// How long the picture (or → or L) is held before it plays faster.
 const HOLD: Duration = Duration::from_millis(300);
-/// The speeds offered for holding (Settings > Video).
+/// The speeds offered for holding (Settings > Media).
 pub const HOLD_SPEEDS: &[f64] = &[1.5, 2.0, 3.0, 4.0];
 
 /// The bit of a player's turns that mirrors the picture (left for right, after turning it);
@@ -367,7 +367,7 @@ impl EventEmitter<PlayerEvent> for PlayerView {}
 
 impl PlayerView {
     /// A player for the preview: it waits, paused on its first picture, to be played, or
-    /// plays at once (`play`: the file was opened, or Settings > Video says so).
+    /// plays at once (`play`: the file was opened, or Settings > Media says so).
     pub fn inline(m: Media, play: bool, cx: &mut Context<Self>) -> Self {
         Self::open(m, None, false, None, Some(play), cx)
     }
@@ -955,7 +955,7 @@ impl Render for PlayerView {
     }
 }
 
-/// Subtitles' sizes, colours and boxes in Settings > Video: what's stored and what it's called.
+/// Subtitles' sizes, colours and boxes in Settings > Media: what's stored and what it's called.
 pub const SUB_SIZES: &[(u32, &str)] = &[
     (80, "Small"),
     (100, "Medium"),
@@ -965,7 +965,7 @@ pub const SUB_SIZES: &[(u32, &str)] = &[
 pub const SUB_COLORS: &[(&str, &str)] = &[("", "White"), ("yellow", "Yellow")];
 pub const SUB_BOXES: &[(u32, &str)] = &[(70, "Dark box"), (40, "Light box"), (0, "No box")];
 
-/// How subtitles look, from Settings > Video.
+/// How subtitles look, from Settings > Media.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SubStyle {
     /// Times the player's own size.

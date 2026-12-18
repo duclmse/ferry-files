@@ -1,4 +1,4 @@
-//! Settings > Video: whether the preview plays a video when it's selected, whether the controls
+//! Settings > Media: whether the preview plays a video when it's selected, whether the controls
 //! turn with a video turned on its side, whether holding plays faster and at what speed, the languages of the subtitles
 //! the player shows first, and how subtitles look.
 

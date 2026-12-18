@@ -329,7 +329,7 @@ impl PlayerView {
         }
     }
 
-    /// Plays at the speed in Settings > Video, from paused too, till `stop_fast`.
+    /// Plays at the speed in Settings > Media, from paused too, till `stop_fast`.
     pub(super) fn start_fast(&mut self, cx: &mut Context<Self>) {
         if self.fast.is_some() || self.run.is_none() {
             return;

@@ -3,8 +3,8 @@
 use super::*;
 
 impl Ferry {
-    /// ⇧⌘2, as the activity bar's Developer: shown, or the sidebar hidden when it's what's shown
-    /// already (as ⇧⌘1 does for the files).
+    /// ⌘2, as the activity bar's Developer: shown, or the sidebar hidden when it's what's shown
+    /// already (as ⌘1 does for the files).
     pub(super) fn open_developer(&mut self, cx: &mut Context<Self>) {
         if self.tool_on(cx) == "developer" {
             self.sidebar_on = false;

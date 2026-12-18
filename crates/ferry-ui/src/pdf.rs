@@ -46,7 +46,7 @@ const CONTEXT: &str = "PdfView";
 const KEYS: &str = "PdfView && !TextField";
 
 /// The PDF's keys. They are in a context inside the pane's, so they win over the pane's own
-/// (⌘F is the pane's filter, ⌘2 its view, Space its preview) while the PDF has the focus.
+/// (⌘F is the pane's filter, ⌘1 and ⌘2 the file browser and Developer, Space its preview) while the PDF has the focus.
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("secondary-c", CopyText, Some(CONTEXT)),

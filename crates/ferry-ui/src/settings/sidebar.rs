@@ -1,4 +1,4 @@
-//! Settings > Sidebar: the sidebar's sections in their order, each shown or hidden and moved up or
+//! Settings > General's Sidebar part: the sidebar's sections in their order, each shown or hidden and moved up or
 //! down (or dragged to its place), and whether the sidebar follows the active pane's folder.
 
 use super::*;
@@ -42,7 +42,7 @@ fn moved(order: &[&'static str], key: &str, to: usize) -> Vec<&'static str> {
 }
 
 impl SettingsView {
-    pub(super) fn sidebar_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn sidebar_part(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let p = prefs(cx);
         let order = section_order(&p.side_order);
@@ -138,7 +138,6 @@ impl SettingsView {
             );
         }
         div()
-            .p_4()
             .flex()
             .flex_col()
             .gap_2()

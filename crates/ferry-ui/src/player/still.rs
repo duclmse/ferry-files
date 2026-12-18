@@ -35,7 +35,7 @@ impl PlayerView {
         shape::controls_edge(self.turns.load(Ordering::Relaxed), self.controls_turn(cx))
     }
 
-    /// Whether the controls turn with the video (Settings > Video).
+    /// Whether the controls turn with the video (Settings > Media).
     pub(super) fn controls_turn(&self, cx: &App) -> bool {
         crate::settings::prefs_ref(cx).turn_controls
     }

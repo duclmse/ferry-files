@@ -342,11 +342,10 @@ pub enum SettingsAt {
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     General,
-    Sidebar,
+    Search,
     Connections,
     Files,
-    Search,
-    Video,
+    Media,
     Keys,
     Scripts,
     Databases,
@@ -681,6 +680,8 @@ impl SettingsView {
                 |p| p.phone_thumbs = !p.phone_thumbs,
                 cx,
             ))
+            .child(div().pt_2().text_color(t.muted).child("Sidebar"))
+            .child(self.sidebar_part(cx))
             .into_any_element()
     }
 
@@ -875,7 +876,7 @@ impl Render for SettingsView {
                     if id == Tab::Search {
                         this.load_search(cx);
                     }
-                    if id == Tab::Video {
+                    if id == Tab::Media {
                         this.load_video(cx);
                     }
                     this.stop_script_key();
@@ -896,10 +897,9 @@ impl Render for SettingsView {
         };
         let body = match self.tab {
             Tab::General => self.general(cx),
-            Tab::Sidebar => self.sidebar_tab(cx),
             Tab::Files => self.files(cx),
             Tab::Search => self.search_tab(cx),
-            Tab::Video => self.video_tab(cx),
+            Tab::Media => self.video_tab(cx),
             Tab::Keys => {
                 let body = self.keys(cx);
                 self.focus_key_query(window, cx);
@@ -977,11 +977,10 @@ impl Render for SettingsView {
                             .border_r_1()
                             .border_color(t.line)
                             .child(tab(Tab::General, "General", cx))
-                            .child(tab(Tab::Sidebar, "Sidebar", cx))
+                            .child(tab(Tab::Search, "Search", cx))
                             .child(tab(Tab::Connections, "Connections", cx))
                             .child(tab(Tab::Files, "Files", cx))
-                            .child(tab(Tab::Search, "Search", cx))
-                            .child(tab(Tab::Video, "Video", cx))
+                            .child(tab(Tab::Media, "Media", cx))
                             .child(tab(Tab::Keys, "Keyboard", cx))
                             .child(tab(Tab::Scripts, "Scripts", cx))
                             .child(tab(Tab::Databases, "Databases", cx))
