@@ -87,7 +87,7 @@ impl PdfView {
                     if this.redraws != redraws {
                         // Drawn turned or coloured as it no longer is.
                         if let Ok(img) = drawn {
-                            cx.drop_image(img, None);
+                            this.doomed.push(img);
                         }
                         this.draw_next(cx);
                         return;
@@ -97,16 +97,16 @@ impl PdfView {
                             match kind {
                                 Kind::Rough => {
                                     if let Some(old) = this.rough.insert(i, img) {
-                                        cx.drop_image(old, None);
+                                        this.doomed.push(old);
                                     }
                                 }
                                 Kind::Sharp(shot) => {
                                     if let Some(old) = this.pages.insert(i, Drawn { shot, img }) {
-                                        cx.drop_image(old.img, None);
+                                        this.doomed.push(old.img);
                                     }
                                 }
                             }
-                            this.let_go(cx);
+                            this.let_go();
                         }
                         Err(e) => {
                             this.failed.insert(i);
@@ -123,7 +123,7 @@ impl PdfView {
 
     /// Lets go of the pages furthest from the reader once the sharp pages drawn take more than
     /// `KEPT_BYTES`: each is megabytes of pixels. Those in view stay. Rough ones far off go too.
-    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn let_go(&mut self) {
         // Pages queued far from the reader are no use any more.
         let now = self.top;
         self.wanted.retain(|(p, _)| p.abs_diff(now) <= WANT_NEAR);
@@ -135,7 +135,7 @@ impl PdfView {
             .collect();
         for p in far {
             if let Some(img) = self.rough.remove(&p) {
-                cx.drop_image(img, None);
+                self.doomed.push(img);
             }
         }
         let sizes: Vec<(usize, u64)> = self
@@ -147,8 +147,7 @@ impl PdfView {
         let visible: HashSet<usize> = self.page_bounds.borrow().keys().copied().collect();
         for p in to_let_go(&sizes, &visible, now, KEPT_BYTES) {
             if let Some(d) = self.pages.remove(&p) {
-                // From a callback: no window is being updated.
-                cx.drop_image(d.img, None);
+                self.doomed.push(d.img);
             }
         }
     }

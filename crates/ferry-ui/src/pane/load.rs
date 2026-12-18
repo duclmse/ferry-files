@@ -51,7 +51,7 @@ impl Pane {
         if self.kids_of != self.path {
             self.kids.clear();
             self.kids_of = self.path.clone();
-            self.clear_thumbs(cx);
+            self.clear_thumbs();
         }
         let open: Vec<String> = self.kids.keys().cloned().collect();
         self.relist_tree(cx);

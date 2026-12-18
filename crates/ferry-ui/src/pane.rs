@@ -447,6 +447,10 @@ pub struct Pane {
     term_on: bool,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: thumbcache::Cache<Arc<gpui::RenderImage>>,
+    /// Thumbnails let go of, freed from the atlas at the next render: the frame on screen may
+    /// still show them, and GPUI shows it again until it draws a new one, so a texture freed
+    /// before then is drawn from after it's gone.
+    doomed_thumbs: Vec<Arc<gpui::RenderImage>>,
     /// A redraw for arrived thumbnails is waiting (they come a few at a time).
     thumb_notify: bool,
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
@@ -634,7 +638,8 @@ impl Pane {
         // A closed tab's pictures leave the window's atlas too (deferred: the window may be
         // in the middle of an update, which `drop_image` can't reach).
         cx.on_release(|this: &mut Pane, cx| {
-            let imgs = this.thumbs.clear();
+            let mut imgs = this.thumbs.clear();
+            imgs.append(&mut this.doomed_thumbs);
             cx.defer(move |cx| {
                 for i in imgs {
                     cx.drop_image(i, None);
@@ -702,6 +707,7 @@ impl Pane {
             bar_room: 400.,
             crumb_room: Default::default(),
             thumbs: thumbcache::Cache::new(THUMBS_KEPT),
+            doomed_thumbs: vec![],
             thumb_notify: false,
             columns: vec![],
             col_root: None,
@@ -999,7 +1005,7 @@ impl Pane {
                     self.dev = dev;
                     self.src = src.to_string();
                     // The pictures were for the other device's files.
-                    self.clear_thumbs(cx);
+                    self.clear_thumbs();
                 }
                 self.path = path;
                 self.load(cx);
@@ -1267,6 +1273,9 @@ impl Pane {
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        for old in std::mem::take(&mut self.doomed_thumbs) {
+            cx.drop_image(old, Some(window));
+        }
         measure_list(window, cx);
         // The path gets about what's left of half the window after the toolbar's buttons.
         self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);

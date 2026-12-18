@@ -125,20 +125,6 @@ pub(in crate::pane) fn slot_step(slots: &[Slot], i: usize, down: bool) -> Option
     Some((to.0 + col).min(to.1 - 1))
 }
 
-/// Lets go of pictures GPUI drew: out of its atlas, so the memory goes back. Deferred, as
-/// `drop_image` only reaches the windows not being updated, and this may be called in an
-/// update of the one that has them.
-fn free_images(imgs: Vec<Arc<gpui::RenderImage>>, cx: &mut App) {
-    if imgs.is_empty() {
-        return;
-    }
-    cx.defer(move |cx| {
-        for i in imgs {
-            cx.drop_image(i, None);
-        }
-    });
-}
-
 impl Pane {
     /// The grouped thumbnails' slots, `per` to a row; None when they aren't grouped.
     pub(in crate::pane) fn tile_slots(&self) -> Option<Vec<Slot>> {
@@ -147,11 +133,11 @@ impl Pane {
     }
 
     /// Forgets the thumbnails (another folder or device), freeing the pictures.
-    pub(in crate::pane) fn clear_thumbs(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::pane) fn clear_thumbs(&mut self) {
         self.thumbs_hold = true;
         self.tiles_seen = None;
         let imgs = self.thumbs.clear();
-        free_images(imgs, cx);
+        self.doomed_thumbs.extend(imgs);
     }
 
     /// Asks for `e`'s thumbnail, once, when its tile is drawn. Asked, they wait their turn
@@ -230,7 +216,7 @@ impl Pane {
                     // one before.
                     if this.thumbs.generation == generation {
                         let freed = this.thumbs.put(req.path, made);
-                        free_images(freed, cx);
+                        this.doomed_thumbs.extend(freed);
                         this.thumbs_arrived(cx);
                     }
                     this.pump_thumbs(cx);

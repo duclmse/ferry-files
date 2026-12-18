@@ -275,7 +275,8 @@ pub struct PdfView {
     saved: Option<places::Place>,
     baseline: bool,
     /// Drawn pages let go of, freed from the window's atlas at the next render (GPUI frees only
-    /// the windows not being updated, so a handler's `drop_image` would free nothing).
+    /// the windows not being updated, so a handler's `drop_image` would free nothing; and until
+    /// that render GPUI may show the last frame again, which can still have them).
     doomed: Vec<Arc<RenderImage>>,
     /// Pages drawn sharp, and rough ones.
     pages: HashMap<usize, Drawn>,

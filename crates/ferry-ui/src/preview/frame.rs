@@ -57,8 +57,8 @@ impl Preview {
                             }
                             if let Some(img) = out {
                                 if let Some((_, old)) = this.turned.take() {
-                                    // From an async callback no window is being updated.
-                                    cx.drop_image(old, None);
+                                    // Freed at the next render: the frame on screen has it.
+                                    this.doomed.push(old);
                                 }
                                 this.turned = Some((turns, Arc::new(img)));
                             }
