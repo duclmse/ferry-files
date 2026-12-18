@@ -1,9 +1,10 @@
 import { debug, id, elementEvt, idEvt, showToast, idRemoveClass, idToggleClass, removeClass } from "../utils/utils.js";
-import { activePane } from "../state.js";
+import { activePane, shownPanes, state } from "../state.js";
 import { addBookmark, closeSidebar } from "../sidebar.js";
 import { closeSearchTypeDrop } from "./ui-filter.js";
 import { fullPath, joinPath } from "../utils/path.js";
 import { closeSettings } from "./ui-settings.js";
+import { setActivePane, setSplit } from "../panes.js";
 
 // ─── Context menu actions — always the active pane's pending target
 idEvt("ctx-open", "click", () => {
@@ -76,6 +77,14 @@ idEvt("shortcuts-overlay", "click", (e) => {
 // ─── Keyboard shortcuts
 const searchInput = id("search-input");
 
+/** A dropdown or overlay with its own Tab/Escape handling is open: the window-wide shortcuts
+    below leave it alone. */
+function dropOpen() {
+  return !!document.querySelector(
+    "#ctx-menu.open, #search-type-drop.open, .sort-menu-drop.open, .settings-overlay.open, .shortcuts-overlay.open"
+  );
+}
+
 elementEvt(document, "keydown", (e) => {
   if (e.key === "Escape") {
     debug("[ui] keydown Escape");
@@ -84,6 +93,8 @@ elementEvt(document, "keydown", (e) => {
     idRemoveClass("shortcuts-overlay", "open");
     closeSettings();
     closeSidebar();
+    const pane = activePane();
+    if (pane.selected) pane.controller.preview.clearPreview({ restoreFocus: true });
   }
 
   if ((e.key === "/" || (e.ctrlKey && e.key === "k")) && document.activeElement !== searchInput) {
@@ -106,6 +117,41 @@ elementEvt(document, "keydown", (e) => {
       const pane = activePane();
       debug("[ui] keydown view switch", { key: e.key, view: v });
       pane.controller.view.changeView(v);
+    }
+  }
+
+  const mod = e.ctrlKey || e.metaKey;
+
+  if (mod && e.key === "\\" && !inInput) {
+    debug("[ui] keydown toggle split");
+    e.preventDefault();
+    setSplit(!state.splitOpen);
+  }
+
+  if (mod && e.key.toLowerCase() === "m" && !inInput) {
+    debug("[ui] keydown toggle preview maximize");
+    e.preventDefault();
+    activePane().controller.preview.toggleMaximize();
+  }
+
+  if (e.key === "Tab" && e.shiftKey && !inInput && !dropOpen()) {
+    const pane = activePane();
+    if (pane.selected) {
+      debug("[ui] keydown switch file/preview focus");
+      e.preventDefault();
+      const inPreview = !!document.activeElement?.closest?.(".preview-pane");
+      if (inPreview) pane.controller.preview.focusFileList();
+      else pane.controller.preview.focusPreview();
+    }
+  }
+
+  if (e.key === "Tab" && !e.shiftKey && !inInput && !dropOpen()) {
+    const panes = shownPanes();
+    if (panes.length > 1) {
+      debug("[ui] keydown switch pane");
+      e.preventDefault();
+      const other = panes.find((p) => p.id !== state.activePaneId) ?? panes[0];
+      setActivePane(other.id);
     }
   }
 });

@@ -116,7 +116,7 @@ function showSecond() {
   goToPlace(b, place);
 }
 
-function setSplit(open) {
+export function setSplit(open) {
   state.splitOpen = open;
   persist("splitOpen", open);
   if (applySplit()) {

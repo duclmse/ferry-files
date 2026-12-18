@@ -2,7 +2,7 @@ import {
   escHtml, fmtSize, getFileExt, debug, is, ICON_MAP, getFileType, getPreviewType,
   showToast, initSwipe,
 } from "../utils/utils.js";
-import { q, qEvt, elementEvt, addClass, removeClass, toggleClass } from "../utils/dom.js";
+import { q, qa, qEvt, elementEvt, addClass, removeClass, toggleClass } from "../utils/dom.js";
 import { createEditorView } from "./preview-text.js";
 import { downloadUrl } from "../server/fetch.js";
 import { html } from "../utils/html.js";
@@ -74,6 +74,48 @@ export function createPreviewController(pane) {
   const previewPane = () => pane.previewEl;
   const splitHandle = () => q(".split-handle", pane.rootEl);
 
+  /** Closing the preview returns the keyboard to the file list: the row it was showing, else the
+      first row shown. The column view keeps its own focus on the column, untouched. */
+  function _focusFileBrowser(item) {
+    if (pane.view === "col") return;
+    const rows = [...qa(".main-content [data-name]", pane.rootEl)];
+    if (!rows.length) return;
+    const match =
+      item &&
+      rows.find((r) => r.dataset.name === item.name && (r.dataset.path || "") === (item.path || ""));
+    (match || rows[0]).focus();
+  }
+
+  /** Shift+Tab from the file list: the keyboard goes to the preview, with nothing previewed. */
+  function focusPreview() {
+    if (!pane.selected) return;
+    previewPane()?.focus();
+  }
+
+  /** Shift+Tab back from the preview: the row it's showing takes the keyboard again. */
+  function focusFileList() {
+    _focusFileBrowser(pane.selected);
+  }
+
+  function _setMaximized(val) {
+    _paneMaximized = val;
+    const paneEl = previewPane();
+    toggleClass(paneEl, "maximized", _paneMaximized);
+    const btn = q(".fcp-maximize-btn", paneEl);
+    if (btn) {
+      btn.title = _paneMaximized ? "Restore" : "Maximize";
+      btn.innerHTML = _paneMaximized ? compress : expand;
+    }
+    debug("[preview] maximize toggle", { pane: pane.id, maximized: _paneMaximized });
+  }
+
+  /** Fills the pane with the preview, or restores it beside the files; does nothing with no file
+      previewed. */
+  function toggleMaximize() {
+    if (!pane.selected) return;
+    _setMaximized(!_paneMaximized);
+  }
+
   function updatePreview(item, { keepZipViewer = false, loading = false, error = null, forceView = null } = {}) {
     const { archive } = pane.controller;
     if (!keepZipViewer) { archive.destroyZipViewer(); archive.destroyTarViewer(); }
@@ -96,7 +138,7 @@ export function createPreviewController(pane) {
     _render();
   }
 
-  function clearPreview({ keepZipViewer = false } = {}) {
+  function clearPreview({ keepZipViewer = false, restoreFocus = false } = {}) {
     const { archive } = pane.controller;
     if (!keepZipViewer) { archive.destroyZipViewer(); archive.destroyTarViewer(); }
     debug("[preview] clearPreview", { pane: pane.id });
@@ -110,8 +152,10 @@ export function createPreviewController(pane) {
       pane.textEditorView = null;
     }
     pdfPreview.cleanupPdf();
+    const item = pane.selected;
     pane.selected = null;
     _render();
+    if (restoreFocus) _focusFileBrowser(item);
   }
 
   function _navigate(delta, type) {
@@ -225,7 +269,7 @@ export function createPreviewController(pane) {
           <button class="fcp-btn fcp-close-btn" title="Close">${close}</button>
         </div>
         <div class="fcp-body">${bodyHtml}</div>`;
-      qEvt(".fcp-close-btn", "click", () => clearPreview(), paneEl);
+      qEvt(".fcp-close-btn", "click", () => clearPreview({ restoreFocus: true }), paneEl);
       return;
     }
     if (pane._previewLoading || !url) {
@@ -242,7 +286,7 @@ export function createPreviewController(pane) {
             <span>Extracting…</span>
           </div>
         </div>`;
-      qEvt(".fcp-close-btn", "click", () => clearPreview(), paneEl);
+      qEvt(".fcp-close-btn", "click", () => clearPreview({ restoreFocus: true }), paneEl);
       return;
     }
 
@@ -298,21 +342,7 @@ export function createPreviewController(pane) {
       paneEl
     );
 
-    qEvt(
-      ".fcp-maximize-btn",
-      "click",
-      () => {
-        _paneMaximized = !_paneMaximized;
-        toggleClass(paneEl, "maximized", _paneMaximized);
-        const btn = q(".fcp-maximize-btn", paneEl);
-        if (btn) {
-          btn.title = _paneMaximized ? "Restore" : "Maximize";
-          btn.innerHTML = _paneMaximized ? compress : expand;
-        }
-        debug("[preview] maximize toggle", { pane: pane.id, maximized: _paneMaximized });
-      },
-      paneEl
-    );
+    qEvt(".fcp-maximize-btn", "click", () => _setMaximized(!_paneMaximized), paneEl);
 
     qEvt(
       ".fcp-close-btn",
@@ -336,10 +366,12 @@ export function createPreviewController(pane) {
           pane.textEditorView.destroy();
           pane.textEditorView = null;
         }
+        const item = pane.selected;
         pane.selected = null;
         _paneMaximized = false;
         removeClass(paneEl, "open", "maximized");
         removeClass(splitHandle(), "visible");
+        _focusFileBrowser(item);
       },
       paneEl
     );
@@ -510,5 +542,5 @@ export function createPreviewController(pane) {
 
   _initPreviewResizing();
 
-  return { updatePreview, clearPreview };
+  return { updatePreview, clearPreview, toggleMaximize, focusPreview, focusFileList };
 }

@@ -329,9 +329,9 @@ pub mod size {
     /// The gap between the frame's edge and the paper.
     pub fn inset() -> f32 {
         if compact() {
-            4.
+            2.
         } else {
-            8.
+            4.
         }
     }
 

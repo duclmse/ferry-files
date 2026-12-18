@@ -850,11 +850,11 @@ impl Pane {
         .detach();
     }
 
-    /// Escape: nothing picked any more.
+    /// Escape: nothing picked any more; then, with nothing left to clear, the preview closes too.
     pub(super) fn clear_selection(
         &mut self,
         _: &ClearSelection,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.menu.take().is_some()
@@ -870,6 +870,8 @@ impl Pane {
             self.selected.clear();
             self.show_preview(cx);
             cx.notify();
+        } else if self.preview_on {
+            self.toggle_preview(&TogglePreview, window, cx);
         } else {
             cx.propagate();
         }

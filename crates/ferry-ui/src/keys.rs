@@ -161,6 +161,20 @@ pub const COMMANDS: &[Command] = &[
         &[("space", TYPING)],
     ),
     c(
+        "preview_max",
+        "Maximize or restore the preview",
+        "pane::ToggleMaximizePreview",
+        "Pane",
+        "secondary-m",
+    ),
+    c(
+        "preview_focus",
+        "Switch the keyboard between the files and the preview",
+        "pane::SwitchPreviewFocus",
+        TYPING,
+        "shift-tab",
+    ),
+    c(
         "view_list",
         "Show as a list",
         "pane::ViewList",

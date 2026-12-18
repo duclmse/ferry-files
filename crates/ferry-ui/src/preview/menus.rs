@@ -70,7 +70,7 @@ impl Preview {
     }
 
     /// Wide beside the files, or filling the pane (the pane reads these as it's drawn).
-    pub(super) fn set_size(&mut self, wide: bool, max: bool, cx: &mut Context<Self>) {
+    pub fn set_size(&mut self, wide: bool, max: bool, cx: &mut Context<Self>) {
         self.wide = wide;
         self.max = max;
         cx.notify();

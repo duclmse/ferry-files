@@ -311,7 +311,7 @@ pub struct Preview {
     /// The menu of an item in an archive's list: where it was opened, and the item's path.
     zip_menu: Option<(gpui::Point<gpui::Pixels>, String)>,
     /// Its left edge drawn as a line: off where what holds it draws one already (the Editor's
-    /// tree).
+    /// tree), and while `max`, where the pane's own edge is right there instead.
     pub edged: bool,
     /// The picture's zoom (None: fitted to the preview) and quarter turns to the right; the
     /// turned copy, made when it's first drawn; and the room it's fitted in, as last drawn.
@@ -717,7 +717,9 @@ impl Render for Preview {
             .flex()
             .flex_col()
             .bg(t.bg)
-            .when(self.edged, |d| d.border_l_1().border_color(t.line))
+            .when(self.edged && !self.max, |d| {
+                d.border_l_1().border_color(t.line)
+            })
             .children(title)
             .child(body)
             .children(self.open_as_menu(t, cx))

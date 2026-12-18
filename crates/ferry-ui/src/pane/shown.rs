@@ -535,7 +535,7 @@ impl Pane {
     pub(super) fn toggle_preview(
         &mut self,
         _: &TogglePreview,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.preview_on = !self.preview_on;
@@ -546,6 +546,8 @@ impl Pane {
                 p.let_go_media(cx);
                 p.focus_shown = false;
             });
+            // Closed, the keyboard goes back to the file list: it had the preview's focus handle.
+            self.focus(window);
         }
         cx.emit(PaneEvent::Moved);
         self.show_preview(cx);
@@ -554,6 +556,38 @@ impl Pane {
             self.preview.update(cx, |p, cx| p.focus_when_shown(cx));
         }
         cx.notify();
+    }
+
+    pub(super) fn toggle_preview_max(
+        &mut self,
+        _: &ToggleMaximizePreview,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.preview_on {
+            return;
+        }
+        self.preview.update(cx, |p, cx| {
+            let max = !p.max;
+            p.set_size(p.wide, max, cx);
+        });
+    }
+
+    /// Shift+Tab: the keyboard crosses between the files and the preview, open beside them.
+    pub(super) fn switch_preview_focus(
+        &mut self,
+        _: &SwitchPreviewFocus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.preview_on {
+            return;
+        }
+        if self.focus.is_focused(window) {
+            self.preview.update(cx, |p, cx| p.focus_when_shown(cx));
+        } else {
+            self.focus(window);
+        }
     }
 }
 

@@ -1419,6 +1419,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy_to_other))
             .on_action(cx.listener(Self::move_to_other))
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_preview_max))
+            .on_action(cx.listener(Self::switch_preview_focus))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::upload))
             .on_action(cx.listener(Self::download))

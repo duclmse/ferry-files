@@ -31,6 +31,8 @@ actions!(
         CopyToOther,
         MoveToOther,
         TogglePreview,
+        ToggleMaximizePreview,
+        SwitchPreviewFocus,
         Upload,
         Download,
         Find,
@@ -96,6 +98,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-.", ToggleHidden, c),
         KeyBinding::new("secondary-l", TypePath, c),
         KeyBinding::new("secondary-p", TogglePreview, c),
+        KeyBinding::new("secondary-m", ToggleMaximizePreview, c),
         KeyBinding::new("secondary-1", ViewList, c),
         KeyBinding::new("secondary-2", ViewThumbs, c),
         KeyBinding::new("secondary-3", ViewColumns, c),
@@ -138,5 +141,6 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("space", TogglePreview, typing),
         KeyBinding::new("/", Find, typing),
+        KeyBinding::new("shift-tab", SwitchPreviewFocus, typing),
     ]);
 }

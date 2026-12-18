@@ -222,6 +222,7 @@ body {
   bottom: 0;
   width: 100% !important;
   z-index: 80;
+  border-left: none;
 }
 
 /* Mobile: pane overlays the content area; a split makes no sense on a phone-sized screen, so the
