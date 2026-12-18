@@ -117,7 +117,11 @@ async fn give_ticket(
 ) -> Response {
     let (on, token_hash) = {
         let config = state.config.read().await;
-        (config.api.terminal, config.api.auth_token_hash.clone())
+        let hash = match caller.as_deref() {
+            Some(Caller::Account(_)) => config.api.http_password_hash.clone(),
+            _ => config.api.auth_token_hash.clone(),
+        };
+        (config.api.terminal, hash)
     };
     if !on {
         return refuse(
@@ -312,6 +316,7 @@ async fn still_signed_in(state: &AppState, caller: &Caller, token_hash: &Option<
     let api = &state.config.read().await.api;
     match caller {
         Caller::Token => api.auth_token_hash == *token_hash,
+        Caller::Account(_) => api.account().map(|a| a.1) == token_hash.as_deref(),
         Caller::User(_) => api.os_login,
         Caller::Anonymous => false,
     }
@@ -335,6 +340,7 @@ async fn serve(mut socket: WebSocket, ticket: Ticket, state: AppState, stop: Can
     } = ticket;
     let who = match &caller {
         Caller::User(u) => u.name.clone(),
+        Caller::Account(name) => name.clone(),
         _ => "the token".into(),
     };
     let started = tokio::task::spawn_blocking(move || {

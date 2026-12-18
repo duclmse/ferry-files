@@ -229,6 +229,42 @@ fn parse_ranges_refuses_overlaps_and_too_many() {
 }
 
 #[tokio::test]
+async fn with_downloads_off_a_file_is_described_and_never_handed_out() {
+    use tower::ServiceExt;
+    let state = make_test_state();
+    state.config.write().await.api.downloads = false;
+    let app = make_test_app(state);
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(tmp.path(), b"secret").unwrap();
+    let path = pct(&tmp.path().to_string_lossy());
+    let get = |method: &str, uri: String| {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let resp = app
+        .clone()
+        .oneshot(get("GET", format!("/fs/read?path={path}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let resp = app
+        .clone()
+        .oneshot(get("HEAD", format!("/fs/read?path={path}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let folder = pct(&tmp.path().parent().unwrap().to_string_lossy());
+    let resp = app
+        .oneshot(get("GET", format!("/fs/read?path={folder}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "folders are still listed");
+}
+
+#[tokio::test]
 async fn ranges_come_back_as_the_parts_of_one_answer() {
     use tower::ServiceExt;
     let app = make_test_app(make_test_state());

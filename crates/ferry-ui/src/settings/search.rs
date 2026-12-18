@@ -18,14 +18,16 @@ pub(super) struct Search {
     adding: bool,
     /// What fsd leaves out, a pattern a line, saved with ⌘S or Save.
     skip_box: Option<(gpui::Entity<Editor>, [gpui::Subscription; 2])>,
-    /// The info button is on: how Ferry Service is doing is shown.
-    info: bool,
     /// Where its memory goes, once asked (None inside: it isn't running).
     memory: Option<Result<Option<svc::FsdMemory>, String>>,
     /// The HTTP port, saved with Enter.
     port: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
     /// The token just made, shown till Done: it's kept nowhere.
     new_token: Option<String>,
+    /// The user name and password fields of fsd's own user, saved with Enter or Save.
+    account: Option<[(gpui::Entity<TextField>, gpui::Subscription); 2]>,
+    /// Those fields are shown over the user there is: Change was clicked.
+    changing_account: bool,
 }
 
 impl SettingsView {
@@ -68,9 +70,28 @@ impl SettingsView {
             });
             self.search.port = Some((f, sub));
         }
-        if self.search.info {
-            self.load_memory(cx);
+        if self.search.account.is_none() {
+            let field = |hint: &str, masked: bool, cx: &mut Context<Self>| {
+                let f = cx.new(|cx| {
+                    let mut f = TextField::new("", 0..0, cx);
+                    f.set_hint(hint.to_string());
+                    if masked {
+                        f.masked()
+                    } else {
+                        f
+                    }
+                });
+                let sub = cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
+                    FieldEvent::Submit(_) => this.save_account(cx),
+                    FieldEvent::Cancel => this.stop_changing_account(cx),
+                    FieldEvent::Changed(_) => {}
+                });
+                (f, sub)
+            };
+            self.search.account =
+                Some([field("User name", false, cx), field("Password", true, cx)]);
         }
+        self.load_memory(cx);
         cx.spawn(async move |this, cx| {
             let (here, settings) = cx
                 .background_executor()
@@ -137,6 +158,17 @@ impl SettingsView {
             _ => "Unknown: this build can't ask it",
         };
         line("Status", state.to_string());
+        line(
+            "Service",
+            match (&st.service, st.ours) {
+                (None, _) => "Not installed".to_string(),
+                (Some(p), true) => format!("Installed ({p})"),
+                (Some(p), false) => format!(
+                    "Installed with its own settings ({p}): Ferry Files searches with it and \
+                     leaves it as it is"
+                ),
+            },
+        );
         let mem = match &self.search.memory {
             Some(Ok(Some(m))) => Some(m),
             _ => None,
@@ -204,6 +236,9 @@ impl SettingsView {
                 },
             );
             line("Version", a.version.clone());
+            if !a.extensions.is_empty() {
+                line("Extensions", a.extensions.join(", "));
+            }
         }
         let mut link = |label, id: &'static str, path: &str, file: bool, cx: &mut Context<Self>| {
             rows.push((label, path_link(id, path, file, cx).into_any_element()));
@@ -212,8 +247,15 @@ impl SettingsView {
         if let Some(l) = &st.logs {
             link("Logs", "fsd-info-logs", l, false, cx);
         }
-        if let Some(e) = &st.exe {
-            link("Program", "fsd-info-exe", e, true, cx);
+        match &st.exe {
+            Some(e) => link("Program", "fsd-info-exe", e, true, cx),
+            None => rows.push((
+                "Program",
+                div()
+                    .text_color(t.warn)
+                    .child("Not on this computer")
+                    .into_any_element(),
+            )),
         }
         div()
             .flex()
@@ -334,9 +376,7 @@ impl SettingsView {
                     Err(e) => (e, true),
                 });
                 // The counts and memory shown change with it.
-                if this.search.info {
-                    this.load_memory(cx);
-                }
+                this.load_memory(cx);
                 cx.notify();
             });
         })
@@ -444,6 +484,81 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    /// Saves the user name and password typed as fsd's own user, in place of the one there was.
+    fn save_account(&mut self, cx: &mut Context<Self>) {
+        let Some([(user, _), (password, _)]) = &self.search.account else {
+            return;
+        };
+        let (user, password) = (user.clone(), password.clone());
+        let (name, secret) = (
+            user.read(cx).text().to_string(),
+            password.read(cx).text().to_string(),
+        );
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move { svc::set_account(&name, &secret) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(saved) => {
+                        this.search.settings = Some(saved.settings);
+                        this.note = Some((saved.note, false));
+                        this.stop_changing_account(cx);
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Empties the user name and password fields and hides them over the user there is.
+    fn stop_changing_account(&mut self, cx: &mut Context<Self>) {
+        if let Some(fields) = &self.search.account {
+            for (f, _) in fields {
+                f.update(cx, |f, cx| f.set_text("", cx));
+            }
+        }
+        self.search.changing_account = false;
+        cx.notify();
+    }
+
+    /// Asks before fsd's own user goes: what signs in with it can't any more.
+    fn ask_remove_account(&mut self, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            "Remove the user name and password?",
+            "Scripts, browsers and devices that sign in with them can't any more.",
+            "Remove",
+            move |_, cx| {
+                let _ = me.update(cx, |_, cx| {
+                    cx.spawn(async move |this, cx| {
+                        let done = cx
+                            .background_executor()
+                            .spawn(async { svc::remove_account() })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            match done {
+                                Ok(saved) => {
+                                    this.search.settings = Some(saved.settings);
+                                    this.note = Some((saved.note, false));
+                                    this.stop_changing_account(cx);
+                                }
+                                Err(e) => this.note = Some((e, true)),
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                });
+            },
+        )
+        .danger()
+        .show(cx);
     }
 
     /// Asks before a token that may be in use goes, replaced by a new one (`make`) or not.
@@ -604,24 +719,6 @@ impl SettingsView {
                 .child("Asking Ferry Service…")
                 .into_any_element();
         };
-        let state = match st.state {
-            "ready" => format!(
-                "Ferry Service is running: {} files and folders in its index.",
-                st.entries
-            ),
-            "indexing" => format!("Ferry Service is indexing: {} so far.", st.entries),
-            "off" => "Ferry Service isn't running.".to_string(),
-            "asking" => "Asking Ferry Service…".to_string(),
-            _ => "This build can't ask Ferry Service.".to_string(),
-        };
-        let service = match (&st.service, st.ours) {
-            (None, _) => "It isn't installed as a service.".to_string(),
-            (Some(p), true) => format!("Installed ({p})."),
-            (Some(p), false) => format!(
-                "Installed as a service with its own settings ({p}): Ferry Files searches with \
-                 it and leaves it as it is."
-            ),
-        };
         let check = |id: &'static str,
                      on: bool,
                      words: &'static str,
@@ -644,26 +741,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().child(state))
-            .child(div().text_color(t.muted).child(service))
-            // Which process, its files and its program are for working on Ferry, not for users.
-            .when_some(st.daemon.as_ref().filter(|_| DEV), |d, a| {
-                d.child(div().text_xs().text_color(t.muted).child(about(a)))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child(format!("Settings: {}", a.config)),
-                    )
-                    .when(!a.extensions.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(t.muted)
-                                .child(format!("Extensions: {}", a.extensions.join(", "))),
-                        )
-                    })
-            })
+            .child(self.info_box(st, cx))
             .children(st.daemon.iter().flat_map(|a| &a.extension_problems).map(|p| {
                 div()
                     .text_xs()
@@ -677,13 +755,6 @@ impl SettingsView {
                 st.warnings
                     .iter()
                     .map(|w| div().text_color(t.warn).child(w.clone())),
-            )
-            .children(
-                match &st.exe {
-                    Some(e) => DEV.then(|| format!("The Ferry Service program: {e}")),
-                    None => Some("The Ferry Service program isn't on this computer.".to_string()),
-                }
-                .map(|l| div().text_xs().text_color(t.muted).child(l)),
             )
             .child(
                 div()
@@ -773,25 +844,6 @@ impl SettingsView {
                         ))
                     })
                     .child(icon_button(
-                        "fsd-info",
-                        Icon::Info,
-                        if self.search.info {
-                            "Hide how Ferry Service is doing"
-                        } else {
-                            "How Ferry Service is doing: its files, memory and process"
-                        },
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            this.search.info = !this.search.info;
-                            if this.search.info {
-                                this.search.memory = None;
-                                this.load_memory(cx);
-                            }
-                            cx.notify();
-                        }),
-                    ))
-                    .child(icon_button(
                         "fsd-again",
                         Icon::Refresh,
                         "Ask Ferry Service again",
@@ -800,7 +852,6 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.load_search(cx)),
                     )),
             )
-            .when(self.search.info, |d| d.child(self.info_box(st, cx)))
             .when_some(mac_hint(st), |d, h| {
                 d.child(
                     div()
@@ -961,62 +1012,6 @@ impl SettingsView {
                                     }),
                                 ))
                         }))
-                        .child(
-                            div()
-                                .pt_2()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(div().flex_1().text_color(t.muted).child("Web pages"))
-                                .child(icon_button(
-                                    "fsd-web-pick",
-                                    Icon::FolderPlus,
-                                    if s.web_dir.is_some() {
-                                        "Serve another folder of web pages…"
-                                    } else {
-                                        "Serve a folder of web pages…"
-                                    },
-                                    true,
-                                    t,
-                                    cx.listener(|this, _, _, cx| this.serve_folder(cx)),
-                                )),
-                        )
-                        .child(div().text_xs().text_color(t.muted).child(
-                            "Ferry Service serves the folder's index.html and the files beside it \
-                             at its HTTP address, without a token: put nothing there you wouldn't \
-                             show anyone who can reach it.",
-                        ))
-                        .children(s.web_dir.as_ref().map(|dir| {
-                            let address = s.web_address.clone();
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(path_link("fsd-web-path", dir, false, cx).flex_1())
-                                .child(
-                                    div()
-                                        .id("fsd-web-address")
-                                        .cursor_pointer()
-                                        .text_color(t.accent)
-                                        .hover(|d| d.underline())
-                                        .child(address.clone())
-                                        .on_click(move |_, _, cx| {
-                                            cx.open_url(&address);
-                                        }),
-                                )
-                                .child(icon_button(
-                                    "fsd-web-stop",
-                                    Icon::Close,
-                                    "Stop serving this folder",
-                                    true,
-                                    t,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.change(|s| s.web_dir = None, cx)
-                                    }),
-                                ))
-                        }))
                         .child(self.http_part(&s, cx))
                         .child(check(
                             "fsd-hidden",
@@ -1088,14 +1083,9 @@ impl SettingsView {
     }
 }
 
-/// Whether this is a debug build: it shows what's only for working on Ferry.
-const DEV: bool = cfg!(debug_assertions);
-
-/// The fsd answering in a line: its version, process, how long it has run and for whom (its
-/// settings file goes on a line of its own).
 impl SettingsView {
-    /// fsd's HTTP server: on or off, its port and address, who can reach it, how they
-    /// sign in and what for.
+    /// fsd's HTTP server: on or off, and under it, indented, its port and address, who can
+    /// reach it, whether it hands out files, its own web pages and how callers sign in.
     fn http_part(&self, s: &FsdSettings, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let h = s.http;
@@ -1115,69 +1105,244 @@ impl SettingsView {
                 .child(words)
                 .on_click(cx.listener(move |this, _, _, cx| this.change(flip, cx)))
         };
+        let heading = |words: &'static str| div().pt_2().text_color(t.muted).child(words);
         let address = s.web_address.clone();
         let port = self.search.port.as_ref().map(|p| p.0.clone());
+        let inner = div()
+            .pl_6()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child("Port")
+                    .children(port.map(|f| div().w(px(80.)).child(f)))
+                    .child(div().text_xs().text_color(t.muted).child("Enter to save"))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("fsd-http-address")
+                            .cursor_pointer()
+                            .text_color(t.accent)
+                            .hover(|d| d.underline())
+                            .child(address.clone())
+                            .on_click(move |_, _, cx| {
+                                cx.open_url(&address);
+                            }),
+                    ),
+            )
+            .child(check(
+                "fsd-http-network",
+                h.network,
+                "Let other devices on the network reach it",
+                |s| s.http.network = !s.http.network,
+                cx,
+            ))
+            .child(check(
+                "fsd-http-downloads",
+                h.downloads,
+                "Allow file downloads",
+                |s| s.http.downloads = !s.http.downloads,
+                cx,
+            ))
+            .child(div().text_xs().text_color(t.muted).child(if h.downloads {
+                "Callers who may read files can download them and see them in previews."
+            } else {
+                "Callers search, list folders and see thumbnails, but can't download files or \
+                 preview them."
+            }))
+            .child(self.web_pages(s, cx))
+            .child(heading("Ways to sign in"))
+            .child(check(
+                "fsd-http-login",
+                h.os_login,
+                "This computer's user names and passwords (only from this computer)",
+                |s| s.http.os_login = !s.http.os_login,
+                cx,
+            ))
+            .child(self.token_row(h.token, cx))
+            .children(self.new_token_box(cx))
+            .child(self.account_row(s.http_user.as_deref(), cx))
+            .child(check(
+                "fsd-http-all",
+                h.sign_in_for_all,
+                "Sign in to search and read files too, not only to change them",
+                |s| s.http.sign_in_for_all = !s.http.sign_in_for_all,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(http_words(&h, s.http_user.is_some())),
+            );
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().pt_2().text_color(t.muted).child("HTTP server"))
+            .child(heading("HTTP server"))
             .child(check(
                 "fsd-http",
                 h.on,
-                "Answer over HTTP: its web page, and its API for scripts and other apps",
+                "Answer over HTTP",
                 |s| s.http.on = !s.http.on,
                 cx,
             ))
-            .when(h.on, |d| {
-                d.child(
+            .child(
+                div()
+                    .pl_6()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child("Its web page, and its API for scripts and other apps."),
+            )
+            .when(h.on, |d| d.child(inner))
+    }
+
+    /// The web pages Ferry Service serves in place of its own: a folder of the user's, or none.
+    fn web_pages(&self, s: &FsdSettings, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().text_color(t.muted).child("Custom web pages"))
+                    .child(icon_button(
+                        "fsd-web-pick",
+                        Icon::FolderPlus,
+                        if s.web_dir.is_some() {
+                            "Serve another folder of web pages…"
+                        } else {
+                            "Serve a folder of web pages…"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.serve_folder(cx)),
+                    )),
+            )
+            .child(div().text_xs().text_color(t.muted).child(
+                "Ferry Service serves the folder's index.html and the files beside it at its HTTP \
+                 address, without signing in: put nothing there you wouldn't show anyone who can \
+                 reach it.",
+            ))
+            .children(s.web_dir.as_ref().map(|dir| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .hover(|s| s.bg(t.hover))
+                    .child(path_link("fsd-web-path", dir, false, cx).flex_1())
+                    .child(icon_button(
+                        "fsd-web-stop",
+                        Icon::Close,
+                        "Stop serving this folder: its own web page comes back",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.change(|s| s.web_dir = None, cx)),
+                    ))
+            }))
+    }
+
+    /// fsd's own user name and password as a way to sign in: the user there is, with Change and
+    /// Remove, or the fields to set one.
+    fn account_row(&self, user: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .py_1()
+            .child(crate::widgets::sized_icon(
+                if user.is_some() {
+                    Icon::Check
+                } else {
+                    Icon::Blank
+                },
+                16.,
+                t.accent,
+            ))
+            .child(div().flex_1().child(match user {
+                Some(u) => format!("A user name and password of its own: {u}"),
+                None => "A user name and password of its own: none yet".to_string(),
+            }))
+            .when(user.is_some() && !self.search.changing_account, |d| {
+                d.child(word_button(
+                    "fsd-account-change",
+                    None,
+                    "Change…",
+                    false,
+                    t,
+                    cx.listener(|this, _, window, cx| {
+                        this.search.changing_account = true;
+                        if let Some([(f, _), _]) = &this.search.account {
+                            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(word_button(
+                    "fsd-account-remove",
+                    None,
+                    "Remove…",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.ask_remove_account(cx)),
+                ))
+            });
+        let fields = self
+            .search
+            .account
+            .as_ref()
+            .filter(|_| user.is_none() || self.search.changing_account)
+            .map(|[(name, _), (password, _)]| {
+                crate::text_field::tab_between(
                     div()
+                        .pl_6()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child("Port")
-                        .children(port.map(|f| div().w(px(80.)).child(f)))
-                        .child(div().text_xs().text_color(t.muted).child("Enter to save"))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .id("fsd-http-address")
-                                .cursor_pointer()
-                                .text_color(t.accent)
-                                .hover(|d| d.underline())
-                                .child(address.clone())
-                                .on_click(move |_, _, cx| {
-                                    cx.open_url(&address);
-                                }),
-                        ),
+                        .child(div().w(px(160.)).child(name.clone()))
+                        .child(div().w(px(160.)).child(password.clone()))
+                        .child(word_button(
+                            "fsd-account-save",
+                            None,
+                            "Save",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.save_account(cx)),
+                        ))
+                        .when(self.search.changing_account, |d| {
+                            d.child(word_button(
+                                "fsd-account-cancel",
+                                None,
+                                "Cancel",
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| this.stop_changing_account(cx)),
+                            ))
+                        }),
+                    vec![name.clone(), password.clone()],
                 )
-                .child(check(
-                    "fsd-http-network",
-                    h.network,
-                    "Let other devices on the network reach it",
-                    |s| s.http.network = !s.http.network,
-                    cx,
-                ))
-                .child(div().pt_2().text_color(t.muted).child("Ways to sign in"))
-                .child(check(
-                    "fsd-http-login",
-                    h.os_login,
-                    "This computer's user names and passwords (only from this computer)",
-                    |s| s.http.os_login = !s.http.os_login,
-                    cx,
-                ))
-                .child(self.token_row(h.token, cx))
-                .children(self.new_token_box(cx))
-                .child(check(
-                    "fsd-http-all",
-                    h.sign_in_for_all,
-                    "Sign in to search and read files too, not only to change them",
-                    |s| s.http.sign_in_for_all = !s.http.sign_in_for_all,
-                    cx,
-                ))
-                .child(div().text_xs().text_color(t.muted).child(http_words(&h)))
-            })
+            });
+        div().flex().flex_col().child(row).children(fields).child(
+            div().pl_6().text_xs().text_color(t.muted).child(
+                "For browsers and apps that ask for a user name and password, from any device \
+                 that reaches it. Only the password's hash is kept.",
+            ),
+        )
     }
 
     /// The token as a way to sign in: whether there's one, and Create, or Replace and Remove.
@@ -1292,14 +1457,15 @@ impl SettingsView {
     }
 }
 
-/// What the HTTP settings come to: who can do what, and what's missing for it.
-fn http_words(h: &svc::FsdHttp) -> String {
+/// What the HTTP settings come to: who can do what, and what's missing for it. `account`: fsd
+/// has a user name and password of its own.
+fn http_words(h: &svc::FsdHttp, account: bool) -> String {
     let who = if h.network {
         "Anyone on the network"
     } else {
         "Anyone using this computer"
     };
-    let mut words = match (h.sign_in_for_all, h.os_login || h.token) {
+    let mut words = match (h.sign_in_for_all, h.os_login || h.token || account) {
         (true, false) => {
             return "No way to sign in is set up, so it refuses everything. Turn one on above."
                 .into()
@@ -1317,29 +1483,21 @@ fn http_words(h: &svc::FsdHttp) -> String {
         (true, true) => "Only this computer reaches it, and has to sign in.".into(),
     };
     if h.network {
-        words += if h.token {
-            " The token isn't encrypted on the way: use it only on a network you trust."
-        } else {
-            " Other devices can sign in only with a token."
+        words += match (h.token, account) {
+            (false, false) => " Other devices can sign in only with a token or its own password.",
+            (true, false) => {
+                " The token isn't encrypted on the way: use it only on a network you trust."
+            }
+            (false, true) => {
+                " The password isn't encrypted on the way: use it only on a network you trust."
+            }
+            (true, true) => {
+                " The token and password aren't encrypted on the way: use them only on a network \
+                 you trust."
+            }
         };
     }
     words
-}
-
-fn about(a: &svc::FsdDaemon) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let mut line = format!(
-        "Ferry Service {}, process {}, running for {}",
-        a.version,
-        a.pid,
-        svc::running_for(a.started_secs, now)
-    );
-    if a.system_service {
-        line.push_str(", for every user");
-    }
-    line
 }
 
 /// On macOS, what Ferry's fsd service needs to search the folders macOS keeps it out of, until it
@@ -1363,20 +1521,28 @@ mod tests {
 
     #[test]
     fn the_http_settings_say_who_can_sign_in() {
+        let words = |network, sign_in_for_all, os_login, token, account| {
+            http_words(
+                &svc::FsdHttp {
+                    network,
+                    sign_in_for_all,
+                    os_login,
+                    token,
+                    ..Default::default()
+                },
+                account,
+            )
+        };
         let h = |network, sign_in_for_all, os_login, token| {
-            http_words(&svc::FsdHttp {
-                network,
-                sign_in_for_all,
-                os_login,
-                token,
-                ..Default::default()
-            })
+            words(network, sign_in_for_all, os_login, token, false)
         };
         assert!(h(true, true, false, false).contains("refuses everything"));
         assert!(h(false, false, false, false).contains("Nobody can change them"));
-        // A password isn't taken from another device.
-        assert!(h(true, true, true, false).contains("only with a token"));
+        // This computer's passwords aren't taken from another device; fsd's own one is.
+        assert!(h(true, true, true, false).contains("only with a token or its own password"));
         assert!(h(true, true, false, true).contains("isn't encrypted"));
+        assert!(words(true, true, false, false, true).contains("password isn't encrypted"));
+        assert!(!words(false, true, false, false, true).contains("refuses everything"));
         assert_eq!(
             h(false, true, true, false),
             "Only this computer reaches it, and has to sign in."

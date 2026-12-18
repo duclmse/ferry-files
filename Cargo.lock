@@ -2166,6 +2166,7 @@ dependencies = [
 name = "ferry-core"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "base64 0.23.1",
  "blake3",
  "chrono",
@@ -2565,6 +2566,7 @@ dependencies = [
 name = "fs-protocol"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "postcard",
  "serde",
  "serde_json",

@@ -121,7 +121,8 @@ struct SignIn {
     required: bool,
     /// A bearer token is set.
     token: bool,
-    /// A user name and password of this computer are taken (`api.os_login`).
+    /// A user name and password are taken: this computer's (`api.os_login`) or fsd's own
+    /// (`api.http_user`).
     password: bool,
 }
 
@@ -148,6 +149,11 @@ impl Who {
             Caller::Token => Who {
                 who: "token",
                 name: None,
+                may_change: true,
+            },
+            Caller::Account(name) => Who {
+                who: "account",
+                name: Some(name.clone()),
                 may_change: true,
             },
             Caller::User(u) => Who {
@@ -774,7 +780,7 @@ async fn session_post(
     if matches!(caller, crate::api::auth::Caller::Anonymous) {
         return api_error(
             StatusCode::UNAUTHORIZED,
-            "sign in: send the bearer token, or a user name and password of this computer",
+            "sign in: send the bearer token, or a user name and password",
         )
         .into_response();
     }

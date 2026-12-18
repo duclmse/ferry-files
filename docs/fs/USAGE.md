@@ -472,6 +472,33 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
   with only the `auth` and `account` lines you want and set
   `pam_service = "fsd"`.
 
+#### A user of fsd's own
+
+```toml
+[api]
+http_user          = "ferry"
+http_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$…"
+```
+
+A user name and password that only fsd knows, for a client that can't keep a
+token: HTTP Basic (`curl -u ferry …`), gRPC's `authorization: Basic …`
+metadata, or the web page's sign-in. It may do what the token may, and is
+taken from any address as the token is, so use TLS (below) off a trusted
+network. The file keeps the password's argon2 hash only; Ferry writes it from
+Settings > Search. The two keys go together.
+
+#### Downloads
+
+```toml
+[api]
+downloads = false
+```
+
+REST and gRPC then search, list folders, describe files (`HEAD /fs/read`) and
+show thumbnails, but refuse their contents: `GET /fs/read` of a file (403) and
+`ReadFile` (`PERMISSION_DENIED`). The web page's previews read files the same
+way, so they stop too. On by default.
+
 #### TLS
 
 ```sh

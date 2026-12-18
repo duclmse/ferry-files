@@ -93,6 +93,18 @@ pub(super) async fn ensure_vacant(path: &Path) -> Result<(), (StatusCode, Json<E
     }
 }
 
+/// `api.downloads = false`: files are found and listed, never handed out.
+pub(super) fn downloads_off() -> (StatusCode, Json<ErrorBody>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(ErrorBody {
+            error: "downloads are off: to turn them on, set downloads = true under [api] in \
+                    fsd's config"
+                .into(),
+        }),
+    )
+}
+
 pub(super) fn not_found(msg: impl Into<String>) -> (StatusCode, Json<ErrorBody>) {
     (StatusCode::NOT_FOUND, Json(ErrorBody { error: msg.into() }))
 }

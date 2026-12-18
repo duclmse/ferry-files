@@ -361,9 +361,35 @@ pub struct ApiConfig {
     /// The PAM service that checks `os_login` passwords (`/etc/pam.d/…`).
     #[serde(default = "default_pam_service")]
     pub pam_service: String,
+
+    /// Whether REST and gRPC hand out files' contents (`/fs/read`, `ReadFile`). Off, they
+    /// search, list and show thumbnails only.
+    #[serde(default = "default_true")]
+    pub downloads: bool,
+
+    /// A user name of fsd's own, which REST and gRPC take with the password whose hash is
+    /// `http_password_hash` (HTTP Basic, or gRPC's `authorization` metadata), from anywhere as
+    /// the token is. It may do what the token does. Both set, or neither.
+    #[serde(default)]
+    pub http_user: Option<String>,
+    /// The argon2 hash of `http_user`'s password (`fs_protocol::password`): only the hash is
+    /// kept, as `/fs/read` can serve this file back.
+    #[serde(default)]
+    pub http_password_hash: Option<String>,
 }
 
 impl ApiConfig {
+    /// fsd's own user, when its name and password are both set: the name and the password's
+    /// hash.
+    pub fn account(&self) -> Option<(&str, &str)> {
+        let user = self.http_user.as_deref().filter(|u| !u.is_empty())?;
+        let hash = self
+            .http_password_hash
+            .as_deref()
+            .filter(|h| !h.is_empty())?;
+        Some((user, hash))
+    }
+
     /// The certificate and key REST and gRPC serve TLS with, when both are set.
     pub fn tls(&self) -> Option<(PathBuf, PathBuf)> {
         Some((self.tls_cert.clone()?, self.tls_key.clone()?))
@@ -432,6 +458,9 @@ impl Default for ApiConfig {
             tls_key: None,
             terminal: false,
             pam_service: default_pam_service(),
+            downloads: true,
+            http_user: None,
+            http_password_hash: None,
         }
     }
 }
@@ -798,6 +827,25 @@ pub fn validate(cfg: &Config) -> Vec<String> {
                 p.display()
             ));
         }
+    }
+    let user = cfg.api.http_user.as_deref().is_some_and(|u| !u.is_empty());
+    let hash = cfg
+        .api
+        .http_password_hash
+        .as_deref()
+        .is_some_and(|h| !h.is_empty());
+    if user != hash {
+        errors.push(
+            "api.http_user and api.http_password_hash go together: set both or neither".into(),
+        );
+    }
+    if cfg
+        .api
+        .http_user
+        .as_deref()
+        .is_some_and(|u| u.contains(':'))
+    {
+        errors.push("api.http_user can't hold a colon (HTTP Basic splits at the first)".into());
     }
     if cfg.api.os_login && cfg.api.pam_service.trim().is_empty() {
         errors.push("api.pam_service is empty: name a PAM service, such as \"login\"".into());

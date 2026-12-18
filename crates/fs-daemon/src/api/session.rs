@@ -26,8 +26,8 @@ const MOST: usize = 1024;
 
 struct Session {
     caller: Caller,
-    /// The token's digest when it began, for a token's session: a new token
-    /// ends it.
+    /// The token's digest when it began, for a token's session (fsd's own
+    /// user's password hash, for its): a new token or password ends it.
     token_hash: Option<String>,
     used: Instant,
 }
@@ -44,6 +44,8 @@ pub static SESSIONS: LazyLock<Sessions> = LazyLock::new(|| Sessions {
 pub struct Now<'a> {
     pub token_hash: Option<&'a str>,
     pub os_login: bool,
+    /// fsd's own user's password hash: a new password ends its sessions.
+    pub account_hash: Option<&'a str>,
 }
 
 impl Sessions {
@@ -67,8 +69,12 @@ impl Sessions {
         map.insert(
             id.clone(),
             Session {
+                token_hash: match &caller {
+                    Caller::Account(_) => now.account_hash,
+                    _ => now.token_hash,
+                }
+                .map(str::to_owned),
                 caller,
-                token_hash: now.token_hash.map(str::to_owned),
                 used: Instant::now(),
             },
         );
@@ -84,6 +90,9 @@ impl Sessions {
             && match s.caller {
                 Caller::Token => {
                     s.token_hash.is_some() && s.token_hash.as_deref() == now.token_hash
+                }
+                Caller::Account(_) => {
+                    s.token_hash.is_some() && s.token_hash.as_deref() == now.account_hash
                 }
                 Caller::User(_) => now.os_login,
                 Caller::Anonymous => false,
@@ -144,6 +153,7 @@ mod tests {
     const NOW: Now = Now {
         token_hash: Some("abc"),
         os_login: false,
+        account_hash: Some("hash"),
     };
 
     #[test]
@@ -156,7 +166,7 @@ mod tests {
         assert!(sessions.find("other", &NOW).is_none());
         let changed = Now {
             token_hash: Some("def"),
-            os_login: false,
+            ..NOW
         };
         assert!(sessions.find(&id, &changed).is_none());
         // Ended for good: the old token back doesn't bring it back.
@@ -164,6 +174,20 @@ mod tests {
         let id = sessions.start(Caller::Token, &NOW);
         sessions.end(&id);
         assert!(sessions.find(&id, &NOW).is_none());
+    }
+
+    #[test]
+    fn an_accounts_session_ends_with_a_new_password() {
+        let sessions = Sessions {
+            map: Mutex::new(HashMap::new()),
+        };
+        let id = sessions.start(Caller::Account("ann".into()), &NOW);
+        assert!(matches!(sessions.find(&id, &NOW), Some(Caller::Account(_))));
+        let changed = Now {
+            account_hash: Some("other"),
+            ..NOW
+        };
+        assert!(sessions.find(&id, &changed).is_none());
     }
 
     #[test]

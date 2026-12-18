@@ -133,10 +133,11 @@ fn warn_if_shut(api: &ApiConfig, what: &str) {
     if api.auth_mode == crate::config::AuthMode::All
         && api.auth_token_hash.is_none()
         && !api.os_login
+        && api.account().is_none()
     {
         tracing::warn!(
             "{what}: every call needs a sign-in and none is set up. Set api.auth_token_hash \
-             (`fsd generate-token`) or api.os_login = true, or api.auth_mode = \"writes\" to let \
+             (`fsd generate-token`), api.os_login = true or api.http_user, or api.auth_mode = \"writes\" to let \
              anyone search and read"
         );
     }

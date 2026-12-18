@@ -68,7 +68,7 @@ pub(super) async fn head_handler(
 // ---------------------------------------------------------------------------
 
 pub(super) async fn read_handler(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     Query(params): Query<PathParam>,
     req_headers: axum::http::HeaderMap,
 ) -> Response {
@@ -89,6 +89,9 @@ pub(super) async fn read_handler(
         }
         Err(e) => return internal(e.to_string()).into_response(),
     };
+    if !state.config.read().await.api.downloads {
+        return super::common::downloads_off().into_response();
+    }
 
     let mut file = match tokio::fs::File::open(&path).await {
         Ok(f) => f,

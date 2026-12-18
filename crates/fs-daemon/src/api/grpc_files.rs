@@ -97,6 +97,11 @@ impl FileSearchService {
         request: Request<ReadFileRequest>,
     ) -> Result<Response<ReceiverStream<Result<FileChunk>>>> {
         self.may_read(&request).await?;
+        if !self.config.read().await.api.downloads {
+            return Err(Status::permission_denied(
+                "downloads are off: to turn them on, set downloads = true under [api] in fsd's config",
+            ));
+        }
         let req = request.into_inner();
         let path = read_path(&req.path)?;
         let mut file = tokio::fs::File::open(&path)

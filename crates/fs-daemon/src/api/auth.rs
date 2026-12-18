@@ -1,8 +1,8 @@
-//! Who is calling REST and gRPC: a client with the bearer token, a user of
-//! this computer who signed in with their password (`api.os_login`), or
-//! nobody in particular.
+//! Who is calling REST and gRPC: a client with the bearer token, fsd's own
+//! user with its password (`api.http_user`), a user of this computer who
+//! signed in with their password (`api.os_login`), or nobody in particular.
 //!
-//! The token may do anything. A signed-in administrator (or the account fsd
+//! The token and fsd's own user may do anything. A signed-in administrator (or the account fsd
 //! runs as) may too; any other user may only search, read the stats and
 //! watch paths, and follow change notices, and doesn't see other users'
 //! home folders (`api/privacy.rs`). Passwords are taken only from this
@@ -44,6 +44,8 @@ pub enum Caller {
     Anonymous,
     Token,
     User(Arc<Login>),
+    /// fsd's own user (`api.http_user`), by its name: as the token.
+    Account(String),
 }
 
 impl Caller {
@@ -82,9 +84,10 @@ impl Denied {
     fn message(&self, s: &AuthSettings) -> String {
         match self {
             Denied::NoTokenConfigured => {
-                "this is disabled: set api.auth_token_hash, or api.os_login = true".into()
+                "this is disabled: set api.auth_token_hash, api.http_user, or api.os_login = true"
+                    .into()
             }
-            Denied::Missing if s.os_login => {
+            Denied::Missing if s.os_login || s.account.is_some() => {
                 "sign in: send the bearer token, or a user name and password of this computer"
                     .into()
             }
@@ -148,6 +151,8 @@ pub struct AuthSettings {
     /// doesn't travel in the clear.
     tls: bool,
     login: Settings,
+    /// fsd's own user: its name and its password's hash.
+    account: Option<(String, String)>,
 }
 
 impl AuthSettings {
@@ -157,6 +162,7 @@ impl AuthSettings {
         crate::api::session::Now {
             token_hash: self.token_hash.as_deref(),
             os_login: self.os_login,
+            account_hash: self.account.as_ref().map(|a| a.1.as_str()),
         }
     }
 
@@ -167,7 +173,7 @@ impl AuthSettings {
         (
             self.mode == AuthMode::All,
             self.token_hash.is_some(),
-            self.os_login,
+            self.os_login || self.account.is_some(),
         )
     }
 }
@@ -183,6 +189,44 @@ impl From<&ApiConfig> for AuthSettings {
                 pam_service: api.pam_service.clone(),
                 admin_group: api.admin_group.clone(),
             },
+            account: api.account().map(|(u, h)| (u.to_owned(), h.to_owned())),
+        }
+    }
+}
+
+impl AuthSettings {
+    /// Whether `user` is fsd's own user's name.
+    fn is_account(&self, user: &str) -> bool {
+        self.account.as_ref().is_some_and(|(name, _)| name == user)
+    }
+}
+
+/// The last password fsd's own user signed in with, as a digest with the hash it matched, so a
+/// client sending it on every call isn't checked with argon2 (slow on purpose) each time.
+struct AccountMemory(std::sync::Mutex<Option<(String, blake3::Hash)>>);
+
+static ACCOUNT: AccountMemory = AccountMemory(std::sync::Mutex::new(None));
+
+impl AccountMemory {
+    fn digest(user: &str, password: &str) -> blake3::Hash {
+        blake3::hash(format!("{user}\0{password}").as_bytes())
+    }
+
+    /// Whether `user` signed in with `password` against the hash set now.
+    fn remembered(&self, s: &AuthSettings, user: &str, password: &str) -> bool {
+        let Some((_, hash)) = &s.account else {
+            return false;
+        };
+        let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // blake3::Hash compares in constant time.
+        seen.as_ref()
+            .is_some_and(|(h, d)| h == hash && *d == Self::digest(user, password))
+    }
+
+    fn remember(&self, s: &AuthSettings, user: &str, password: &str) {
+        if let Some((_, hash)) = &s.account {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((hash.clone(), Self::digest(user, password)));
         }
     }
 }
@@ -296,6 +340,15 @@ fn identify(s: &AuthSettings, header: Option<&str>, loopback: bool) -> Identifie
         Presented::Nothing => Ok(Caller::Anonymous),
         Presented::Bearer(token) => check(s.token_hash.as_deref(), &token).map(|()| Caller::Token),
         Presented::Malformed => Err(Denied::Malformed),
+        // fsd's own user, from anywhere: its password is fsd's alone, as the token is.
+        Presented::Basic { user, password } if s.is_account(&user) => {
+            if ACCOUNT.remembered(s, &user, &password) {
+                Ok(Caller::Account(user))
+            } else {
+                return Identified::Check { user, password };
+            }
+        }
+        Presented::Basic { .. } if !s.os_login && s.account.is_some() => Err(Denied::BadLogin),
         Presented::Basic { .. } if !s.os_login => Err(Denied::LoginOff),
         Presented::Basic { .. } if !loopback && !s.tls => Err(Denied::NotLoopback),
         Presented::Basic { user, password } => {
@@ -308,8 +361,16 @@ fn identify(s: &AuthSettings, header: Option<&str>, loopback: bool) -> Identifie
     Identified::Done(caller)
 }
 
-/// Checks a password with the system. Blocking.
+/// Checks a password with the system, or fsd's own user's against its hash. Blocking.
 fn login(s: &AuthSettings, user: &str, password: &str) -> Result<Caller, Denied> {
+    if let Some((_, hash)) = s.account.as_ref().filter(|_| s.is_account(user)) {
+        return if fs_protocol::password::verify(password, hash) {
+            ACCOUNT.remember(s, user, password);
+            Ok(Caller::Account(user.to_owned()))
+        } else {
+            Err(Denied::BadLogin)
+        };
+    }
     LOGINS
         .verify(user, password, &s.login)
         .map(Caller::User)
@@ -336,10 +397,10 @@ fn admitted(s: &AuthSettings, caller: Caller) -> Result<Caller, Denied> {
 /// administrator, in every `api.auth_mode`.
 fn may_change(s: &AuthSettings, caller: &Caller) -> Result<(), Denied> {
     match caller {
-        Caller::Token => Ok(()),
+        Caller::Token | Caller::Account(_) => Ok(()),
         Caller::User(_) if caller.limited() => Err(Denied::NotAdmin),
         Caller::User(_) => Ok(()),
-        Caller::Anonymous if s.token_hash.is_none() && !s.os_login => {
+        Caller::Anonymous if s.token_hash.is_none() && !s.os_login && s.account.is_none() => {
             Err(Denied::NoTokenConfigured)
         }
         Caller::Anonymous => Err(Denied::Missing),
@@ -379,7 +440,7 @@ fn deny_rest(s: &AuthSettings, by_page: bool, denied: Denied) -> Response {
     };
     let mut response = (status, Json(body)).into_response();
     if status == StatusCode::UNAUTHORIZED {
-        let challenge = if s.os_login && !by_page {
+        let challenge = if (s.os_login || s.account.is_some()) && !by_page {
             "Basic realm=\"fsd\", charset=\"UTF-8\""
         } else {
             "Bearer realm=\"fsd\""
@@ -675,6 +736,36 @@ mod tests {
             done(identify(&on, Some("Bearer wrong"), true)).unwrap_err(),
             Denied::BadToken
         );
+    }
+
+    #[test]
+    fn fsds_own_user_signs_in_from_anywhere_with_its_password() {
+        let s = AuthSettings::from(&ApiConfig {
+            http_user: Some("ferry".into()),
+            http_password_hash: Some(fs_protocol::password::hash("pw").unwrap()),
+            ..ApiConfig::default()
+        });
+        let Identified::Check { user, password } = identify(&s, Some(&basic("ferry", "pw")), false)
+        else {
+            panic!("a password the hash has to check");
+        };
+        assert!(matches!(
+            login(&s, &user, &password),
+            Ok(Caller::Account(_))
+        ));
+        // Remembered now, so the next call isn't hashed again.
+        assert!(matches!(
+            done(identify(&s, Some(&basic("ferry", "pw")), false)),
+            Ok(Caller::Account(_))
+        ));
+        assert!(may_change(&s, &Caller::Account("ferry".into())).is_ok());
+        assert_eq!(login(&s, "ferry", "wrong").unwrap_err(), Denied::BadLogin);
+        // Another name, with passwords of this computer off.
+        assert_eq!(
+            done(identify(&s, Some(&basic("ann", "pw")), true)).unwrap_err(),
+            Denied::BadLogin
+        );
+        assert!(s.sign_in().2, "/health says a password is taken");
     }
 
     #[test]

@@ -10,6 +10,8 @@ serde    = { workspace = true }
 # on this crate and shouldn't pull in the rest of tokio.
 tokio    = { version = "1", features = ["net", "io-util"] }
 postcard = { version = "1", features = ["alloc"] }
+# The password of fsd's own HTTP user: Ferry hashes it, fsd checks it (`password`).
+argon2   = { version = "0.5", features = ["std"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }

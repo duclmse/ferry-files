@@ -437,6 +437,10 @@ pub struct FsdSettings {
     /// Its HTTP API: whether it runs, its port, who may reach it, how they sign in.
     #[serde(default)]
     pub http: FsdHttp,
+    /// The name of fsd's own user (`api.http_user`), when it has one with a password. Read
+    /// only: `set_account` and `remove_account` change it.
+    #[serde(default)]
+    pub http_user: Option<String>,
 }
 
 /// fsd's HTTP API, as Settings > Search shows it.
@@ -460,6 +464,13 @@ pub struct FsdHttp {
     /// it.
     #[serde(default)]
     pub token: bool,
+    /// Files' contents are handed out (`api.downloads`), not only their names and thumbnails.
+    #[serde(default = "yes")]
+    pub downloads: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for FsdHttp {
@@ -471,6 +482,7 @@ impl Default for FsdHttp {
             sign_in_for_all: true,
             os_login: false,
             token: false,
+            downloads: true,
         }
     }
 }
@@ -498,6 +510,9 @@ fn http_in(api: Option<&toml_edit::Item>) -> FsdHttp {
         token: get("auth_token_hash")
             .and_then(toml_edit::Item::as_str)
             .is_some_and(|h| !h.is_empty()),
+        downloads: get("downloads")
+            .and_then(toml_edit::Item::as_bool)
+            .unwrap_or(usual.downloads),
     }
 }
 
@@ -620,6 +635,7 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .map(|p| app_path(Path::new(p))),
         web_address: web_address(api),
         http: http_in(api),
+        http_user: account_in(api),
     })
 }
 
@@ -749,6 +765,80 @@ fn save_token(hash: Option<&str>) -> Result<FsdSaved, String> {
     })
 }
 
+/// The name of fsd's own user in `api`, when both it and its password's hash are there.
+fn account_in(api: Option<&toml_edit::Item>) -> Option<String> {
+    let get = |k: &str| {
+        api.and_then(|a| a.get(k))
+            .and_then(toml_edit::Item::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    get("http_password_hash")?;
+    get("http_user").map(str::to_owned)
+}
+
+/// `text` with fsd's own user `account` (a name and its password's hash), or with none.
+fn with_account(text: &str, account: Option<(&str, &str)>) -> Result<String, String> {
+    let mut doc = parse(text)?;
+    match account {
+        Some((user, hash)) => {
+            let api = api_table(&mut doc)?;
+            api["http_user"] = toml_edit::value(user);
+            api["http_password_hash"] = toml_edit::value(hash);
+        }
+        None => {
+            if let Some(api) = doc.get_mut("api").and_then(|a| a.as_table_like_mut()) {
+                api.remove("http_user");
+                api.remove("http_password_hash");
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// The hash fsd keeps for a password: argon2, salted, as `fs_protocol::password` checks it. The
+/// hash names its own parameters, so fsd reads it whatever its defaults are.
+fn password_hash(password: &str) -> Result<String, String> {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| format!("Can't make a salt: {e}"))?;
+    let salt = SaltString::encode_b64(&salt).map_err(|e| e.to_string())?;
+    argon2::Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| format!("Can't keep the password: {e}"))
+}
+
+/// The user name and password fsd takes over HTTP and gRPC besides the token, in place of the
+/// ones there were. The file keeps the password's hash alone.
+pub fn set_account(user: &str, password: &str) -> Result<FsdSaved, String> {
+    let user = user.trim();
+    if user.is_empty() {
+        return Err("Type a user name.".into());
+    }
+    if user.contains(':') {
+        return Err("A user name can't have a colon in it.".into());
+    }
+    if password.is_empty() {
+        return Err("Type a password.".into());
+    }
+    let hash = password_hash(password)?;
+    save_account(Some((user, &hash)))
+}
+
+/// Takes fsd's own user away: its name and password don't sign in any more.
+pub fn remove_account() -> Result<FsdSaved, String> {
+    save_account(None)
+}
+
+fn save_account(account: Option<(&str, &str)>) -> Result<FsdSaved, String> {
+    let text = with_account(&config_now()?, account)?;
+    store(&text)?;
+    Ok(FsdSaved {
+        settings: settings_in(&text)?,
+        note: apply(),
+    })
+}
+
 /// `text` with `s` in it, keeping the rest of the file, its comments and layout.
 fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
     use toml_edit::value;
@@ -820,6 +910,9 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         }
         if h.os_login != was.os_login {
             api["os_login"] = value(h.os_login);
+        }
+        if h.downloads != was.downloads {
+            api["downloads"] = value(h.downloads);
         }
     }
     // Tidying: once a day when on; turned off, written only where it was on.
@@ -1372,6 +1465,7 @@ mod tests {
             web_dir: None,
             web_address: String::new(),
             http: FsdHttp::default(),
+            http_user: None,
         };
         let out = with_settings(&text, &changed).unwrap();
         assert_eq!(
@@ -1386,6 +1480,7 @@ mod tests {
                 web_dir: None,
                 web_address: "http://127.0.0.1:7700/".into(),
                 http: FsdHttp::default(),
+                http_user: None,
             }
         );
         assert!(out.contains("tidy_interval_hours = 24"), "{out}");
@@ -1601,6 +1696,34 @@ mod tests {
     }
 
     #[test]
+    fn fsds_own_user_is_kept_with_its_passwords_hash_alone() {
+        let site = tempfile::tempdir().unwrap();
+        let text = config_text(&[site.path().to_path_buf()], site.path());
+        let s = settings_in(&text).unwrap();
+        assert_eq!(s.http_user, None);
+        assert!(s.http.downloads);
+        let hash = password_hash("open sesame").unwrap();
+        assert!(hash.starts_with("$argon2id$"), "{hash}");
+        let on = with_account(&text, Some(("ferry", &hash))).unwrap();
+        assert!(!on.contains("open sesame"));
+        let s = settings_in(&on).unwrap();
+        assert_eq!(s.http_user.as_deref(), Some("ferry"));
+        // Downloads turned off are written; the user stays.
+        let http = FsdHttp {
+            downloads: false,
+            ..s.http
+        };
+        let off = with_settings(&on, &FsdSettings { http, ..s }).unwrap();
+        assert!(off.contains("downloads = false"), "{off}");
+        let s = settings_in(&off).unwrap();
+        assert!(!s.http.downloads);
+        assert_eq!(s.http_user.as_deref(), Some("ferry"));
+        let gone = with_account(&off, None).unwrap();
+        assert_eq!(settings_in(&gone).unwrap().http_user, None);
+        assert!(!gone.contains("http_password_hash"));
+    }
+
+    #[test]
     fn settings_applied_at_startup_are_said_in_words() {
         let k = |a: &[&str]| later_words(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(k(&["api.rest_port"]), "the HTTP port");
@@ -1624,6 +1747,7 @@ mod tests {
             web_dir: None,
             web_address: String::new(),
             http: FsdHttp::default(),
+            http_user: None,
         };
         assert!(with_settings("", &s(&[]))
             .unwrap_err()
