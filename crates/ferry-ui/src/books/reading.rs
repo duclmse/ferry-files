@@ -106,7 +106,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::keys::key("ctrl-end", CaretBottom, at, cx),
     ]);
     // A Mac's, as in its text views: ⌘ to the line's ends (↑ and ↓: the chapter's), ⌥ by words
-    // and paragraphs, and Ctrl-A and Ctrl-E. Elsewhere Ctrl-↑ and Ctrl-↓ go by paragraphs.
+    // and paragraphs, and Ctrl-A and Ctrl-E. Elsewhere Ctrl-↑ and Ctrl-↓ go by paragraphs, and
+    // Alt does what ⌘ does on a Mac.
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         crate::keys::key("cmd-left", CaretLineStart, at, cx),
@@ -124,6 +125,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         crate::keys::key("ctrl-up", CaretParagraphUp, at, cx),
         crate::keys::key("ctrl-down", CaretParagraphDown, at, cx),
+        crate::keys::key("alt-left", CaretLineStart, at, cx),
+        crate::keys::key("alt-right", CaretLineEnd, at, cx),
+        crate::keys::key("alt-up", CaretTop, at, cx),
+        crate::keys::key("alt-down", CaretBottom, at, cx),
     ]);
     // ⇧ with those keys selects, with a caret or a selection, which may go over several
     // paragraphs (and so out of typing).
@@ -155,6 +160,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
         cx.bind_keys([
             crate::keys::key("shift-ctrl-up", SelectParagraphUp, at, cx),
             crate::keys::key("shift-ctrl-down", SelectParagraphDown, at, cx),
+            crate::keys::key("shift-alt-left", SelectLineStart, at, cx),
+            crate::keys::key("shift-alt-right", SelectLineEnd, at, cx),
+            crate::keys::key("shift-alt-up", SelectTop, at, cx),
+            crate::keys::key("shift-alt-down", SelectBottom, at, cx),
         ]);
     }
     let at = Some(BOOK);

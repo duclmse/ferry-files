@@ -108,6 +108,21 @@ pub fn bind_keys(cx: &mut App) {
         crate::keys::key("ctrl-e", End, Some(CONTEXT), cx),
         crate::keys::key("ctrl-k", DeleteToEnd, Some(CONTEXT), cx),
     ]);
+    // Elsewhere Alt does what ⌘ does on a Mac (Ctrl is by words there, above).
+    if !cfg!(target_os = "macos") {
+        cx.bind_keys([
+            crate::keys::key("alt-left", Home, Some(CONTEXT), cx),
+            crate::keys::key("alt-right", End, Some(CONTEXT), cx),
+            crate::keys::key("alt-up", Home, Some(CONTEXT), cx),
+            crate::keys::key("alt-down", End, Some(CONTEXT), cx),
+            crate::keys::key("shift-alt-left", SelectHome, Some(CONTEXT), cx),
+            crate::keys::key("shift-alt-right", SelectEnd, Some(CONTEXT), cx),
+            crate::keys::key("shift-alt-up", SelectHome, Some(CONTEXT), cx),
+            crate::keys::key("shift-alt-down", SelectEnd, Some(CONTEXT), cx),
+            crate::keys::key("alt-backspace", DeleteToStart, Some(CONTEXT), cx),
+            crate::keys::key("alt-delete", DeleteToEnd, Some(CONTEXT), cx),
+        ]);
+    }
 }
 
 /// Makes `el` a form whose `fields` (those shown, in the order shown) Tab and Shift-Tab move

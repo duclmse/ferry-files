@@ -132,21 +132,15 @@ pub fn bind_keys(cx: &mut App) {
         crate::keys::key("shift-down", SelectDown, c, cx),
         crate::keys::key("shift-home", SelectHome, c, cx),
         crate::keys::key("shift-end", SelectEnd, c, cx),
-        crate::keys::key("alt-left", WordLeft, c, cx),
-        crate::keys::key("alt-right", WordRight, c, cx),
         crate::keys::key("ctrl-left", WordLeft, c, cx),
         crate::keys::key("ctrl-right", WordRight, c, cx),
-        crate::keys::key("shift-alt-left", SelectWordLeft, c, cx),
-        crate::keys::key("shift-alt-right", SelectWordRight, c, cx),
         crate::keys::key("shift-ctrl-left", SelectWordLeft, c, cx),
         crate::keys::key("shift-ctrl-right", SelectWordRight, c, cx),
         crate::keys::key("shift-secondary-home", SelectDocStart, c, cx),
         crate::keys::key("shift-secondary-end", SelectDocEnd, c, cx),
         crate::keys::key("shift-secondary-up", SelectDocStart, c, cx),
         crate::keys::key("shift-secondary-down", SelectDocEnd, c, cx),
-        crate::keys::key("alt-backspace", DeleteWordLeft, c, cx),
         crate::keys::key("ctrl-backspace", DeleteWordLeft, c, cx),
-        crate::keys::key("alt-delete", DeleteWordRight, c, cx),
         crate::keys::key("ctrl-delete", DeleteWordRight, c, cx),
         crate::keys::key("secondary-a", SelectAll, c, cx),
         crate::keys::key("backspace", Backspace, c, cx),
@@ -162,16 +156,35 @@ pub fn bind_keys(cx: &mut App) {
         crate::keys::key("secondary-y", Redo, c, cx),
         crate::keys::key("escape", Close, c, cx),
     ]);
-    // On a Mac, ⌘← and ⌘→ go to the line's ends and ⌘⌫ deletes back to its start (elsewhere
-    // Ctrl with them is by words, above).
+    // On a Mac, ⌥ is by words, ⌘← and ⌘→ go to the line's ends and ⌘⌫ deletes back to its
+    // start. Elsewhere Ctrl is by words (above), and Alt does what ⌘ does on a Mac.
     #[cfg(target_os = "macos")]
     cx.bind_keys([
+        crate::keys::key("alt-left", WordLeft, c, cx),
+        crate::keys::key("alt-right", WordRight, c, cx),
+        crate::keys::key("shift-alt-left", SelectWordLeft, c, cx),
+        crate::keys::key("shift-alt-right", SelectWordRight, c, cx),
+        crate::keys::key("alt-backspace", DeleteWordLeft, c, cx),
+        crate::keys::key("alt-delete", DeleteWordRight, c, cx),
         crate::keys::key("cmd-left", Home, c, cx),
         crate::keys::key("cmd-right", End, c, cx),
         crate::keys::key("shift-cmd-left", SelectHome, c, cx),
         crate::keys::key("shift-cmd-right", SelectEnd, c, cx),
         crate::keys::key("cmd-backspace", DeleteLineLeft, c, cx),
     ]);
+    if !cfg!(target_os = "macos") {
+        cx.bind_keys([
+            crate::keys::key("alt-left", Home, c, cx),
+            crate::keys::key("alt-right", End, c, cx),
+            crate::keys::key("alt-up", DocStart, c, cx),
+            crate::keys::key("alt-down", DocEnd, c, cx),
+            crate::keys::key("shift-alt-left", SelectHome, c, cx),
+            crate::keys::key("shift-alt-right", SelectEnd, c, cx),
+            crate::keys::key("shift-alt-up", SelectDocStart, c, cx),
+            crate::keys::key("shift-alt-down", SelectDocEnd, c, cx),
+            crate::keys::key("alt-backspace", DeleteLineLeft, c, cx),
+        ]);
+    }
     // Keys that work in the find widget too. The text's own keys (arrows, Undo…) are bound in
     // CONTEXT only, which the find widget isn't in, so its fields keep them.
     for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {

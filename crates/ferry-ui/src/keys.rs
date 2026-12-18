@@ -944,6 +944,151 @@ mod tests {
     }
 
     #[gpui::test]
+    fn every_key_reaches_its_command_as_typed(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            bind_all(&crate::settings::Prefs::default(), cx);
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let mut wrong = vec![];
+            for c in COMMANDS {
+                for (key, ctx) in std::iter::once((c.key, c.context)).chain(c.extra.iter().copied())
+                {
+                    // As the computer sends it: ⌘ or Ctrl spelled out, not left to GPUI's
+                    // `secondary`, and on a Mac with Shift folded into the key (⌘}).
+                    let sent = mac_twin(key).unwrap_or_else(|| key.to_string());
+                    let sent = sent.replace(
+                        "secondary-",
+                        if cfg!(target_os = "macos") {
+                            "cmd-"
+                        } else {
+                            "ctrl-"
+                        },
+                    );
+                    let os = cx.platform_info().os;
+                    let typed: Vec<gpui::Keystroke> = sent
+                        .split_whitespace()
+                        .map(|k| gpui::Keystroke::parse_with_os(k, os).unwrap())
+                        .collect();
+                    let action = cx.build_action(c.action, None).unwrap();
+                    let bound = keymap
+                        .bindings_for_action(action.as_ref())
+                        .any(|b| b.match_keystrokes(&typed) == Some(false));
+                    if !bound {
+                        wrong.push(format!("{} ({key} sent as {sent}): not bound", c.id));
+                        continue;
+                    }
+                    // Where it works is one context: typed there, it's the command that runs.
+                    if ctx.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                        let stack = [
+                            gpui::KeyContext::parse("Ferry").unwrap(),
+                            gpui::KeyContext::parse(ctx).unwrap(),
+                        ];
+                        let found = keymap.bindings_for_input(&typed, &stack).0;
+                        let first = found.first().map(|b| b.action().name());
+                        if first != Some(c.action) {
+                            wrong.push(format!("{} ({sent} in {ctx}): runs {first:?}", c.id));
+                        }
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        });
+    }
+
+    #[gpui::test]
+    fn alt_is_by_words_on_a_mac_and_as_cmd_elsewhere(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            bind_all(&crate::settings::Prefs::default(), cx);
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let os = cx.platform_info().os;
+            let runs = |key: &str, path: &[&str]| -> Option<&'static str> {
+                let key = [gpui::Keystroke::parse_with_os(key, os).unwrap()];
+                let stack: Vec<gpui::KeyContext> = path
+                    .iter()
+                    .map(|c| gpui::KeyContext::parse(c).unwrap())
+                    .collect();
+                let found = keymap.bindings_for_input(&key, &stack).0;
+                found.first().map(|b| b.action().name())
+            };
+            // In a field in the file list, in the code editor and in a book being written.
+            let field = ["Ferry", "Pane", "TextField"];
+            let editor = ["Ferry", "Editor"];
+            let book = ["Ferry", "BookType"];
+            let mac = cfg!(target_os = "macos");
+            let (left, right, back) = if mac {
+                ("WordLeft", "WordRight", "DeleteWordLeft")
+            } else {
+                ("Home", "End", "DeleteToStart")
+            };
+            let field_is = |key, what: &str| {
+                assert_eq!(
+                    runs(key, &field),
+                    Some(&*format!("text_field::{what}")),
+                    "{key}"
+                )
+            };
+            field_is("alt-left", left);
+            field_is("alt-right", right);
+            field_is("alt-backspace", back);
+            field_is(
+                "shift-alt-left",
+                if mac { "SelectWordLeft" } else { "SelectHome" },
+            );
+            let editor_is = |key, what: &str| {
+                assert_eq!(
+                    runs(key, &editor),
+                    Some(&*format!("editor::{what}")),
+                    "{key}"
+                )
+            };
+            editor_is("alt-left", left);
+            editor_is("alt-right", right);
+            editor_is(
+                "alt-backspace",
+                if mac {
+                    "DeleteWordLeft"
+                } else {
+                    "DeleteLineLeft"
+                },
+            );
+            editor_is(
+                "shift-alt-right",
+                if mac { "SelectWordRight" } else { "SelectEnd" },
+            );
+            let book_is = |key, what: &str| {
+                assert_eq!(
+                    runs(key, &book),
+                    Some(&*format!("book_read::{what}")),
+                    "{key}"
+                )
+            };
+            book_is(
+                "alt-left",
+                if mac {
+                    "CaretWordLeft"
+                } else {
+                    "CaretLineStart"
+                },
+            );
+            book_is("alt-up", if mac { "CaretParagraphUp" } else { "CaretTop" });
+            if !mac {
+                editor_is("alt-down", "DocEnd");
+                field_is("alt-delete", "DeleteToEnd");
+                book_is("shift-alt-down", "SelectBottom");
+            }
+            // ⌘ on a Mac and Ctrl elsewhere keep what they did.
+            if mac {
+                editor_is("cmd-left", "Home");
+                field_is("cmd-backspace", "DeleteToStart");
+            } else {
+                editor_is("ctrl-left", "WordLeft");
+                field_is("ctrl-backspace", "DeleteWordLeft");
+            }
+        });
+    }
+
+    #[gpui::test]
     fn every_command_binds(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             for c in COMMANDS {
