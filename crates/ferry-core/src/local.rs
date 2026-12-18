@@ -338,13 +338,16 @@ impl Transport for Local {
     /// The disk holding the home folder (named after the computer), and each other disk.
     fn space(&self) -> Vec<crate::device::Space> {
         let home = self.default_dir();
-        let mut dirs = vec![(crate::platform::COMPUTER.to_string(), home.clone())];
-        // On Windows the home folder's drive is among the drives: it's there once.
-        dirs.extend(
-            crate::platform::drives()
-                .into_iter()
-                .filter(|(_, d)| !home.starts_with(&format!("{}/", d.trim_end_matches('/')))),
-        );
+        let drives = crate::platform::drives();
+        let holds_home = |d: &str| home.starts_with(&format!("{}/", d.trim_end_matches('/')));
+        // On Windows the home folder's drive is among the drives: it's there once, at the
+        // drive's own path, so the drives listed in "/" each show their space.
+        let home_disk = drives
+            .iter()
+            .find(|(_, d)| holds_home(d))
+            .map_or_else(|| home.clone(), |(_, d)| d.clone());
+        let mut dirs = vec![(crate::platform::COMPUTER.to_string(), home_disk)];
+        dirs.extend(drives.into_iter().filter(|(_, d)| !holds_home(d)));
         dirs.into_iter()
             .filter_map(|(name, dir)| {
                 crate::platform::free_space(&dir).map(|(free, total)| crate::device::Space {

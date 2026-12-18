@@ -45,7 +45,7 @@ mod trash;
 mod write;
 mod zipfile;
 
-use drives::drives_handler;
+use drives::{drives_handler, volumes_handler};
 use read::{head_handler, read_handler};
 use thumb::thumb_handler;
 use trash::restore_handler;
@@ -73,6 +73,7 @@ pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/fs/read", get(read_handler).head(head_handler))
         .route("/fs/drives", get(drives_handler))
+        .route("/fs/volumes", get(volumes_handler))
         .route("/fs/zip", get(zip_handler))
         .route("/fs/thumb", get(thumb_handler))
         .merge(mutating)

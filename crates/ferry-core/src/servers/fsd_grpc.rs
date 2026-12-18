@@ -237,8 +237,12 @@ impl FsdGrpc {
             Code::InvalidArgument | Code::FailedPrecondition => {
                 with_why(format!("Ferry at {base} refused it."))
             }
-            // The connection itself failed, as a plain one to a TLS server does on its first call.
-            Code::Unavailable => unreachable(base, self.why.as_ref(), &format!("{s:?}")),
+            // The connection itself failed, as a plain one to a TLS server does on its first call:
+            // Unavailable, or Cancelled when the server hangs up mid-call (Ferry cancels none of
+            // its calls; a stopped read ends in its own callback).
+            Code::Unavailable | Code::Cancelled => {
+                unreachable(base, self.why.as_ref(), &format!("{s:?}"))
+            }
             Code::Unknown if s.message().contains("transport error") => {
                 unreachable(base, self.why.as_ref(), &format!("{s:?}"))
             }
@@ -608,23 +612,44 @@ impl Transport for FsdGrpc {
         self.move_path(path, &to)
     }
 
+    /// Its disks. An fsd from before `ListVolumes` gives Windows' drives only.
     fn space(&self) -> Vec<Space> {
-        self.drives
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|d| d.total_bytes > 0)
-            .map(|d| {
-                let letter = d.letter.trim_end_matches(['\\', '/']).to_string();
-                Space {
-                    name: match d.label.as_str() {
-                        "" => letter.clone(),
-                        l => format!("{l} ({letter})"),
-                    },
-                    free: d.free_bytes,
-                    total: d.total_bytes,
-                    path: format!("/{letter}"),
-                }
+        let volumes = match self.run(
+            self.client()
+                .list_volumes(self.req(pb::ListVolumesRequest {})),
+        ) {
+            Ok(v) => v.into_inner().volumes,
+            Err(s) if s.code() == Code::Unimplemented => {
+                return self
+                    .drives
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .filter(|d| d.total_bytes > 0)
+                    .map(|d| {
+                        let letter = d.letter.trim_end_matches(['\\', '/']).to_string();
+                        Space {
+                            name: match d.label.as_str() {
+                                "" => letter.clone(),
+                                l => format!("{l} ({letter})"),
+                            },
+                            free: d.free_bytes,
+                            total: d.total_bytes,
+                            path: format!("/{letter}"),
+                        }
+                    })
+                    .collect();
+            }
+            Err(_) => return vec![],
+        };
+        volumes
+            .into_iter()
+            .filter(|v| v.total_bytes > 0)
+            .map(|v| Space {
+                name: v.name,
+                free: v.free_bytes,
+                total: v.total_bytes,
+                path: app_path_of(&v.path),
             })
             .collect()
     }
@@ -762,6 +787,56 @@ mod tests {
         assert!(fsd.stat(&file).unwrap().is_none());
         assert_eq!(fsd.stat(&moved).unwrap().unwrap().size, 15);
         fsd.make_dir(&format!("{dir}/sub")).unwrap();
+        // A file of several pieces, sent and read back a piece at a time.
+        let scratch = std::env::temp_dir().join(format!("ferry-grpc-big-{}", std::process::id()));
+        let big: Vec<u8> = (0..CHUNK * 3 + 5).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&scratch, &big).unwrap();
+        let far = format!("{dir}/sub/big.bin");
+        fsd.replace_from(&far, &scratch, false).unwrap();
+        let mut got = 0u64;
+        let back = scratch.with_extension("back");
+        let stop = AtomicBool::new(false);
+        fsd.read_to(&far, &back, &mut |n| got += n, &stop).unwrap();
+        assert_eq!(got, big.len() as u64);
+        assert!(std::fs::read(&back).unwrap() == big, "read back differs");
+        let _ = std::fs::remove_file(&scratch);
+        let _ = std::fs::remove_file(&back);
+        // Moved in one step, into a folder.
+        assert!(fsd
+            .move_to(&moved, &format!("{dir}/sub/moved.txt"))
+            .unwrap());
+        fsd.move_to(&format!("{dir}/sub/moved.txt"), &moved)
+            .unwrap();
+        // Found by fsd's index once it has seen the file, under the folder searched only.
+        let mut found = vec![];
+        for _ in 0..50 {
+            found = fsd
+                .search(&dir, "big.bin", false, false, false, 10)
+                .unwrap()
+                .unwrap()
+                .0;
+            if !found.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(
+            found
+                .iter()
+                .any(|e| e.path == far && e.size == big.len() as u64),
+            "{found:?}"
+        );
+        // The disk holding the folder comes with its space.
+        let space = fsd.space();
+        assert!(
+            space
+                .iter()
+                .any(|s| dir == s.path
+                    || dir.starts_with(&format!("{}/", s.path.trim_end_matches('/')))),
+            "{dir} isn't on any of {:?}",
+            space.iter().map(|s| &s.path).collect::<Vec<_>>()
+        );
+        fsd.delete(&far, false).unwrap();
         fsd.delete(&format!("{dir}/sub"), true).unwrap();
         fsd.delete(&moved, false).unwrap();
         assert!(fsd.stat(&moved).unwrap().is_none());

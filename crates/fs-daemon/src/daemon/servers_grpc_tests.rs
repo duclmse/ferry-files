@@ -201,6 +201,20 @@ async fn files_are_read_and_changed_over_grpc() {
     // No piece of a write is left behind.
     assert_eq!(names, ["a.txt", "big.bin"]);
 
+    // The disk the root is on comes with its space.
+    let volumes = c
+        .list_volumes(signed(crate::api::grpc::proto::ListVolumesRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .volumes;
+    assert!(
+        volumes
+            .iter()
+            .any(|v| v.total_bytes > 0 && v.free_bytes <= v.total_bytes),
+        "{volumes:?}"
+    );
+
     let moved = s.root.join("work/sub/b.txt");
     c.move_path(signed(MoveRequest {
         from: path(&file),

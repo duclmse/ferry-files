@@ -100,6 +100,15 @@ pub(super) struct Drive {
     pub(super) letter: String,
 }
 
+/// A disk and its space, as `/fs/volumes` gives it.
+#[derive(Deserialize)]
+struct Volume {
+    path: String,
+    name: String,
+    total_bytes: u64,
+    free_bytes: u64,
+}
+
 /// The places to show, named: the drives, then the folders indexed that aren't one of them. The
 /// root has no name of its own, so it's "/".
 pub(super) fn places_of(drives: Vec<Drive>, roots: &[String]) -> Vec<(String, String)> {
@@ -567,6 +576,21 @@ impl Transport for FsdRemote {
 
     fn rename(&self, _: &str, _: &str) -> Result<()> {
         read_only()
+    }
+
+    /// Its disks, from `/fs/volumes`: none from an fsd without it.
+    fn space(&self) -> Vec<crate::device::Space> {
+        self.json::<Vec<Volume>>("/fs/volumes")
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|v| v.total_bytes > 0)
+            .map(|v| crate::device::Space {
+                path: app_path_of(&v.path),
+                name: v.name,
+                free: v.free_bytes,
+                total: v.total_bytes,
+            })
+            .collect()
     }
 
     fn refresh(&self) {

@@ -279,6 +279,13 @@ impl FileSearch for FileSearchService {
         self.list_drives_call(request).await
     }
 
+    async fn list_volumes(
+        &self,
+        request: Request<proto::ListVolumesRequest>,
+    ) -> Result<Response<proto::Volumes>, Status> {
+        self.list_volumes_call(request).await
+    }
+
     async fn list_dir(
         &self,
         request: Request<proto::PathRequest>,

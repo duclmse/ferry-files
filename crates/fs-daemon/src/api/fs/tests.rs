@@ -942,6 +942,27 @@ async fn drives_response_is_json_array() {
     );
 }
 
+#[tokio::test]
+async fn volumes_have_their_space_on_every_system() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let req = axum::http::Request::builder()
+        .uri("/fs/volumes")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let volumes: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+    assert!(!volumes.is_empty());
+    for v in &volumes {
+        assert!(v["path"].is_string() && v["name"].is_string(), "{v}");
+        assert!(v["total_bytes"].as_u64().unwrap() > 0, "{v}");
+    }
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn drives_windows_fields_have_expected_shape() {

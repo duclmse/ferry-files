@@ -16,7 +16,7 @@ use tonic::{Request, Response, Status, Streaming};
 use super::files;
 use super::grpc::proto::{
     DeleteRequest, Done, Drive, Drives, FileChunk, FileInfo, Listing, MoveRequest, PathRequest,
-    ReadFileRequest, WriteChunk,
+    ReadFileRequest, Volume, Volumes, WriteChunk,
 };
 use super::grpc::FileSearchService;
 
@@ -61,6 +61,28 @@ impl FileSearchService {
                     label: d.label.unwrap_or_default(),
                     total_bytes: d.total_bytes.unwrap_or(0),
                     free_bytes: d.free_bytes.unwrap_or(0),
+                })
+                .collect(),
+        }))
+    }
+
+    pub(super) async fn list_volumes_call<T>(
+        &self,
+        request: Request<T>,
+    ) -> Result<Response<Volumes>> {
+        self.may_read(&request).await?;
+        let paths = self.config.read().await.watch_paths.clone();
+        let volumes = tokio::task::spawn_blocking(move || files::drives::list_volumes(&paths))
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(Volumes {
+            volumes: volumes
+                .into_iter()
+                .map(|v| Volume {
+                    path: v.path,
+                    name: v.name,
+                    total_bytes: v.total_bytes,
+                    free_bytes: v.free_bytes,
                 })
                 .collect(),
         }))

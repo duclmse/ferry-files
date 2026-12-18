@@ -83,3 +83,106 @@ pub fn list_drives() -> Vec<DriveInfo> {
 pub fn list_drives() -> Vec<DriveInfo> {
     vec![]
 }
+
+/// A disk and its space: `GET /fs/volumes` and gRPC's `ListVolumes`.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct VolumeInfo {
+    /// The folder it starts at: "C:\\" on Windows.
+    pub path: String,
+    pub name: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// Windows' drives that have room.
+#[cfg(windows)]
+pub fn list_volumes(_watch_paths: &[std::path::PathBuf]) -> Vec<VolumeInfo> {
+    list_drives()
+        .into_iter()
+        .filter_map(|d| {
+            Some(VolumeInfo {
+                name: d.label.clone().unwrap_or_else(|| d.letter.clone()),
+                path: d.root,
+                total_bytes: d.total_bytes.filter(|t| *t > 0)?,
+                free_bytes: d.free_bytes?,
+            })
+        })
+        .collect()
+}
+
+/// The disks holding "/" and the watch paths, each once. A disk's folder is the highest one on
+/// it above the path, as a client tells which disk a folder is on by its path: on macOS that's
+/// "/Users" for a home folder (on the Data volume, firmlinked there), not its mount point.
+#[cfg(unix)]
+// statvfs's fields are u32 on some systems (macOS's block counts) and u64 on others.
+#[allow(clippy::unnecessary_cast)]
+pub fn list_volumes(watch_paths: &[std::path::PathBuf]) -> Vec<VolumeInfo> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out: Vec<(u64, VolumeInfo)> = Vec::new();
+    for p in
+        std::iter::once(std::path::Path::new("/")).chain(watch_paths.iter().map(|p| p.as_path()))
+    {
+        let Ok(dev) = std::fs::metadata(p).map(|m| m.dev()) else {
+            continue;
+        };
+        if out.iter().any(|(d, _)| *d == dev) {
+            continue;
+        }
+        let mut top = p;
+        while let Some(up) = top.parent() {
+            match std::fs::metadata(up) {
+                Ok(m) if m.dev() == dev => top = up,
+                _ => break,
+            }
+        }
+        let Ok(st) = nix::sys::statvfs::statvfs(top) else {
+            continue;
+        };
+        let unit = st.fragment_size() as u64;
+        let total = st.blocks() as u64 * unit;
+        if total == 0 {
+            continue;
+        }
+        let path = top.to_string_lossy().into_owned();
+        out.push((
+            dev,
+            VolumeInfo {
+                name: match top.file_name() {
+                    Some(n) => n.to_string_lossy().into_owned(),
+                    None => path.clone(),
+                },
+                path,
+                total_bytes: total,
+                // What a user may still write, as df shows it: the root's reserve left out.
+                free_bytes: st.blocks_available() as u64 * unit,
+            },
+        ));
+    }
+    out.into_iter().map(|(_, v)| v).collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volumes_are_the_root_and_the_disks_of_watch_paths_once() {
+        let here = std::env::temp_dir();
+        let v = list_volumes(&[here.clone(), here.join("not-there"), "/".into()]);
+        assert_eq!(v[0].path, "/");
+        assert_eq!(v[0].name, "/");
+        assert!(v
+            .iter()
+            .all(|v| v.total_bytes > 0 && v.free_bytes <= v.total_bytes));
+        let devs: Vec<u64> = v
+            .iter()
+            .map(|v| std::os::unix::fs::MetadataExt::dev(&std::fs::metadata(&v.path).unwrap()))
+            .collect();
+        assert!(
+            devs.iter().enumerate().all(|(i, d)| !devs[..i].contains(d)),
+            "{v:?}"
+        );
+        let here = here.canonicalize().unwrap();
+        assert!(v.iter().any(|v| here.starts_with(&v.path)), "{v:?}");
+    }
+}

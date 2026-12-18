@@ -36,6 +36,9 @@ service FileSearch {
   rpc MakeDir    (PathRequest)       returns (Done);
   rpc MovePath   (MoveRequest)       returns (Done);
   rpc DeletePath (DeleteRequest)     returns (Done);
+  // The disks holding "/" and the watch paths (Windows' drives), with their
+  // space. An fsd without it answers UNIMPLEMENTED.
+  rpc ListVolumes (ListVolumesRequest) returns (Volumes);
 }
 
 message ListDrivesRequest {}
@@ -47,6 +50,17 @@ message Drive {
   uint64 free_bytes = 4;
 }
 message Drives { repeated Drive drives = 1; }
+
+message ListVolumesRequest {}
+message Volume {
+  // The highest folder on the disk above what's asked about: "/", "/Users"
+  // or "C:\".
+  string path = 1;
+  string name = 2;
+  uint64 total_bytes = 3;
+  uint64 free_bytes = 4;
+}
+message Volumes { repeated Volume volumes = 1; }
 
 message PathRequest { string path = 1; }
 

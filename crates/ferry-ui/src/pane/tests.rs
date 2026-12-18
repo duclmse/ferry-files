@@ -901,3 +901,38 @@ fn a_tile_is_renamed_by_typing_in_it(cx: &mut gpui::TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui::test]
+fn a_drive_listed_shows_its_space(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| super::Pane::new(Default::default(), path, cx));
+    let disk = |path: &str| ferry_core::device::Space {
+        name: String::new(),
+        free: 3 << 30,
+        total: 4 << 30,
+        path: path.into(),
+    };
+    pane.update(cx, |p, _| {
+        p.space = vec![disk("/"), disk("/C:"), disk("/D:/"), disk("/Users")];
+        // Windows' drives, as "/" lists them on the computer or a server.
+        assert!(p.disk_at("/C:").is_some());
+        assert!(p.disk_at("/D:").is_some());
+        assert!(p.disk_at("/E:").is_none());
+        // A folder on a disk, or where a Mac's or Linux's disk starts, isn't a drive.
+        assert!(p.disk_at("/C:/Users").is_none());
+        assert!(p.disk_at("/Users").is_none());
+        assert!(p.disk_at("/").is_none());
+        assert_eq!(
+            super::view::free_words(p.disk_at("/C:").unwrap()),
+            "3.0 GB free of 4.0 GB"
+        );
+    });
+}

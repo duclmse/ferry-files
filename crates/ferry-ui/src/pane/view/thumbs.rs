@@ -435,7 +435,9 @@ impl Pane {
             Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
             _ => None,
         };
-        let about = if e.dir {
+        let about = if let Some(s) = self.disk_at(&e.path) {
+            format!("{} free", folder::human_size(s.free))
+        } else if e.dir {
             folder::kind(&e)
         } else {
             format!("{} · {}", folder::kind(&e), folder::human_size(e.size))

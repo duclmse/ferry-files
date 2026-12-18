@@ -202,6 +202,30 @@ impl Pane {
                 if e.dir { t.accent } else { t.muted },
             ))
             .child(name)
+            .when(!hug, |d| {
+                d.children(self.disk_at(&e.path).map(|s| {
+                    let used = 1. - s.free as f32 / s.total.max(1) as f32;
+                    let bar = 64.;
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .pr_2()
+                        .child(
+                            div().w(px(bar)).h(px(4.)).rounded_full().bg(t.line).child(
+                                div()
+                                    .h_full()
+                                    .w(px(bar * used.clamp(0., 1.)))
+                                    .rounded_full()
+                                    // Nearly full, as Windows warns of it.
+                                    .bg(if used > 0.9 { t.danger } else { t.accent }),
+                            ),
+                        )
+                        .child(div().text_xs().text_color(t.muted).child(free_words(s)))
+                }))
+            })
             .when(hug, |d| {
                 d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                     super::drag::start_drag(d, cx)
@@ -477,6 +501,19 @@ impl Pane {
         .detach();
     }
 
+    /// The disk at `path`, when it's a drive ("/C:", as Windows' are listed in "/"): its space.
+    pub(super) fn disk_at(&self, path: &str) -> Option<&ferry_core::device::Space> {
+        let b = path.as_bytes();
+        let drive = b.len() == 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':';
+        drive
+            .then(|| {
+                self.space
+                    .iter()
+                    .find(|s| s.path.trim_end_matches('/') == path)
+            })
+            .flatten()
+    }
+
     /// "12 GB free of 64 GB" for the storage holding the folder shown.
     pub(super) fn free_text(&self) -> Option<String> {
         let inside = |s: &ferry_core::device::Space| {
@@ -492,10 +529,15 @@ impl Pane {
             .filter(|s| inside(s))
             .max_by_key(|s| s.path.len())
             .or_else(|| self.space.first())?;
-        Some(format!(
-            "{} free of {}",
-            folder::human_size(s.free),
-            folder::human_size(s.total)
-        ))
+        Some(free_words(s))
     }
+}
+
+/// "12 GB free of 64 GB".
+pub(super) fn free_words(s: &ferry_core::device::Space) -> String {
+    format!(
+        "{} free of {}",
+        folder::human_size(s.free),
+        folder::human_size(s.total)
+    )
 }

@@ -828,6 +828,44 @@ mod tests {
         assert!(e.contains("connecting it"), "{e}");
     }
 
+    /// Settings' Connect button against a live fsd's gRPC API, as its form fills the connection
+    /// in: `FERRY_FSD_GRPC` (the address typed) and `FERRY_FSD_TOKEN`, as for `fsd_grpc`'s live
+    /// test. Its own certificate wants trusting; a wrong token is refused; nothing stays.
+    #[cfg(feature = "grpc")]
+    #[test]
+    #[ignore]
+    fn settings_tries_a_live_fsd_over_grpc() {
+        let at = std::env::var("FERRY_FSD_GRPC").unwrap();
+        let token = std::env::var("FERRY_FSD_TOKEN").unwrap();
+        let st = AppState::default();
+        let mut c = Conn::new(ConnKind::Fsd);
+        c.grpc = true;
+        c.set_web_address(&at).unwrap();
+        c.auth = Auth::Password;
+        assert_eq!(c.problem(), None);
+        if c.tls {
+            match test(&st, &c, &token) {
+                Ok(()) => eprintln!("its certificate was taken without trusting it"),
+                Err(e) => eprintln!("not trusted: {e}"),
+            }
+            c.trust = true;
+        }
+        test(&st, &c, &token).unwrap();
+        let e = test(&st, &c, "wrong").err().unwrap();
+        assert!(e.contains("didn't take the token"), "{e}");
+        assert!(st.devs().is_empty(), "nothing stays connected");
+        assert_eq!(
+            crate::servers::secrets::get(&format!("{}-test", c.id)),
+            None
+        );
+        // Typed without http:// it's plain, which a TLS server doesn't answer.
+        if let Some(plain) = at.strip_prefix("https://") {
+            c.set_web_address(plain).unwrap();
+            let e = test(&st, &c, &token).err().unwrap();
+            assert!(e.contains("starts with https://"), "{e}");
+        }
+    }
+
     #[test]
     fn problems_are_said_before_connecting() {
         assert!(conn(ConnKind::Sftp, "", "", None, "").problem().is_some());

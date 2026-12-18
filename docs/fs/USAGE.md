@@ -542,7 +542,8 @@ REST or gRPC is reachable from the network without TLS.
 | `GET /health`                                             | `{"status": "ok", "sign_in": {…}}`, never needs a token. `sign_in` says how a client signs in |
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
 | `GET /fs/zip?path=`                                       | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
-| `GET /fs/drives`                                          | Drives and mount points                                                          |
+| `GET /fs/drives`                                          | Windows' drives (none elsewhere)                                                 |
+| `GET /fs/volumes`                                         | The disks holding `/` and the watch paths (Windows' drives), each with `path` (its highest folder above them: `/`, `/Users`, `C:\`), `name`, `total_bytes` and `free_bytes` |
 | `PUT /fs/write?path=`                                     | Writes the request body to a new file (token); `&replace=true` writes over one that's there |
 | `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token); `?replace=true` replaces what's at `to` |
 | `DELETE /fs/delete?path=`                                 | Deletes a file or folder (token); `&trash=true` moves it to the Trash of fsd's account instead, refused where there's none |
@@ -649,7 +650,7 @@ calls it; each builds it from that file.
 | `ListWatchPaths`, `AddWatchPath`, `RemoveWatchPath` | Watch paths; add and remove need the token     |
 | `Subscribe`                                         | What changes, as a stream (section 9.5)        |
 | `GetConfig`, `ChangeConfig`                         | The config (section 3); both need the token    |
-| `ListDrives`, `ListDir`, `Stat`, `ReadFile`         | Files, as `/fs/read` and `/fs/drives` read them; `ReadFile` streams a range |
+| `ListDrives`, `ListVolumes`, `ListDir`, `Stat`, `ReadFile` | Files, as `/fs/read`, `/fs/drives` and `/fs/volumes` read them; `ReadFile` streams a range |
 | `WriteFile`, `MakeDir`, `MovePath`, `DeletePath`    | Changes, as `/fs/*`'s; they need the token     |
 
 The file calls check paths as `/fs/*` does: absolute, without `..`, never the
