@@ -67,8 +67,10 @@ impl SettingsView {
                 .items_center()
                 .gap_2()
                 .py_1()
+                .px_1()
                 .border_b_1()
                 .border_color(t.line)
+                .hover(|s| s.bg(t.hover))
         };
         let folder = row()
             .child(
@@ -148,7 +150,7 @@ impl SettingsView {
             .p_4()
             .flex()
             .flex_col()
-            // The same choice as on Connections: it holds for databases' passwords too.
+            // It holds for servers' passwords too (their forms choose each one's).
             .child(self.secrets_choice(cx))
             .child(div().pb_2().text_color(t.muted).child(
                 "A driver lets the Databases view open another kind of database. It runs as a \

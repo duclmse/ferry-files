@@ -120,7 +120,7 @@ impl EntityInputHandler for Editor {
         let y = self.top_of((l, b)).unwrap_or(origin.y.into());
         Some(Bounds::new(
             gpui::point(origin.x + px(x), px(y)),
-            gpui::size(px(2.), px(LINE_H)),
+            gpui::size(px(2.), px(line_h())),
         ))
     }
 

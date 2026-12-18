@@ -96,7 +96,10 @@ const FIND_CONTEXT: &str = "EditorFind";
 const REPLACE_CONTEXT: &str = "EditorReplace";
 /// At most this many matches are found and marked.
 const FIND_MAX: usize = 10_000;
-const LINE_H: f32 = 20.0;
+/// A line's height, in step with the code's size (Settings > General).
+fn line_h() -> f32 {
+    crate::theme::size::code_line()
+}
 /// Empty room below the last line, and while the find widget is open above the first, which the
 /// text scrolls into. The room above is as high as the widget with its replace row, and a little
 /// more, so that the first lines can be read under it. A text box in a form (`bare`) has none.
@@ -594,7 +597,7 @@ impl Editor {
         let h = f32::from(s.base_handle.bounds().size.height);
         // Where the row is in the text, and in the view.
         let room = self.room_top();
-        let top = room + r as f32 * LINE_H;
+        let top = room + r as f32 * line_h();
         let y = top + f32::from(at.y);
         // A match gone to isn't left under the find widget.
         let from = if how == ScrollStrategy::Center {
@@ -602,15 +605,15 @@ impl Editor {
         } else {
             0.
         };
-        if !strict && y >= from && y + LINE_H <= h {
+        if !strict && y >= from && y + line_h() <= h {
             return;
         }
         let to = match how {
-            ScrollStrategy::Center => (h - LINE_H) / 2.,
+            ScrollStrategy::Center => (h - line_h()) / 2.,
             ScrollStrategy::Top if strict => 0.,
-            ScrollStrategy::Bottom if strict => h - LINE_H,
+            ScrollStrategy::Bottom if strict => h - line_h(),
             _ if y < 0. => 0.,
-            _ => h - LINE_H,
+            _ => h - line_h(),
         };
         // The first row is shown with the room above it. Too far down, the list stops at its end.
         let to = if r == 0 { 0. } else { (to - top).min(0.) };
@@ -645,9 +648,12 @@ impl Editor {
             return (0, 0);
         }
         // In a low editor, less of it below, so that a line or two stay in view.
-        let below = ((ROOM_END - 2. * PAD) / LINE_H) as usize;
+        let below = ((ROOM_END - 2. * PAD) / line_h()) as usize;
         let fits = self.rows.get().saturating_sub(2).max(1);
-        ((self.room_top() / LINE_H).ceil() as usize, below.min(fits))
+        (
+            (self.room_top() / line_h()).ceil() as usize,
+            below.min(fits),
+        )
     }
 
     /// Scrolls the caret's line to the middle when it isn't in view (a match gone to).
@@ -663,7 +669,7 @@ impl Editor {
         self.drawn
             .borrow()
             .iter()
-            .filter(|d| d.2 + LINE_H > view)
+            .filter(|d| d.2 + line_h() > view)
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map_or(self.cursor.0, |d| d.0)
     }
@@ -748,7 +754,7 @@ impl Render for Editor {
         self.teller.hand_on(id, &mut self.note, &self.name, cx);
         let t = theme(cx);
         // The font is monospaced: one character's width places the caret and the selection.
-        let font_size = px(13.);
+        let font_size = px(crate::theme::size::code_text());
         let style = window.text_style();
         let mut font = style.font();
         let family = crate::theme::code_font(cx);
@@ -840,7 +846,7 @@ impl Render for Editor {
                     move |b, window, _| {
                         text_at.set(gpui::point(b.origin.x + px(GUTTER), b.origin.y));
                         let h: f32 = b.size.height.into();
-                        rows.set((h / LINE_H) as usize);
+                        rows.set((h / line_h()) as usize);
                         let w: f32 = b.size.width.into();
                         // A column short, for the caret at a wrapped row's end.
                         let fit = ((w - GUTTER) / char_w.get() - 1.0).max(1.0) as usize;
@@ -878,7 +884,7 @@ impl Render for Editor {
                                     if (above..above + lines).contains(&r) {
                                         this.row_at(r - above, cx)
                                     } else {
-                                        div().h(px(LINE_H)).into_any_element()
+                                        div().h(px(line_h())).into_any_element()
                                     }
                                 })
                                 .collect::<Vec<_>>()
@@ -887,7 +893,7 @@ impl Render for Editor {
                     .track_scroll(self.scroll.clone())
                     .size_full()
                     .when(!self.bare, |l| {
-                        let over = above as f32 * LINE_H - top_room;
+                        let over = above as f32 * line_h() - top_room;
                         l.pt(px(-over / 2.)).pb(px(PAD))
                     })
                     // A sideways swipe moves the lines sideways (`wheel`), not up and down.
@@ -1218,7 +1224,7 @@ mod tests {
                     .iter()
                     .map(|d| (d.0, d.2 - f32::from(b.top())))
                     .collect();
-                v.retain(|d| d.1 + LINE_H > 0. && d.1 < f32::from(b.size.height));
+                v.retain(|d| d.1 + line_h() > 0. && d.1 < f32::from(b.size.height));
                 v.sort_by_key(|d| d.0);
                 v.dedup_by_key(|d| d.0);
                 (v, f32::from(b.size.height))
@@ -1254,7 +1260,7 @@ mod tests {
                 scroll(y, cx);
                 let (v, h) = shown(cx);
                 let last = v.last().unwrap();
-                assert!(last.1 + LINE_H >= h, "at {y}: {last:?} of {h}");
+                assert!(last.1 + line_h() >= h, "at {y}: {last:?} of {h}");
                 assert!(v[0].1 <= 0. || v[0] == (0, room - y), "at {y}: {:?}", v[0]);
             }
         }
@@ -1279,7 +1285,7 @@ mod tests {
         // As far as it goes: the last line, then the room.
         scroll(99999., cx);
         let (v, h) = shown(cx);
-        let end = v.iter().find(|d| d.0 == 99).unwrap().1 + LINE_H;
+        let end = v.iter().find(|d| d.0 == 99).unwrap().1 + line_h();
         assert!((h - end - ROOM_END).abs() < 0.1, "{end} of {h}");
         // The caret to a line near the top that's wholly in view: nothing moves.
         scroll(390., cx);
@@ -1296,7 +1302,7 @@ mod tests {
         draw(cx);
         let (v, h) = shown(cx);
         let y = v.iter().find(|d| d.0 == 99).unwrap().1;
-        assert!(y >= 0. && y + LINE_H <= h, "{y} of {h}");
+        assert!(y >= 0. && y + line_h() <= h, "{y} of {h}");
         // Going to a line puts it at the top.
         ed.update(cx, |e, cx| e.show_line(50, cx));
         draw(cx);

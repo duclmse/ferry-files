@@ -1044,6 +1044,10 @@ impl Render for Ferry {
             .collect();
         // The font picked in Settings > General, for everything that doesn't name its own.
         let ui_font = crate::settings::prefs_ref(cx).ui_font.clone();
+        // And its size: GPUI's text sizes are in rems.
+        window.set_rem_size(crate::theme::size::rem(
+            crate::settings::prefs_ref(cx).ui_size,
+        ));
         div()
             .when(!ui_font.is_empty(), |d| d.font_family(ui_font))
             .key_context(CONTEXT)
@@ -1403,9 +1407,10 @@ impl Render for Ferry {
 }
 
 /// The colours for the look chosen in Settings, or the system's.
-/// Also sets the sizes for Compact, which go with the colours.
+/// Also sets the sizes for Compact and code, which go with the colours.
 pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
     crate::theme::size::set_compact(p.compact);
+    crate::theme::size::set_code_text(p.code_size);
     match p.look {
         Look::System => Theme::new(a, p.accent),
         Look::Light => Theme::new(gpui::WindowAppearance::Light, p.accent),

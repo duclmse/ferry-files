@@ -203,6 +203,9 @@ impl Render for WifiView {
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .px_1()
+                        .rounded(crate::theme::size::r6())
+                        .hover(|s| s.bg(t.hover))
                         .child(s.address.clone())
                         .child(
                             div()
@@ -367,6 +370,9 @@ impl Render for WifiView {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
+                                .px_1()
+                                .rounded(crate::theme::size::r6())
+                                .hover(|s| s.bg(t.hover))
                                 .child(name.clone())
                                 .child(
                                     div()

@@ -38,7 +38,7 @@ pub struct Prefs {
     /// The accent colour.
     #[serde(default)]
     pub accent: crate::theme::Accent,
-    /// Square corners and less room around things (`theme::size::compact`).
+    /// Lower rows and less room around things (`theme::size::compact`).
     #[serde(default)]
     pub compact: bool,
     /// The app's font ("": the system's) and the code editor's ("": `theme::MONO`).
@@ -46,6 +46,12 @@ pub struct Prefs {
     pub ui_font: String,
     #[serde(default)]
     pub code_font: String,
+    /// The size of the app's words (most of them; the rest in step) and the code editor's, in
+    /// points (`theme::size`).
+    #[serde(default = "ui_size")]
+    pub ui_size: f32,
+    #[serde(default = "code_size")]
+    pub code_size: f32,
     /// The panes come back at launch as they were left.
     #[serde(default = "yes")]
     pub restore: bool,
@@ -239,6 +245,14 @@ fn yes() -> bool {
     true
 }
 
+fn ui_size() -> f32 {
+    crate::theme::size::UI_TEXT.1
+}
+
+fn code_size() -> f32 {
+    crate::theme::size::CODE_TEXT.1
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
@@ -247,6 +261,8 @@ impl Default for Prefs {
             compact: false,
             ui_font: String::new(),
             code_font: String::new(),
+            ui_size: ui_size(),
+            code_size: code_size(),
             restore: true,
             hidden: false,
             colour: true,
@@ -441,6 +457,7 @@ impl SettingsView {
             fonts: Default::default(),
         };
         this.load_folders(cx);
+        this.size_fields(cx);
         this
     }
 
@@ -597,7 +614,7 @@ impl SettingsView {
             .child(check(
                 "p-compact",
                 p.compact,
-                "Compact: square corners, lower rows and less room around the panes",
+                "Compact: lower rows and less room around the panes",
                 |p| p.compact = !p.compact,
                 cx,
             ))

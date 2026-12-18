@@ -575,7 +575,12 @@ impl Render for Notes {
 
 /// A row in the panel.
 pub(super) fn row(t: Theme) -> gpui::Div {
-    div().w_full().py_1p5().border_t_1().border_color(t.line)
+    div()
+        .w_full()
+        .py_1p5()
+        .border_t_1()
+        .border_color(t.line)
+        .hover(|s| s.bg(t.hover))
 }
 
 #[cfg(test)]

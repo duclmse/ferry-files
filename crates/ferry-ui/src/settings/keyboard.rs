@@ -269,19 +269,9 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Takes `key` off command `id`'s further keys.
+    /// Takes `key` off command `id`: one of its own, or of those added.
     fn drop_key(&mut self, id: &'static str, key: String, cx: &mut Context<Self>) {
-        self.set(
-            move |p| {
-                if let Some(v) = p.more_keys.get_mut(id) {
-                    v.retain(|k| *k != key);
-                    if v.is_empty() {
-                        p.more_keys.remove(id);
-                    }
-                }
-            },
-            cx,
-        );
+        self.set(move |p| take_key(p, id, &key), cx);
         self.bind_keys(cx);
     }
 
@@ -447,8 +437,29 @@ impl SettingsView {
                     waiting && self.keyboard.adding,
                 );
                 let id = c.id;
+                let group = SharedString::from(format!("key-row-{i}"));
+                // Each key with a button to remove it, shown while the row is pointed at.
+                let cap = |j: usize, k: String, fg, cx: &mut Context<Self>| {
+                    key_cap(keys::shown(&k), fg, t).pr_0().child(
+                        div()
+                            .opacity(0.)
+                            .group_hover(group.clone(), |s| s.opacity(1.))
+                            .child(icon_button(
+                                SharedString::from(format!("key-drop-{i}-{j}")),
+                                Icon::Close,
+                                "Remove this key",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.drop_key(id, k.clone(), cx)
+                                }),
+                            )),
+                    )
+                };
                 div()
                     .id(("key-row", i))
+                    .group(group.clone())
+                    .hover(|s| s.bg(t.hover))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -481,24 +492,20 @@ impl SettingsView {
                             d.child(key_cap("None", t.muted, t))
                         } else {
                             let fg = if p.keys.contains_key(id) { t.accent } else { t.text };
-                            d.children(own.iter().map(|k| key_cap(keys::shown(k), fg, t)))
+                            d.children(
+                                own.into_iter()
+                                    .enumerate()
+                                    .map(|(j, k)| cap(j, k, fg, cx))
+                                    .collect::<Vec<_>>(),
+                            )
                         }
                     })
-                    .children(more.into_iter().enumerate().map(|(j, k)| {
-                        let shown = keys::shown(&k);
-                        key_cap(shown, t.accent, t)
-                            .pr_0()
-                            .child(icon_button(
-                                SharedString::from(format!("key-drop-{i}-{j}")),
-                                Icon::Close,
-                                "Remove this key",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.drop_key(id, k.clone(), cx)
-                                }),
-                            ))
-                    }))
+                    .children(
+                        more.into_iter()
+                            .enumerate()
+                            .map(|(j, k)| cap(1000 + j, k, t.accent, cx))
+                            .collect::<Vec<_>>(),
+                    )
                     .when(adding, |d| {
                         d.child(div().text_color(t.accent).child("Press a key…"))
                     }),
@@ -573,6 +580,7 @@ impl SettingsView {
                         .py_1()
                         .border_b_1()
                         .border_color(t.line)
+                        .hover(|s| s.bg(t.hover))
                         .child(div().flex_1().min_w_0().child(what))
                         .child(div().flex_none().text_xs().text_color(t.subtle).child(place))
                         .child(key_cap(key, t.text, t))

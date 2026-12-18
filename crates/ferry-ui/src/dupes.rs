@@ -632,6 +632,7 @@ impl Render for DupesView {
                                         .border_b_1()
                                         .border_color(t.line)
                                         .when(on, |d| d.bg(t.selected))
+                                        .when(!on, |d| d.hover(|s| s.bg(t.hover)))
                                         .child(check_box(on, t))
                                         .child(
                                             div()

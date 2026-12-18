@@ -247,8 +247,10 @@ impl ScriptsView {
                     .items_center()
                     .gap_2()
                     .py_1()
+                    .px_1()
                     .border_b_1()
                     .border_color(t.line)
+                    .hover(|s| s.bg(t.hover))
                     .child(
                         div()
                             .flex_1()

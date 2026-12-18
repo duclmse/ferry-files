@@ -78,6 +78,7 @@ impl SettingsView {
                     .h(px(36.))
                     .border_b_1()
                     .border_color(t.line)
+                    .hover(|s| s.bg(t.hover))
                     .child(div().flex_1().min_w_0().truncate().child(what))
                     .child(icon_button(
                         ("undo", i),

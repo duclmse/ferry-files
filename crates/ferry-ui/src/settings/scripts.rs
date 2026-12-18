@@ -263,8 +263,10 @@ impl SettingsView {
                 .items_center()
                 .gap_2()
                 .py_1()
+                .px_1()
                 .border_b_1()
                 .border_color(t.line)
+                .hover(|s| s.bg(t.hover))
         };
         let mut list = div().p_4().flex().flex_col().child(
             row()

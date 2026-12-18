@@ -779,6 +779,7 @@ impl Render for DbView {
                                                             .flex()
                                                             .flex_row()
                                                             .when(i % 2 == 1, |d| d.bg(t.hover))
+                                                            .hover(|s| s.bg(t.hover_strong))
                                                             .children(this.rows.get(i).into_iter().flatten().enumerate().map(|(c, v)| {
                                                                 let field = this
                                                                     .editing

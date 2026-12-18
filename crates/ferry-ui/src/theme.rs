@@ -294,8 +294,8 @@ pub fn theme(cx: &App) -> Theme {
 pub mod size {
     use super::*;
 
-    /// Settings > General's Compact: square corners and less room around things. Read
-    /// while drawing, so the whole window follows it once it's redrawn.
+    /// Settings > General's Compact: lower rows and less room around things. Read while
+    /// drawing, so the whole window follows it once it's redrawn.
     static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     pub fn set_compact(on: bool) {
@@ -304,6 +304,39 @@ pub mod size {
 
     pub fn compact() -> bool {
         COMPACT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The sizes Settings > General offers for the app's words: least, usual, most. The
+    /// usual is the size of most of them (`text_xs`), the window's rem being 4/3 of it.
+    pub const UI_TEXT: (f32, f32, f32) = (10., 12., 16.);
+    /// And for the code editor's.
+    pub const CODE_TEXT: (f32, f32, f32) = (9., 13., 24.);
+
+    /// The code editor's size, kept as `f32` bits.
+    static CODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Settings > General's size for code; read while drawing, as Compact is.
+    pub fn set_code_text(pt: f32) {
+        let pt = pt.clamp(CODE_TEXT.0, CODE_TEXT.2);
+        CODE.store(pt.to_bits(), std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The code editor's text size.
+    pub fn code_text() -> f32 {
+        match CODE.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => CODE_TEXT.1,
+            bits => f32::from_bits(bits),
+        }
+    }
+
+    /// The height of a line of code: 20 at the usual 13, in step with the size.
+    pub fn code_line() -> f32 {
+        (code_text() * 20. / 13.).round()
+    }
+
+    /// The window's rem for the app's words at `pt` (Settings > General).
+    pub fn rem(pt: f32) -> Pixels {
+        px(pt.clamp(UI_TEXT.0, UI_TEXT.2) * 4. / 3.)
     }
 
     /// A list row, a sidebar item, a standard control.
@@ -335,9 +368,8 @@ pub mod size {
         }
     }
 
-    /// A corner of `r`, or square when compact.
     fn corner(r: f32) -> Pixels {
-        px(if compact() { 0. } else { r })
+        px(r)
     }
     /// Corners: small marks and tags.
     pub fn r2() -> Pixels {

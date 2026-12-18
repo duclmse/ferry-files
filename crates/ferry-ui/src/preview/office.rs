@@ -929,6 +929,7 @@ fn row(
         .overflow_hidden()
         .flex()
         .flex_row()
+        .hover(|s| s.bg(t.hover))
         .children(cells)
         .child(
             div()

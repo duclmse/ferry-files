@@ -888,6 +888,7 @@ impl SettingsView {
                                     .gap_2()
                                     .px_2()
                                     .py_0p5()
+                                    .hover(|s| s.bg(t.hover))
                                     .when(i + 1 < rows, |d| d.border_b_1().border_color(t.line))
                                     .child(
                                         path_link(("fsd-folder-path", i), f, false, cx)
@@ -942,6 +943,8 @@ impl SettingsView {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
+                                .px_1()
+                                .hover(|s| s.bg(t.hover))
                                 .child(
                                     path_link(("fsd-list-path", i), f, true, cx)
                                         .flex_1(),

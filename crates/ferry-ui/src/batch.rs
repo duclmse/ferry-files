@@ -493,6 +493,7 @@ impl Render for BatchView {
                                     .w_full()
                                     .h(px(26.))
                                     .px_4()
+                                    .hover(|s| s.bg(t.hover))
                                     .flex()
                                     .flex_row()
                                     .items_center()

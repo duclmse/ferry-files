@@ -11,7 +11,7 @@ impl Editor {
             let drawn = self.drawn.borrow();
             drawn
                 .iter()
-                .find(|(_, _, top)| y >= *top && y < top + LINE_H)
+                .find(|(_, _, top)| y >= *top && y < top + line_h())
                 .or_else(|| {
                     drawn
                         .iter()

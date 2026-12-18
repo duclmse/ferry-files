@@ -559,11 +559,17 @@ impl SyncBar {
                             gpui::uniform_list(
                                 "sync-extra",
                                 removes,
-                                cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                    let hover = theme(cx).hover;
                                     let rows = this.removes().get(range).unwrap_or_default();
                                     rows.iter()
                                         .map(|x| {
-                                            div().h(px(EXTRA_H)).px_4().truncate().child(x.clone())
+                                            div()
+                                                .h(px(EXTRA_H))
+                                                .px_4()
+                                                .truncate()
+                                                .hover(move |s| s.bg(hover))
+                                                .child(x.clone())
                                         })
                                         .collect::<Vec<_>>()
                                 }),

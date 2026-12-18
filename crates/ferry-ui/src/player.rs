@@ -608,6 +608,12 @@ impl Render for PlayerView {
         for old in std::mem::take(&mut self.freed) {
             cx.drop_image(old, Some(window));
         }
+        if self.popped {
+            // A window of its own: the app's text size, as the main window has it.
+            window.set_rem_size(crate::theme::size::rem(
+                crate::settings::prefs_ref(cx).ui_size,
+            ));
+        }
         if std::mem::take(&mut self.retitle) && self.popped {
             window.set_window_title(&self.name);
         }

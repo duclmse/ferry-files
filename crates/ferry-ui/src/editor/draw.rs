@@ -386,7 +386,7 @@ impl Editor {
             // As wide as the list, not as the text: the caret past a line's end (and on an empty
             // line) is inside the text's clipped box.
             .w_full()
-            .h(px(LINE_H))
+            .h(px(line_h()))
             .relative()
             .flex()
             .flex_row()
@@ -418,7 +418,7 @@ impl Editor {
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .h(px(LINE_H))
+                    .h(px(line_h()))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .children(marks.into_iter().map(|(a, b, c)| {
@@ -427,7 +427,7 @@ impl Editor {
                             .top_0()
                             .left(px(a))
                             .w(px((b - a).max(2.0)))
-                            .h(px(LINE_H))
+                            .h(px(line_h()))
                             .bg(c)
                     }))
                     .child(
@@ -452,7 +452,7 @@ impl Editor {
                         .top(px(-2.))
                         .left(px(GUTTER + (x * s).round() / s - 1.))
                         .w(px(w))
-                        .h(px(LINE_H + 4.))
+                        .h(px(line_h() + 4.))
                         .bg(t.accent),
                 )
             })

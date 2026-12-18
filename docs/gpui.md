@@ -370,9 +370,13 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   px for controls up to 24 px tall (`r4()`), 8 for rows, menu rows and cards
   (`r8()`), 12 for the paper, menus and dialogs (`r12()`), and `r6()`/`r2()`
   where GPUI's `rounded_md`/`rounded_sm` would go. Settings > General's Compact
-  (`size::compact`, set with the theme in `app::look`) makes every corner
-  square, rows 26 and the gap around the paper (`inset()`) 4 instead of 8, so
-  take corners, row heights and that gap from `theme::size`, never as numbers.
+  (`size::compact`, set with the theme in `app::look`) changes spacing only:
+  rows 26 and the gap around the paper (`inset()`) 4 instead of 8, so take row
+  heights and that gap from `theme::size`, never as numbers. Its text sizes are
+  Settings > General's too: the app's sets the window's rem (`size::rem`, 4/3 of
+  it, so `text_xs` is the size picked), so give text sizes in rems (`text_xs`,
+  `text_sm`), and the code editor's is `size::code_text()` with lines
+  `code_line()` tall.
   Tabs are 100 to 150 px wide. `widgets.rs` has the pieces built to these rules
   (buttons, menus, `dialog_box`, `empty_state`, `panel_label`): use them before
   drawing a new one.

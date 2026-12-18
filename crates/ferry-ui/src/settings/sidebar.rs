@@ -48,7 +48,8 @@ impl SettingsView {
         let order = section_order(&p.side_order);
         let usual = order.iter().copied().eq(SECTIONS.iter().map(|s| s.0));
         let n = order.len();
-        let mut list = div().flex().flex_col();
+        // Under their heading, indented.
+        let mut list = div().flex().flex_col().pl_4();
         for (i, key) in order.iter().copied().enumerate() {
             let title = SECTIONS.iter().find(|s| s.0 == key).map_or("", |s| s.1);
             let shown = !p.side_hidden.contains(key);
@@ -88,6 +89,9 @@ impl SettingsView {
                     .flex_row()
                     .items_center()
                     .gap_1()
+                    .px_2()
+                    .rounded(crate::theme::size::r6())
+                    .hover(|s| s.bg(t.hover))
                     .child(
                         div()
                             .id(SharedString::from(format!("side-grip-{key}")))

@@ -356,19 +356,31 @@ impl Render for BackupsView {
                         crate::folder::human_size(total)
                     )))
                     .child(div().flex_1())
-                    .child(icon_button(
-                        "backups-show",
-                        Icon::Folder,
-                        "Show Ferry's folder (backups are in it)",
-                        true,
-                        t,
-                        cx.listener(move |_, _, _, cx| cx.emit(BackupsEvent::Show(dir.clone()))),
-                    ))
+                    .child(
+                        div()
+                            .id("backups-show-tip")
+                            .tooltip(|_, cx| {
+                                crate::widgets::Tip::view(
+                                    "Show Ferry's folder (backups are in it)".into(),
+                                    cx,
+                                )
+                            })
+                            .child(word_button(
+                                "backups-show",
+                                Some(Icon::Folder),
+                                "Open",
+                                false,
+                                t,
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.emit(BackupsEvent::Show(dir.clone()))
+                                }),
+                            )),
+                    )
                     .when(!self.all.is_empty(), |d| {
                         d.child(word_button(
                             "backups-clear",
                             Some(Icon::Trash),
-                            "Clear…",
+                            "Clear",
                             false,
                             t,
                             cx.listener(|this, _, _, cx| this.clear(cx)),
@@ -425,12 +437,13 @@ impl Render for BackupsView {
                                 div()
                                     .id(("backup", i))
                                     .w_full()
+                                    .hover(|s| s.bg(t.hover))
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .gap_3()
                                     .px_3()
-                                    .h(px(44.))
+                                    .h(px(60.))
                                     .border_b_1()
                                     .border_color(t.line)
                                     .child(
@@ -445,16 +458,19 @@ impl Render for BackupsView {
                                                     .text_xs()
                                                     .text_color(t.muted)
                                                     .truncate()
+                                                    .child(format!(
+                                                        "{}, backed up {}",
+                                                        crate::folder::human_size(b.size),
+                                                        when(b.mtime)
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(t.muted)
+                                                    .truncate()
                                                     .child(SharedString::from(place)),
                                             ),
-                                    )
-                                    .child(div().text_xs().text_color(t.muted).child(when(b.mtime)))
-                                    .child(
-                                        div()
-                                            .w(px(70.))
-                                            .text_xs()
-                                            .text_color(t.muted)
-                                            .child(crate::folder::human_size(b.size)),
                                     )
                                     .child(icon_button(
                                         ("restore-to", i),

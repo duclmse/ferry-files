@@ -166,11 +166,14 @@ impl SettingsView {
             .children(shown.into_iter().enumerate().map(|(i, r)| {
                 let (edit, gone) = (r.conn.id.clone(), r.conn.id.clone());
                 div()
+                    .id(("conn-row", i))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
                     .py_1()
+                    .px_1()
+                    .hover(|s| s.bg(t.hover))
                     .border_b_1()
                     .border_color(t.line)
                     .child(div().size(px(8.)).flex_none().rounded_full().bg(if r.on {
@@ -233,7 +236,6 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(top)
-            .child(self.secrets_choice(cx))
             .child(list)
             .when(empty && typed.is_empty(), |d| {
                 d.child(div().text_color(t.muted).child("No connections yet."))
