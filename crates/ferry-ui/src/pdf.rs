@@ -46,7 +46,7 @@ const CONTEXT: &str = "PdfView";
 const KEYS: &str = "PdfView && !TextField";
 
 /// The PDF's keys. They are in a context inside the pane's, so they win over the pane's own
-/// (⌘F is the pane's filter, ⌘1 and ⌘2 the file browser and Developer, Space its preview) while the PDF has the focus.
+/// (⌘F is the pane's filter, Space its preview) while the PDF has the focus.
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("secondary-c", CopyText, Some(CONTEXT)),
@@ -56,8 +56,11 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("shift-enter", FindPrevious, Some(CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(KEYS)),
         KeyBinding::new("secondary-0", ZoomActual, Some(CONTEXT)),
-        KeyBinding::new("secondary-1", ZoomWidth, Some(CONTEXT)),
-        KeyBinding::new("secondary-2", ZoomPage, Some(CONTEXT)),
+        // ⇧⌘+ and ⇧⌘-, also as a Mac reports them (⌘+ and ⌘_: `keys::mac_twin`).
+        KeyBinding::new("secondary-shift-=", ZoomWidth, Some(CONTEXT)),
+        KeyBinding::new("secondary-+", ZoomWidth, Some(CONTEXT)),
+        KeyBinding::new("secondary-shift--", ZoomPage, Some(CONTEXT)),
+        KeyBinding::new("secondary-_", ZoomPage, Some(CONTEXT)),
         KeyBinding::new("pagedown", PageDown, Some(KEYS)),
         KeyBinding::new("space", PageDown, Some(KEYS)),
         KeyBinding::new("pageup", PageUp, Some(KEYS)),
