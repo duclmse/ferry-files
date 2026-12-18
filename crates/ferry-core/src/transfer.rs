@@ -77,7 +77,7 @@ pub fn walk(dev: &Device, from: &str, to_dir: &str, out: &mut Vec<Item>) -> Resu
     let st = dev
         .stat(from)
         .map_err(msg)?
-        .ok_or_else(|| format!("No such file or folder: {from}"))?;
+        .ok_or_else(|| format!("No such file or folder: {}", dev.shown(from)))?;
     let to = device::join(to_dir, &st.name);
     out.push(Item {
         from: from.to_string(),

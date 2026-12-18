@@ -556,7 +556,7 @@ impl Ferry {
                                 "Imported"
                             },
                             files(n),
-                            to.1
+                            ferry_core::platform::shown_on(&to.0, &to.1)
                         );
                         if r.cancelled {
                             w = format!("Stopped. {w}");

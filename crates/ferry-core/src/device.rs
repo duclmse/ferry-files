@@ -73,12 +73,20 @@ pub trait Transport: Send + Sync {
         use std::io::Write;
         const PART: u64 = 4 << 20;
         let Some(e) = self.stat(path)?.filter(|e| !e.dir) else {
-            return err(format!("No such file: {path}"));
+            return err(format!(
+                "No such file: {}",
+                crate::platform::shown_on(self.kind(), path)
+            ));
         };
         // The version first, so a change while it's read shows as a different one next time.
         let version = match self.version(path)? {
             Some(v) => v,
-            None => return err(format!("No such file: {path}")),
+            None => {
+                return err(format!(
+                    "No such file: {}",
+                    crate::platform::shown_on(self.kind(), path)
+                ))
+            }
         };
         let mut out = std::fs::File::create(to)
             .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
@@ -362,6 +370,12 @@ pub struct Device {
 }
 
 impl Device {
+    /// `path` for showing in a message: the computer's as it writes them ("C:\\Users\\me" on
+    /// Windows), another device's as it is.
+    pub fn shown(&self, path: &str) -> String {
+        crate::platform::shown_on(self.t.kind(), path)
+    }
+
     pub fn new(t: Box<dyn Transport>) -> Self {
         Device {
             t,
@@ -580,7 +594,7 @@ impl Device {
         let _g = self.lock();
         let st = self.t.stat(&path)?;
         if st.as_ref().is_some_and(|e| e.dir) {
-            return err(format!("{path} is a folder."));
+            return err(format!("{} is a folder.", self.shown(&path)));
         }
         let current = if st.is_some() {
             self.t.version(&path)?
@@ -589,19 +603,21 @@ impl Device {
         };
         if create && current.is_some() {
             return Err(DevError::Conflict(format!(
-                "{path} already exists on the device."
+                "{} already exists on the device.",
+                self.shown(&path)
             )));
         }
         if let Some(base) = base_version {
             if current.as_deref() != Some(base) {
                 return Err(DevError::Conflict(format!(
-                    "{path} changed on the device since it was opened. Not overwritten."
+                    "{} changed on the device since it was opened. Not overwritten.",
+                    self.shown(&path)
                 )));
             }
         }
         let parent = dirname(&path);
         if !self.t.stat(&parent)?.is_some_and(|e| e.dir) {
-            return err(format!("Folder doesn't exist: {parent}"));
+            return err(format!("Folder doesn't exist: {}", self.shown(&parent)));
         }
         let backup = if current.is_some() {
             Some(self.backup(&path, "replaced")?)
@@ -623,12 +639,13 @@ impl Device {
         }
         let _g = self.lock();
         let Some(st) = self.t.stat(&path)? else {
-            return err(format!("No such file or folder: {path}"));
+            return err(format!("No such file or folder: {}", self.shown(&path)));
         };
         if st.dir {
             if !self.t.listdir(&path)?.is_empty() {
                 return err(format!(
-                    "{path} isn't empty. Only empty folders can be removed."
+                    "{} isn't empty. Only empty folders can be removed.",
+                    self.shown(&path)
                 ));
             }
             self.t.delete(&path, true)?;
@@ -650,14 +667,14 @@ impl Device {
             return err(crate::inside::READ_ONLY);
         }
         if path == copy {
-            return err(format!("{path} is its own copy."));
+            return err(format!("{} is its own copy.", self.shown(&path)));
         }
         let _g = self.lock();
         let Some(st) = self.t.stat(&path)? else {
-            return err(format!("No such file: {path}"));
+            return err(format!("No such file: {}", self.shown(&path)));
         };
         if st.dir {
-            return err(format!("{path} is a folder."));
+            return err(format!("{} is a folder.", self.shown(&path)));
         }
         match self.t.stat(&copy)? {
             Some(c) if !c.dir && c.size == st.size => self.t.delete(&path, false),
@@ -681,7 +698,7 @@ impl Device {
         }
         let _g = self.lock();
         if self.t.stat(&from)?.is_none() {
-            return err(format!("No such file or folder: {from}"));
+            return err(format!("No such file or folder: {}", self.shown(&from)));
         }
         if self.t.stat(&to)?.is_some() {
             return Err(DevError::Conflict(format!(
@@ -691,7 +708,7 @@ impl Device {
         }
         let parent = dirname(&to);
         if !self.t.stat(&parent)?.is_some_and(|e| e.dir) {
-            return err(format!("Folder doesn't exist: {parent}"));
+            return err(format!("Folder doesn't exist: {}", self.shown(&parent)));
         }
         let moved = self.t.move_to(&from, &to)?;
         if moved {
@@ -709,7 +726,7 @@ impl Device {
         }
         let _g = self.lock();
         if self.t.stat(&path)?.is_none() {
-            return err(format!("No such file or folder: {path}"));
+            return err(format!("No such file or folder: {}", self.shown(&path)));
         }
         self.t.to_trash(&path)
     }
@@ -729,7 +746,7 @@ impl Device {
         }
         let _g = self.lock();
         let Some(st) = self.t.stat(&path)? else {
-            return err(format!("No such file or folder: {path}"));
+            return err(format!("No such file or folder: {}", self.shown(&path)));
         };
         if self.t.delete_forever(&path)? {
             return Ok(());
@@ -757,11 +774,11 @@ impl Device {
         }
         let _g = self.lock();
         if self.t.stat(&path)?.is_some() {
-            return err(format!("{path} already exists."));
+            return err(format!("{} already exists.", self.shown(&path)));
         }
         let parent = dirname(&path);
         if !self.t.stat(&parent)?.is_some_and(|e| e.dir) {
-            return err(format!("Folder doesn't exist: {parent}"));
+            return err(format!("Folder doesn't exist: {}", self.shown(&parent)));
         }
         self.t.make_dir(&path)
     }
@@ -779,7 +796,7 @@ impl Device {
         let target = join(&dirname(&path), new_name);
         let _g = self.lock();
         if self.t.stat(&path)?.is_none() {
-            return err(format!("No such file or folder: {path}"));
+            return err(format!("No such file or folder: {}", self.shown(&path)));
         }
         // A change of case only ("a.txt" to "A.txt") is the same file on the Mac's disk.
         if target.to_lowercase() != path.to_lowercase() && self.t.stat(&target)?.is_some() {

@@ -3,7 +3,7 @@
 //! version. Paths are the app's ("/a/b"); `platform::native` turns them into the computer's.
 
 use crate::device::{basename, dirname, err, DevError, Entry, Result, Transport};
-use crate::platform::{app_path, native};
+use crate::platform::{app_path, native, shown};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 pub struct Local;
 
 fn io(path: &str, e: std::io::Error) -> DevError {
-    DevError::Msg(format!("{path}: {e}"))
+    DevError::Msg(format!("{}: {e}", shown(path)))
 }
 
 fn secs(m: &fs::Metadata) -> i64 {
@@ -51,7 +51,8 @@ fn swap_in(
     let m = fs::metadata(native(path)).map_err(|e| io(path, e))?;
     if m.len() != size {
         return err(format!(
-            "{path}: wrote {size} bytes but the file has {}.",
+            "{}: wrote {size} bytes but the file has {}.",
+            shown(path),
             m.len()
         ));
     }
@@ -198,7 +199,7 @@ impl Transport for Local {
     fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
         let m = fs::metadata(native(path)).map_err(|e| io(path, e))?;
         if m.is_dir() {
-            return err(format!("{path} is a folder."));
+            return err(format!("{} is a folder.", shown(path)));
         }
         let data = fs::read(native(path)).map_err(|e| io(path, e))?;
         Ok((data, version_of(&m)))
@@ -235,7 +236,7 @@ impl Transport for Local {
     ) -> Result<String> {
         let m = fs::metadata(native(path)).map_err(|e| io(path, e))?;
         if m.is_dir() {
-            return err(format!("{path} is a folder."));
+            return err(format!("{} is a folder.", shown(path)));
         }
         let n = fs::copy(native(path), to).map_err(|e| io(path, e))?;
         read(n);
@@ -404,6 +405,36 @@ mod tests {
             got,
             [("flagged".to_string(), true), ("shown".to_string(), false)]
         );
+    }
+
+    /// A message names the computer's files as it writes them ("C:\\Users\\me\\a.txt" on
+    /// Windows), not as the app does ("/C:/Users/me/a.txt"): a copy's too.
+    #[test]
+    fn messages_name_files_as_the_computer_writes_them() {
+        use crate::device::Transport;
+        use crate::local::Local;
+        use crate::platform::{app_path, shown};
+        let dir = std::env::temp_dir().join(format!("ferry-shown-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = app_path(&dir);
+        let dev = crate::device::Device::new(Box::new(Local));
+        let gone = format!("{root}/gone.txt");
+        let e = dev.remove(&gone).unwrap_err().to_string();
+        assert_eq!(e, format!("No such file or folder: {}", shown(&gone)));
+        let e = dev
+            .mkdir(&format!("{root}/no/sub"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            e,
+            format!("Folder doesn't exist: {}", shown(&format!("{root}/no")))
+        );
+        let e = crate::transfer::walk(&dev, &gone, &root, &mut vec![]).unwrap_err();
+        assert_eq!(e, format!("No such file or folder: {}", shown(&gone)));
+        // The local device's own errors, from the computer's file system.
+        let e = Local.read(&gone).unwrap_err().to_string();
+        assert!(e.starts_with(&format!("{}: ", shown(&gone))), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

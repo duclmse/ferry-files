@@ -229,7 +229,15 @@ impl SettingsView {
         let mut link = |label, id: &'static str, path: &str, file: bool, cx: &mut Context<Self>| {
             rows.push((label, self.path_link(id, path, file, cx).into_any_element()));
         };
-        link("Settings", "fsd-info-config", &st.config, true, cx);
+        // The settings file of the fsd answering; with none answering, Ferry's, which it would start
+        // with.
+        let config = st
+            .daemon
+            .as_ref()
+            .map(|a| a.config.as_str())
+            .filter(|c| !c.is_empty())
+            .unwrap_or(&st.config);
+        link("Settings", "fsd-info-config", config, true, cx);
         if let Some(l) = &st.logs {
             link("Logs", "fsd-info-logs", l, false, cx);
         }

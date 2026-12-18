@@ -510,7 +510,7 @@ impl Ferry {
                             "{}Synced {} into {}: copied {}",
                             if r.cancelled { "Stopped. " } else { "" },
                             basename(&from.1),
-                            to.1,
+                            ferry_core::platform::shown_on(&to.0, &to.1),
                             r.copied
                         );
                         if r.removed > 0 {
