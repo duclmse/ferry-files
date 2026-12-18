@@ -58,6 +58,19 @@ pub struct Config {
 
     #[serde(default)]
     pub watcher: WatcherConfig,
+
+    #[serde(default)]
+    pub disks: DisksConfig,
+}
+
+/// Disks connected while fsd runs (`daemon/disks.rs`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct DisksConfig {
+    /// Adds each local disk mounted, the first time it is met, to the watch
+    /// paths, which crawls it. Off by default: a server's mounts are its
+    /// administrator's to pick.
+    #[serde(default)]
+    pub watch_new: bool,
 }
 
 /// A `[[watch]]` table: one watch path and how it is followed. Inside another

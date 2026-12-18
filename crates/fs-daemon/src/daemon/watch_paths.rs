@@ -52,11 +52,15 @@ pub(super) async fn follow_watch_paths(
             .cloned()
             .collect()
     };
-    let (mut roots, polled) = {
+    let (mut roots, polled, book) = {
         let c = crawler.cfg.read().await;
-        (c.watch_paths.clone(), c.polled())
+        (
+            c.watch_paths.clone(),
+            c.polled(),
+            crate::disk_book::book(&c.data_dir),
+        )
     };
-    let mut online = present(&roots, &roots).await;
+    let mut online = present(&roots, &roots, &book).await;
     let mut following = watched(&online, &polled);
     let mut running = start(&following);
     let mut polls = Polls::default();
@@ -69,7 +73,7 @@ pub(super) async fn follow_watch_paths(
             let c = crawler.cfg.read().await;
             (c.watch_paths.clone(), c.watcher.debounce_ms, c.polled())
         };
-        let available = present(&now, &online).await;
+        let available = present(&now, &online, &book).await;
         polls.run(&crawler, &polled, &available, &tx, &shutdown);
         let follow = watched(&available, &polled);
         if now == roots && available == online && follow == following {

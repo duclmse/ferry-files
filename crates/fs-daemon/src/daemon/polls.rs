@@ -136,14 +136,22 @@ pub(super) async fn poll_root(
 /// network share can block for tens of seconds.
 pub(super) const PRESENCE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The `roots` that exist now, as folders. When the check takes too long,
-/// the answer is `last`, what was known before, limited to `roots`.
-pub(super) async fn present(roots: &[PathBuf], last: &[PathBuf]) -> Vec<PathBuf> {
-    let check = roots.to_vec();
+/// The `roots` that exist now, as folders, and a disk met (`disk_book`) only
+/// while that disk is mounted there. When the check takes too long, the
+/// answer is `last`, what was known before, limited to `roots`.
+pub(super) async fn present(
+    roots: &[PathBuf],
+    last: &[PathBuf],
+    book: &Arc<crate::disk_book::DiskBook>,
+) -> Vec<PathBuf> {
+    let (check, book) = (roots.to_vec(), Arc::clone(book));
     let found = tokio::time::timeout(
         PRESENCE_TIMEOUT,
         tokio::task::spawn_blocking(move || {
-            check.into_iter().filter(|r| r.is_dir()).collect::<Vec<_>>()
+            check
+                .into_iter()
+                .filter(|r| book.here(r))
+                .collect::<Vec<_>>()
         }),
     )
     .await;

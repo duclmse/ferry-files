@@ -28,6 +28,7 @@ use crate::watcher;
 use crate::zidx::zidx_path_for;
 
 mod crawler;
+mod disks;
 mod polls;
 #[cfg(any(feature = "http", feature = "grpc", feature = "ipc"))]
 mod servers;
@@ -36,6 +37,7 @@ mod upkeep;
 mod watch_paths;
 
 use crawler::*;
+use disks::*;
 use polls::*;
 use skip_list::*;
 use upkeep::*;
@@ -385,6 +387,11 @@ pub async fn run_with_options(
         ev_tx.clone(),
         shutdown.clone(),
     ));
+    tokio::spawn(follow_disks(
+        Arc::clone(&watch_list),
+        Arc::clone(&shared_cfg),
+        shutdown.clone(),
+    ));
     tokio::spawn(follow_watch_paths(
         crawler.clone(),
         Arc::clone(&watch_list),
@@ -500,7 +507,10 @@ pub async fn run_with_options(
             .get_meta("last_crawl_time")
             .map(|v| v.is_none())
             .unwrap_or(true); // on error assume uncrawled
-        let roots = shared_cfg.read().await.watch_paths.clone();
+        let (roots, book) = {
+            let c = shared_cfg.read().await;
+            (c.watch_paths.clone(), crate::disk_book::book(&c.data_dir))
+        };
         for p in crate::config::missing_watch_paths(&*shared_cfg.read().await) {
             tracing::warn!("watch path {} is offline; its entries stay", p.display());
         }
@@ -508,7 +518,7 @@ pub async fn run_with_options(
         // them; a crawl or catch-up that follows moves them on.
         for root in &roots {
             let path = root.to_string_lossy();
-            if !root.is_dir() {
+            if !book.here(root) {
                 metrics.set_root(&path, crate::indexer::crawler::RootState::Offline, None);
             } else if !needs_crawl {
                 let entries = crate::indexer::crawler::last_entries(&store, &path);
@@ -529,7 +539,7 @@ pub async fn run_with_options(
                 tracing::info!("full crawl: index has never been built");
                 crawler.spawn(None, shutdown.clone());
             } else {
-                let present: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
+                let present: Vec<PathBuf> = roots.into_iter().filter(|r| book.here(r)).collect();
                 let crawl = catch_up_roots(&crawler, present, &catchup_tx).await;
                 if !crawl.is_empty() {
                     crawler.spawn(Some(crawl), shutdown.clone());

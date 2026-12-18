@@ -235,6 +235,14 @@ debounce_ms = 500
 # "native": change buffer per watch root, KiB (network shares: at most 64).
 buffer_kib = 1024
 
+# ── Disks connected ───────────────────────────────────────────────────────────
+
+[disks]
+# Add each fixed or removable drive but the system's (not network drives) to
+# watch_paths the first time it is met, which crawls it (data_dir\disks_seen
+# keeps the ones met, so one you removed isn't added again).
+watch_new = false
+
 # ── Everything file lists ─────────────────────────────────────────────────────
 
 [file_lists]

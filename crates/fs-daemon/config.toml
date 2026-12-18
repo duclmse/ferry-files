@@ -218,6 +218,14 @@ commit_interval_secs = 5
 # Maximum filesystem events processed in one batch.
 event_batch_size = 100
 
+# ── Disks connected ───────────────────────────────────────────────────────────
+
+[disks]
+# Add each disk mounted read-write under /media, /run/media or /mnt to
+# watch_paths the first time it is met, which crawls it (data_dir/disks_seen
+# keeps the ones met, so one you removed isn't added again).
+watch_new = false
+
 # ── Everything file lists ─────────────────────────────────────────────────────
 
 [file_lists]

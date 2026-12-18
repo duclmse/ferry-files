@@ -1057,6 +1057,13 @@ impl SettingsView {
                             |s| s.tidy = !s.tidy,
                             cx,
                         ))
+                        .child(check(
+                            "fsd-disks",
+                            s.disks,
+                            "Index each disk the first time it's connected",
+                            |s| s.disks = !s.disks,
+                            cx,
+                        ))
                         .children(self.search.skip_box.as_ref().map(|(b, _)| {
                             let dirty = b.read(cx).is_dirty();
                             let b = b.clone();

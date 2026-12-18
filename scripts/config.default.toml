@@ -182,6 +182,17 @@ debounce_ms = 500
 # most 64).
 buffer_kib = 1024
 
+# ── Disks connected ───────────────────────────────────────────────────────────
+
+[disks]
+# Add each local disk to watch_paths the first time it is mounted, which
+# crawls it: /Volumes on macOS (not the system's volumes or read-only disk
+# images), devices under /media, /run/media and /mnt on Linux, fixed and
+# removable drives but the system's on Windows. Network shares are left out.
+# Disks met are kept in data_dir/disks_seen: one whose path you removed isn't
+# added again.
+watch_new = false
+
 # ── Everything file lists ─────────────────────────────────────────────────────
 
 [file_lists]

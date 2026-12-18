@@ -348,6 +348,7 @@ pub async fn crawl_roots(
     let excl_w = Arc::clone(&exclusions);
     let shutdown_w = shutdown.clone();
     let cfg_w = cfg.clone();
+    let book = crate::disk_book::book(&cfg.data_dir);
 
     let use_mft = cfg.indexer.use_mft;
     let crawl_threads = cfg.indexer.crawl_threads;
@@ -370,8 +371,9 @@ pub async fn crawl_roots(
 
                 let watch_root = watch_path.to_string_lossy().into_owned();
                 // Walked, a missing root would read as empty and its sweep would
-                // remove every entry it had.
-                if !watch_path.is_dir() {
+                // remove every entry it had; so would another disk mounted in
+                // the place of the one indexed there.
+                if !book.here(watch_path) {
                     tracing::warn!("{watch_root} is offline; not crawled, its entries stay");
                     metrics_w.set_root(&watch_root, RootState::Offline, None);
                     continue;

@@ -359,6 +359,10 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          [archive_index]\n\
          enabled = false\n\
          \n\
+         # Each disk is indexed the first time it's connected.\n\
+         [disks]\n\
+         watch_new = true\n\
+         \n\
          # Ferry Files asks over the local socket (a named pipe on Windows); the HTTP API is\n\
          # for other programs on this computer.\n\
          [api]\n\
@@ -427,6 +431,9 @@ pub struct FsdSettings {
     /// Whether it tidies its index by itself, once a day (`store.tidy_interval_hours`).
     #[serde(default)]
     pub tidy: bool,
+    /// Whether it indexes each disk the first time it's connected (`disks.watch_new`).
+    #[serde(default)]
+    pub disks: bool,
     /// A folder of web pages its HTTP API serves (`api.web_dir`), an app path.
     #[serde(default)]
     pub web_dir: Option<String>,
@@ -629,6 +636,11 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .and_then(|s| s.get("tidy_interval_hours"))
             .and_then(Item::as_integer)
             .is_some_and(|h| h > 0),
+        disks: doc
+            .get("disks")
+            .and_then(|d| d.get("watch_new"))
+            .and_then(Item::as_bool)
+            .unwrap_or(false),
         web_dir: api
             .and_then(|a| a.get("web_dir"))
             .and_then(Item::as_str)
@@ -945,6 +957,16 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             }
         }
         content["extension_limits"] = toml_edit::Item::Table(limits);
+    }
+    if s.disks != settings_in(&doc.to_string())?.disks {
+        let disks = &mut doc["disks"];
+        if disks.is_none() {
+            *disks = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if !disks.is_table_like() {
+            return Err("Ferry Service's settings file has disks as something other than a table. Fix it in the file.".into());
+        }
+        disks["watch_new"] = value(s.disks);
     }
     Ok(doc.to_string())
 }
@@ -1447,6 +1469,8 @@ mod tests {
         assert_eq!(s.folders, ["/Users/me"]);
         assert_eq!(s.skip, usual_skip());
         assert!(!s.hidden);
+        // Ferry's own fsd indexes disks as they're connected, until turned off.
+        assert!(s.disks);
         let changed = FsdSettings {
             folders: vec![
                 "/Users/me".into(),
@@ -1462,6 +1486,7 @@ mod tests {
             text: false,
             lists: vec![],
             tidy: true,
+            disks: false,
             web_dir: None,
             web_address: String::new(),
             http: FsdHttp::default(),
@@ -1477,6 +1502,7 @@ mod tests {
                 text: false,
                 lists: vec![],
                 tidy: true,
+                disks: false,
                 web_dir: None,
                 web_address: "http://127.0.0.1:7700/".into(),
                 http: FsdHttp::default(),
@@ -1484,6 +1510,7 @@ mod tests {
             }
         );
         assert!(out.contains("tidy_interval_hours = 24"), "{out}");
+        assert!(out.contains("[disks]\nwatch_new = false"), "{out}");
         // Turned off, it says 0 rather than leaving the daily one.
         let off = with_settings(
             &out,
@@ -1505,6 +1532,17 @@ mod tests {
         // A file without exclusions gets them.
         let bare = with_settings("data_dir = \"/d\"\nlog_dir = \"/l\"\n", &changed).unwrap();
         assert!(settings_in(&bare).unwrap().hidden);
+        // Nor does a file without [disks] get one while it stays off.
+        assert!(!bare.contains("[disks]"), "{bare}");
+        let on = FsdSettings {
+            disks: true,
+            ..changed.clone()
+        };
+        assert!(
+            settings_in(&with_settings(&bare, &on).unwrap())
+                .unwrap()
+                .disks
+        );
     }
 
     #[test]
@@ -1744,6 +1782,7 @@ mod tests {
             text: false,
             lists: vec![],
             tidy: false,
+            disks: false,
             web_dir: None,
             web_address: String::new(),
             http: FsdHttp::default(),

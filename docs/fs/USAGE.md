@@ -111,6 +111,7 @@ examples for each platform.
 | `[search]`                   | default and maximum limits, fuzzy settings, candidate caps                                      |
 | `[indexer]`                  | crawl and content threads, commit interval, event batch, NTFS file table, disks crawled at once |
 | `[watcher]`                  | live change backend, debounce, buffer                                                           |
+| `[disks]`                    | disks added to the watch paths as they're connected                                             |
 | `[file_lists]`               | Everything `.efu` lists to search                                                               |
 | `[archive_service]`          | the `/archive` routes, `.zidx` / `.dzx` sidecars, scheduler                                     |
 | `[macros]`                   | your own query shorthands                                                                       |
@@ -195,6 +196,28 @@ later in any of these ways:
   second; when the path is back, fsd catches up what changed from its own place
   in the change log, or crawls it alone if it can't. `validate-config` warns
   about such paths.
+- **Disks as they're connected.** With `[disks] watch_new = true`, fsd adds
+  each local disk to the watch paths the first time it's mounted, and crawls
+  it: on macOS the volumes in `/Volumes` (not the system's, which the Finder
+  hides, read-only disk images or network shares), on Linux devices mounted
+  read-write under `/media`, `/run/media` and `/mnt`, on Windows fixed and
+  removable drives but the system's. It looks every 3 seconds. A disk that
+  holds a watch path or lies in one isn't added. Unplugged, it's an offline
+  watch path like any other. `data_dir/disks_seen` lists the disks met, by
+  where they mounted and by their volume's identity (the volume UUID on
+  macOS, the filesystem UUID on Linux, the volume GUID on Windows), so:
+  - a disk whose watch path you removed isn't added again;
+  - a disk that comes back elsewhere (another drive letter, or `/Volumes/Photos
+    1` while another disk named Photos is mounted) has its watch path moved
+    there: the old path's entries go and it's crawled where it is;
+  - another disk mounted where an indexed one was isn't taken for it: that
+    watch path stays offline with its entries, and the newcomer isn't indexed
+    (the log says so) until you remove that watch path. Two disks can't share
+    one watch path, so an indexed disk that comes back where another indexed
+    disk was stays offline too, until it mounts elsewhere.
+
+  A disk without an identity (a filesystem without a UUID) is known by where
+  it mounts alone. Ferry turns it on for the fsd it installs.
 - **The path.** To add one, it must be an existing folder. `fs watch add .`
   resolves `.` against your current folder; REST and gRPC need an absolute path.
 - **fsd's own folders.** `data_dir`, `log_dir` and the archive sidecar folders
