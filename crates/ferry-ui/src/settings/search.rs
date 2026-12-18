@@ -917,7 +917,7 @@ impl SettingsView {
                                     this.search.adding = !this.search.adding;
                                     if let Some(f) = &to_focus {
                                         if this.search.adding {
-                                            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                                            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
                                         } else {
                                             f.update(cx, |f, cx| f.set_text("", cx));
                                         }
@@ -1303,7 +1303,7 @@ impl SettingsView {
                         } else {
                             this.search.changing_account = true;
                             if let Some([(f, _), _]) = &this.search.account {
-                                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
                             }
                             cx.notify();
                         }
@@ -1319,7 +1319,7 @@ impl SettingsView {
                     cx.listener(|this, _, window, cx| {
                         this.search.changing_account = true;
                         if let Some([(f, _), _]) = &this.search.account {
-                            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
                         }
                         cx.notify();
                     }),

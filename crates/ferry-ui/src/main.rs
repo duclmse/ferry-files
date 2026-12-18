@@ -47,8 +47,8 @@ mod widgets;
 mod wifi;
 
 use gpui::{
-    actions, px, size, App, AppContext, Application, Bounds, Menu, MenuItem, TitlebarOptions,
-    WindowBounds, WindowOptions,
+    actions, px, size, App, AppContext, Bounds, Menu, MenuItem, TitlebarOptions, WindowBounds,
+    WindowOptions,
 };
 use std::sync::Arc;
 
@@ -82,7 +82,7 @@ fn main() {
     });
     let state = Arc::new(ferry_core::state::AppState::default());
     let for_quit = state.clone();
-    Application::new()
+    gpui_platform::application()
         .with_assets(icons::Icons)
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
@@ -91,10 +91,12 @@ fn main() {
                 Menu {
                     name: "Ferry".into(),
                     items: vec![MenuItem::action("Quit Ferry", Quit)],
+                    disabled: false,
                 },
                 Menu {
                     name: "Help".into(),
                     items: vec![MenuItem::action("Keyboard Shortcuts", app::ShowShortcuts)],
+                    disabled: false,
                 },
             ]);
             // Phones' sessions are closed when the app quits (`AppState::close_all`): an MTP phone
@@ -109,7 +111,7 @@ fn main() {
             })
             .detach();
             // The app ends with its window.
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
@@ -139,12 +141,19 @@ fn main() {
                 crate::scripts::find_again(cx);
                 cx.new(|cx| app::Ferry::new(st, start, saved, window, cx))
             });
-            if let Err(e) = opened {
-                eprintln!("Can't open the window: {e}");
-                cx.quit();
-                return;
-            }
-            app_icon::show(saved_accent);
-            cx.activate(true);
+            // GPUI opens the window in a task of its own.
+            cx.spawn(async move |cx| {
+                let opened = opened.await;
+                cx.update(|cx| {
+                    if let Err(e) = opened {
+                        eprintln!("Can't open the window: {e}");
+                        cx.quit();
+                        return;
+                    }
+                    app_icon::show(saved_accent);
+                    cx.activate(true);
+                });
+            })
+            .detach();
         });
 }

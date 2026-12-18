@@ -109,7 +109,7 @@ impl Pane {
             let s = self.scroll.0.borrow();
             let h = &s.base_handle;
             let (b, mut at) = (h.bounds(), h.offset());
-            let max = h.max_offset().height;
+            let max = h.max_offset().y;
             if pos.y < b.top() {
                 at.y = (at.y + (b.top() - pos.y) * 0.5).min(px(0.));
             } else if pos.y > b.bottom() {
@@ -128,7 +128,7 @@ impl Pane {
         let hit = self.hit(from, to);
         self.selected = if mods.shift {
             base.iter().copied().chain(hit.iter().copied()).collect()
-        } else if mods.secondary() {
+        } else if mods.secondary(cx) {
             let hit: BTreeSet<usize> = hit.iter().copied().collect();
             base.symmetric_difference(&hit).copied().collect()
         } else {
@@ -150,7 +150,7 @@ impl Pane {
         let Some((at, mods)) = pressed else {
             return;
         };
-        if !mods.shift && !mods.secondary() && self.bands() && self.on_nothing(at) {
+        if !mods.shift && !mods.secondary(cx) && self.bands() && self.on_nothing(at) {
             self.selected.clear();
             self.show_preview(cx);
             cx.notify();

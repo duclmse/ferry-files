@@ -203,7 +203,7 @@ impl DbView {
             }
             FieldEvent::Changed(_) => {}
         });
-        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
         self.editing = Some((row, col, f, sub));
         cx.notify();
     }

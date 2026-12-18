@@ -275,7 +275,7 @@ impl Browse {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .size_full()
         .into_any_element()
     }

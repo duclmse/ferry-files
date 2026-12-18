@@ -696,7 +696,7 @@ impl Render for BookView {
             .on_action(cx.listener(|this, _: &FindInBook, window, cx| {
                 this.open_pane(Pane::Find, cx);
                 if let Some((f, _, _)) = &this.find {
-                    window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                    window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveBook, _, cx| this.save(cx)))

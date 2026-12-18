@@ -17,7 +17,7 @@ impl Preview {
             i.remove_asset(cx);
         }
         if std::mem::take(&mut self.refocus_text) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         if self.focus_shown {
             self.focus_content(window, cx);
@@ -168,7 +168,7 @@ impl Preview {
         };
         self.focus_shown = false;
         if let Some(h) = handle {
-            window.focus(&h);
+            window.focus(&h, cx);
         }
     }
 }

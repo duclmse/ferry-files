@@ -42,7 +42,7 @@ impl Editor {
         self.replace_open = !self.replace_open;
         if let Some((f, w, _)) = &self.find {
             let to = if self.replace_open { w } else { f };
-            window.focus(&to.focus_handle(cx));
+            window.focus(&to.focus_handle(cx), cx);
         }
         cx.notify();
     }
@@ -71,7 +71,7 @@ impl Editor {
                 Some((_, w, _)) if replace && !f.read(cx).text().is_empty() => w.clone(),
                 _ => f,
             };
-            window.focus(&to.focus_handle(cx));
+            window.focus(&to.focus_handle(cx), cx);
             cx.notify();
             return;
         }
@@ -112,7 +112,7 @@ impl Editor {
         } else {
             &find
         };
-        window.focus(&to.focus_handle(cx));
+        window.focus(&to.focus_handle(cx), cx);
         let room = self.room_top();
         self.find = Some((find, with, subs));
         self.keep_place(room);

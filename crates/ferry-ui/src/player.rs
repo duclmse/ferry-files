@@ -37,7 +37,7 @@ use ferry_core::preview::subs;
 pub use follow::{follow, follow_moved, let_go_of, settle};
 use gpui::{
     actions, canvas, div, img, prelude::*, px, App, Bounds, Context, EventEmitter, FocusHandle,
-    KeyBinding, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,
 };
 use resume::{remember, resume_at};
 use shape::{clock, Edge, Latest};
@@ -74,16 +74,16 @@ pub const CONTEXT: &str = "Player";
 pub fn bind_keys(cx: &mut App) {
     let at = Some(CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("k", PlayPause, at),
-        KeyBinding::new("space", PlayPause, at),
-        KeyBinding::new("j", Back, at),
-        KeyBinding::new("left", Back, at),
-        KeyBinding::new("l", Forward, at),
-        KeyBinding::new("right", Forward, at),
-        KeyBinding::new("m", Mute, at),
-        KeyBinding::new("f", FullScreen, at),
-        KeyBinding::new("c", Subtitles, at),
-        KeyBinding::new("escape", Leave, at),
+        crate::keys::key("k", PlayPause, at, cx),
+        crate::keys::key("space", PlayPause, at, cx),
+        crate::keys::key("j", Back, at, cx),
+        crate::keys::key("left", Back, at, cx),
+        crate::keys::key("l", Forward, at, cx),
+        crate::keys::key("right", Forward, at, cx),
+        crate::keys::key("m", Mute, at, cx),
+        crate::keys::key("f", FullScreen, at, cx),
+        crate::keys::key("c", Subtitles, at, cx),
+        crate::keys::key("escape", Leave, at, cx),
     ]);
 }
 
@@ -806,7 +806,7 @@ impl Render for PlayerView {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, _| window.focus(&this.focus)),
+                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
             )
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
                 if this.drag.is_some() {

@@ -93,7 +93,7 @@ fn close(window: &mut Window, cx: &mut App) {
         .and_then(|f| f.before.clone());
     cx.set_global(Asking(None));
     if let Some(f) = back {
-        window.focus(&f);
+        window.focus(&f, cx);
     }
     window.refresh();
 }
@@ -127,7 +127,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
                 no: cx.focus_handle(),
                 before: window.focused(cx),
             };
-            window.focus(&f.yes);
+            window.focus(&f.yes, cx);
             if let Some(s) = cx.global_mut::<Asking>().0.as_mut() {
                 s.focus = Some(f.clone());
             }
@@ -210,7 +210,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
                                 } else {
                                     &no_f
                                 };
-                                window.focus(to);
+                                window.focus(to, cx);
                                 window.refresh();
                             }
                             _ => return,

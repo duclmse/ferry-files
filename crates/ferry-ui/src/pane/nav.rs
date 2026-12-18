@@ -436,7 +436,7 @@ impl Pane {
             let from = self.cursor.unwrap_or(i);
             let (a, b) = (from.min(i), from.max(i));
             self.selected = (a..=b).collect();
-        } else if m.secondary() {
+        } else if m.secondary(cx) {
             if !self.selected.remove(&i) {
                 self.selected.insert(i);
             }

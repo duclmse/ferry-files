@@ -87,7 +87,7 @@ impl Editor {
             self.find_stale = false;
             self.searching = false;
             self.want_hit = None;
-            self.focus(window);
+            self.focus(window, cx);
             cx.notify();
             return;
         }

@@ -41,11 +41,11 @@ pub const RUN_KEYS: &[(&str, &str)] = &[];
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cells::bind_keys(cx);
-    cx.bind_keys(
-        std::iter::once("ctrl-enter")
-            .chain(RUN_KEYS.iter().map(|(k, _)| *k))
-            .map(|k| gpui::KeyBinding::new(k, RunSql, Some(KEYS_CONTEXT))),
-    );
+    let keys: Vec<_> = std::iter::once("ctrl-enter")
+        .chain(RUN_KEYS.iter().map(|(k, _)| *k))
+        .map(|k| crate::keys::key(k, RunSql, Some(KEYS_CONTEXT), cx))
+        .collect();
+    cx.bind_keys(keys);
 }
 
 /// The rows a script gave, under it: their height, as their top edge was dragged.
@@ -600,7 +600,7 @@ impl Render for DbView {
         self.teller.hand_on(id, &mut self.note, &place, cx);
         if std::mem::take(&mut self.focus_script) {
             if let Some(s) = &self.script {
-                s.ed.read(cx).focus(window, cx);
+                s.ed.update(cx, |x, cx| x.focus(window, cx));
             }
         }
         let t = theme(cx);

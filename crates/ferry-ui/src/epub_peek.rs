@@ -47,13 +47,13 @@ const CONTEXT: &str = "EpubPeek";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
-        gpui::KeyBinding::new("secondary-f", Find, Some(CONTEXT)),
-        gpui::KeyBinding::new("secondary-c", CopyText, Some(CONTEXT)),
-        gpui::KeyBinding::new("secondary-a", SelectAllText, Some(CONTEXT)),
-        gpui::KeyBinding::new("secondary-=", Bigger, Some(CONTEXT)),
-        gpui::KeyBinding::new("secondary-+", Bigger, Some(CONTEXT)),
-        gpui::KeyBinding::new("secondary--", Smaller, Some(CONTEXT)),
-        gpui::KeyBinding::new("secondary-0", NormalSize, Some(CONTEXT)),
+        crate::keys::key("secondary-f", Find, Some(CONTEXT), cx),
+        crate::keys::key("secondary-c", CopyText, Some(CONTEXT), cx),
+        crate::keys::key("secondary-a", SelectAllText, Some(CONTEXT), cx),
+        crate::keys::key("secondary-=", Bigger, Some(CONTEXT), cx),
+        crate::keys::key("secondary-+", Bigger, Some(CONTEXT), cx),
+        crate::keys::key("secondary--", Smaller, Some(CONTEXT), cx),
+        crate::keys::key("secondary-0", NormalSize, Some(CONTEXT), cx),
     ]);
 }
 
@@ -675,13 +675,13 @@ impl EpubPeek {
         if self.at.is_none() || !matches!(self.text, Some(Ok(_))) {
             return (false, false);
         }
-        let max = f32::from(self.list.max_offset_for_scrollbar().height);
+        let max = f32::from(self.list.max_offset_for_scrollbar().y);
         let at = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
         (at <= 0.5, at >= max - 1.)
     }
 
     /// Scrolling on past the end (or the start) turns the chapter.
-    fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, ev: &gpui::ScrollEvent, window: &Window, cx: &mut Context<Self>) {
         let dy = -f32::from(ev.delta.pixel_delta(window.line_height()).y);
         let now = self.clock.elapsed().as_millis() as u64;
         let (top, end) = self.edges();
@@ -694,7 +694,7 @@ impl EpubPeek {
     /// ←/→, PageDown/Space at the end and PageUp at the start turn the chapter.
     fn key(&mut self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
-        if k.modifiers.secondary() || k.modifiers.alt {
+        if k.modifiers.secondary(cx) || k.modifiers.alt {
             return;
         }
         let (top, end) = self.edges();
@@ -1152,10 +1152,8 @@ impl Render for EpubPeek {
                     this.key(ev, cx);
                 }
             }))
-            .on_scroll_wheel(
-                cx.listener(|this, ev: &gpui::ScrollWheelEvent, window, cx| {
-                    this.wheel(ev, window, cx)
-                }),
+            .on_scroll(
+                cx.listener(|this, ev: &gpui::ScrollEvent, window, cx| this.wheel(ev, window, cx)),
             )
             .flex_1()
             .min_h_0()
@@ -1229,7 +1227,7 @@ impl Render for EpubPeek {
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                                    window.focus(&this.focus);
+                                    window.focus(&this.focus, cx);
                                     this.press(ev.position, ev.click_count, cx)
                                 }),
                             )

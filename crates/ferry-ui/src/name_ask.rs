@@ -71,7 +71,7 @@ fn close(window: &mut Window, cx: &mut App) {
         .and_then(|f| f.2.clone());
     cx.set_global(Asking(None));
     if let Some(f) = back {
-        window.focus(&f);
+        window.focus(&f, cx);
     }
     window.refresh();
 }
@@ -127,7 +127,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
                 FieldEvent::Changed(_) => say(None, window, cx),
             });
             let before = window.focused(cx);
-            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
             if let Some(s) = cx.global_mut::<Asking>().0.as_mut() {
                 s.field = Some((f.clone(), sub, before));
             }

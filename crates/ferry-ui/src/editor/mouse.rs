@@ -47,7 +47,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focus(window);
+        self.focus(window, cx);
         self.marked = None;
         self.goal = None;
         let at = self.pos_at(ev.position);

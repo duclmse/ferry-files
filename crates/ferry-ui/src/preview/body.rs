@@ -478,7 +478,7 @@ impl Preview {
             // The list is as wide as the row it measures (the first, unless told), so a short
             // first line would keep the long ones from scrolling sideways.
             .with_width_from_item(Some(self.widest_line(lines)))
-            .track_scroll(self.lines_scroll.clone())
+            .track_scroll(&self.lines_scroll)
             .flex_1()
             .py_1();
             crate::scrollbar::uniform(lines, Some(&self.lines_scroll)).into_any_element()
@@ -657,7 +657,7 @@ mod width_tests {
                 })
                 .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
                 .with_width_from_item(Some(self.measure))
-                .track_scroll(self.scroll.clone())
+                .track_scroll(&self.scroll)
                 .flex_1(),
             )
         }
@@ -673,10 +673,11 @@ mod width_tests {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear()
+                window.draw(cx).clear(cx)
             });
         }
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
+            source: gpui::ScrollSource::Pointer,
             position: gpui::point(px(100.), px(8.)),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(-200.), px(0.))),
             modifiers: Default::default(),
@@ -684,11 +685,11 @@ mod width_tests {
         });
         cx.update(|window, cx| {
             window.refresh();
-            window.draw(cx).clear()
+            window.draw(cx).clear(cx)
         });
         let h = scroll.0.borrow().base_handle.clone();
         // The room the scroll bar draws its sideways bar for.
-        assert_eq!(h.max_offset().width > px(0.), measure == 1);
+        assert_eq!(h.max_offset().x > px(0.), measure == 1);
         f32::from(h.offset().x)
     }
 

@@ -134,7 +134,7 @@ impl Preview {
                     cx.notify();
                 }
             }))
-            .on_scroll_wheel(cx.listener(|this, ev, _, cx| this.wheel(ev, cx)))
+            .on_scroll(cx.listener(|this, ev, _, cx| this.wheel(ev, cx)))
             .child(
                 gpui::canvas(
                     move |b, window, _| {

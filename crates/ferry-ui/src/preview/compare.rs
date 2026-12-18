@@ -315,8 +315,8 @@ impl Preview {
                         .on_key_down(cx.listener(Self::compare_keys))
                         .on_mouse_down(
                             gpui::MouseButton::Left,
-                            cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
-                                window.focus(&this.focus);
+                            cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                                window.focus(&this.focus, cx);
                                 let p = (f32::from(ev.position.x), f32::from(ev.position.y));
                                 this.cmp.drag = Some((p, this.cmp.pan));
                             }),
@@ -339,10 +339,10 @@ impl Preview {
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, _, _| this.cmp.drag = None),
                         )
-                        .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                        .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                             let d = ev.delta.pixel_delta(px(20.));
                             let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                            if ev.modifiers.secondary() || ev.modifiers.control {
+                            if ev.modifiers.secondary(cx) || ev.modifiers.control {
                                 this.cmp.zoom =
                                     (this.cmp.zoom * (dy * 0.01).exp()).clamp(1.0, MAX_ZOOM * 4.);
                             } else {

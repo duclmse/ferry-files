@@ -105,8 +105,8 @@ impl FileEditor {
         cx.notify();
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &App) {
-        self.text.read(cx).focus(window);
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.text.update(cx, |x, cx| x.focus(window, cx));
     }
 
     /// Whether there are changes not saved.

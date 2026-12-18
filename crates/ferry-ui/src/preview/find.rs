@@ -5,7 +5,7 @@
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::find::FindOpts;
-use gpui::{actions, Entity, Focusable, KeyBinding, ScrollStrategy, Subscription};
+use gpui::{actions, Entity, Focusable, ScrollStrategy, Subscription};
 
 actions!(
     preview_text,
@@ -28,11 +28,11 @@ const TYPING_MS: u64 = 200;
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-f", FindInText, Some(CONTEXT)),
-        KeyBinding::new("secondary-g", FindNextInText, Some(CONTEXT)),
-        KeyBinding::new("shift-secondary-g", FindPreviousInText, Some(CONTEXT)),
-        KeyBinding::new("shift-enter", FindPreviousInText, Some(CONTEXT)),
-        KeyBinding::new("escape", CloseTextFind, Some(KEYS)),
+        crate::keys::key("secondary-f", FindInText, Some(CONTEXT), cx),
+        crate::keys::key("secondary-g", FindNextInText, Some(CONTEXT), cx),
+        crate::keys::key("shift-secondary-g", FindPreviousInText, Some(CONTEXT), cx),
+        crate::keys::key("shift-enter", FindPreviousInText, Some(CONTEXT), cx),
+        crate::keys::key("escape", CloseTextFind, Some(KEYS), cx),
     ]);
 }
 
@@ -168,7 +168,7 @@ impl Preview {
         }
         self.find.on = true;
         let field = self.find.field.clone();
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |f, cx| f.choose_all(cx));
         let text = field.read(cx).text().to_string();
         if self.find.query.is_none() && !text.is_empty() {

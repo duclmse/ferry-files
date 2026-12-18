@@ -304,10 +304,10 @@ impl Ferry {
                 FieldEvent::Changed(_) => return,
             }
             this.side_rename = None;
-            this.active_pane().read(cx).focus(window);
+            this.active_pane().update(cx, |x, cx| x.focus(window, cx));
             cx.notify();
         });
-        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
         self.side_rename = Some((row, f, sub));
         cx.notify();
     }
@@ -638,7 +638,7 @@ impl Ferry {
                     pane.update(cx, |pane, cx| {
                         pane.act_on(&s, p.clone(), crate::pane::FolderAct::Delete, cx)
                     });
-                    pane.read(cx).focus(window);
+                    pane.update(cx, |x, cx| x.focus(window, cx));
                 }),
             ));
         }

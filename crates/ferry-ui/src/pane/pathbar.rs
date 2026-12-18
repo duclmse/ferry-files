@@ -183,7 +183,7 @@ impl Pane {
                 FieldEvent::Submit(text) => this.path_submit(text, cx),
                 FieldEvent::Cancel => {
                     this.path_close();
-                    this.focus(window);
+                    this.focus(window, cx);
                 }
             }
             cx.notify();
@@ -193,7 +193,7 @@ impl Pane {
             this.path_close();
             cx.notify();
         });
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         self.path_ui = PathUi::default();
         self.typing = Some((field, vec![events, away]));
         self.path_changed(&now, cx);

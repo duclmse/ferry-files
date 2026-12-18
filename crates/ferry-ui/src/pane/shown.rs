@@ -81,7 +81,7 @@ impl Pane {
     ) {
         if self.term_on {
             self.term_on = false;
-            self.focus(window);
+            self.focus(window, cx);
             cx.notify();
             return;
         }
@@ -96,7 +96,7 @@ impl Pane {
             let sub = cx.subscribe_in(&v, window, |this, _, ev: &TermEvent, window, cx| match ev {
                 TermEvent::Hide => {
                     this.term_on = false;
-                    this.focus(window);
+                    this.focus(window, cx);
                     cx.notify();
                 }
                 TermEvent::New => {
@@ -116,7 +116,7 @@ impl Pane {
         }
         self.term_on = true;
         if let Some((t, _, _)) = &self.term {
-            t.read(cx).focus(window);
+            t.update(cx, |x, cx| x.focus(window, cx));
         }
         cx.notify();
     }
@@ -547,7 +547,7 @@ impl Pane {
                 p.focus_shown = false;
             });
             // Closed, the keyboard goes back to the file list: it had the preview's focus handle.
-            self.focus(window);
+            self.focus(window, cx);
         }
         cx.emit(PaneEvent::Moved);
         self.show_preview(cx);
@@ -586,7 +586,7 @@ impl Pane {
         if self.focus.is_focused(window) {
             self.preview.update(cx, |p, cx| p.focus_when_shown(cx));
         } else {
-            self.focus(window);
+            self.focus(window, cx);
         }
     }
 }

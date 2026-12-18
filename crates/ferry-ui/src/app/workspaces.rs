@@ -163,7 +163,7 @@ impl Ferry {
     pub(super) fn cancel_workspace_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let renaming = self.ws_rename.take().is_some();
         if self.ws_name.take().is_some() || renaming {
-            self.active_pane().read(cx).focus(window);
+            self.active_pane().update(cx, |x, cx| x.focus(window, cx));
         }
     }
 
@@ -190,10 +190,10 @@ impl Ferry {
                 FieldEvent::Changed(_) => return,
             }
             this.ws_rename = None;
-            this.active_pane().read(cx).focus(window);
+            this.active_pane().update(cx, |x, cx| x.focus(window, cx));
             cx.notify();
         });
-        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
         self.ws_name = None;
         self.ws_rename = Some((name, f, sub));
         cx.notify();
@@ -240,18 +240,18 @@ impl Ferry {
                         this.workspaces.push(w);
                         this.remember(cx);
                     }
-                    this.active_pane().read(cx).focus(window);
+                    this.active_pane().update(cx, |x, cx| x.focus(window, cx));
                     cx.notify();
                 }
                 crate::text_field::FieldEvent::Cancel => {
                     this.ws_name = None;
-                    this.active_pane().read(cx).focus(window);
+                    this.active_pane().update(cx, |x, cx| x.focus(window, cx));
                     cx.notify();
                 }
                 crate::text_field::FieldEvent::Changed(_) => {}
             },
         );
-        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
         self.ws_rename = None;
         self.sidebar_on = true;
         self.ws_name = Some((f, sub));

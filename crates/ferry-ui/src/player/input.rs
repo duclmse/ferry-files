@@ -73,7 +73,7 @@ impl PlayerView {
             return;
         }
         if self.inline {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             if ev.click_count() == 2 {
                 self.toggle(cx);
             }

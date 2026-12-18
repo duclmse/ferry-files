@@ -141,7 +141,7 @@ impl Render for OfficeView {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if !ev.keystroke.modifiers.secondary() {
+                if !ev.keystroke.modifiers.secondary(cx) {
                     return;
                 }
                 match ev.keystroke.key.as_str() {
@@ -445,7 +445,7 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                             .on_drag(SheetColGrip, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         if let Body::Sheets(v) = &mut this.body {
                             let rows = v.sheet().rows.len();
                             if rows > 0 {
@@ -525,7 +525,7 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                         .collect()
                 }),
             )
-            .track_scroll(v.scroll.clone())
+            .track_scroll(&v.scroll)
             .flex_1()
             .w_full(),
             Some(&v.scroll),
@@ -552,7 +552,7 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                 move |_, hitbox, window, _| {
                     // Before the rows' list sees it: that list scrolls only up and down, and
                     // takes a swipe across with nothing up or down in it as one up or down.
-                    window.on_mouse_event(move |ev: &gpui::ScrollWheelEvent, phase, window, cx| {
+                    window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, window, cx| {
                         if phase != gpui::DispatchPhase::Capture
                             || !hitbox.should_handle_scroll(window)
                         {
@@ -903,7 +903,7 @@ fn row(
             d.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, _: &MouseDownEvent, window, cx| {
-                    window.focus(&view.focus);
+                    window.focus(&view.focus, cx);
                     if let Body::Sheets(v) = &mut view.body {
                         v.sel = Some(((r, cc), (r, cc)));
                     }

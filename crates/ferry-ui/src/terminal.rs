@@ -13,7 +13,7 @@ use futures::StreamExt;
 use gpui::{
     actions, canvas, div, prelude::*, px, rgb, App, Bounds, ClipboardItem, Context, EventEmitter,
     FocusHandle, Focusable, KeyBinding, KeyDownEvent, Keystroke, NoAction, Pixels, Rgba,
-    ScrollWheelEvent, SharedString, Window,
+    ScrollEvent, SharedString, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -78,9 +78,9 @@ pub fn bind_keys(cx: &mut App) {
     let mut b: Vec<KeyBinding> = keys
         .iter()
         .filter(|k| k.as_str() != "ctrl-`")
-        .map(|k| KeyBinding::new(k, NoAction, c))
+        .map(|k| crate::keys::key(k, NoAction, c, cx))
         .collect();
-    b.push(KeyBinding::new(
+    b.push(crate::keys::key(
         if cfg!(target_os = "macos") {
             "cmd-v"
         } else {
@@ -88,6 +88,7 @@ pub fn bind_keys(cx: &mut App) {
         },
         TermPaste,
         c,
+        cx,
     ));
     cx.bind_keys(b);
 }
@@ -351,8 +352,8 @@ impl TermView {
         }
     }
 
-    pub fn focus(&self, window: &mut Window) {
-        window.focus(&self.focus);
+    pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        window.focus(&self.focus, cx);
     }
 
     /// Parses what's waiting for up to `BUDGET`, answering the shell's questions. Gives true
@@ -596,7 +597,7 @@ impl TermView {
         self.type_in(data.into_bytes(), cx);
     }
 
-    fn wheel(&mut self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.parser.screen().alternate_screen() {
             return;
         }
@@ -984,9 +985,9 @@ impl Render for TermView {
                     .track_focus(&self.focus)
                     .on_action(cx.listener(Self::paste))
                     .on_key_down(cx.listener(Self::key))
-                    .on_scroll_wheel(cx.listener(Self::wheel))
+                    .on_scroll(cx.listener(Self::wheel))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.focus(window);
+                        this.focus(window, cx);
                         cx.notify();
                     }))
                     .flex_1()
@@ -1058,7 +1059,7 @@ mod tests {
 
     #[test]
     fn keys_become_bytes() {
-        let k = |s: &str| {
+        let k = |s: &'static str| {
             let mut k = Keystroke::parse(s).unwrap();
             if k.key.chars().count() == 1 && !k.modifiers.control {
                 k.key_char = Some(k.key.clone());

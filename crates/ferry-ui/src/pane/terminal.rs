@@ -195,7 +195,7 @@ impl Pane {
                     div()
                         .relative()
                         .when(wide, |d| d.flex_1())
-                        .when(!wide, |d| d.w(px(w)).flex_shrink())
+                        .when(!wide, |d| d.w(px(w)).flex_shrink(1.))
                         .min_w(px(PREVIEW_MIN))
                         .overflow_hidden()
                         .child(self.preview.clone())

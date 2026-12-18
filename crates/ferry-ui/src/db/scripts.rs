@@ -116,7 +116,7 @@ impl DbView {
             }
             FieldEvent::Changed(_) => {}
         });
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         self.naming = Some((naming, field, sub));
         cx.notify();
     }

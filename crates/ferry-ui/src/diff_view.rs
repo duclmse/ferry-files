@@ -800,7 +800,7 @@ fn half(d: &Draw, row: Option<usize>, old_side: bool, i: usize) -> gpui::Div {
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.refocus) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         let t = theme(cx);
         let hits = self.find.hits.clone();
@@ -937,7 +937,7 @@ impl Render for DiffView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .flex_1();
         // The view's own handle, so Next change and the file at the top follow the list (a
         // bar made without it would track the list with one of its own).
@@ -964,7 +964,7 @@ impl Render for DiffView {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|this, _, window, _| window.focus(&this.focus)),
+                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
             )
             .size_full()
             .min_h_0()

@@ -574,7 +574,7 @@ impl SyncBar {
                                         .collect::<Vec<_>>()
                                 }),
                             )
-                            .track_scroll(self.extra_scroll.clone())
+                            .track_scroll(&self.extra_scroll)
                             .flex_1(),
                             Some(&self.extra_scroll),
                         )),

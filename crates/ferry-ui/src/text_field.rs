@@ -8,7 +8,7 @@ use crate::theme::theme;
 use gpui::{
     actions, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, ContentMask,
     Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Focusable, GlobalElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
     UTF16Selection, UnderlineStyle, Window,
 };
@@ -54,59 +54,59 @@ const FORM: &str = "Form";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
-        KeyBinding::new("delete", Delete, Some(CONTEXT)),
-        KeyBinding::new("left", Left, Some(CONTEXT)),
-        KeyBinding::new("right", Right, Some(CONTEXT)),
-        KeyBinding::new("shift-left", SelectLeft, Some(CONTEXT)),
-        KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
-        KeyBinding::new("secondary-a", SelectAll, Some(CONTEXT)),
-        KeyBinding::new("home", Home, Some(CONTEXT)),
-        KeyBinding::new("end", End, Some(CONTEXT)),
-        KeyBinding::new("secondary-v", Paste, Some(CONTEXT)),
-        KeyBinding::new("secondary-c", Copy, Some(CONTEXT)),
-        KeyBinding::new("secondary-x", Cut, Some(CONTEXT)),
-        KeyBinding::new("enter", Submit, Some(CONTEXT)),
-        KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("tab", NextField, Some(FORM)),
-        KeyBinding::new("shift-tab", PrevField, Some(FORM)),
+        crate::keys::key("backspace", Backspace, Some(CONTEXT), cx),
+        crate::keys::key("delete", Delete, Some(CONTEXT), cx),
+        crate::keys::key("left", Left, Some(CONTEXT), cx),
+        crate::keys::key("right", Right, Some(CONTEXT), cx),
+        crate::keys::key("shift-left", SelectLeft, Some(CONTEXT), cx),
+        crate::keys::key("shift-right", SelectRight, Some(CONTEXT), cx),
+        crate::keys::key("secondary-a", SelectAll, Some(CONTEXT), cx),
+        crate::keys::key("home", Home, Some(CONTEXT), cx),
+        crate::keys::key("end", End, Some(CONTEXT), cx),
+        crate::keys::key("secondary-v", Paste, Some(CONTEXT), cx),
+        crate::keys::key("secondary-c", Copy, Some(CONTEXT), cx),
+        crate::keys::key("secondary-x", Cut, Some(CONTEXT), cx),
+        crate::keys::key("enter", Submit, Some(CONTEXT), cx),
+        crate::keys::key("escape", Cancel, Some(CONTEXT), cx),
+        crate::keys::key("tab", NextField, Some(FORM), cx),
+        crate::keys::key("shift-tab", PrevField, Some(FORM), cx),
         // Shift held while deleting still deletes a character, where the pane around a field
         // would otherwise take Shift-Delete to delete files.
-        KeyBinding::new("shift-backspace", Backspace, Some(CONTEXT)),
-        KeyBinding::new("shift-delete", Delete, Some(CONTEXT)),
-        KeyBinding::new("shift-home", SelectHome, Some(CONTEXT)),
-        KeyBinding::new("shift-end", SelectEnd, Some(CONTEXT)),
+        crate::keys::key("shift-backspace", Backspace, Some(CONTEXT), cx),
+        crate::keys::key("shift-delete", Delete, Some(CONTEXT), cx),
+        crate::keys::key("shift-home", SelectHome, Some(CONTEXT), cx),
+        crate::keys::key("shift-end", SelectEnd, Some(CONTEXT), cx),
         // By words with Ctrl, as on Windows and Linux (and in the editor on a Mac).
-        KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
-        KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
-        KeyBinding::new("shift-ctrl-left", SelectWordLeft, Some(CONTEXT)),
-        KeyBinding::new("shift-ctrl-right", SelectWordRight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some(CONTEXT)),
-        KeyBinding::new("ctrl-delete", DeleteWordRight, Some(CONTEXT)),
+        crate::keys::key("ctrl-left", WordLeft, Some(CONTEXT), cx),
+        crate::keys::key("ctrl-right", WordRight, Some(CONTEXT), cx),
+        crate::keys::key("shift-ctrl-left", SelectWordLeft, Some(CONTEXT), cx),
+        crate::keys::key("shift-ctrl-right", SelectWordRight, Some(CONTEXT), cx),
+        crate::keys::key("ctrl-backspace", DeleteWordLeft, Some(CONTEXT), cx),
+        crate::keys::key("ctrl-delete", DeleteWordRight, Some(CONTEXT), cx),
     ]);
     // A Mac's: ⌥ by words, ⌘ to the ends (one line, so ⌘↑ and ⌘↓ too), and Ctrl-A, Ctrl-E and
     // Ctrl-K as in every Mac text field.
     #[cfg(target_os = "macos")]
     cx.bind_keys([
-        KeyBinding::new("alt-left", WordLeft, Some(CONTEXT)),
-        KeyBinding::new("alt-right", WordRight, Some(CONTEXT)),
-        KeyBinding::new("shift-alt-left", SelectWordLeft, Some(CONTEXT)),
-        KeyBinding::new("shift-alt-right", SelectWordRight, Some(CONTEXT)),
-        KeyBinding::new("alt-backspace", DeleteWordLeft, Some(CONTEXT)),
-        KeyBinding::new("alt-delete", DeleteWordRight, Some(CONTEXT)),
-        KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
-        KeyBinding::new("cmd-right", End, Some(CONTEXT)),
-        KeyBinding::new("cmd-up", Home, Some(CONTEXT)),
-        KeyBinding::new("cmd-down", End, Some(CONTEXT)),
-        KeyBinding::new("shift-cmd-left", SelectHome, Some(CONTEXT)),
-        KeyBinding::new("shift-cmd-right", SelectEnd, Some(CONTEXT)),
-        KeyBinding::new("shift-cmd-up", SelectHome, Some(CONTEXT)),
-        KeyBinding::new("shift-cmd-down", SelectEnd, Some(CONTEXT)),
-        KeyBinding::new("cmd-backspace", DeleteToStart, Some(CONTEXT)),
-        KeyBinding::new("cmd-delete", DeleteToEnd, Some(CONTEXT)),
-        KeyBinding::new("ctrl-a", Home, Some(CONTEXT)),
-        KeyBinding::new("ctrl-e", End, Some(CONTEXT)),
-        KeyBinding::new("ctrl-k", DeleteToEnd, Some(CONTEXT)),
+        crate::keys::key("alt-left", WordLeft, Some(CONTEXT), cx),
+        crate::keys::key("alt-right", WordRight, Some(CONTEXT), cx),
+        crate::keys::key("shift-alt-left", SelectWordLeft, Some(CONTEXT), cx),
+        crate::keys::key("shift-alt-right", SelectWordRight, Some(CONTEXT), cx),
+        crate::keys::key("alt-backspace", DeleteWordLeft, Some(CONTEXT), cx),
+        crate::keys::key("alt-delete", DeleteWordRight, Some(CONTEXT), cx),
+        crate::keys::key("cmd-left", Home, Some(CONTEXT), cx),
+        crate::keys::key("cmd-right", End, Some(CONTEXT), cx),
+        crate::keys::key("cmd-up", Home, Some(CONTEXT), cx),
+        crate::keys::key("cmd-down", End, Some(CONTEXT), cx),
+        crate::keys::key("shift-cmd-left", SelectHome, Some(CONTEXT), cx),
+        crate::keys::key("shift-cmd-right", SelectEnd, Some(CONTEXT), cx),
+        crate::keys::key("shift-cmd-up", SelectHome, Some(CONTEXT), cx),
+        crate::keys::key("shift-cmd-down", SelectEnd, Some(CONTEXT), cx),
+        crate::keys::key("cmd-backspace", DeleteToStart, Some(CONTEXT), cx),
+        crate::keys::key("cmd-delete", DeleteToEnd, Some(CONTEXT), cx),
+        crate::keys::key("ctrl-a", Home, Some(CONTEXT), cx),
+        crate::keys::key("ctrl-e", End, Some(CONTEXT), cx),
+        crate::keys::key("ctrl-k", DeleteToEnd, Some(CONTEXT), cx),
     ]);
 }
 
@@ -137,7 +137,7 @@ fn step(fields: &[Entity<TextField>], back: bool, window: &mut Window, cx: &mut 
         (Some(i), true) => (i + n - 1) % n,
     };
     let f = &fields[to];
-    window.focus(&f.read(cx).focus.clone());
+    window.focus(&f.read(cx).focus.clone(), cx);
     f.update(cx, |f, cx| {
         f.selected = 0..f.content.len();
         f.reversed = false;
@@ -551,7 +551,7 @@ impl TextField {
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         let at = self.index_at(ev.position);
         self.dragging = true;
         self.word_drag = None;
@@ -914,14 +914,6 @@ struct Prepainted {
     selection: Option<PaintQuad>,
 }
 
-impl IntoElement for Line {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Line {
     type RequestLayoutState = ();
     type PrepaintState = Prepainted;
@@ -1114,7 +1106,14 @@ impl Element for Line {
                 window.paint_quad(s);
             }
             let origin = point(bounds.left() - scroll, bounds.top());
-            let _ = line.paint(origin, window.line_height(), window, cx);
+            let _ = line.paint(
+                origin,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
             if focus.is_focused(window) {
                 if let Some(c) = caret {
                     window.paint_quad(c);

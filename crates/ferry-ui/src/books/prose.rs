@@ -5,8 +5,7 @@
 
 use gpui::{
     px, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, ShapedLine, SharedString, Size,
-    TextRun, Window,
+    InspectorElementId, LayoutId, Pixels, Point, ShapedLine, SharedString, Size, TextRun, Window,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -219,14 +218,6 @@ pub fn starts(line: &ShapedLine) -> Vec<(usize, f32)> {
     out
 }
 
-impl IntoElement for Prose {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Prose {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -358,8 +349,22 @@ impl Element for Prose {
         };
         let mut origin = bounds.origin;
         for line in &laid.lines {
-            let _ = line.paint_background(origin, laid.line_height, window, cx);
-            let _ = line.paint(origin, laid.line_height, window, cx);
+            let _ = line.paint_background(
+                origin,
+                laid.line_height,
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+            let _ = line.paint(
+                origin,
+                laid.line_height,
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
             origin.y += laid.line_height;
         }
     }

@@ -48,25 +48,24 @@ gpui::actions!(
 pub const KEYS_CONTEXT: &str = "Browse && !TextField";
 
 pub fn bind_keys(cx: &mut gpui::App) {
-    use gpui::KeyBinding;
     let c = Some(KEYS_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("secondary-[", Back, c),
-        KeyBinding::new("secondary-left", Back, c),
-        KeyBinding::new("secondary-]", Forward, c),
-        KeyBinding::new("secondary-right", Forward, c),
-        KeyBinding::new("secondary-up", Up, c),
-        KeyBinding::new("backspace", Up, c),
-        KeyBinding::new("secondary-down", Into, c),
-        KeyBinding::new("secondary-shift-n", NewFolder, c),
-        KeyBinding::new("secondary-shift-.", ToggleHidden, c),
+        crate::keys::key("secondary-[", Back, c, cx),
+        crate::keys::key("secondary-left", Back, c, cx),
+        crate::keys::key("secondary-]", Forward, c, cx),
+        crate::keys::key("secondary-right", Forward, c, cx),
+        crate::keys::key("secondary-up", Up, c, cx),
+        crate::keys::key("backspace", Up, c, cx),
+        crate::keys::key("secondary-down", Into, c, cx),
+        crate::keys::key("secondary-shift-n", NewFolder, c, cx),
+        crate::keys::key("secondary-shift-.", ToggleHidden, c, cx),
         // ⇧⌘. on a Mac comes as the character Shift makes.
-        KeyBinding::new("secondary->", ToggleHidden, c),
-        KeyBinding::new("secondary-l", TypePath, c),
-        KeyBinding::new("f2", Rename, c),
-        KeyBinding::new("secondary-backspace", Trash, c),
-        KeyBinding::new("secondary-delete", Trash, c),
-        KeyBinding::new("secondary-z", PutBack, c),
+        crate::keys::key("secondary->", ToggleHidden, c, cx),
+        crate::keys::key("secondary-l", TypePath, c, cx),
+        crate::keys::key("f2", Rename, c, cx),
+        crate::keys::key("secondary-backspace", Trash, c, cx),
+        crate::keys::key("secondary-delete", Trash, c, cx),
+        crate::keys::key("secondary-z", PutBack, c, cx),
     ]);
 }
 
@@ -539,7 +538,7 @@ impl Browse {
                 f.choose_all(cx);
             }
         });
-        window.focus(&self.path_field.focus_handle(cx));
+        window.focus(&self.path_field.focus_handle(cx), cx);
         self.typing_path = true;
         self.menu = None;
         cx.notify();
@@ -629,7 +628,7 @@ impl Browse {
             self.picked = (from.min(i)..=from.max(i))
                 .filter(|&j| self.entries.get(j).is_some_and(|e| self.can_pick(e)))
                 .collect();
-        } else if self.ask.multiple && m.secondary() {
+        } else if self.ask.multiple && m.secondary(cx) {
             if !self.picked.remove(&i) {
                 self.picked.insert(i);
             }
@@ -722,7 +721,7 @@ impl Browse {
         }
         let k = &ev.keystroke;
         let m = &k.modifiers;
-        let cmd = m.secondary();
+        let cmd = m.secondary(cx);
         let key = k.key.as_str();
         match key {
             "escape" if self.menu.is_some() => {
@@ -887,8 +886,8 @@ impl Render for Browse {
         let t = theme(cx);
         if std::mem::take(&mut self.focus_first) {
             match &self.name_field {
-                Some(f) => window.focus(&f.focus_handle(cx)),
-                None => window.focus(&self.focus),
+                Some(f) => window.focus(&f.focus_handle(cx), cx),
+                None => window.focus(&self.focus, cx),
             }
         }
         let only = self.ask.kinds.map(|k| k.label);

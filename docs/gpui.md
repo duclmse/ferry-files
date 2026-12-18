@@ -153,7 +153,7 @@ install -Dm644 assets/icon.png ~/.local/share/icons/hicolor/512x512/apps/ferry-u
 On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
 Xcode's command-line tools with the Metal toolchain
 (`xcodebuild -downloadComponent MetalToolchain`); without it, build with
-`--features gpui/runtime_shaders` and the shaders are compiled when the app
+`--features gpui_platform/runtime_shaders` and the shaders are compiled when the app
 starts. On Linux it uses Vulkan under Wayland or X11, and needs their
 development packages: Zed's Linux build instructions list them. Windows and
 macOS have been tried.
@@ -388,13 +388,13 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
 - **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's
   text colour. To add one, add its drawing and name to `icons.rs`.
 
-GPUI is before 1.0 and pinned (`=0.2.2`). Updating it is a change of its own,
-made with the crate's source and examples (`~/.cargo/registry/src/*/gpui-*/`)
-open beside you. The app builds a patched copy, `crates/ferry-ui/vendor/gpui`
-(`[patch.crates-io]`), whose Metal atlas frees an image's tile once however
-often it's drawn and freed: `vendor/gpui/PATCHED.md` says what differs and how
-to carry it to a new version. Ferry still frees each picture once, after the
-last frame that draws it (a view's `doomed` list, freed in its render).
+GPUI is before 1.0 and pinned (`=0.3.0`), with its platform backends, which
+are crates of their own from 0.3 (`gpui_platform`, started with
+`gpui_platform::application()`). Updating it is a change of its own, made with
+the crates' source and examples (`~/.cargo/registry/src/*/gpui*/`) open beside
+you. Ferry frees each picture once, after the last frame that draws it (a view's
+`doomed` list, freed in its render): 0.2.2's Metal atlas freed a texture still in
+use when an image was drawn again after its free, which 0.3 fixed.
 
 ## Platform notes
 

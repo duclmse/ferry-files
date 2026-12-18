@@ -403,7 +403,7 @@ impl PlayerView {
         } else if std::mem::take(&mut self.full_os) && window.is_fullscreen() {
             window.toggle_fullscreen();
         }
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -440,23 +440,30 @@ impl PlayerView {
             },
             move |window, cx| {
                 let v = cx.new(|cx| PlayerView::open(m, Some(at), true, Some(carry), None, cx));
-                window.focus(&v.read(cx).focus);
+                let focus = v.read(cx).focus.clone();
+                window.focus(&focus, cx);
                 v
             },
         );
-        match opened {
-            Ok(_) => {
-                // Under X11 a new window needs the icon in the accent put on it too.
-                if cx.has_global::<crate::settings::Prefs>() {
-                    crate::app_icon::show(cx.global::<crate::settings::Prefs>().accent);
+        // GPUI opens the window in a task of its own; this one closes when it's open.
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opened.await;
+            this.update_in(cx, |this, window, cx| match opened {
+                Ok(_) => {
+                    // Under X11 a new window needs the icon in the accent put on it too.
+                    if cx.has_global::<crate::settings::Prefs>() {
+                        crate::app_icon::show(cx.global::<crate::settings::Prefs>().accent);
+                    }
+                    this.close(window, cx)
                 }
-                self.close(window, cx)
-            }
-            Err(e) => {
-                self.error = Some(format!("Couldn't open a window for it: {e}"));
-                cx.notify();
-            }
-        }
+                Err(e) => {
+                    this.error = Some(format!("Couldn't open a window for it: {e}"));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Whether it's playing now (the sound on, when there is some).

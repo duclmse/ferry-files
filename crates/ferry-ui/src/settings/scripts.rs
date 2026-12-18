@@ -420,7 +420,8 @@ impl SettingsView {
                             this.scripts.naming = !this.scripts.naming;
                             if let Some((f, _)) = &this.scripts.name {
                                 if this.scripts.naming {
-                                    window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                                    window
+                                        .focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
                                 } else {
                                     f.update(cx, |f, cx| f.set_text("", cx));
                                 }

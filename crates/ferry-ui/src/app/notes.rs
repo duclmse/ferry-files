@@ -679,7 +679,7 @@ mod tests {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear()
+                window.draw(cx).clear(cx)
             });
         }
     }
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(b.size.height, px(SIZE.1));
         let rows = cx.debug_bounds("notification-rows").unwrap();
         assert!(rows.bottom() <= b.bottom(), "{rows:?} {b:?}");
-        notes.read_with(cx, |n, _| assert!(n.scroll.max_offset().height > px(500.)));
+        notes.read_with(cx, |n, _| assert!(n.scroll.max_offset().y > px(500.)));
         // Its corner dragged out: the other corner stays.
         let from = cx.debug_bounds("notes-corner").unwrap().center();
         let to = point(b.right() - px(600.), b.bottom() - px(500.));

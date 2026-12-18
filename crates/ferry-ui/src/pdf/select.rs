@@ -120,7 +120,7 @@ impl PdfView {
                     out.replace("\r\n", "\n")
                 })
                 .await;
-            let _ = cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)));
+            cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)));
         })
         .detach();
     }

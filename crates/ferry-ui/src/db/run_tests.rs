@@ -81,7 +81,7 @@ fn ctrl_enter_runs_the_rows_tabs_sql(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         sql.update(cx, |f, cx| f.set_text("SELECT 3", cx));
-        window.focus(&gpui::Focusable::focus_handle(sql.read(cx), cx));
+        window.focus(&gpui::Focusable::focus_handle(sql.read(cx), cx), cx);
     });
     cx.run_until_parked();
     let ran = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.last_sql.clone());

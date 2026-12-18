@@ -42,7 +42,7 @@ impl Ferry {
     ) {
         let pane = self.files_pane(cx);
         pane.update(cx, |p, cx| p.open_place(&src, path, cx));
-        pane.read(cx).focus(window);
+        pane.update(cx, |x, cx| x.focus(window, cx));
     }
 
     /// Where `last` keeps a side's folder on a phone or server: the side, and the device's kind

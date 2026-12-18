@@ -57,7 +57,11 @@ x11rb = "0.13"
 
 [dependencies]
 # Pinned: GPUI is before 1.0, and its API changes between releases.
-gpui = "=0.2.2"
+gpui = "=0.3.0"
+# The platform backend (Metal on macOS, DirectX on Windows, wgpu on Linux), split from GPUI in 0.3.
+# Without font-kit, the Mac's has no text system and draws no text; Linux's has no window
+# system without wayland or x11 (each is a feature of gpui_platform only on its own OS).
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 # Ferry's backend.
 ferry-core = { path = "../ferry-core" }
 dirs = "7"
@@ -98,13 +102,6 @@ resvg = { version = "0.45", default-features = false }
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]
-# GPUI's patched copy is a dependency, not a member: not linted or formatted with Ferry.
-exclude = ["vendor"]
-
-# GPUI 0.2.2 with its Metal atlas fixed (an image drawn after it was freed, then freed again,
-# freed a texture still in use): vendor/gpui/PATCHED.md.
-[patch.crates-io]
-gpui = { path = "vendor/gpui" }
 
 # A debug build optimises every dependency (GPUI, ferry-core and what they use), as the root
 # workspace does; only this crate is left as it is, to debug. Unoptimised, a photo of a few dozen MB
@@ -119,6 +116,7 @@ debug-assertions = false
 
 [dev-dependencies]
 # GPUI's test platform, for driving a view in tests (a click on a PDF's link).
-gpui = { version = "=0.2.2", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11", "test-support"] }
 # Books written for the tests (selecting a book's text in its preview).
 zip = { version = "9", default-features = false, features = ["deflate"] }

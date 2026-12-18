@@ -16,7 +16,7 @@ use crate::widgets::{icon_button, toggle_button};
 use ferry_core::books::epub::{Query, Snippet};
 use ferry_core::device::Device;
 use ferry_core::preview::{pdf, pdfium};
-use gpui::{actions, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, Point};
+use gpui::{actions, EventEmitter, FocusHandle, Focusable, MouseButton, Point};
 
 actions!(
     pdf,
@@ -49,28 +49,28 @@ const KEYS: &str = "PdfView && !TextField";
 /// (⌘F is the pane's filter, Space its preview) while the PDF has the focus.
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-c", CopyText, Some(CONTEXT)),
-        KeyBinding::new("secondary-a", SelectAllText, Some(KEYS)),
-        KeyBinding::new("secondary-f", FindInPdf, Some(CONTEXT)),
-        KeyBinding::new("enter", FindNext, Some(KEYS)),
-        KeyBinding::new("shift-enter", FindPrevious, Some(CONTEXT)),
-        KeyBinding::new("escape", CloseFind, Some(KEYS)),
-        KeyBinding::new("secondary-0", ZoomActual, Some(CONTEXT)),
+        crate::keys::key("secondary-c", CopyText, Some(CONTEXT), cx),
+        crate::keys::key("secondary-a", SelectAllText, Some(KEYS), cx),
+        crate::keys::key("secondary-f", FindInPdf, Some(CONTEXT), cx),
+        crate::keys::key("enter", FindNext, Some(KEYS), cx),
+        crate::keys::key("shift-enter", FindPrevious, Some(CONTEXT), cx),
+        crate::keys::key("escape", CloseFind, Some(KEYS), cx),
+        crate::keys::key("secondary-0", ZoomActual, Some(CONTEXT), cx),
         // ⇧⌘+ and ⇧⌘-, also as a Mac reports them (⌘+ and ⌘_: `keys::mac_twin`).
-        KeyBinding::new("secondary-shift-=", ZoomWidth, Some(CONTEXT)),
-        KeyBinding::new("secondary-+", ZoomWidth, Some(CONTEXT)),
-        KeyBinding::new("secondary-shift--", ZoomPage, Some(CONTEXT)),
-        KeyBinding::new("secondary-_", ZoomPage, Some(CONTEXT)),
-        KeyBinding::new("pagedown", PageDown, Some(KEYS)),
-        KeyBinding::new("space", PageDown, Some(KEYS)),
-        KeyBinding::new("pageup", PageUp, Some(KEYS)),
-        KeyBinding::new("shift-space", PageUp, Some(KEYS)),
-        KeyBinding::new("down", LineDown, Some(KEYS)),
-        KeyBinding::new("up", LineUp, Some(KEYS)),
-        KeyBinding::new("left", LineLeft, Some(KEYS)),
-        KeyBinding::new("right", LineRight, Some(KEYS)),
-        KeyBinding::new("home", ToStart, Some(KEYS)),
-        KeyBinding::new("end", ToEnd, Some(KEYS)),
+        crate::keys::key("secondary-shift-=", ZoomWidth, Some(CONTEXT), cx),
+        crate::keys::key("secondary-+", ZoomWidth, Some(CONTEXT), cx),
+        crate::keys::key("secondary-shift--", ZoomPage, Some(CONTEXT), cx),
+        crate::keys::key("secondary-_", ZoomPage, Some(CONTEXT), cx),
+        crate::keys::key("pagedown", PageDown, Some(KEYS), cx),
+        crate::keys::key("space", PageDown, Some(KEYS), cx),
+        crate::keys::key("pageup", PageUp, Some(KEYS), cx),
+        crate::keys::key("shift-space", PageUp, Some(KEYS), cx),
+        crate::keys::key("down", LineDown, Some(KEYS), cx),
+        crate::keys::key("up", LineUp, Some(KEYS), cx),
+        crate::keys::key("left", LineLeft, Some(KEYS), cx),
+        crate::keys::key("right", LineRight, Some(KEYS), cx),
+        crate::keys::key("home", ToStart, Some(KEYS), cx),
+        crate::keys::key("end", ToEnd, Some(KEYS), cx),
     ]);
 }
 
@@ -546,7 +546,7 @@ impl Render for PdfView {
             cx.drop_image(old, Some(window));
         }
         if std::mem::take(&mut self.focus_pages) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         self.lay_out(cx);
         let now = self.page_now().min(n);
@@ -845,7 +845,7 @@ impl Render for PdfView {
                     cx.notify();
                 }
             }))
-            .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                 // Up and down is the list's; across pans a page wider than the reader.
                 let dx: f32 = ev.delta.pixel_delta(px(20.)).x.into();
                 if dx != 0.0 {

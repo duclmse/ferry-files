@@ -5,8 +5,8 @@
 //! instead; this cuts it when it is placed, at its real width.
 
 use gpui::{
-    px, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, ShapedLine, SharedString, Style, Window,
+    px, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    ShapedLine, SharedString, Style, Window,
 };
 
 pub struct Fitted {
@@ -47,14 +47,6 @@ pub struct Placed {
     line: ShapedLine,
     tail: Option<ShapedLine>,
     line_height: Pixels,
-}
-
-impl IntoElement for Fitted {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Fitted {
@@ -146,16 +138,15 @@ impl Element for Fitted {
         let tail =
             (at < self.text.len()).then(|| shape(self.text[at..].to_string().into(), window));
         let room = bounds.size.width - tail.as_ref().map_or(px(0.), |t| t.width);
-        let mut runs = vec![style.to_run(at)];
-        let head = cx
-            .text_system()
-            .line_wrapper(style.font(), font_size)
-            .truncate_line(
-                self.text[..at].to_string().into(),
-                room.max(px(0.)),
-                "…",
-                &mut runs,
-            );
+        let runs = [style.to_run(at)];
+        let mut wrapper = cx.text_system().line_wrapper(style.font(), font_size);
+        let (head, runs) = wrapper.truncate_line(
+            self.text[..at].to_string().into(),
+            room.max(px(0.)),
+            "…",
+            &runs,
+            gpui::TruncateFrom::End,
+        );
         let line = window
             .text_system()
             .shape_line(head, font_size, &runs, None);
@@ -178,10 +169,17 @@ impl Element for Fitted {
     ) {
         if let Some(p) = placed {
             window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                let _ = p.line.paint(bounds.origin, p.line_height, window, cx);
+                let _ = p.line.paint(
+                    bounds.origin,
+                    p.line_height,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
                 if let Some(tail) = &p.tail {
                     let at = gpui::point(bounds.right() - tail.width, bounds.top());
-                    let _ = tail.paint(at, p.line_height, window, cx);
+                    let _ = tail.paint(at, p.line_height, gpui::TextAlign::Left, None, window, cx);
                 }
             });
         }

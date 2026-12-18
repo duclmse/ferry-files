@@ -78,7 +78,7 @@ impl Pane {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.scroll.clone())
+                .track_scroll(&self.scroll)
                 .flex_1()
                 // In columns, a sideways swipe scrolls the strip of them.
                 .map(|mut l| {
@@ -98,8 +98,8 @@ impl Pane {
             .flex()
             .flex_col()
             // A column's room above and below its rows, where a right-click is the folder's (a
-            // full column has no space left); inset here, not on the list, whose own padding
-            // GPUI 0.2.2 counts twice.
+            // full column has no space left); inset here, as the other columns are
+            // (`strip::drop_into`).
             .when(self.view == View::Columns, |d| d.py(px(COL_ROOM)))
             .when_some(new_item, |d, (i, f)| {
                 d.child(

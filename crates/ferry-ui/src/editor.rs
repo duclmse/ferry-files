@@ -12,9 +12,9 @@ use ferry_core::find::FindOpts;
 use ferry_core::preview::highlight;
 use gpui::{
     actions, canvas, div, prelude::*, px, App, Bounds, ClipboardItem, Context, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollStrategy, StyledText, Subscription,
-    UTF16Selection, UniformListScrollHandle, Window,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, ScrollStrategy, StyledText, Subscription, UTF16Selection,
+    UniformListScrollHandle, Window,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -105,10 +105,6 @@ fn line_h() -> f32 {
 /// more, so that the first lines can be read under it. A text box in a form (`bare`) has none.
 const ROOM_TOP: f32 = 70.0;
 const ROOM_END: f32 = 200.0;
-/// The list's own padding, which takes back what the room's empty rows are too much by. GPUI
-/// 0.2.2 counts a uniform list's padding twice, and with one over 0 leaves out rows that show at
-/// its edges; under 0, it draws a few more than show.
-const PAD: f32 = -10.0;
 const GUTTER: f32 = 56.0;
 /// Code is coloured up to this size; bigger files are plain.
 const COLOUR_MAX: usize = 1024 * 1024;
@@ -118,86 +114,86 @@ const TAB: usize = 4;
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("left", Left, c),
-        KeyBinding::new("right", Right, c),
-        KeyBinding::new("up", Up, c),
-        KeyBinding::new("down", Down, c),
-        KeyBinding::new("home", Home, c),
-        KeyBinding::new("end", End, c),
-        KeyBinding::new("secondary-home", DocStart, c),
-        KeyBinding::new("secondary-end", DocEnd, c),
-        KeyBinding::new("secondary-up", DocStart, c),
-        KeyBinding::new("secondary-down", DocEnd, c),
-        KeyBinding::new("pageup", PageUp, c),
-        KeyBinding::new("pagedown", PageDown, c),
-        KeyBinding::new("shift-left", SelectLeft, c),
-        KeyBinding::new("shift-right", SelectRight, c),
-        KeyBinding::new("shift-up", SelectUp, c),
-        KeyBinding::new("shift-down", SelectDown, c),
-        KeyBinding::new("shift-home", SelectHome, c),
-        KeyBinding::new("shift-end", SelectEnd, c),
-        KeyBinding::new("alt-left", WordLeft, c),
-        KeyBinding::new("alt-right", WordRight, c),
-        KeyBinding::new("ctrl-left", WordLeft, c),
-        KeyBinding::new("ctrl-right", WordRight, c),
-        KeyBinding::new("shift-alt-left", SelectWordLeft, c),
-        KeyBinding::new("shift-alt-right", SelectWordRight, c),
-        KeyBinding::new("shift-ctrl-left", SelectWordLeft, c),
-        KeyBinding::new("shift-ctrl-right", SelectWordRight, c),
-        KeyBinding::new("shift-secondary-home", SelectDocStart, c),
-        KeyBinding::new("shift-secondary-end", SelectDocEnd, c),
-        KeyBinding::new("shift-secondary-up", SelectDocStart, c),
-        KeyBinding::new("shift-secondary-down", SelectDocEnd, c),
-        KeyBinding::new("alt-backspace", DeleteWordLeft, c),
-        KeyBinding::new("ctrl-backspace", DeleteWordLeft, c),
-        KeyBinding::new("alt-delete", DeleteWordRight, c),
-        KeyBinding::new("ctrl-delete", DeleteWordRight, c),
-        KeyBinding::new("secondary-a", SelectAll, c),
-        KeyBinding::new("backspace", Backspace, c),
-        KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("enter", Newline, c),
-        KeyBinding::new("tab", Indent, c),
-        KeyBinding::new("shift-tab", Outdent, c),
-        KeyBinding::new("secondary-c", Copy, c),
-        KeyBinding::new("secondary-x", Cut, c),
-        KeyBinding::new("secondary-v", Paste, c),
-        KeyBinding::new("secondary-z", Undo, c),
-        KeyBinding::new("secondary-shift-z", Redo, c),
-        KeyBinding::new("secondary-y", Redo, c),
-        KeyBinding::new("escape", Close, c),
+        crate::keys::key("left", Left, c, cx),
+        crate::keys::key("right", Right, c, cx),
+        crate::keys::key("up", Up, c, cx),
+        crate::keys::key("down", Down, c, cx),
+        crate::keys::key("home", Home, c, cx),
+        crate::keys::key("end", End, c, cx),
+        crate::keys::key("secondary-home", DocStart, c, cx),
+        crate::keys::key("secondary-end", DocEnd, c, cx),
+        crate::keys::key("secondary-up", DocStart, c, cx),
+        crate::keys::key("secondary-down", DocEnd, c, cx),
+        crate::keys::key("pageup", PageUp, c, cx),
+        crate::keys::key("pagedown", PageDown, c, cx),
+        crate::keys::key("shift-left", SelectLeft, c, cx),
+        crate::keys::key("shift-right", SelectRight, c, cx),
+        crate::keys::key("shift-up", SelectUp, c, cx),
+        crate::keys::key("shift-down", SelectDown, c, cx),
+        crate::keys::key("shift-home", SelectHome, c, cx),
+        crate::keys::key("shift-end", SelectEnd, c, cx),
+        crate::keys::key("alt-left", WordLeft, c, cx),
+        crate::keys::key("alt-right", WordRight, c, cx),
+        crate::keys::key("ctrl-left", WordLeft, c, cx),
+        crate::keys::key("ctrl-right", WordRight, c, cx),
+        crate::keys::key("shift-alt-left", SelectWordLeft, c, cx),
+        crate::keys::key("shift-alt-right", SelectWordRight, c, cx),
+        crate::keys::key("shift-ctrl-left", SelectWordLeft, c, cx),
+        crate::keys::key("shift-ctrl-right", SelectWordRight, c, cx),
+        crate::keys::key("shift-secondary-home", SelectDocStart, c, cx),
+        crate::keys::key("shift-secondary-end", SelectDocEnd, c, cx),
+        crate::keys::key("shift-secondary-up", SelectDocStart, c, cx),
+        crate::keys::key("shift-secondary-down", SelectDocEnd, c, cx),
+        crate::keys::key("alt-backspace", DeleteWordLeft, c, cx),
+        crate::keys::key("ctrl-backspace", DeleteWordLeft, c, cx),
+        crate::keys::key("alt-delete", DeleteWordRight, c, cx),
+        crate::keys::key("ctrl-delete", DeleteWordRight, c, cx),
+        crate::keys::key("secondary-a", SelectAll, c, cx),
+        crate::keys::key("backspace", Backspace, c, cx),
+        crate::keys::key("delete", Delete, c, cx),
+        crate::keys::key("enter", Newline, c, cx),
+        crate::keys::key("tab", Indent, c, cx),
+        crate::keys::key("shift-tab", Outdent, c, cx),
+        crate::keys::key("secondary-c", Copy, c, cx),
+        crate::keys::key("secondary-x", Cut, c, cx),
+        crate::keys::key("secondary-v", Paste, c, cx),
+        crate::keys::key("secondary-z", Undo, c, cx),
+        crate::keys::key("secondary-shift-z", Redo, c, cx),
+        crate::keys::key("secondary-y", Redo, c, cx),
+        crate::keys::key("escape", Close, c, cx),
     ]);
     // On a Mac, ⌘← and ⌘→ go to the line's ends and ⌘⌫ deletes back to its start (elsewhere
     // Ctrl with them is by words, above).
     #[cfg(target_os = "macos")]
     cx.bind_keys([
-        KeyBinding::new("cmd-left", Home, c),
-        KeyBinding::new("cmd-right", End, c),
-        KeyBinding::new("shift-cmd-left", SelectHome, c),
-        KeyBinding::new("shift-cmd-right", SelectEnd, c),
-        KeyBinding::new("cmd-backspace", DeleteLineLeft, c),
+        crate::keys::key("cmd-left", Home, c, cx),
+        crate::keys::key("cmd-right", End, c, cx),
+        crate::keys::key("shift-cmd-left", SelectHome, c, cx),
+        crate::keys::key("shift-cmd-right", SelectEnd, c, cx),
+        crate::keys::key("cmd-backspace", DeleteLineLeft, c, cx),
     ]);
     // Keys that work in the find widget too. The text's own keys (arrows, Undo…) are bound in
     // CONTEXT only, which the find widget isn't in, so its fields keep them.
     for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
         cx.bind_keys([
-            KeyBinding::new("secondary-s", Save, c),
-            KeyBinding::new("secondary-f", Find, c),
-            KeyBinding::new("alt-secondary-c", FindCase, c),
-            KeyBinding::new("alt-secondary-w", FindWord, c),
-            KeyBinding::new("alt-secondary-r", FindRegex, c),
-            KeyBinding::new("alt-secondary-p", FindKeepCase, c),
+            crate::keys::key("secondary-s", Save, c, cx),
+            crate::keys::key("secondary-f", Find, c, cx),
+            crate::keys::key("alt-secondary-c", FindCase, c, cx),
+            crate::keys::key("alt-secondary-w", FindWord, c, cx),
+            crate::keys::key("alt-secondary-r", FindRegex, c, cx),
+            crate::keys::key("alt-secondary-p", FindKeepCase, c, cx),
         ]);
     }
     // Find and replace, as in VS Code: ⌥⌘F on a Mac, Ctrl+H elsewhere.
     for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
         #[cfg(target_os = "macos")]
-        cx.bind_keys([KeyBinding::new("alt-cmd-f", FindReplace, c)]);
+        cx.bind_keys([crate::keys::key("alt-cmd-f", FindReplace, c, cx)]);
         #[cfg(not(target_os = "macos"))]
-        cx.bind_keys([KeyBinding::new("ctrl-h", FindReplace, c)]);
+        cx.bind_keys([crate::keys::key("ctrl-h", FindReplace, c, cx)]);
     }
     cx.bind_keys([
-        KeyBinding::new("shift-enter", FindPrev, Some(FIND_CONTEXT)),
-        KeyBinding::new("secondary-enter", ReplaceAll, Some(REPLACE_CONTEXT)),
+        crate::keys::key("shift-enter", FindPrev, Some(FIND_CONTEXT), cx),
+        crate::keys::key("secondary-enter", ReplaceAll, Some(REPLACE_CONTEXT), cx),
     ]);
 }
 
@@ -406,8 +402,8 @@ impl Editor {
         this
     }
 
-    pub fn focus(&self, window: &mut Window) {
-        window.focus(&self.focus);
+    pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        window.focus(&self.focus, cx);
     }
 
     fn text(&self) -> String {
@@ -651,7 +647,7 @@ impl Editor {
             return (0, 0);
         }
         // In a low editor, less of it below, so that a line or two stay in view.
-        let below = ((ROOM_END - 2. * PAD) / line_h()) as usize;
+        let below = (ROOM_END / line_h()).ceil() as usize;
         let fits = self.rows.get().saturating_sub(2).max(1);
         (
             (self.room_top() / line_h()).ceil() as usize,
@@ -724,7 +720,7 @@ impl Editor {
     /// Lines move sideways with the wheel or trackpad, as far as the widest line in view goes.
     /// A text box in a page (`bare`) keeps the wheel: at its end, or with little in it, the page
     /// around it would scroll instead while the pointer is over the box.
-    fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, ev: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.bare {
             cx.stop_propagation();
         }
@@ -843,7 +839,7 @@ impl Render for Editor {
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .child(
                 canvas(
                     move |b, window, _| {
@@ -893,11 +889,14 @@ impl Render for Editor {
                                 .collect::<Vec<_>>()
                         }),
                     )
-                    .track_scroll(self.scroll.clone())
+                    .track_scroll(&self.scroll)
                     .size_full()
                     .when(!self.bare, |l| {
+                        // The list's padding takes back what the room's whole rows are too much
+                        // by (under 0, it draws the rows that reach into it too).
                         let over = above as f32 * line_h() - top_room;
-                        l.pt(px(-over / 2.)).pb(px(PAD))
+                        let under = (below as f32 * line_h() - ROOM_END).max(0.);
+                        l.pt(px(-over)).pb(px(-under))
                     })
                     // A sideways swipe moves the lines sideways (`wheel`), not up and down.
                     .map(|mut l| {
@@ -1213,7 +1212,7 @@ mod tests {
                 cx.run_until_parked();
                 cx.update(|window, cx| {
                     window.refresh();
-                    window.draw(cx).clear()
+                    window.draw(cx).clear(cx)
                 });
             }
         };
@@ -1334,7 +1333,7 @@ mod tests {
                 cx.run_until_parked();
                 cx.update(|window, cx| {
                     window.refresh();
-                    window.draw(cx).clear()
+                    window.draw(cx).clear(cx)
                 });
             }
         };
@@ -1348,7 +1347,8 @@ mod tests {
         assert_eq!(h0, 0);
         let mid = gpui::point(px(200.), px(150.));
         let wheel = |d: gpui::Point<Pixels>, cx: &mut gpui::VisualTestContext| {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
+                source: gpui::ScrollSource::Pointer,
                 position: mid,
                 delta: gpui::ScrollDelta::Pixels(d),
                 modifiers: Default::default(),

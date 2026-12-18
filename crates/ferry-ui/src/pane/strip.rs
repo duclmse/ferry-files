@@ -313,7 +313,7 @@ impl Pane {
                                 .collect::<Vec<_>>()
                         }),
                     )
-                    .track_scroll(scroll.clone())
+                    .track_scroll(&scroll)
                     .flex_1()
                     .px(px(ROW_INSET))
                     // A sideways swipe scrolls the strip, not this column.
@@ -573,7 +573,7 @@ impl Pane {
                                 .collect::<Vec<_>>()
                         }),
                     )
-                    .track_scroll(z.scroll(n))
+                    .track_scroll(&z.scroll(n))
                     .flex_1()
                     .px(px(ROW_INSET))
                     .map(|mut l| {
@@ -993,10 +993,9 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
         .min_h_0()
         .flex()
         .flex_col()
-        // Inset here, as the shown folder's column is (`Pane::render`): a uniform list's own top
-        // padding counts twice (GPUI 0.2.2 adds it to its bounds and to each row), so its rows
-        // would start lower than the shown column's. The room above and below the rows is
-        // where a right-click opens the folder's menu, a full column having no space left.
+        // Inset here, as the shown folder's column is (`Pane::render`), so that their rows start
+        // level. The room above and below the rows is where a right-click opens the folder's
+        // menu, a full column having no space left.
         .py(px(COL_ROOM))
         .child(body)
         .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))

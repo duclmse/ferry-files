@@ -629,7 +629,7 @@ impl Pane {
     /// Opens the filter box (or goes back to it), as ⌘F does.
     pub(super) fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((f, _)) = &self.filter {
-            window.focus(&f.focus_handle(cx));
+            window.focus(&f.focus_handle(cx), cx);
             return;
         }
         let text = self.filter_text.clone();
@@ -648,11 +648,11 @@ impl Pane {
                 FieldEvent::Cancel if this.narrow_menu.take().is_some() => cx.notify(),
                 FieldEvent::Cancel => {
                     this.close_filter(cx);
-                    this.focus(window);
+                    this.focus(window, cx);
                 }
             },
         );
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         self.filter = Some((field, sub));
         cx.notify();
     }
@@ -1052,7 +1052,7 @@ impl Pane {
                     t,
                     cx.listener(|this, _, window, cx| {
                         this.close_filter(cx);
-                        this.focus(window);
+                        this.focus(window, cx);
                     }),
                 )),
         )

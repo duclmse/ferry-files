@@ -353,7 +353,7 @@ impl Ferry {
                     cmd: Cmd::Open(src.clone(), e),
                 })
                 .collect();
-            let _ = v.update(cx, |p, cx| p.set_quick(choices, all, cx));
+            v.update(cx, |p, cx| p.set_quick(choices, all, cx));
         })
         .detach();
     }
@@ -367,7 +367,7 @@ impl Ferry {
         let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.palette = None;
             let pane = this.active_pane();
-            pane.read(cx).focus(window);
+            pane.update(cx, |x, cx| x.focus(window, cx));
             match ev {
                 PaletteEvent::Close => {}
                 PaletteEvent::Run(Cmd::Act(a)) => {

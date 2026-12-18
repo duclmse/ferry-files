@@ -4,7 +4,7 @@
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::find::FindOpts;
-use gpui::{actions, Entity, KeyBinding, Subscription};
+use gpui::{actions, Entity, Subscription};
 
 actions!(
     diff_view,
@@ -23,11 +23,11 @@ const MOST: usize = 10_000;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-f", FindInDiff, Some(CONTEXT)),
-        KeyBinding::new("secondary-g", FindNextInDiff, Some(CONTEXT)),
-        KeyBinding::new("shift-secondary-g", FindPreviousInDiff, Some(CONTEXT)),
-        KeyBinding::new("shift-enter", FindPreviousInDiff, Some(CONTEXT)),
-        KeyBinding::new("escape", CloseDiffFind, Some("DiffView && !TextField")),
+        crate::keys::key("secondary-f", FindInDiff, Some(CONTEXT), cx),
+        crate::keys::key("secondary-g", FindNextInDiff, Some(CONTEXT), cx),
+        crate::keys::key("shift-secondary-g", FindPreviousInDiff, Some(CONTEXT), cx),
+        crate::keys::key("shift-enter", FindPreviousInDiff, Some(CONTEXT), cx),
+        crate::keys::key("escape", CloseDiffFind, Some("DiffView && !TextField"), cx),
     ]);
 }
 
@@ -115,7 +115,7 @@ impl DiffView {
     ) {
         self.find.on = true;
         let field = self.find.field.clone();
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |f, cx| f.choose_all(cx));
         cx.notify();
     }
@@ -143,7 +143,7 @@ impl DiffView {
             return cx.propagate();
         }
         self.close_find(cx);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 
     pub(super) fn close_find(&mut self, cx: &mut Context<Self>) {

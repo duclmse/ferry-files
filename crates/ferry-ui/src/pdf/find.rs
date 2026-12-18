@@ -64,7 +64,7 @@ impl PdfView {
         self.find_on = true;
         self.outline_on = true;
         self.side = Side::Search;
-        window.focus(&self.find.focus_handle(cx));
+        window.focus(&self.find.focus_handle(cx), cx);
         let text = self.find.read(cx).text().to_string();
         if self.query.is_none() && !text.trim().is_empty() {
             self.search(text, cx);

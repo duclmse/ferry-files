@@ -141,7 +141,7 @@ impl Ferry {
                         .background_executor()
                         .spawn(async move { conns::test(&st, &c, &pw) })
                         .await;
-                    let _ = form.update(cx, |f, cx| f.tested(got, cx));
+                    form.update(cx, |f, cx| f.tested(got, cx));
                 })
                 .detach();
             }

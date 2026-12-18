@@ -17,8 +17,8 @@ use ferry_core::state::AppState;
 use ferry_core::undo::Undo;
 use gpui::{
     actions, anchored, deferred, div, prelude::*, px, uniform_list, App, ClickEvent, Context,
-    Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels,
-    Point, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window,
+    Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -801,8 +801,8 @@ impl Pane {
         }
     }
 
-    pub fn focus(&self, window: &mut Window) {
-        window.focus(&self.focus);
+    pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        window.focus(&self.focus, cx);
     }
 
     /// Shows `path` on `src` (the history remembers where it was).
@@ -1295,8 +1295,8 @@ impl Render for Pane {
             // Tabs left open in the Editor aren't shown in the other views.
             let doc = self.doc().filter(|_| self.view == View::Code);
             match doc {
-                Some(ed) => ed.read(cx).focus(window, cx),
-                None => window.focus(&self.focus),
+                Some(ed) => ed.update(cx, |x, cx| x.focus(window, cx)),
+                None => window.focus(&self.focus, cx),
             }
         }
         let shown: Option<gpui::AnyView> = self

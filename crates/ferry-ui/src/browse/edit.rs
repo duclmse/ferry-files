@@ -55,7 +55,7 @@ impl Browse {
             }
             FieldEvent::Changed(_) => {}
         });
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         self.edit = Some(Edit {
             what,
             field,

@@ -189,7 +189,7 @@ fn the_folders_menu_opens_past_the_last_row(cx: &mut gpui::TestAppContext) {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear()
+                window.draw(cx).clear(cx)
             });
         }
     };
@@ -207,7 +207,7 @@ fn the_folders_menu_opens_past_the_last_row(cx: &mut gpui::TestAppContext) {
     assert_eq!(right_click(cx), Some(true));
     pane.update(cx, |p, _| {
         let h = p.scroll.0.borrow().base_handle.clone();
-        h.set_offset(gpui::point(gpui::px(0.), -h.max_offset().height));
+        h.set_offset(gpui::point(gpui::px(0.), -h.max_offset().y));
     });
     draw(cx);
     assert_eq!(right_click(cx), Some(false));
@@ -243,7 +243,7 @@ fn the_status_bar_fits_the_pane(cx: &mut gpui::TestAppContext) {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear()
+                window.draw(cx).clear(cx)
             });
         }
     };
@@ -648,7 +648,7 @@ fn what_is_picked_is_archived_under_the_name_typed(cx: &mut gpui::TestAppContext
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear()
+                window.draw(cx).clear(cx)
             });
         }
     };
@@ -813,7 +813,7 @@ fn a_search_with_more_to_come_has_load_more(cx: &mut gpui::TestAppContext) {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear()
+                window.draw(cx).clear(cx)
             });
         }
         cx.debug_bounds("found-more").map(|b| b.size.width)

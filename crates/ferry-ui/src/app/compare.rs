@@ -63,22 +63,21 @@ impl Ferry {
             // Not if either pane went elsewhere meanwhile.
             let here = |p: &Entity<Pane>, at: &(String, String, String), cx: &gpui::AsyncApp| {
                 p.read_with(cx, |p, _| p.src == at.0 && p.path == at.1)
-                    .unwrap_or(false)
             };
             if !here(&pa, &a, cx) || !here(&pb, &b, cx) {
                 return;
             }
             match done {
                 Ok(m) if syncing.is_some() => {
-                    let _ = pa.update(cx, |p, cx| p.set_sync_marks(m.a, diff_only, cx));
-                    let _ = pb.update(cx, |p, cx| p.set_sync_marks(m.b, diff_only, cx));
+                    pa.update(cx, |p, cx| p.set_sync_marks(m.a, diff_only, cx));
+                    pb.update(cx, |p, cx| p.set_sync_marks(m.b, diff_only, cx));
                 }
                 Ok(m) => {
-                    let _ = pa.update(cx, |p, cx| p.set_marks(Some(m.a), content, cx));
-                    let _ = pb.update(cx, |p, cx| p.set_marks(Some(m.b), content, cx));
+                    pa.update(cx, |p, cx| p.set_marks(Some(m.a), content, cx));
+                    pb.update(cx, |p, cx| p.set_marks(Some(m.b), content, cx));
                 }
                 Err(e) => {
-                    let _ = pa.update(cx, |p, cx| p.tell(e, true, cx));
+                    pa.update(cx, |p, cx| p.tell(e, true, cx));
                 }
             }
         })

@@ -25,9 +25,7 @@ use ferry_core::servers::smb::{self, SmbMount};
 use ferry_core::state::AppState;
 use ferry_core::transfer::{self, Opts, Progress, TransferReport};
 use ferry_core::undo::{self, Undo};
-use gpui::{
-    actions, div, prelude::*, px, Context, Entity, KeyBinding, SharedString, Subscription, Window,
-};
+use gpui::{actions, div, prelude::*, px, Context, Entity, SharedString, Subscription, Window};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -110,33 +108,34 @@ struct SidebarEdge;
 pub fn bind_keys(cx: &mut gpui::App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("secondary-t", NewTab, c),
-        KeyBinding::new("secondary-w", CloseTab, c),
-        KeyBinding::new("secondary-shift-t", ReopenTab, c),
-        KeyBinding::new("alt-secondary-shift-t", ReopenDoc, c),
+        crate::keys::key("secondary-t", NewTab, c, cx),
+        crate::keys::key("secondary-w", CloseTab, c, cx),
+        crate::keys::key("secondary-shift-t", ReopenTab, c, cx),
+        crate::keys::key("alt-secondary-shift-t", ReopenDoc, c, cx),
         // A Mac reports Shift with a key that isn't a letter as the character it types (⇧⌘]
         // comes as ⌘}), so those keys are bound as that character too (`keys::mac_twin`).
-        KeyBinding::new("secondary-shift-]", NextTab, c),
-        KeyBinding::new("secondary-}", NextTab, c),
-        KeyBinding::new("ctrl-tab", NextTab, c),
-        KeyBinding::new("secondary-shift-[", PrevTab, c),
-        KeyBinding::new("secondary-{", PrevTab, c),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, c),
-        KeyBinding::new("tab", OtherPane, c),
-        KeyBinding::new("secondary-\\", Split, c),
-        KeyBinding::new("secondary-1", ToggleSidebar, c),
-        KeyBinding::new("secondary-2", OpenDeveloper, c),
-        KeyBinding::new("secondary-z", UndoLast, c),
-        KeyBinding::new("secondary-shift-p", OpenPalette, c),
-        KeyBinding::new("secondary-o", QuickOpen, c),
-        KeyBinding::new("secondary-,", OpenSettings, c),
+        crate::keys::key("secondary-shift-]", NextTab, c, cx),
+        crate::keys::key("secondary-}", NextTab, c, cx),
+        crate::keys::key("ctrl-tab", NextTab, c, cx),
+        crate::keys::key("secondary-shift-[", PrevTab, c, cx),
+        crate::keys::key("secondary-{", PrevTab, c, cx),
+        crate::keys::key("ctrl-shift-tab", PrevTab, c, cx),
+        crate::keys::key("tab", OtherPane, c, cx),
+        crate::keys::key("secondary-\\", Split, c, cx),
+        crate::keys::key("secondary-1", ToggleSidebar, c, cx),
+        crate::keys::key("secondary-2", OpenDeveloper, c, cx),
+        crate::keys::key("secondary-z", UndoLast, c, cx),
+        crate::keys::key("secondary-shift-p", OpenPalette, c, cx),
+        crate::keys::key("secondary-o", QuickOpen, c, cx),
+        crate::keys::key("secondary-,", OpenSettings, c, cx),
     ]);
     // ? types itself wherever there's typing: a field, the code editor, the terminal, the path
     // and a book's page being written.
-    cx.bind_keys([KeyBinding::new(
+    cx.bind_keys([crate::keys::key(
         "?",
         ShowShortcuts,
         Some(crate::keys::NOT_TYPING),
+        cx,
     )]);
 }
 
@@ -1357,7 +1356,7 @@ impl Render for Ferry {
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
                                 this.palette = None;
-                                this.active_pane().read(cx).focus(window);
+                                this.active_pane().update(cx, |x, cx| x.focus(window, cx));
                                 cx.notify();
                             }),
                         )

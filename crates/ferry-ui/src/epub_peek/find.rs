@@ -6,7 +6,7 @@ impl EpubPeek {
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finding = true;
         self.info_open = false;
-        window.focus(&self.find.focus_handle(cx));
+        window.focus(&self.find.focus_handle(cx), cx);
         cx.notify();
     }
 

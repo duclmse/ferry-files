@@ -1273,7 +1273,7 @@ pub(super) fn view(
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 if let Body::Doc(v) = &mut this.body {
                     v.press(ev.position);
                     cx.notify();
@@ -1457,6 +1457,8 @@ fn paint_page(ix: usize, p: &PageCx, o: Point<Pixels>, window: &mut Window, cx: 
             let _ = line.paint(
                 point(*x, top + px(l.baseline) - line.ascent),
                 line.ascent + line.descent,
+                gpui::TextAlign::Left,
+                None,
                 window,
                 cx,
             );
@@ -1481,6 +1483,8 @@ fn paint_page(ix: usize, p: &PageCx, o: Point<Pixels>, window: &mut Window, cx: 
         let _ = line.paint(
             at(m.x, m.baseline) - point(px(0.), line.ascent),
             line.ascent + line.descent,
+            gpui::TextAlign::Left,
+            None,
             window,
             cx,
         );

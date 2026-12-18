@@ -17,7 +17,7 @@ use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
 use gpui::{
     actions, div, prelude::*, px, uniform_list, Action, App, Context, Entity, EventEmitter,
-    Focusable, KeyBinding, SharedString, Subscription, UniformListScrollHandle, Window,
+    Focusable, SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use std::sync::Mutex;
 
@@ -41,11 +41,11 @@ actions!(palette, [PalUp, PalDown, PalNext, PalPrev, PalOpenTab]);
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("up", PalUp, c),
-        KeyBinding::new("down", PalDown, c),
-        KeyBinding::new("secondary-enter", PalOpenTab, c),
-        KeyBinding::new("tab", PalNext, c),
-        KeyBinding::new("shift-tab", PalPrev, c),
+        crate::keys::key("up", PalUp, c, cx),
+        crate::keys::key("down", PalDown, c, cx),
+        crate::keys::key("secondary-enter", PalOpenTab, c, cx),
+        crate::keys::key("tab", PalNext, c, cx),
+        crate::keys::key("shift-tab", PalPrev, c, cx),
     ]);
 }
 
@@ -307,7 +307,7 @@ impl PaletteView {
             FieldEvent::Submit(_) => this.run(cx),
             FieldEvent::Cancel => cx.emit(PaletteEvent::Close),
         });
-        window.focus(&field.read(cx).focus_handle(cx));
+        window.focus(&field.read(cx).focus_handle(cx), cx);
         let (opts, inside) = OPTS.lock().map(|o| *o).unwrap_or_default();
         let mut this = PaletteView {
             field,
@@ -694,7 +694,7 @@ impl PaletteView {
         let text = self.field.read(cx).text().to_string();
         let done = ferry_core::fsd_query::apply_hint(&text, &c, h);
         self.field.update(cx, |f, cx| f.set_text(&done, cx));
-        window.focus(&self.field.read(cx).focus_handle(cx));
+        window.focus(&self.field.read(cx).focus_handle(cx), cx);
         self.filter(&done, cx);
     }
 
@@ -992,7 +992,7 @@ impl Render for PaletteView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.scroll.clone())
+                .track_scroll(&self.scroll)
                 .flex_1(),
                 Some(&self.scroll),
             ))

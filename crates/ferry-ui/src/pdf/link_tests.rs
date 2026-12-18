@@ -86,7 +86,7 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| PdfView::with(o, sizes, outline, cx));
     for _ in 0..3 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
     let (bounds, links, top) = view.read_with(cx, |v, _| {
         (
@@ -118,7 +118,7 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
         cx.simulate_mouse_up(moved, gpui::MouseButton::Left, Modifiers::none());
         for _ in 0..2 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         if view.read_with(cx, |v, _| v.page_now()) != 15 {
             missed.push(fx);
@@ -126,7 +126,7 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.go_page(1, cx));
         for _ in 0..2 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
     }
     assert!(missed.is_empty(), "missed at {missed:?}");
@@ -191,7 +191,7 @@ fn pages_are_drawn_sharp_again_in_a_wider_reader(cx: &mut TestAppContext) {
     let settle = |cx: &mut gpui::VisualTestContext| {
         for _ in 0..6 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(SETTLE_MS * 2));
         }

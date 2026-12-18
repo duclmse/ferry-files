@@ -482,11 +482,24 @@ pub const COMMANDS: &[Command] = &[
     ),
 ];
 
+/// `keystrokes` bound to `action` where `context` holds, as `KeyBinding::new` binds them, but
+/// with `secondary-` read as ⌘ on the Mac and Ctrl elsewhere: GPUI 0.3 reads it only with the
+/// app at hand. A key or context that doesn't parse is a mistake in Ferry's own bindings.
+pub fn key<A: gpui::Action>(
+    keystrokes: &str,
+    action: A,
+    context: Option<&str>,
+    cx: &App,
+) -> KeyBinding {
+    let predicate = context.map(|c| Rc::new(KeyBindingContextPredicate::parse(c).unwrap()));
+    KeyBinding::load(keystrokes, Box::new(action), predicate, false, None, cx).unwrap()
+}
+
 /// Binds every key: each module's, then the changes Settings > Keyboard made in `p`: a command's
 /// key (`keys`), the more given it (`more_keys`) and where they work (`key_context`).
 pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     cx.clear_key_bindings();
-    cx.bind_keys([KeyBinding::new("secondary-q", crate::Quit, None)]);
+    cx.bind_keys([crate::keys::key("secondary-q", crate::Quit, None, cx)]);
     crate::pane::bind_keys(cx);
     crate::palette::bind_keys(cx);
     crate::app::bind_keys(cx);
@@ -508,7 +521,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
             let Ok(pred) = KeyBindingContextPredicate::parse(ctx) else {
                 continue;
             };
-            if let Ok(off) = load(k, Box::new(NoAction), &Rc::new(pred)) {
+            if let Ok(off) = load(k, Box::new(NoAction), &Rc::new(pred), cx) {
                 extra.extend(off);
             }
         }
@@ -519,7 +532,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
             };
             let pred = Rc::new(pred);
             if let Ok(action) = cx.build_action(cmd.action, None) {
-                if let Ok(on) = load(&k, action, &pred) {
+                if let Ok(on) = load(&k, action, &pred, cx) {
                     extra.extend(on);
                 }
             }
@@ -599,16 +612,10 @@ fn load(
     key: &str,
     action: Box<dyn gpui::Action>,
     predicate: &Rc<KeyBindingContextPredicate>,
+    cx: &App,
 ) -> Result<Vec<KeyBinding>, gpui::InvalidKeystrokeError> {
     let one = |k: &str, a: Box<dyn gpui::Action>| {
-        KeyBinding::load(
-            k,
-            a,
-            Some(predicate.clone()),
-            false,
-            None,
-            &gpui::DummyKeyboardMapper,
-        )
+        KeyBinding::load(k, a, Some(predicate.clone()), false, None, cx)
     };
     let mut out = vec![];
     if let Some(twin) = mac_twin(key) {
@@ -876,8 +883,15 @@ mod tests {
             bind_all(&p, cx);
             let keymap = cx.key_bindings();
             let keymap = keymap.borrow();
+            let os = if cfg!(target_os = "macos") {
+                gpui::OperatingSystem::Mac
+            } else if cfg!(windows) {
+                gpui::OperatingSystem::Windows
+            } else {
+                gpui::OperatingSystem::Linux
+            };
             let at = |key: &str, path: &[&str]| -> Option<String> {
-                let key = [gpui::Keystroke::parse(key).unwrap()];
+                let key = [gpui::Keystroke::parse_with_os(key, os).unwrap()];
                 let stack: Vec<gpui::KeyContext> = path
                     .iter()
                     .map(|c| gpui::KeyContext::parse(c).unwrap())
@@ -929,12 +943,14 @@ mod tests {
         assert_eq!(ids.len(), COMMANDS.len());
     }
 
-    #[test]
-    fn every_command_binds() {
-        for c in COMMANDS {
-            let p: Rc<KeyBindingContextPredicate> =
-                KeyBindingContextPredicate::parse(c.context).unwrap().into();
-            assert!(load(c.key, Box::new(NoAction), &p).is_ok(), "{}", c.id);
-        }
+    #[gpui::test]
+    fn every_command_binds(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            for c in COMMANDS {
+                let p: Rc<KeyBindingContextPredicate> =
+                    KeyBindingContextPredicate::parse(c.context).unwrap().into();
+                assert!(load(c.key, Box::new(NoAction), &p, cx).is_ok(), "{}", c.id);
+            }
+        });
     }
 }

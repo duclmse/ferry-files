@@ -226,7 +226,7 @@ impl BookView {
             if self.at == i {
                 self.mark_source(Some(k), cx);
                 if let Some((ed, _)) = &self.editor {
-                    window.focus(&gpui::Focusable::focus_handle(ed.read(cx), cx));
+                    window.focus(&gpui::Focusable::focus_handle(ed.read(cx), cx), cx);
                 }
             }
             return;
@@ -236,7 +236,7 @@ impl BookView {
             return;
         }
         // The page takes the keys (⌘G), as the field it came from isn't shown.
-        window.focus(&self.read_focus);
+        window.focus(&self.read_focus, cx);
         if i == self.at {
             self.scroll_to_mark(Some(k));
             cx.notify();
@@ -318,7 +318,7 @@ impl BookView {
         self.confirm_all = false;
         if let Some((f, r, _)) = &self.find {
             let to = if self.replace_open { r } else { f };
-            window.focus(&gpui::Focusable::focus_handle(to.read(cx), cx));
+            window.focus(&gpui::Focusable::focus_handle(to.read(cx), cx), cx);
         }
         cx.notify();
     }

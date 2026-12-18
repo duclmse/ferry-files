@@ -229,7 +229,7 @@ impl Render for WifiView {
                                     this.pair_address.update(cx, |f, cx| f.set_text(&a, cx));
                                     this.note = None;
                                     let focus = this.code.read(cx).focus_handle(cx);
-                                    window.focus(&focus);
+                                    window.focus(&focus, cx);
                                     cx.notify();
                                 }),
                             )

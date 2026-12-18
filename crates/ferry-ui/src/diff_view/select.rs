@@ -12,8 +12,8 @@ pub fn bind_keys(cx: &mut App) {
     // Not in the find field, which copies its own.
     let at = Some("DiffView && !TextField");
     cx.bind_keys([
-        gpui::KeyBinding::new("secondary-c", CopyDiff, at),
-        gpui::KeyBinding::new("secondary-a", SelectAllDiff, at),
+        crate::keys::key("secondary-c", CopyDiff, at, cx),
+        crate::keys::key("secondary-a", SelectAllDiff, at, cx),
     ]);
 }
 

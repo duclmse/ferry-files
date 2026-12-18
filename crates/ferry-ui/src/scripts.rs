@@ -33,7 +33,7 @@ pub fn find_again(cx: &mut gpui::App) {
             .background_executor()
             .spawn(async move { scripts::list(&places, Some(&folder)).unwrap_or_default() })
             .await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let same = found(cx).len() == list.len()
                 && found(cx)
                     .iter()

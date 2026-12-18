@@ -33,8 +33,9 @@ const MIN_THUMB: f32 = 24.;
 /// What scrolls, and where its scroll position is kept.
 enum Body {
     Div(Stateful<Div>, Option<ScrollHandle>),
-    Uniform(UniformList, Option<UniformListScrollHandle>),
-    List(List, ListState),
+    // Lists boxed: GPUI 0.3's are hundreds of bytes, a div a fraction of that.
+    Uniform(Box<UniformList>, Option<UniformListScrollHandle>),
+    List(Box<List>, ListState),
     Custom(AnyElement, Custom),
 }
 
@@ -65,10 +66,10 @@ impl Source {
     /// How far it's scrolled (positive), and how far it can be.
     fn at(&self) -> (Point<Pixels>, Size<Pixels>) {
         match self {
-            Source::Handle(h) => (neg(h.offset()), h.max_offset()),
+            Source::Handle(h) => (neg(h.offset()), h.max_offset().into()),
             Source::List(l) => (
                 neg(l.scroll_px_offset_for_scrollbar()),
-                l.max_offset_for_scrollbar(),
+                l.max_offset_for_scrollbar().into(),
             ),
             Source::Custom(c) => (c.at, c.max),
             Source::Across(s, c) => {
@@ -204,7 +205,7 @@ pub fn uniform(l: UniformList, h: Option<&UniformListScrollHandle>) -> Scrolled 
     let id = Element::id(&l).unwrap_or_else(|| "scrolled".into());
     Scrolled {
         id,
-        body: Some(Body::Uniform(l, h.cloned())),
+        body: Some(Body::Uniform(Box::new(l), h.cloned())),
         across: None,
     }
 }
@@ -213,7 +214,7 @@ pub fn uniform(l: UniformList, h: Option<&UniformListScrollHandle>) -> Scrolled 
 pub fn list(id: impl Into<ElementId>, l: List, state: &ListState) -> Scrolled {
     Scrolled {
         id: id.into(),
-        body: Some(Body::List(l, state.clone())),
+        body: Some(Body::List(Box::new(l), state.clone())),
         across: None,
     }
 }
@@ -278,14 +279,6 @@ pub struct Painted {
     alpha: f32,
 }
 
-impl IntoElement for Scrolled {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Scrolled {
     type RequestLayoutState = Layout;
     type PrepaintState = Painted;
@@ -319,8 +312,8 @@ impl Element for Scrolled {
             }
             Some(Body::Uniform(l, h)) => {
                 let (l, h) = match h {
-                    Some(h) => (l, h),
-                    None => (l.track_scroll(bar.uniform.clone()), bar.uniform.clone()),
+                    Some(h) => (*l, h),
+                    None => (l.track_scroll(&bar.uniform), bar.uniform.clone()),
                 };
                 let base = h.0.borrow().base_handle.clone();
                 (l.into_any_element(), Source::Handle(base))

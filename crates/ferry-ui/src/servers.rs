@@ -146,7 +146,7 @@ impl ServerForm {
             })
             .collect();
         let [label, address, host, port, user, share, region, domain, key_file, password] = fields;
-        window.focus(&if web { &address } else { &host }.focus_handle(cx));
+        window.focus(&if web { &address } else { &host }.focus_handle(cx), cx);
         let place = if conn.saved {
             secrets::place(&conn.id)
         } else {

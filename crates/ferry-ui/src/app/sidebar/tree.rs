@@ -146,7 +146,7 @@ impl Ferry {
                 // A phone or server: where this side was last in it.
                 if depth == 0 && src != "pc" {
                     this.go_device(&src, path.clone(), cx);
-                    this.active_pane().read(cx).focus(window);
+                    this.active_pane().update(cx, |x, cx| x.focus(window, cx));
                 } else {
                     this.go(src.clone(), path.clone(), window, cx)
                 }

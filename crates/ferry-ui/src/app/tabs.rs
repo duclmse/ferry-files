@@ -758,7 +758,7 @@ impl Ferry {
             });
         }
         if let Some(p) = self.panes.get(i) {
-            p.read(cx).focus(window);
+            p.update(cx, |x, cx| x.focus(window, cx));
         }
         cx.notify();
     }

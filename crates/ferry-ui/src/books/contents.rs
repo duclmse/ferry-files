@@ -170,7 +170,7 @@ impl BookView {
             f.set_hint("New name");
             f
         });
-        window.focus(&f.focus_handle(cx));
+        window.focus(&f.focus_handle(cx), cx);
         let sub = cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(s) => {
                 let s = s.trim().to_string();
@@ -249,14 +249,20 @@ impl BookView {
 
     /// A click on `row` (of `rows`, as listed): ⌘ adds it to the rows picked or takes it out,
     /// ⇧ picks every row from the last clicked to it, else it's picked alone.
-    fn pick(&mut self, row: &ContentsRow, rows: &[ContentsRow], m: gpui::Modifiers) {
+    fn pick(
+        &mut self,
+        row: &ContentsRow,
+        rows: &[ContentsRow],
+        m: gpui::Modifiers,
+        cx: &gpui::App,
+    ) {
         let at = |r: &ContentsRow| rows.iter().position(|x| x == r);
         if m.shift {
             if let (Some(a), Some(b)) = (self.row.as_ref().and_then(at), at(row)) {
                 self.picks = rows[a.min(b)..=a.max(b)].to_vec();
                 return;
             }
-        } else if m.secondary() {
+        } else if m.secondary(cx) {
             let mut all = self.picked_rows();
             match all.iter().position(|r| r == row) {
                 Some(i) => {
@@ -446,7 +452,7 @@ impl BookView {
         };
         let find = field("Find in the names", cx);
         let with = field("Replace with", cx);
-        window.focus(&find.focus_handle(cx));
+        window.focus(&find.focus_handle(cx), cx);
         // Return in Find goes to the next name found; in Replace with, it replaces them all.
         let on = |replace: bool| {
             move |this: &mut Self, _, ev: &FieldEvent, cx: &mut Context<Self>| match ev {
@@ -544,7 +550,7 @@ impl BookView {
             None => 0,
         };
         let row = hits[to].clone();
-        self.pick(&row, &hits, gpui::Modifiers::default());
+        self.pick(&row, &hits, gpui::Modifiers::default(), cx);
         match self.row_chapter(&row) {
             Some(at) if at != self.at => self.show(at, cx),
             _ => cx.notify(),
@@ -826,7 +832,7 @@ impl BookView {
             });
             f
         });
-        window.focus(&f.focus_handle(cx));
+        window.focus(&f.focus_handle(cx), cx);
         let sub = cx.subscribe(&f, move |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(s) => {
                 let label = s.trim().to_string();
@@ -1183,12 +1189,12 @@ impl BookView {
                                     return;
                                 }
                                 let m = ev.modifiers();
-                                if ev.click_count() >= 2 && !m.shift && !m.secondary() {
+                                if ev.click_count() >= 2 && !m.shift && !m.secondary(cx) {
                                     this.open_row(&row, cx);
                                 } else {
                                     // Picked, and its chapter shown as it's shown now (read, or its raw
                                     // content).
-                                    this.pick(&row, &all, m);
+                                    this.pick(&row, &all, m, cx);
                                     this.renaming = None;
                                     this.adding = None;
                                     this.go_row(&row, cx);

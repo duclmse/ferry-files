@@ -521,9 +521,7 @@ impl Editor {
             div()
                 .id(id)
                 .map(|mut d| {
-                    d.text_style()
-                        .get_or_insert_with(Default::default)
-                        .font_features = Some(digits.clone());
+                    d.text_style().font_features = Some(digits.clone());
                     d
                 })
                 .text_color(if self.hot.is(&id.into()) {

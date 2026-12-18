@@ -63,7 +63,7 @@ fn settle(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.refresh();
-            window.draw(cx).clear()
+            window.draw(cx).clear(cx)
         });
     }
 }

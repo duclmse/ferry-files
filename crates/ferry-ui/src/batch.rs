@@ -182,7 +182,7 @@ impl BatchView {
     fn add_swap(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let at = (i + 1).min(self.swaps.len());
         let fields = swap_fields(cx);
-        window.focus(&fields.find.focus_handle(cx));
+        window.focus(&fields.find.focus_handle(cx), cx);
         self.swaps.insert(at, fields);
         self.rule.swaps.insert(at, Swap::default());
         self.again(cx);
@@ -196,7 +196,7 @@ impl BatchView {
         self.swaps.remove(i);
         self.rule.swaps.remove(i);
         let next = &self.swaps[i.min(self.swaps.len() - 1)];
-        window.focus(&next.find.focus_handle(cx));
+        window.focus(&next.find.focus_handle(cx), cx);
         self.again(cx);
     }
 
@@ -269,7 +269,7 @@ impl Render for BatchView {
         let t = theme(cx);
         if std::mem::take(&mut self.focus_first) {
             if let Some(s) = self.swaps.first() {
-                window.focus(&s.find.focus_handle(cx));
+                window.focus(&s.find.focus_handle(cx), cx);
             }
         }
         // An option, in the box of the field it goes with.

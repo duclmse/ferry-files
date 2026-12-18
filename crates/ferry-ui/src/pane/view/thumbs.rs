@@ -378,7 +378,7 @@ impl Pane {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.scroll.clone())
+                .track_scroll(&self.scroll)
                 .size_full(),
                 Some(&self.scroll),
             ))
@@ -549,7 +549,10 @@ fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Opti
     // Where `s` first breaks in `width`, if it does.
     let mut breaks = |s: &str| {
         let parts = [gpui::LineFragment::text(s)];
-        let ix = wrapper.wrap_line(&parts, px(width)).next().map(|b| b.ix);
+        let ix = wrapper
+            .wrap_line(&parts, px(width), gpui::IndentAdjustment::SameIndent)
+            .next()
+            .map(|b| b.ix);
         ix
     };
     // The wrapper breaks between characters: back to the start of the letter it fell in.

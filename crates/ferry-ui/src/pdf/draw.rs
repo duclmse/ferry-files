@@ -299,7 +299,7 @@ impl PdfView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                            window.focus(&this.focus);
+                            window.focus(&this.focus, cx);
                             this.menu = None;
                             this.want_text(i, cx);
                             this.dragging = true;
@@ -316,7 +316,7 @@ impl PdfView {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                            window.focus(&this.focus);
+                            window.focus(&this.focus, cx);
                             this.want_text(i, cx);
                             this.menu = Some((ev.position, Menu::Text));
                             cx.notify();

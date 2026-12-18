@@ -412,7 +412,7 @@ impl Render for HexView {
                             d.on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                    window.focus(&this.focus);
+                                    window.focus(&this.focus, cx);
                                     this.selecting = true;
                                     this.pick(hit, Side::Hex, false, cx);
                                 }),
@@ -440,7 +440,7 @@ impl Render for HexView {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                    window.focus(&this.focus);
+                                    window.focus(&this.focus, cx);
                                     this.selecting = true;
                                     this.pick(hit, Side::Text, false, cx);
                                 }),
@@ -534,7 +534,7 @@ impl Render for HexView {
                     .flex_1()
                     .min_h_0()
                     .py_1()
-                    .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                         let dy = f32::from(ev.delta.pixel_delta(px(ROW_H)).y);
                         this.carry -= dy / ROW_H;
                         let whole = this.carry.trunc();

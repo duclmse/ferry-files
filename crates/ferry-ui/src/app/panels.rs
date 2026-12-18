@@ -308,7 +308,7 @@ impl Ferry {
     /// Closes Settings, and the active pane has the keyboard again.
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.take().is_some() {
-            self.active_pane().read(cx).focus(window);
+            self.active_pane().update(cx, |x, cx| x.focus(window, cx));
             cx.notify();
         }
     }
@@ -329,7 +329,7 @@ impl Ferry {
                     cx.notify();
                 });
             }
-            window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx));
+            window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx), cx);
             return;
         }
         let me = cx.entity().downgrade();
@@ -408,11 +408,11 @@ impl Ferry {
                     this.close_settings(window, cx);
                     let pane = this.files_pane(cx);
                     pane.update(cx, |p, cx| p.show_from_settings(path.clone(), cx));
-                    pane.read(cx).focus(window);
+                    pane.update(cx, |x, cx| x.focus(window, cx));
                 }
             },
         );
-        window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx));
+        window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx), cx);
         self.settings = Some((v, sub));
         cx.notify();
     }

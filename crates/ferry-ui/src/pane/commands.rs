@@ -172,9 +172,9 @@ impl Pane {
                 FieldEvent::Changed(_) => return,
             }
             // The keys go back to the list.
-            this.focus(window);
+            this.focus(window, cx);
         });
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         self.edit = Some((edit, sub));
         cx.notify();
     }

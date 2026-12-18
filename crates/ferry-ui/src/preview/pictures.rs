@@ -364,13 +364,13 @@ impl Preview {
             if self.full_os {
                 window.toggle_fullscreen();
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else {
             if std::mem::take(&mut self.full_os) && window.is_fullscreen() {
                 window.toggle_fullscreen();
             }
             if let Some(f) = self.back_focus.take() {
-                window.focus(&f);
+                window.focus(&f, cx);
             }
         }
         cx.notify();
@@ -508,14 +508,14 @@ impl Preview {
 
     /// The wheel on the picture: with Ctrl or ⌘ it zooms about the pointer; otherwise it moves a
     /// picture bigger than the room (Shift: sideways).
-    pub(super) fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, cx: &mut Context<Self>) {
+    pub(super) fn wheel(&mut self, ev: &gpui::ScrollEvent, cx: &mut Context<Self>) {
         let Some(nat) = self.nat else {
             return;
         };
         let d = ev.delta.pixel_delta(px(20.));
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         let now = self.current_zoom(cx);
-        if ev.modifiers.secondary() || ev.modifiers.control {
+        if ev.modifiers.secondary(cx) || ev.modifiers.control {
             let at = self.offset_from_middle(ev.position);
             self.zoom_at(now * (dy * 0.01).exp(), at, cx);
         } else if nat.0 * now > self.room.0 + 0.5 || nat.1 * now > self.room.1 + 0.5 {
@@ -543,7 +543,7 @@ impl Preview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         if self.crop_press(ev.position, cx) {
             return;
         }

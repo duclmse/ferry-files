@@ -370,7 +370,7 @@ impl Preview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         let Shown::Text { lines, .. } = &self.shown else {
             return;
         };

@@ -40,12 +40,12 @@ impl SettingsView {
     pub(super) fn focus_key_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.keyboard.focus_query) {
             if let Some((f, _)) = &self.keyboard.query {
-                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
             }
         }
         if std::mem::take(&mut self.keyboard.focus_context) {
             if let Some((_, f, _)) = &self.keyboard.context_edit {
-                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
             }
         }
     }

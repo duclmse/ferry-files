@@ -236,12 +236,12 @@ impl Pane {
                 let (at, corner) = if left {
                     (
                         gpui::point(b.left(), b.top() - px(MENU_PAD)),
-                        gpui::Corner::TopRight,
+                        gpui::Anchor::TopRight,
                     )
                 } else {
                     (
                         gpui::point(b.right(), b.top() - px(MENU_PAD)),
-                        gpui::Corner::TopLeft,
+                        gpui::Anchor::TopLeft,
                     )
                 };
                 Some(
@@ -1150,7 +1150,7 @@ fn act_item_in(
 ) -> gpui::Stateful<gpui::Div> {
     let on_click = cx.listener(move |this, _, window, cx| {
         this.menu = None;
-        this.focus(window);
+        this.focus(window, cx);
         window.dispatch_action(act.boxed_clone(), cx);
         cx.notify();
     });

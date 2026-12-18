@@ -14,8 +14,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
     // Not in a cell being changed, whose field copies its own text.
     let at = Some("DbGrid && !TextField");
     cx.bind_keys([
-        gpui::KeyBinding::new("secondary-c", CopyCells, at),
-        gpui::KeyBinding::new("secondary-a", SelectAllCells, at),
+        crate::keys::key("secondary-c", CopyCells, at, cx),
+        crate::keys::key("secondary-a", SelectAllCells, at, cx),
     ]);
 }
 
@@ -108,7 +108,7 @@ impl DbView {
             },
             _ => Pick::one((row, col)),
         });
-        window.focus(&self.grid_focus);
+        window.focus(&self.grid_focus, cx);
         cx.notify();
     }
 

@@ -7,7 +7,7 @@
 use super::typing::Move;
 use super::{list_depth, picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
 use gpui::{
-    div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, SharedString, Window,
+    div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollEvent, SharedString, Window,
 };
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -71,103 +71,103 @@ const TYPING: &str = "BookType";
 pub fn bind_keys(cx: &mut gpui::App) {
     let at = Some(CONTEXT);
     cx.bind_keys([
-        gpui::KeyBinding::new("right", NextChapter, at),
-        gpui::KeyBinding::new("left", PrevChapter, at),
-        gpui::KeyBinding::new("pagedown", PageDown, at),
-        gpui::KeyBinding::new("space", PageDown, at),
-        gpui::KeyBinding::new("pageup", PageUp, at),
-        gpui::KeyBinding::new("shift-space", PageUp, at),
-        gpui::KeyBinding::new("secondary-c", CopyText, at),
-        gpui::KeyBinding::new("secondary-a", SelectAllText, at),
+        crate::keys::key("right", NextChapter, at, cx),
+        crate::keys::key("left", PrevChapter, at, cx),
+        crate::keys::key("pagedown", PageDown, at, cx),
+        crate::keys::key("space", PageDown, at, cx),
+        crate::keys::key("pageup", PageUp, at, cx),
+        crate::keys::key("shift-space", PageUp, at, cx),
+        crate::keys::key("secondary-c", CopyText, at, cx),
+        crate::keys::key("secondary-a", SelectAllText, at, cx),
         // Typing taken back leaves no caret; ⌘Z goes on taking it back.
-        gpui::KeyBinding::new("secondary-z", UndoTyping, at),
+        crate::keys::key("secondary-z", UndoTyping, at, cx),
     ]);
     let at = Some(TYPING);
     cx.bind_keys([
-        gpui::KeyBinding::new("pagedown", PageDown, at),
-        gpui::KeyBinding::new("pageup", PageUp, at),
-        gpui::KeyBinding::new("secondary-c", CopyText, at),
-        gpui::KeyBinding::new("secondary-a", SelectAllText, at),
-        gpui::KeyBinding::new("secondary-x", CutText, at),
-        gpui::KeyBinding::new("secondary-v", PasteText, at),
-        gpui::KeyBinding::new("secondary-z", UndoTyping, at),
-        gpui::KeyBinding::new("backspace", DeleteBack, at),
-        gpui::KeyBinding::new("delete", DeleteForward, at),
-        gpui::KeyBinding::new("left", CaretLeft, at),
-        gpui::KeyBinding::new("right", CaretRight, at),
-        gpui::KeyBinding::new("escape", StopTyping, at),
-        gpui::KeyBinding::new("home", CaretLineStart, at),
-        gpui::KeyBinding::new("end", CaretLineEnd, at),
-        gpui::KeyBinding::new("up", CaretUp, at),
-        gpui::KeyBinding::new("down", CaretDown, at),
-        gpui::KeyBinding::new("ctrl-left", CaretWordLeft, at),
-        gpui::KeyBinding::new("ctrl-right", CaretWordRight, at),
-        gpui::KeyBinding::new("ctrl-home", CaretTop, at),
-        gpui::KeyBinding::new("ctrl-end", CaretBottom, at),
+        crate::keys::key("pagedown", PageDown, at, cx),
+        crate::keys::key("pageup", PageUp, at, cx),
+        crate::keys::key("secondary-c", CopyText, at, cx),
+        crate::keys::key("secondary-a", SelectAllText, at, cx),
+        crate::keys::key("secondary-x", CutText, at, cx),
+        crate::keys::key("secondary-v", PasteText, at, cx),
+        crate::keys::key("secondary-z", UndoTyping, at, cx),
+        crate::keys::key("backspace", DeleteBack, at, cx),
+        crate::keys::key("delete", DeleteForward, at, cx),
+        crate::keys::key("left", CaretLeft, at, cx),
+        crate::keys::key("right", CaretRight, at, cx),
+        crate::keys::key("escape", StopTyping, at, cx),
+        crate::keys::key("home", CaretLineStart, at, cx),
+        crate::keys::key("end", CaretLineEnd, at, cx),
+        crate::keys::key("up", CaretUp, at, cx),
+        crate::keys::key("down", CaretDown, at, cx),
+        crate::keys::key("ctrl-left", CaretWordLeft, at, cx),
+        crate::keys::key("ctrl-right", CaretWordRight, at, cx),
+        crate::keys::key("ctrl-home", CaretTop, at, cx),
+        crate::keys::key("ctrl-end", CaretBottom, at, cx),
     ]);
     // A Mac's, as in its text views: ⌘ to the line's ends (↑ and ↓: the chapter's), ⌥ by words
     // and paragraphs, and Ctrl-A and Ctrl-E. Elsewhere Ctrl-↑ and Ctrl-↓ go by paragraphs.
     #[cfg(target_os = "macos")]
     cx.bind_keys([
-        gpui::KeyBinding::new("cmd-left", CaretLineStart, at),
-        gpui::KeyBinding::new("cmd-right", CaretLineEnd, at),
-        gpui::KeyBinding::new("ctrl-a", CaretLineStart, at),
-        gpui::KeyBinding::new("ctrl-e", CaretLineEnd, at),
-        gpui::KeyBinding::new("alt-left", CaretWordLeft, at),
-        gpui::KeyBinding::new("alt-right", CaretWordRight, at),
-        gpui::KeyBinding::new("alt-up", CaretParagraphUp, at),
-        gpui::KeyBinding::new("alt-down", CaretParagraphDown, at),
-        gpui::KeyBinding::new("cmd-up", CaretTop, at),
-        gpui::KeyBinding::new("cmd-down", CaretBottom, at),
+        crate::keys::key("cmd-left", CaretLineStart, at, cx),
+        crate::keys::key("cmd-right", CaretLineEnd, at, cx),
+        crate::keys::key("ctrl-a", CaretLineStart, at, cx),
+        crate::keys::key("ctrl-e", CaretLineEnd, at, cx),
+        crate::keys::key("alt-left", CaretWordLeft, at, cx),
+        crate::keys::key("alt-right", CaretWordRight, at, cx),
+        crate::keys::key("alt-up", CaretParagraphUp, at, cx),
+        crate::keys::key("alt-down", CaretParagraphDown, at, cx),
+        crate::keys::key("cmd-up", CaretTop, at, cx),
+        crate::keys::key("cmd-down", CaretBottom, at, cx),
     ]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([
-        gpui::KeyBinding::new("ctrl-up", CaretParagraphUp, at),
-        gpui::KeyBinding::new("ctrl-down", CaretParagraphDown, at),
+        crate::keys::key("ctrl-up", CaretParagraphUp, at, cx),
+        crate::keys::key("ctrl-down", CaretParagraphDown, at, cx),
     ]);
     // ⇧ with those keys selects, with a caret or a selection, which may go over several
     // paragraphs (and so out of typing).
     for at in [Some(TYPING), Some(CONTEXT)] {
         cx.bind_keys([
-            gpui::KeyBinding::new("shift-left", SelectLeft, at),
-            gpui::KeyBinding::new("shift-right", SelectRight, at),
-            gpui::KeyBinding::new("shift-up", SelectUp, at),
-            gpui::KeyBinding::new("shift-down", SelectDown, at),
-            gpui::KeyBinding::new("shift-home", SelectLineStart, at),
-            gpui::KeyBinding::new("shift-end", SelectLineEnd, at),
-            gpui::KeyBinding::new("shift-ctrl-left", SelectWordLeft, at),
-            gpui::KeyBinding::new("shift-ctrl-right", SelectWordRight, at),
-            gpui::KeyBinding::new("shift-ctrl-home", SelectTop, at),
-            gpui::KeyBinding::new("shift-ctrl-end", SelectBottom, at),
+            crate::keys::key("shift-left", SelectLeft, at, cx),
+            crate::keys::key("shift-right", SelectRight, at, cx),
+            crate::keys::key("shift-up", SelectUp, at, cx),
+            crate::keys::key("shift-down", SelectDown, at, cx),
+            crate::keys::key("shift-home", SelectLineStart, at, cx),
+            crate::keys::key("shift-end", SelectLineEnd, at, cx),
+            crate::keys::key("shift-ctrl-left", SelectWordLeft, at, cx),
+            crate::keys::key("shift-ctrl-right", SelectWordRight, at, cx),
+            crate::keys::key("shift-ctrl-home", SelectTop, at, cx),
+            crate::keys::key("shift-ctrl-end", SelectBottom, at, cx),
         ]);
         #[cfg(target_os = "macos")]
         cx.bind_keys([
-            gpui::KeyBinding::new("shift-cmd-left", SelectLineStart, at),
-            gpui::KeyBinding::new("shift-cmd-right", SelectLineEnd, at),
-            gpui::KeyBinding::new("shift-alt-left", SelectWordLeft, at),
-            gpui::KeyBinding::new("shift-alt-right", SelectWordRight, at),
-            gpui::KeyBinding::new("shift-alt-up", SelectParagraphUp, at),
-            gpui::KeyBinding::new("shift-alt-down", SelectParagraphDown, at),
-            gpui::KeyBinding::new("shift-cmd-up", SelectTop, at),
-            gpui::KeyBinding::new("shift-cmd-down", SelectBottom, at),
+            crate::keys::key("shift-cmd-left", SelectLineStart, at, cx),
+            crate::keys::key("shift-cmd-right", SelectLineEnd, at, cx),
+            crate::keys::key("shift-alt-left", SelectWordLeft, at, cx),
+            crate::keys::key("shift-alt-right", SelectWordRight, at, cx),
+            crate::keys::key("shift-alt-up", SelectParagraphUp, at, cx),
+            crate::keys::key("shift-alt-down", SelectParagraphDown, at, cx),
+            crate::keys::key("shift-cmd-up", SelectTop, at, cx),
+            crate::keys::key("shift-cmd-down", SelectBottom, at, cx),
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
-            gpui::KeyBinding::new("shift-ctrl-up", SelectParagraphUp, at),
-            gpui::KeyBinding::new("shift-ctrl-down", SelectParagraphDown, at),
+            crate::keys::key("shift-ctrl-up", SelectParagraphUp, at, cx),
+            crate::keys::key("shift-ctrl-down", SelectParagraphDown, at, cx),
         ]);
     }
     let at = Some(BOOK);
     cx.bind_keys([
-        gpui::KeyBinding::new("cmd-f", FindInBook, at),
-        gpui::KeyBinding::new("cmd-s", SaveBook, at),
-        gpui::KeyBinding::new("cmd-g", NextMatch, at),
-        gpui::KeyBinding::new("cmd-shift-g", PrevMatch, at),
-        gpui::KeyBinding::new("shift-enter", PrevName, Some(NAMES)),
-        gpui::KeyBinding::new("cmd-=", Bigger, at),
-        gpui::KeyBinding::new("cmd-+", Bigger, at),
-        gpui::KeyBinding::new("cmd--", Smaller, at),
-        gpui::KeyBinding::new("cmd-0", UsualSize, at),
+        crate::keys::key("cmd-f", FindInBook, at, cx),
+        crate::keys::key("cmd-s", SaveBook, at, cx),
+        crate::keys::key("cmd-g", NextMatch, at, cx),
+        crate::keys::key("cmd-shift-g", PrevMatch, at, cx),
+        crate::keys::key("shift-enter", PrevName, Some(NAMES), cx),
+        crate::keys::key("cmd-=", Bigger, at, cx),
+        crate::keys::key("cmd-+", Bigger, at, cx),
+        crate::keys::key("cmd--", Smaller, at, cx),
+        crate::keys::key("cmd-0", UsualSize, at, cx),
     ]);
 }
 
@@ -403,7 +403,7 @@ impl BookView {
         }
     }
 
-    fn wheel(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let dy = ev.delta.pixel_delta(px(16.)).y;
         if dy == Pixels::ZERO {
             return;
@@ -688,7 +688,7 @@ impl BookView {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, ev: &gpui::MouseDownEvent, window: &mut Window, cx| {
-                    window.focus(&this.read_focus);
+                    window.focus(&this.read_focus, cx);
                     this.typing_state.reset();
                     this.press(ev.position, ev.modifiers.shift, ev.click_count, cx);
                 }),
@@ -697,7 +697,7 @@ impl BookView {
                 gpui::MouseButton::Right,
                 cx.listener(|this, ev: &gpui::MouseDownEvent, window: &mut Window, cx| {
                     cx.stop_propagation();
-                    window.focus(&this.read_focus);
+                    window.focus(&this.read_focus, cx);
                     this.page_menu = Some((ev.position, this.block_at(ev.position)));
                     cx.notify();
                 }),
@@ -713,7 +713,7 @@ impl BookView {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.release(cx)),
             )
-            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| this.wheel(ev, cx)))
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.wheel(ev, cx)))
             .size_full()
             .bg(p.bg)
             .text_color(p.fg)

@@ -41,7 +41,7 @@ impl SettingsView {
             self.conns.query = Some((f, sub));
         }
         if let Some((f, _)) = &self.conns.query {
-            window.focus(&f.focus_handle(cx));
+            window.focus(&f.focus_handle(cx), cx);
         }
     }
 

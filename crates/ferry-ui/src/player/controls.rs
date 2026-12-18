@@ -485,7 +485,7 @@ impl PlayerView {
                 cx.listener(|this, _, _, cx| this.toggle_mute(cx)),
             ))
             .when(with_bar, |d| d.child(bar))
-            .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                 cx.stop_propagation();
                 let steps = match ev.delta {
                     // A mouse's notch is one event, however many lines the system scrolls.

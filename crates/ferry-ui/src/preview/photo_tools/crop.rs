@@ -38,7 +38,7 @@ impl Preview {
                     move |this, _, ev: &FieldEvent, window, cx| match ev {
                         FieldEvent::Changed(text) => this.typed_size(across, text, cx),
                         FieldEvent::Submit(_) => this.save_copy(cx),
-                        FieldEvent::Cancel => window.focus(&this.focus),
+                        FieldEvent::Cancel => window.focus(&this.focus, cx),
                     },
                 )
             };
