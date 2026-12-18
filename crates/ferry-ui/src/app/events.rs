@@ -146,6 +146,7 @@ impl Ferry {
                     });
                 });
             }
+            PaneEvent::SaveSearch(q) => self.save_search(q.clone(), cx),
             PaneEvent::OpenDbTab(e) => {
                 let src = pane.read(cx).src.clone();
                 let to = Some((src, ferry_core::device::dirname(&e.path)));

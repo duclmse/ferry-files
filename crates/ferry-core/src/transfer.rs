@@ -109,12 +109,23 @@ pub struct Opts {
     pub verify: bool,
     /// Write over files already at the target (each backed up first) instead of skipping them.
     pub replace: bool,
+    /// Between two devices that stream (servers), pass a big file from one to the other as it's
+    /// read, rather than through a file on this computer: about twice as fast, but a dropped
+    /// connection means copying the file again, and `verify` reads the copy back to hash it.
+    pub stream: bool,
+    /// Let the device copied to fetch the file from the other itself, where they can (two S3
+    /// buckets on one account, two fsd servers), with nothing passing through this computer.
+    pub direct: bool,
 }
 
 /// What a file copy wrote: the bytes, or (for a big file) a file on this computer holding them.
 enum Copied {
     Bytes(Vec<u8>),
     File(Spooled),
+    /// Passed straight from one device to the other (`stream`): the hash of what went.
+    Streamed(blake3::Hash),
+    /// Fetched by the device copied to itself (`direct`), from this file on the other.
+    Fetched(String),
 }
 
 impl Copied {
@@ -122,6 +133,7 @@ impl Copied {
     /// against an md5 of the data on the phone (`Adb::replace`), so they aren't read back again.
     fn matches(
         &self,
+        a: &Device,
         b: &Device,
         path: &str,
         stop: &std::sync::atomic::AtomicBool,
@@ -140,6 +152,23 @@ impl Copied {
                     .map_err(msg)?;
                 same_files(&from.path, &back.path)
                     .map_err(|e| format!("Couldn't compare the copy: {e}"))
+            }
+            Copied::Streamed(hash) => {
+                let mut back = stream::HashOut(blake3::Hasher::new());
+                b.read_into(path, &mut back, &mut |_| {}, stop)
+                    .map_err(msg)?;
+                Ok(back.0.finalize() == *hash)
+            }
+            Copied::Fetched(from) => {
+                let (mut there, mut here) = (
+                    stream::HashOut(blake3::Hasher::new()),
+                    stream::HashOut(blake3::Hasher::new()),
+                );
+                a.read_into(from, &mut there, &mut |_| {}, stop)
+                    .map_err(msg)?;
+                b.read_into(path, &mut here, &mut |_| {}, stop)
+                    .map_err(msg)?;
+                Ok(there.0.finalize() == here.0.finalize())
             }
         }
     }
@@ -326,7 +355,16 @@ fn run_items_on(
         resume,
         verify,
         replace,
+        stream,
+        direct,
     } = opts;
+    // Streamed only between two devices: one device's lock would be taken twice.
+    let streams = stream && !within && a.streams() && b.streams();
+    // Where the device copied to could fetch the files itself.
+    let reach = (direct && !within)
+        .then(|| a.reach())
+        .flatten()
+        .filter(|r| b.fetches(r));
     let files_total = items.iter().filter(|i| !i.dir).count() as u32;
     let bytes_total: u64 = items.iter().map(|i| i.size).sum();
     let mut p = Progress {
@@ -417,14 +455,27 @@ fn run_items_on(
                 DevError::Conflict(_) => "Already there.".to_string(),
                 e => e.to_string(),
             };
+            let fetched = match &reach {
+                Some(r) if !crate::inside::is_inside(&it.from) => b
+                    .write_fetched(&it.to, r, &it.from, it.size, None, !replace)
+                    .map_err(conflict)?,
+                _ => None,
+            };
             // A big file goes through a file on this computer rather than memory.
-            let (w, copied) = if it.size < PIECE {
+            let (w, copied) = if let Some(w) = fetched {
+                moved(it.size);
+                (w, Copied::Fetched(it.from.clone()))
+            } else if it.size < PIECE {
                 let (data, _) = a.read(&it.from).map_err(msg)?;
                 moved(data.len() as u64);
                 (
                     b.write(&it.to, &data, None, !replace).map_err(conflict)?,
                     Copied::Bytes(data),
                 )
+            } else if streams && !crate::inside::is_inside(&it.from) {
+                let (w, hash) =
+                    stream::copy(a, b, it, !replace, stop, &mut moved).map_err(conflict)?;
+                (w, Copied::Streamed(hash))
             } else {
                 let from = Spooled::of(a, &it.from, stop, &mut moved)?;
                 (
@@ -438,7 +489,7 @@ fn run_items_on(
             }
             // A move on one device checks its copy whatever `verify` says: its original then
             // goes without a backup, as the file is still on the device, at its new place.
-            if (verify || (moving && within)) && !copied.matches(b, &it.to, stop)? {
+            if (verify || (moving && within)) && !copied.matches(a, b, &it.to, stop)? {
                 if replace {
                     return Err("The copy didn't match the original. The file it replaced is in Backups; try again.".into());
                 }
@@ -758,3 +809,5 @@ pub fn compare_report(
 
 #[cfg(test)]
 mod tests;
+
+mod stream;

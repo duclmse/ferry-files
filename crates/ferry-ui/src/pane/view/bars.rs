@@ -84,6 +84,17 @@ impl Pane {
                     ))
                 },
             )
+            .children(match self.search_shown() {
+                Some(Reopen::Search(q)) => Some(icon_button(
+                    "save-search",
+                    Icon::Star,
+                    "Keep this search in the sidebar",
+                    true,
+                    t,
+                    cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::SaveSearch(q.clone()))),
+                )),
+                _ => None,
+            })
             .child(icon_button(
                 "refresh",
                 Icon::Refresh,

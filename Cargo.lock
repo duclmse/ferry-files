@@ -2487,6 +2487,7 @@ dependencies = [
  "futures",
  "globset",
  "hashbrown 0.17.2",
+ "hyper-util",
  "ignore",
  "image",
  "libc",

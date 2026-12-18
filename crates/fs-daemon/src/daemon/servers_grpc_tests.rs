@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::api::grpc::proto::{
-    file_search_client::FileSearchClient, DeleteRequest, MoveRequest, PathRequest, ReadFileRequest,
-    WriteChunk,
+    file_search_client::FileSearchClient, DeleteRequest, FetchRequest, MoveRequest, PathRequest,
+    ReadFileRequest, WriteChunk,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +17,7 @@ struct Served {
     root: PathBuf,
     port: u16,
     cert: Option<String>,
+    fingerprint: String,
     stop: CancellationToken,
 }
 
@@ -50,6 +51,7 @@ async fn serve(tls: bool) -> Served {
         blake3::hash(TOKEN.as_bytes()).to_hex(),
     );
     let mut cert = None;
+    let mut fingerprint = String::new();
     if tls {
         let made = crate::api::tls::generate_cert(&root, vec!["localhost".into()]).unwrap();
         text += &format!(
@@ -58,6 +60,7 @@ async fn serve(tls: bool) -> Served {
             made.key.display().to_string()
         );
         cert = Some(std::fs::read_to_string(&made.cert).unwrap());
+        fingerprint = made.fingerprint;
     }
     let file = root.join("config.toml");
     std::fs::write(&file, text).unwrap();
@@ -84,6 +87,7 @@ async fn serve(tls: bool) -> Served {
         root,
         port,
         cert,
+        fingerprint,
         stop,
     }
 }
@@ -350,4 +354,68 @@ async fn grpc_takes_tls_only_when_it_has_a_certificate() {
         Err(_) => Err(Code::Unavailable),
     };
     assert!(plain.is_err(), "{plain:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_fsd_fetches_a_file_from_another() {
+    let from = serve(true).await;
+    let to = serve(false).await;
+    let mut a = client(&from, true).await.unwrap();
+    let mut b = client(&to, false).await.unwrap();
+    let big: Vec<u8> = (0..900_000u32).map(|i| (i % 253) as u8).collect();
+    let original = from.root.join("work/big.bin");
+    write(&mut a, &original, false, &[&big]).await.unwrap();
+    let copy = to.root.join("got/big.bin");
+    let ask = |fingerprint: &str, token: &str, size: u64, replace: bool| FetchRequest {
+        from_server: format!("https://localhost:{}", from.port),
+        from_authorization: format!("Bearer {token}"),
+        from_certificate: fingerprint.to_string(),
+        from_path: path(&original),
+        path: path(&copy),
+        replace,
+        size,
+    };
+    let size = big.len() as u64;
+
+    let got = b
+        .fetch_file(signed(ask(&from.fingerprint, TOKEN, size, false)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(got.size, size);
+    assert_eq!(std::fs::read(&copy).unwrap(), big);
+
+    // Not over a file there, unless asked.
+    let refused = b
+        .fetch_file(signed(ask(&from.fingerprint, TOKEN, size, false)))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::AlreadyExists);
+
+    // Another certificate than the one named, the other's token wrong, a size that isn't the
+    // file's: nothing is written, and the copy there stays as it was.
+    let other = "AB:".repeat(31) + "AB";
+    std::fs::write(&copy, b"old").unwrap();
+    for (fp, token, n) in [
+        (other.as_str(), TOKEN, size),
+        (from.fingerprint.as_str(), "wrong", size),
+        (from.fingerprint.as_str(), TOKEN, size + 1),
+    ] {
+        let r = b.fetch_file(signed(ask(fp, token, n, true))).await;
+        assert!(r.is_err(), "{fp} {token} {n}");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"old");
+    }
+    let left: Vec<_> = std::fs::read_dir(copy.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+
+    // Only for a caller that may change files here.
+    let mut plain = Request::new(ask(&from.fingerprint, TOKEN, size, true));
+    plain.metadata_mut().clear();
+    assert_eq!(
+        b.fetch_file(plain).await.unwrap_err().code(),
+        Code::Unauthenticated
+    );
 }

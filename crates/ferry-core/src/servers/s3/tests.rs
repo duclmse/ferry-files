@@ -714,3 +714,62 @@ fn says_what_went_wrong() {
         .contains("secret key"));
     assert!(S3::open("https://host/folder", "", "b", "AK", "SK", false).is_err());
 }
+
+#[test]
+fn a_bucket_fetches_from_another_of_the_same_account_on_the_server() {
+    let copied = "<CopyObjectResult><ETag>&quot;x&quot;</ETag></CopyObjectResult>";
+    let (asked, at) = serve(vec![
+        ("200 OK", "", EMPTY_LIST),
+        ("200 OK", "", EMPTY_LIST),
+        ("200 OK", "", copied),
+        ("200 OK", "ETag: \"new\"\r\n", ""),
+    ]);
+    let from = S3::open(&at, "", "src", "AK", "SK", false).unwrap();
+    let to = S3::open(&at, "", "dst", "AK", "SK", false).unwrap();
+    let reach = from.reach().unwrap();
+    assert!(to.fetches(&reach));
+    let version = to
+        .fetch("/in/b.txt", &reach, "/a/my file.txt", 3, false)
+        .unwrap();
+    assert_eq!(version.as_deref(), Some("new"));
+    let reqs = asked.join().unwrap();
+    assert!(
+        reqs[2].first().starts_with("PUT /dst/in/b.txt "),
+        "{}",
+        reqs[2].first()
+    );
+    assert!(reqs[2].has("x-amz-copy-source: /src/a/my%20file.txt"));
+    assert!(reqs[3].first().starts_with("HEAD /dst/in/b.txt "));
+
+    // Another account's bucket, or another service's, is copied through this computer.
+    let other_key = crate::device::Reach::S3 {
+        base: to.base.clone(),
+        region: "us-east-1".into(),
+        access: "OTHER".into(),
+        bucket: "src".into(),
+    };
+    assert!(!to.fetches(&other_key));
+    assert_eq!(
+        to.fetch("/x", &other_key, "/y", 1, false).unwrap(),
+        None,
+        "nothing asked"
+    );
+}
+
+#[test]
+fn writes_what_a_reader_gives_without_holding_it() {
+    let (asked, at) = serve(vec![
+        ("200 OK", "", EMPTY_LIST),
+        ("200 OK", "ETag: \"one\"\r\n", ""),
+    ]);
+    let s3 = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
+    let data = b"streamed body".to_vec();
+    let v = s3
+        .replace_reader("/s.bin", &mut &data[..], data.len() as u64, false)
+        .unwrap();
+    assert_eq!(v, "one");
+    let reqs = asked.join().unwrap();
+    assert!(reqs[1].first().starts_with("PUT /bkt/s.bin "));
+    assert!(reqs[1].has("x-amz-content-sha256: UNSIGNED-PAYLOAD"));
+    assert_eq!(reqs[1].body, data);
+}

@@ -204,6 +204,17 @@ pub fn kind(e: &Entry) -> String {
 }
 
 /// A size in words ("1.5 MB").
+/// "just now", "5 min ago", "3 h ago", then the date.
+pub fn ago(secs: i64) -> String {
+    let d = chrono::Utc::now().timestamp() - secs;
+    match d {
+        ..60 => "just now".into(),
+        60..3600 => format!("{} min ago", d / 60),
+        3600..86_400 => format!("{} h ago", d / 3600),
+        _ => date(secs),
+    }
+}
+
 pub fn human_size(n: u64) -> String {
     let mut v = n as f64;
     for unit in ["B", "KB", "MB", "GB"] {

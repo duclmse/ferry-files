@@ -72,6 +72,8 @@ actions!(
         ToggleSidebar,
         UndoLast,
         FindDupes,
+        ShowSpace,
+        ShowChanges,
         ImportPhotos,
         CompareMarks,
         SyncOther,
@@ -455,6 +457,8 @@ pub struct Ferry {
     server_state: HashMap<String, Server>,
     /// The network shares mounted now.
     mounts: Vec<SmbMount>,
+    /// Disks fsd indexed that aren't connected, shown under the computer to browse.
+    offline: Vec<crate::offline::Offline>,
     /// The form adding or changing a connection (with the id it changes), when it's open.
     form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
     /// The database connection dialog, when it's open.
@@ -501,6 +505,8 @@ pub struct Ferry {
     last: std::collections::BTreeMap<String, String>,
     /// Named workspaces: the panes' tabs, to open again.
     workspaces: Vec<Workspace>,
+    /// Searches of the computer kept in the sidebar.
+    searches: Vec<crate::store::SavedSearch>,
     /// The name being typed for a new workspace, in the sidebar.
     ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
     /// A workspace's new name being typed in its row: the name it has, and the field.
@@ -511,6 +517,8 @@ pub struct Ferry {
     side_menu: Option<gpui::Point<gpui::Pixels>>,
     /// A sync pair's menu: where it was opened, and the pair.
     pair_menu: Option<(gpui::Point<gpui::Pixels>, Pair)>,
+    /// A saved search's menu: where it was opened, and which.
+    search_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
     /// A tab's menu: where it was opened, and the tab (side, index).
     tab_menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
@@ -538,9 +546,10 @@ pub struct Ferry {
 }
 
 /// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
-pub const SECTIONS: [(&str, &str); 6] = [
+pub const SECTIONS: [(&str, &str); 7] = [
     ("workspaces", "Workspaces"),
     ("favs", "Favourites"),
+    ("searches", "Searches"),
     ("pc", ferry_core::platform::COMPUTER),
     ("pairs", "Sync pairs"),
     ("devices", "Devices"),
@@ -596,6 +605,7 @@ pub fn inside(dir: &str, cwd: &str) -> bool {
 pub enum SideList {
     Favs,
     Workspaces,
+    Searches,
     Pairs,
     /// The computer's home folder and disks, kept in `Prefs::side_rows` by path.
     Computer,
@@ -830,6 +840,7 @@ impl Ferry {
             servers,
             server_state: HashMap::new(),
             mounts: vec![],
+            offline: vec![],
             form: None,
             db_form: None,
             favs: saved.favs,
@@ -853,11 +864,13 @@ impl Ferry {
             recent: saved.recent.clone(),
             last: saved.last.clone(),
             workspaces: saved.workspaces.clone(),
+            searches: saved.searches.clone(),
             ws_name: None,
             ws_rename: None,
             ws_menu: None,
             side_menu: None,
             pair_menu: None,
+            search_menu: None,
             tab_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
@@ -1063,6 +1076,8 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::undo_last))
             .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
             .on_action(cx.listener(|this, _: &FindDupes, _, cx| this.open_dupes(cx)))
+            .on_action(cx.listener(|this, _: &ShowSpace, _, cx| this.open_space(cx)))
+            .on_action(cx.listener(|this, _: &ShowChanges, _, cx| this.open_changes(cx)))
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
             .on_action(cx.listener(|this, _: &CompareMarks, _, cx| {
                 this.stop_sync(cx);
@@ -1513,16 +1528,40 @@ mod tests {
         let o = super::section_order(&stored);
         assert_eq!(
             o,
-            ["servers", "favs", "workspaces", "pc", "pairs", "devices"]
+            [
+                "servers",
+                "favs",
+                "workspaces",
+                "searches",
+                "pc",
+                "pairs",
+                "devices"
+            ]
         );
         // Dropped on a heading below, it goes there and that one moves up; above, it moves down.
         assert_eq!(
             super::moved_section(&o, "servers", "pc"),
-            ["favs", "workspaces", "pc", "servers", "pairs", "devices"]
+            [
+                "favs",
+                "workspaces",
+                "searches",
+                "pc",
+                "servers",
+                "pairs",
+                "devices"
+            ]
         );
         assert_eq!(
             super::moved_section(&o, "devices", "favs"),
-            ["servers", "devices", "favs", "workspaces", "pc", "pairs"]
+            [
+                "servers",
+                "devices",
+                "favs",
+                "workspaces",
+                "searches",
+                "pc",
+                "pairs"
+            ]
         );
         assert_eq!(super::moved_section(&o, "gone", "favs"), o);
     }

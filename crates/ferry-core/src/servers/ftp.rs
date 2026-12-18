@@ -602,26 +602,59 @@ impl<T: TlsStream + Send + 'static> Transport for Ftp<T> {
         })
     }
 
-    fn read_to(
+    fn replace_reader(
         &self,
         path: &str,
-        to: &std::path::Path,
+        mut from: &mut dyn std::io::Read,
+        size: u64,
+        exists: bool,
+    ) -> Result<String> {
+        let mut started = false;
+        self.put(path, exists, size, |s, tmp| {
+            // A dropped connection starts the upload over, which a stream can't.
+            if std::mem::replace(&mut started, true) {
+                return Err(Fail::Msg(format!(
+                    "The connection to the server dropped while {path} was being copied to it. Copy it again."
+                )));
+            }
+            s.ftp.put_file(tmp, &mut from)?;
+            Ok(())
+        })
+    }
+
+    fn streams(&self) -> bool {
+        true
+    }
+
+    fn read_into(
+        &self,
+        path: &str,
+        out: &mut dyn std::io::Write,
         read: &mut dyn FnMut(u64),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
+        let mut started = false;
         self.with(path, |s| {
             let e = Self::stat_of(s, path)?
                 .ok_or_else(|| Fail::Msg(format!("{path}: no such file.")))?;
+            // What was passed on can't be taken back if a dropped connection starts it over.
+            if std::mem::replace(&mut started, true) {
+                return Err(Fail::Msg(format!(
+                    "The connection to the server dropped while {path} was being read. Copy it again."
+                )));
+            }
             let mut stream = s.ftp.retr_as_stream(path)?;
-            if let Err(err) = crate::device::pour(&mut stream, to, path, read, stop) {
+            let got = match crate::device::pour_into(&mut stream, out, path, read, stop) {
+                Ok(n) => n,
+                Err(err) => {
                 // Abort, or dropping the stream waits for the end of a transfer that won't come;
                 // and start a fresh connection next time, in case the server answers it oddly.
                 let _ = s.ftp.abort(stream);
                 s.broken = true;
                 return Err(Fail::Msg(err.to_string()));
-            }
+                }
+            };
             stream.finish()?;
-            let got = std::fs::metadata(to).map(|m| m.len()).unwrap_or(0);
             if got != e.size {
                 return Err(Fail::Msg(format!(
                     "{path}: read {got} bytes but the file has {}.",

@@ -166,6 +166,7 @@ fn transfer_copies_and_moves_folders() {
             resume: false,
             verify: true,
             replace: false,
+            ..Default::default()
         },
         &stop,
         |_| {},
@@ -213,6 +214,7 @@ fn transfer_copies_and_moves_folders() {
             resume: true,
             verify: true,
             replace: false,
+            ..Default::default()
         },
         &stop,
         |_| {},
@@ -234,6 +236,7 @@ fn transfer_copies_and_moves_folders() {
             resume: false,
             verify: true,
             replace: false,
+            ..Default::default()
         },
         &stop,
         |_| {},
@@ -254,6 +257,7 @@ fn transfer_copies_and_moves_folders() {
             resume: false,
             verify: true,
             replace: false,
+            ..Default::default()
         },
         &stop,
         |_| {},
@@ -562,4 +566,322 @@ fn only_a_move_between_devices_backs_up_the_original() {
         .is_err());
     assert!(a.join("three.txt").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The computer's files as a server that streams: `replace_reader` writes what comes as it comes,
+/// `replace_from` refuses (so a copy through a file on this computer fails), and reading fails
+/// from byte `fail_at` on.
+struct Streamer {
+    fail_at: u64,
+}
+
+impl Transport for Streamer {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+    fn label(&self) -> String {
+        "streamer".into()
+    }
+    fn default_dir(&self) -> String {
+        "/".into()
+    }
+    fn quick_dirs(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
+        crate::local::Local.listdir(path)
+    }
+    fn stat(&self, path: &str) -> Result<Option<Entry>> {
+        crate::local::Local.stat(path)
+    }
+    fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
+        crate::local::Local.read(path)
+    }
+    fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {
+        if start >= self.fail_at {
+            return crate::device::err("The connection dropped.");
+        }
+        crate::local::Local.read_range(path, start, len)
+    }
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        crate::local::Local.version(path)
+    }
+    fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String> {
+        crate::local::Local.replace(path, data, exists)
+    }
+    fn replace_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        _size: u64,
+        _exists: bool,
+    ) -> Result<String> {
+        let native = crate::platform::native(path);
+        let tmp = native.with_extension("part");
+        let mut f = std::fs::File::create(&tmp).unwrap();
+        if let Err(e) = std::io::copy(from, &mut f) {
+            let _ = std::fs::remove_file(&tmp);
+            return crate::device::err(e.to_string());
+        }
+        std::fs::rename(&tmp, &native).unwrap();
+        Ok(crate::local::Local.version(path)?.unwrap_or_default())
+    }
+    fn replace_from(&self, _: &str, _: &std::path::Path, _: bool) -> Result<String> {
+        crate::device::err("Went through a file on this computer.")
+    }
+    fn streams(&self) -> bool {
+        true
+    }
+    fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
+        crate::local::Local.delete(path, is_dir)
+    }
+    fn make_dir(&self, path: &str) -> Result<()> {
+        crate::local::Local.make_dir(path)
+    }
+    fn rename(&self, path: &str, new_name: &str) -> Result<()> {
+        crate::local::Local.rename(path, new_name)
+    }
+}
+
+#[test]
+fn a_copy_between_servers_that_stream_passes_no_file_through_this_computer() {
+    use std::fs;
+    let root =
+        std::env::temp_dir().join(format!("ferry-transfer-stream-test-{}", std::process::id()));
+    let (src, dst) = (root.join("src"), root.join("dst"));
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+    let big: Vec<u8> = (0..3 * super::PIECE + 777)
+        .map(|i| (i % 253) as u8)
+        .collect();
+    fs::write(src.join("big.bin"), &big).unwrap();
+    let s = |p: &std::path::Path| crate::platform::app_path(p);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let a = crate::Device::new(Box::new(Streamer { fail_at: u64::MAX }));
+    let b = crate::Device::new(Box::new(Streamer { fail_at: u64::MAX }));
+    let opts = super::Opts {
+        verify: true,
+        stream: true,
+        ..Default::default()
+    };
+    let seen = std::cell::Cell::new(0u64);
+    let r = super::run_transfer(
+        &a,
+        &b,
+        false,
+        1,
+        &[s(&src.join("big.bin"))],
+        &s(&dst),
+        opts,
+        &stop,
+        |p| seen.set(seen.get().max(p.bytes_done)),
+    )
+    .unwrap();
+    assert_eq!((r.copied, r.skipped.len()), (1, 0), "{:?}", r.skipped);
+    assert!(fs::read(dst.join("big.bin")).unwrap() == big);
+    assert_eq!(
+        seen.get(),
+        big.len() as u64,
+        "progress counts each byte once"
+    );
+
+    // An original that can't be read whole leaves no copy behind, and says why.
+    let broken = crate::Device::new(Box::new(Streamer {
+        fail_at: super::PIECE,
+    }));
+    fs::write(src.join("other.bin"), &big).unwrap();
+    let r = super::run_transfer(
+        &broken,
+        &b,
+        false,
+        1,
+        &[s(&src.join("other.bin"))],
+        &s(&dst),
+        opts,
+        &stop,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.copied, 0);
+    assert!(
+        r.skipped[0].1.contains("The connection dropped."),
+        "{:?}",
+        r.skipped
+    );
+    assert!(!dst.join("other.bin").exists());
+    assert!(!dst.join("other.part").exists());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// A server that fetches from another of its kind itself (`direct`), or declines to as an older
+/// one would; every other way to copy through this computer is refused.
+struct Fetcher {
+    name: &'static str,
+    declines: bool,
+    inner: Streamer,
+}
+
+impl Transport for Fetcher {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+    fn label(&self) -> String {
+        self.name.into()
+    }
+    fn default_dir(&self) -> String {
+        "/".into()
+    }
+    fn quick_dirs(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
+        self.inner.listdir(path)
+    }
+    fn stat(&self, path: &str) -> Result<Option<Entry>> {
+        self.inner.stat(path)
+    }
+    fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
+        self.inner.read(path)
+    }
+    fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {
+        self.inner.read_range(path, start, len)
+    }
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        self.inner.version(path)
+    }
+    fn replace(&self, _: &str, _: &[u8], _: bool) -> Result<String> {
+        crate::device::err("Went through this computer.")
+    }
+    fn replace_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        size: u64,
+        exists: bool,
+    ) -> Result<String> {
+        self.inner.replace_reader(path, from, size, exists)
+    }
+    fn replace_from(&self, _: &str, _: &std::path::Path, _: bool) -> Result<String> {
+        crate::device::err("Went through a file on this computer.")
+    }
+    fn streams(&self) -> bool {
+        true
+    }
+    fn reach(&self) -> Option<crate::device::Reach> {
+        Some(crate::device::Reach::Fsd {
+            server: self.name.into(),
+            authorization: None,
+            certificate: None,
+        })
+    }
+    fn fetches(&self, from: &crate::device::Reach) -> bool {
+        matches!(from, crate::device::Reach::Fsd { server, .. } if server != self.name)
+    }
+    fn fetch(
+        &self,
+        path: &str,
+        _from: &crate::device::Reach,
+        from_path: &str,
+        _size: u64,
+        _exists: bool,
+    ) -> Result<Option<String>> {
+        if self.declines {
+            return Ok(None);
+        }
+        std::fs::copy(
+            crate::platform::native(from_path),
+            crate::platform::native(path),
+        )
+        .unwrap();
+        crate::local::Local.version(path)
+    }
+    fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
+        self.inner.delete(path, is_dir)
+    }
+    fn make_dir(&self, path: &str) -> Result<()> {
+        self.inner.make_dir(path)
+    }
+    fn rename(&self, path: &str, new_name: &str) -> Result<()> {
+        self.inner.rename(path, new_name)
+    }
+}
+
+#[test]
+fn a_server_fetches_a_file_from_another_itself_and_backs_up_what_it_replaces() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("ferry-direct-test-{}", std::process::id()));
+    let (src, dst) = (root.join("src"), root.join("dst"));
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+    // Small enough to be copied in memory otherwise, which `Fetcher` would refuse.
+    fs::write(src.join("a.txt"), b"fetched").unwrap();
+    fs::write(dst.join("a.txt"), b"old").unwrap();
+    let s = |p: &std::path::Path| crate::platform::app_path(p);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let fetcher = |name, declines| Fetcher {
+        name,
+        declines,
+        inner: Streamer { fail_at: u64::MAX },
+    };
+    let a = crate::Device::new(Box::new(fetcher("a", false)));
+    let b = crate::Device::new(Box::new(fetcher("b", false)));
+    let opts = super::Opts {
+        verify: true,
+        replace: true,
+        direct: true,
+        ..Default::default()
+    };
+    let copy = |a: &crate::Device, b: &crate::Device, opts| {
+        super::run_transfer(
+            a,
+            b,
+            false,
+            1,
+            &[s(&src.join("a.txt"))],
+            &s(&dst),
+            opts,
+            &stop,
+            |_| {},
+        )
+        .unwrap()
+    };
+    let r = copy(&a, &b, opts);
+    assert_eq!((r.copied, r.skipped.len()), (1, 0), "{:?}", r.skipped);
+    assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"fetched");
+    assert_eq!(r.backups.len(), 1, "the file it replaced is kept");
+    let kept = crate::platform::native(&r.backups[0]);
+    assert_eq!(fs::read(&kept).unwrap(), b"old");
+    let _ = fs::remove_file(kept);
+
+    // Without the option, the small file would go through memory: refused here.
+    let r = copy(
+        &a,
+        &b,
+        super::Opts {
+            direct: false,
+            ..opts
+        },
+    );
+    assert_eq!(r.copied, 0);
+    assert!(r.skipped[0].1.contains("Went through this computer."));
+
+    // One that can't after all (an older server) gets the file the usual way: here, as it's
+    // big, streamed.
+    let big: Vec<u8> = (0..super::PIECE + 9).map(|i| (i % 251) as u8).collect();
+    fs::write(src.join("a.txt"), &big).unwrap();
+    let older = crate::Device::new(Box::new(fetcher("old", true)));
+    let r = copy(
+        &a,
+        &older,
+        super::Opts {
+            stream: true,
+            ..opts
+        },
+    );
+    assert_eq!((r.copied, r.skipped.len()), (1, 0), "{:?}", r.skipped);
+    assert!(fs::read(dst.join("a.txt")).unwrap() == big);
+    for b in &r.backups {
+        let _ = fs::remove_file(crate::platform::native(b));
+    }
+    fs::remove_dir_all(&root).unwrap();
 }

@@ -10,6 +10,8 @@ pub mod fs;
 #[cfg(feature = "grpc")]
 pub mod grpc;
 #[cfg(feature = "grpc")]
+mod grpc_fetch;
+#[cfg(feature = "grpc")]
 mod grpc_files;
 #[cfg(feature = "ipc")]
 pub mod ipc_server;

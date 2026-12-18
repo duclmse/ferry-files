@@ -67,8 +67,9 @@ impl Pane {
             self.col_menu = None;
         }
         cx.notify();
+        let on_pc = self.src == "pc";
         cx.spawn(async move |this, cx| {
-            let (read, left, kids) = cx
+            let (read, left, kids, offline) = cx
                 .background_executor()
                 .spawn(async move {
                     // The column view also lists the folders this one is in, up to the top.
@@ -111,7 +112,16 @@ impl Pane {
                             folder::sort(&mut p.entries, sort);
                             p
                         });
-                    (page, left, kids)
+                    // A folder of a disk that isn't connected: what fsd's index kept of it.
+                    let offline = match &page {
+                        Err(_) if on_pc => crate::offline::folder(&path).map(|(disk, mut es)| {
+                            es.retain(|e| hidden || !e.is_hidden());
+                            folder::sort(&mut es, sort);
+                            (disk, es)
+                        }),
+                        _ => None,
+                    };
+                    (page, left, kids, offline)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -147,6 +157,8 @@ impl Pane {
                 let listed_of = (this.src.clone(), this.path.clone());
                 let same_folder = this.listed_of == listed_of;
                 let fell_back = this.fallback.take();
+                let was_offline = this.offline.take();
+                this.offline = offline.as_ref().map(|(disk, _)| disk.clone());
                 match read {
                     Ok(page) => {
                         let mut entries = page.entries;
@@ -176,6 +188,21 @@ impl Pane {
                         this.path = fell_back.unwrap_or_default();
                         this.load(cx);
                         return;
+                    }
+                    Err(_) if offline.is_some() => {
+                        let entries = offline.map(|(_, es)| es).unwrap_or_default();
+                        (this.got, this.total) = (entries.len() as u64, entries.len() as u64);
+                        this.all = entries;
+                        this.code_rows = None;
+                        this.found = None;
+                        this.global = None;
+                        this.listed = None;
+                        this.refilter();
+                        // Said once on the way in, not at every folder of the disk.
+                        if was_offline.is_none() {
+                            let disk = this.offline.clone().unwrap_or_default();
+                            this.notice = Some(Notice::Done(crate::offline::notice(&disk)));
+                        }
                     }
                     Err(e) => {
                         (this.got, this.total) = (0, 0);

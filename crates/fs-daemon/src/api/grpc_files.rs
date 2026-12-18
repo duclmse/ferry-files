@@ -185,10 +185,17 @@ impl FileSearchService {
             .message()
             .await?
             .ok_or_else(|| Status::invalid_argument("no file was named"))?;
-        let path = change_path(&first.path)?;
+        let target = self.write_target(&first.path, first.replace).await?;
+        let info = write_into(&target, first.data, &mut stream, None).await?;
+        Ok(Response::new(info))
+    }
+
+    /// Where `path` may be written: not protected, and a file there only when `replace`.
+    pub(super) async fn write_target(&self, path: &str, replace: bool) -> Result<Target> {
+        let path = change_path(path)?;
         self.unprotected(&[&path]).await?;
         let existing = tokio::fs::symlink_metadata(&path).await.ok();
-        if existing.is_some() && !first.replace {
+        if existing.is_some() && !replace {
             return Err(taken(&path));
         }
         if existing.as_ref().is_some_and(|m| m.is_dir()) {
@@ -201,51 +208,13 @@ impl FileSearchService {
             (Some(p), Some(n)) => (p.to_path_buf(), n.to_string_lossy().into_owned()),
             _ => return Err(Status::invalid_argument("a file can't be written there")),
         };
-        tokio::fs::create_dir_all(&parent)
-            .await
-            .map_err(|e| io_status(e, &parent))?;
-
-        // Written beside it and renamed into place, so a stream that breaks off leaves the old
-        // file, or none, never half of the new one.
-        let part = parent.join(part_name(&name));
-        let written = async {
-            let mut f = tokio::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&part)
-                .await
-                .map_err(|e| io_status(e, &part))?;
-            f.write_all(&first.data)
-                .await
-                .map_err(|e| io_status(e, &part))?;
-            while let Some(chunk) = stream.message().await? {
-                f.write_all(&chunk.data)
-                    .await
-                    .map_err(|e| io_status(e, &part))?;
-            }
-            f.flush().await.map_err(|e| io_status(e, &part))?;
-            // A replaced file keeps who may read it.
-            if let Some(m) = &existing {
-                let _ = tokio::fs::set_permissions(&part, m.permissions()).await;
-            }
-            let (p, to, replace) = (part.clone(), path.clone(), first.replace);
-            tokio::task::spawn_blocking(move || {
-                if replace {
-                    std::fs::rename(&p, &to)
-                } else {
-                    files::no_replace::rename_new(&p, &to)
-                }
-            })
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?
-            .map_err(|e| io_status(e, &path))
-        }
-        .await;
-        if written.is_err() {
-            let _ = tokio::fs::remove_file(&part).await;
-        }
-        written?;
-        Ok(Response::new(stat(&path).await?))
+        Ok(Target {
+            path,
+            parent,
+            name,
+            existing,
+            replace,
+        })
     }
 
     pub(super) async fn make_dir_call(
@@ -394,4 +363,87 @@ fn move_blocking(src: &Path, dst: &Path, replace: bool) -> Result<()> {
         std::fs::remove_file(src)
     }
     .map_err(|e| Status::internal(format!("copied, but the original stays: {e}")))
+}
+
+/// A file to write, checked by `write_target`.
+pub(super) struct Target {
+    path: PathBuf,
+    parent: PathBuf,
+    name: String,
+    existing: Option<std::fs::Metadata>,
+    replace: bool,
+}
+
+/// The pieces of a file as they come: a `WriteFile` stream's, or another fsd's `ReadFile`.
+pub(super) trait Chunks {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>>;
+}
+
+impl Chunks for Streaming<WriteChunk> {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
+        Ok(self.message().await?.map(|c| c.data))
+    }
+}
+
+impl Chunks for Streaming<FileChunk> {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
+        Ok(self.message().await?.map(|c| c.data))
+    }
+}
+
+/// Writes `first` and what `chunks` gives to `t`, refusing a file of another `size` when one is
+/// expected.
+pub(super) async fn write_into(
+    t: &Target,
+    first: Vec<u8>,
+    chunks: &mut impl Chunks,
+    size: Option<u64>,
+) -> Result<FileInfo> {
+    tokio::fs::create_dir_all(&t.parent)
+        .await
+        .map_err(|e| io_status(e, &t.parent))?;
+    // Written beside it and renamed into place, so a stream that breaks off leaves the old
+    // file, or none, never half of the new one.
+    let part = t.parent.join(part_name(&t.name));
+    let written = async {
+        let mut f = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+            .await
+            .map_err(|e| io_status(e, &part))?;
+        let mut total = first.len() as u64;
+        f.write_all(&first).await.map_err(|e| io_status(e, &part))?;
+        while let Some(chunk) = chunks.next_chunk().await? {
+            total += chunk.len() as u64;
+            f.write_all(&chunk).await.map_err(|e| io_status(e, &part))?;
+        }
+        if let Some(size) = size.filter(|s| *s != total) {
+            return Err(Status::data_loss(format!(
+                "got {total} bytes of the file's {size}"
+            )));
+        }
+        f.flush().await.map_err(|e| io_status(e, &part))?;
+        // A replaced file keeps who may read it.
+        if let Some(m) = &t.existing {
+            let _ = tokio::fs::set_permissions(&part, m.permissions()).await;
+        }
+        let (p, to, replace) = (part.clone(), t.path.clone(), t.replace);
+        tokio::task::spawn_blocking(move || {
+            if replace {
+                std::fs::rename(&p, &to)
+            } else {
+                files::no_replace::rename_new(&p, &to)
+            }
+        })
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?
+        .map_err(|e| io_status(e, &t.path))
+    }
+    .await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    written?;
+    stat(&t.path).await
 }

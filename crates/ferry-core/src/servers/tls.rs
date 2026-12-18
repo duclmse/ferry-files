@@ -38,6 +38,26 @@ pub fn pin_file() -> Option<std::path::PathBuf> {
     )
 }
 
+/// The fingerprint of the certificate each "host:port" was last taken with, this run.
+static SEEN: Mutex<std::collections::BTreeMap<String, String>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// The fingerprint of the certificate "host:port" was last taken with, this run: what another
+/// server fetching from it is told to expect.
+#[cfg(feature = "grpc")]
+pub fn seen(key: &str) -> Option<String> {
+    SEEN.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .cloned()
+}
+
+fn saw(key: &str, der: &[u8]) {
+    SEEN.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.to_string(), fingerprint(der));
+}
+
 /// The one writing the file at a time.
 pub static PINS: Mutex<()> = Mutex::new(());
 
@@ -105,7 +125,10 @@ impl ServerCertVerifier for Pinning {
             ocsp_response,
             now,
         ) {
-            Ok(ok) => return Ok(ok),
+            Ok(ok) => {
+                saw(&self.key, end_entity.as_ref());
+                return Ok(ok);
+            }
             Err(e) => e,
         };
         let fp = fingerprint(end_entity.as_ref());
@@ -120,7 +143,10 @@ impl ServerCertVerifier for Pinning {
             );
         };
         match pin_get(file, &self.key) {
-            Some(p) if p == fp => Ok(ServerCertVerified::assertion()),
+            Some(p) if p == fp => {
+                saw(&self.key, end_entity.as_ref());
+                Ok(ServerCertVerified::assertion())
+            }
             Some(p) => self.refuse(format!(
                 "The certificate of {} changed since you trusted it. Trusted: {p}. Now: {fp}. If the server was changed on purpose, remove {} from {} to trust the new one.",
                 self.key,
@@ -128,7 +154,10 @@ impl ServerCertVerifier for Pinning {
                 file.display()
             )),
             None => match pin_set(file, &self.key, &fp) {
-                Ok(()) => Ok(ServerCertVerified::assertion()),
+                Ok(()) => {
+                    saw(&self.key, end_entity.as_ref());
+                    Ok(ServerCertVerified::assertion())
+                }
                 Err(e) => self.refuse(format!("Couldn't keep the server's certificate in {}: {e}", file.display())),
             },
         }

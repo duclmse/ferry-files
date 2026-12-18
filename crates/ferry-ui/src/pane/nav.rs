@@ -91,6 +91,15 @@ impl Pane {
             return;
         }
         // An archive opens as a folder of its files.
+        let away = self
+            .offline
+            .clone()
+            .or_else(|| crate::offline::disk_of(&e.path, cx));
+        if let Some(disk) = away {
+            let words = format!("{disk} isn't connected. Connect it to open {}.", e.name);
+            self.tell(words, true, cx);
+            return;
+        }
         if crate::preview::is_zip(&e.name) {
             let src = self.src.clone();
             self.go(&src, ferry_core::inside::folder_of(&e.path), cx);

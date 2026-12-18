@@ -189,6 +189,8 @@ pub enum PaneEvent {
     OpenLocation(String),
     /// Open this database file (on the same device) in a new tab, at its folder.
     OpenDbTab(Entry),
+    /// Keep this search of the computer in the sidebar.
+    SaveSearch(String),
     /// Its database was closed (its ×): the tab goes, or shows its files when it's the last.
     DbClosed,
     /// Show or hide the list of notifications (the status bar's device was clicked).
@@ -353,6 +355,9 @@ pub struct Pane {
     forward: Vec<Past>,
     /// Where to go if the folder being listed can't be (`go_or`).
     fallback: Option<String>,
+    /// The name of the disk, not connected, whose folder is shown from fsd's index: nothing
+    /// in it can be opened or changed.
+    offline: Option<String>,
     /// A folder listed a page at a time (on an Everything or fsd server): how many of its items
     /// were read, and how many it has. Equal when all are here.
     got: u64,
@@ -658,6 +663,7 @@ impl Pane {
             total: 0,
             loading_more: false,
             fallback: None,
+            offline: None,
             back: vec![],
             forward: vec![],
             entries: vec![],
@@ -1220,6 +1226,15 @@ impl Pane {
                 cx.notify();
             }
             None => self.tell(words, error, cx),
+        }
+    }
+
+    /// Runs `query` with fsd once the folder being listed is: a new tab made to show it.
+    pub(crate) fn search_when_listed(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.loading {
+            self.reopen = Some(Reopen::Search(query));
+        } else {
+            self.reopen_now(Reopen::Search(query), cx);
         }
     }
 

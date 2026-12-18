@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 13;
+pub const PROTOCOL_VERSION: u16 = 14;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -116,6 +116,12 @@ pub enum IpcRequest {
     FolderSize {
         path: String,
     },
+    /// The changes the daemon applied in `path` and under it since it
+    /// started, newest first, at most `limit`.
+    Changes {
+        path: String,
+        limit: u32,
+    },
 }
 
 /// A change to the daemon's config.
@@ -165,6 +171,26 @@ pub enum IpcResponse {
         entries: u64,
     },
     FolderSize(FolderSize),
+    Changes(Vec<Change>),
+}
+
+/// A change the daemon applied from its watcher.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// Unix seconds the daemon applied it.
+    pub secs: u64,
+    pub kind: ChangeKind,
+    pub path: String,
+    /// Where a renamed item went.
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChangeKind {
+    Created,
+    Modified,
+    Deleted,
+    Renamed,
 }
 
 /// A folder's contents, from the index: what the daemon indexes under it.
@@ -529,7 +555,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x0d\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x0e\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -537,7 +563,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x0d\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x0e\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -545,7 +571,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x0d\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x0e\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 
@@ -718,8 +744,8 @@ mod tests {
     #[test]
     fn version_checked_before_message() {
         // A later version, with a message variant this version doesn't have.
-        let err = decode_payload(b"ZFS1\x0e\x01\x01\x7f").unwrap_err();
-        assert!(matches!(err, DecodeError::VersionMismatch(14)), "{err}");
+        let err = decode_payload(b"ZFS1\x0f\x01\x01\x7f").unwrap_err();
+        assert!(matches!(err, DecodeError::VersionMismatch(15)), "{err}");
         let err = decode_payload(b"XXXX\x09").unwrap_err();
         assert!(matches!(err, DecodeError::BadMagic(_)), "{err}");
     }

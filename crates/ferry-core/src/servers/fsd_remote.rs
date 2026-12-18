@@ -545,16 +545,17 @@ impl Transport for FsdRemote {
             .map(|e| format!("{}:{}", e.size, e.mtime)))
     }
 
-    /// Streamed into the file a piece at a time.
-    fn read_to(
+    /// Streamed a piece at a time.
+    fn read_into(
         &self,
         path: &str,
-        to: &std::path::Path,
+        out: &mut dyn std::io::Write,
         read: &mut dyn FnMut(u64),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
         let mut r = web::reader(self.open_file(path, None)?);
-        let total = crate::device::pour(&mut r, to, &format!("{path} from Ferry"), read, stop)?;
+        let total =
+            crate::device::pour_into(&mut r, out, &format!("{path} from Ferry"), read, stop)?;
         Ok(self
             .version(path)
             .ok()
@@ -564,6 +565,10 @@ impl Transport for FsdRemote {
 
     fn replace(&self, _: &str, _: &[u8], _: bool) -> Result<String> {
         read_only()
+    }
+
+    fn streams(&self) -> bool {
+        true
     }
 
     fn delete(&self, _: &str, _: bool) -> Result<()> {

@@ -82,6 +82,13 @@ pub struct Prefs {
     /// Copies are read back and compared with the original.
     #[serde(default)]
     pub verify: bool,
+    /// A big file copied between two servers passes from one to the other as it's read, rather
+    /// than through a file on this computer.
+    #[serde(default)]
+    pub stream_copies: bool,
+    /// A server copied to fetches the file from the other itself, where it can.
+    #[serde(default)]
+    pub direct_copies: bool,
     /// Phones are connected when they're plugged in.
     #[serde(default = "yes")]
     pub auto_connect: bool,
@@ -91,6 +98,10 @@ pub struct Prefs {
     /// How Import photos last made folders by date (`import::PATTERNS`).
     #[serde(default = "by_month")]
     pub import_pattern: String,
+    /// A phone's photos are imported into Pictures as it connects (Import photos, by
+    /// `import_pattern`; ones imported before are left out).
+    #[serde(default)]
+    pub auto_import: bool,
     /// Folders (and .lua files) scripts are taken from besides the scripts folder, as app paths.
     #[serde(default)]
     pub script_places: Vec<String>,
@@ -273,9 +284,12 @@ impl Default for Prefs {
             diff_split: false,
             pdf_night: false,
             verify: false,
+            stream_copies: false,
+            direct_copies: false,
             auto_connect: true,
             phone_thumbs: true,
             import_pattern: by_month(),
+            auto_import: false,
             script_places: vec![],
             keys: Default::default(),
             more_keys: Default::default(),
@@ -649,6 +663,7 @@ impl SettingsView {
                 |p| p.local_history = !p.local_history,
                 cx,
             ))
+            .child(div().pt_2().text_color(t.muted).child("Copies"))
             .child(check(
                 "p-verify",
                 p.verify,
@@ -656,6 +671,43 @@ impl SettingsView {
                 |p| p.verify = !p.verify,
                 cx,
             ))
+            .child(
+                check(
+                    "p-stream-copies",
+                    p.stream_copies,
+                    "Between servers, pass big files straight through",
+                    |p| p.stream_copies = !p.stream_copies,
+                    cx,
+                )
+                .tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "A file goes from one server to the other as it's read, without a \
+                         temporary file on this computer: faster, and no room needed here. If \
+                         the connection drops, the file is copied again from the start."
+                            .into(),
+                        cx,
+                    )
+                }),
+            )
+            .child(
+                check(
+                    "p-direct-copies",
+                    p.direct_copies,
+                    "Let a server fetch files from another server itself",
+                    |p| p.direct_copies = !p.direct_copies,
+                    cx,
+                )
+                .tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "Two S3 buckets on one account copy on the server. Two Ferry servers \
+                         signed in with a token: the one copied to reads from the other, and gets \
+                         its token and certificate for that copy. Otherwise, or with an older \
+                         Ferry server, the copy goes through this computer."
+                            .into(),
+                        cx,
+                    )
+                }),
+            )
             .child(div().pt_2().text_color(t.muted).child("Phones"))
             .child(
                 check(
@@ -671,6 +723,24 @@ impl SettingsView {
                      tried again, after 2 seconds, then twice as long each time up to 2 \
                      minutes, until it's unplugged. One you disconnect stays so until it's \
                      plugged in again."
+                            .into(),
+                        cx,
+                    )
+                }),
+            )
+            .child(
+                check(
+                    "p-auto-import",
+                    p.auto_import,
+                    "Import a phone's photos into Pictures when it connects",
+                    |p| p.auto_import = !p.auto_import,
+                    cx,
+                )
+                .tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "Its camera folders (DCIM) are copied into folders by date, as Import \
+                         photos last made them. Ones imported before are left out, and nothing \
+                         is removed from the phone."
                             .into(),
                         cx,
                     )

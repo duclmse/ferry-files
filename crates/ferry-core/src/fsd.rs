@@ -282,6 +282,116 @@ async fn covering(native: &str) -> Option<Client> {
     (r.crawled && ready).then_some(fsd)
 }
 
+/// A disk fsd indexed that isn't connected now: the watch path it was at, an app path, and
+/// how many of its files and folders the index keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfflineDisk {
+    pub path: String,
+    pub entries: u64,
+}
+
+/// The watch paths fsd keeps entries of whose disk isn't connected, to browse from the index.
+/// Empty when fsd isn't running or has none.
+pub fn offline_disks() -> Vec<OfflineDisk> {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return vec![];
+    };
+    rt.block_on(async {
+        tokio::time::timeout(TIME, offline_roots())
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    })
+}
+
+async fn offline_roots() -> Option<Vec<OfflineDisk>> {
+    use fs_protocol::ipc_protocol::RootState;
+    let mut fsd = Client::connect().await.ok()?;
+    let Response::Roots(r) = fsd.request(Request::Roots).await.ok()? else {
+        return None;
+    };
+    Some(
+        r.roots
+            .iter()
+            .zip(&r.status)
+            .filter(|(_, s)| s.state == RootState::Offline)
+            .map(|(root, s)| OfflineDisk {
+                path: app_path(Path::new(root)),
+                entries: s.entries,
+            })
+            .collect(),
+    )
+}
+
+/// The offline disk holding `path` (an app path on the computer), if it's under one.
+pub fn offline_holding<'a>(disks: &'a [OfflineDisk], path: &str) -> Option<&'a OfflineDisk> {
+    let native = crate::platform::native(path).to_string_lossy().into_owned();
+    disks.iter().find(|d| {
+        let root = crate::platform::native(&d.path)
+            .to_string_lossy()
+            .into_owned();
+        covers(&root, &native)
+    })
+}
+
+/// Most entries of one offline folder listed.
+const OFFLINE_MAX: usize = 100_000;
+
+/// The files and folders directly in `dir` (an app path on the computer), from fsd's index,
+/// when `dir` is on a disk that isn't connected: what was there when fsd last saw it. None when
+/// `dir` isn't on an offline disk, or fsd can't be asked, for the caller to say what it would.
+/// With the disk it's on.
+pub fn offline_folder(dir: &str) -> Option<(OfflineDisk, Vec<Entry>)> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        tokio::time::timeout(SAME_SIZE_TIME, offline_folder_in(dir))
+            .await
+            .ok()
+            .flatten()
+    })
+}
+
+async fn offline_folder_in(dir: &str) -> Option<(OfflineDisk, Vec<Entry>)> {
+    let disks = offline_roots().await?;
+    let disk = offline_holding(&disks, dir)?.clone();
+    let native = crate::platform::native(dir).to_string_lossy().into_owned();
+    let native = native.trim_end_matches(std::path::MAIN_SEPARATOR);
+    if native.contains('"') {
+        return None;
+    }
+    let mut fsd = Client::connect().await.ok()?;
+    let query = format!("parent:\"{native}\"");
+    let mut out = Vec::new();
+    let mut offset = 0;
+    loop {
+        let (hits, _) = page(&mut fsd, &query, offset, SAME_SIZE_PAGE).await.ok()?;
+        if hits.is_empty() || out.len() >= OFFLINE_MAX {
+            out.truncate(OFFLINE_MAX);
+            return Some((disk, out));
+        }
+        offset += hits.len() as u32;
+        out.extend(
+            hits.into_iter()
+                .filter(|h| h.archive_path.is_none())
+                .map(|h| Entry {
+                    path: app_path(Path::new(&h.path)),
+                    name: h.name,
+                    hidden: h.attrib_bitmask & fs_protocol::attrib::HIDDEN != 0,
+                    dir: h.is_dir,
+                    size: h.size_bytes,
+                    mtime: h.mtime,
+                }),
+        );
+    }
+}
+
 /// A folder's contents as fsd's index has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderSize {
@@ -328,6 +438,64 @@ async fn folder_size_in(dir: &str) -> Option<FolderSize> {
         bytes: r.bytes,
         skipped: r.skipped.into_iter().map(Into::into).collect(),
     })
+}
+
+pub use fs_protocol::ipc_protocol::ChangeKind;
+
+/// A change fsd saw in a folder (`changes`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderChange {
+    /// Unix seconds.
+    pub secs: i64,
+    pub kind: ChangeKind,
+    /// App paths; `to` is where a renamed item went.
+    pub path: String,
+    pub to: Option<String>,
+}
+
+/// The changes fsd saw in `dir` (an app path on the computer) and under it since it started,
+/// newest first, at most `max`: files added, saved, deleted and renamed. An error says why there
+/// are none to show (fsd isn't running or doesn't watch `dir`).
+pub fn changes(dir: &str, max: u32) -> Result<Vec<FolderChange>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        tokio::time::timeout(FOLDER_SIZE_TIME, changes_in(dir, max))
+            .await
+            .map_err(|_| "Ferry Service didn't answer in time.".to_string())?
+    })
+}
+
+async fn changes_in(dir: &str, max: u32) -> Result<Vec<FolderChange>, String> {
+    let native = crate::platform::native(dir).to_string_lossy().into_owned();
+    let Some(mut fsd) = covering(&native).await else {
+        return Err(format!(
+            "Ferry Service doesn't watch {} (or isn't running), so it has no changes to show \
+             there. Add the folder in Settings > Search.",
+            crate::platform::shown(dir)
+        ));
+    };
+    let r = fsd
+        .request(Request::Changes {
+            path: native,
+            limit: max,
+        })
+        .await?;
+    let Response::Changes(got) = r else {
+        return Err("Ferry Service gave another answer than the changes asked for.".into());
+    };
+    let app = |p: String| app_path(Path::new(&p));
+    Ok(got
+        .into_iter()
+        .map(|c| FolderChange {
+            secs: c.secs as i64,
+            kind: c.kind,
+            path: app(c.path),
+            to: c.to.map(app),
+        })
+        .collect())
 }
 
 /// What fsd found under a folder (`find_under`).
@@ -813,6 +981,75 @@ fn plain_query_error(e: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A disk an fsd at FERRY_FSD_IPC indexed and that's now ejected, at FERRY_TEST_OFFLINE: it's
+    /// offline, and its top folder is listed from the index.
+    #[test]
+    #[ignore]
+    fn lists_a_disk_not_connected() {
+        let Ok(disk) = std::env::var("FERRY_TEST_OFFLINE") else {
+            return;
+        };
+        let disks = offline_disks();
+        assert!(
+            disks.iter().any(|d| d.path == disk && d.entries > 0),
+            "{disks:?}"
+        );
+        let (d, es) = offline_folder(&disk).expect("listed from the index");
+        assert_eq!(d.path, disk);
+        assert!(!es.is_empty());
+        let inner = es.iter().find(|e| e.dir).expect("a folder in it");
+        let (_, kids) = offline_folder(&inner.path).expect("its folder too");
+        assert!(!kids.is_empty(), "{kids:?}");
+        assert!(offline_folder("/Users").is_none());
+    }
+
+    /// A scratch folder an fsd at FERRY_FSD_IPC watches, at FERRY_TEST_CHANGES: files made,
+    /// saved, renamed and deleted in it are listed as changes, newest first.
+    #[test]
+    #[ignore]
+    fn lists_what_changed() {
+        let Ok(dir) = std::env::var("FERRY_TEST_CHANGES") else {
+            return;
+        };
+        let native = crate::platform::native(&dir);
+        let (a, b, c) = (
+            native.join("a.txt"),
+            native.join("b.txt"),
+            native.join("c.txt"),
+        );
+        std::fs::write(&a, b"one").unwrap();
+        std::fs::write(&c, b"gone soon").unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        std::fs::rename(&a, &b).unwrap();
+        std::fs::remove_file(&c).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let got = changes(&dir, 50).expect("fsd watches it");
+        let app = |p: &std::path::Path| app_path(p);
+        let seen =
+            |kind, p: &std::path::Path| got.iter().any(|x| x.kind == kind && x.path == app(p));
+        assert!(seen(ChangeKind::Created, &c), "{got:?}");
+        assert!(
+            seen(ChangeKind::Deleted, &c) || seen(ChangeKind::Deleted, &a),
+            "{got:?}"
+        );
+        assert!(got.windows(2).all(|w| w[0].secs >= w[1].secs), "{got:?}");
+        assert!(changes("/nowhere-fsd-watches", 5).is_err());
+        let _ = std::fs::remove_file(&b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_is_on_the_offline_disk_whose_folder_holds_it() {
+        let disks = vec![OfflineDisk {
+            path: "/Volumes/Photos".into(),
+            entries: 2,
+        }];
+        assert!(offline_holding(&disks, "/Volumes/Photos").is_some());
+        assert!(offline_holding(&disks, "/Volumes/Photos/2024/a.jpg").is_some());
+        assert!(offline_holding(&disks, "/Volumes/Photos 2").is_none());
+        assert!(offline_holding(&disks, "/Users").is_none());
+    }
 
     #[test]
     fn a_hit_under_a_hidden_folder_is_hidden() {

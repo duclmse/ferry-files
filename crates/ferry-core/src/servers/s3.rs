@@ -30,6 +30,8 @@ const PART_SIZE: u64 = 512 * 1024 * 1024;
 enum Body<'a> {
     Bytes(&'a [u8]),
     File(&'a std::path::Path, std::ops::Range<u64>),
+    /// The next bytes of a stream, this many: sent unsigned, as their hash can't come first.
+    Reader(&'a mut dyn Read, u64),
 }
 
 /// Bytes `r` of file `from`, to read.
@@ -213,6 +215,7 @@ impl S3 {
         let hash = match body {
             Body::Bytes(b) => sha256_hex(b),
             Body::File(from, ref r) => file_sha256(from, r.clone())?,
+            Body::Reader(..) => "UNSIGNED-PAYLOAD".to_string(),
         };
         let amz_date = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
         let mut signed: Vec<(String, String)> = vec![
@@ -250,6 +253,7 @@ impl S3 {
                 file = part_of(from, r.clone())?;
                 Some((&mut file, r.end - r.start))
             }
+            Body::Reader(from, n) => Some((from, n)),
         };
         let agent = web::agent(agent_config(), &self.base, self.trust);
         web::run(&agent, method, &url, &headers, send).map_err(|e| match e {
@@ -481,13 +485,41 @@ impl S3 {
         )?))
     }
 
+    /// Uploads the `size` bytes `from` gives, in parts when they're many.
+    fn put_reader(&self, key: &str, from: &mut dyn Read, size: u64) -> Res<String> {
+        if size > self.single_max {
+            return self.in_parts(key, size, |q, _, r| {
+                let mut part = (&mut *from).take(r.end - r.start);
+                Ok(etag_of(&self.call_body(
+                    "PUT",
+                    key,
+                    q,
+                    &[],
+                    Body::Reader(&mut part, r.end - r.start),
+                )?))
+            });
+        }
+        Ok(etag_of(&self.call_body(
+            "PUT",
+            key,
+            &[],
+            &[],
+            Body::Reader(from, size),
+        )?))
+    }
+
     fn delete_key(&self, key: &str) -> Res<()> {
         self.call("DELETE", key, &[], &[], &[]).map(|_| ())
     }
 
     /// Copies `from` (`size` bytes) to `to`, in parts when it's too big for one CopyObject.
     fn copy(&self, from: &str, to: &str, size: u64) -> Res<()> {
-        let source = format!("/{}/{}", encode(&self.bucket), encode_path(from));
+        self.copy_from(&self.bucket, from, to, size)
+    }
+
+    /// Copies `from` in `bucket`, of the same account, to `to` here, on the server alone.
+    fn copy_from(&self, bucket: &str, from: &str, to: &str, size: u64) -> Res<()> {
+        let source = format!("/{}/{}", encode(bucket), encode_path(from));
         if size > self.single_max {
             return self.copy_in_parts(&source, to, size);
         }
@@ -674,19 +706,78 @@ impl Transport for S3 {
         Ok(self.put_from(key, from)?)
     }
 
-    fn read_to(
+    fn replace_reader(
         &self,
         path: &str,
-        to: &std::path::Path,
+        from: &mut dyn Read,
+        size: u64,
+        _exists: bool,
+    ) -> Result<String> {
+        let key = key_of(path);
+        if key.is_empty() {
+            return err("Can't write a file in place of the bucket.");
+        }
+        Ok(self.put_reader(key, from, size)?)
+    }
+
+    fn streams(&self) -> bool {
+        true
+    }
+
+    fn reach(&self) -> Option<crate::device::Reach> {
+        Some(crate::device::Reach::S3 {
+            base: self.base.clone(),
+            region: self.region.clone(),
+            access: self.access.clone(),
+            bucket: self.bucket.clone(),
+        })
+    }
+
+    fn fetches(&self, from: &crate::device::Reach) -> bool {
+        // CopyObject reads the source with this request's signature: the same account, on the
+        // same service.
+        matches!(from, crate::device::Reach::S3 { base, region, access, .. }
+            if *base == self.base && *region == self.region && *access == self.access)
+    }
+
+    fn fetch(
+        &self,
+        path: &str,
+        from: &crate::device::Reach,
+        from_path: &str,
+        size: u64,
+        _exists: bool,
+    ) -> Result<Option<String>> {
+        let crate::device::Reach::S3 { bucket, .. } = from else {
+            return Ok(None);
+        };
+        if !self.fetches(from) {
+            return Ok(None);
+        }
+        let key = key_of(path);
+        if key.is_empty() {
+            return err("Can't write a file in place of the bucket.");
+        }
+        self.copy_from(bucket, key_of(from_path), key, size)?;
+        match self.version(path)? {
+            Some(v) => Ok(Some(v)),
+            None => err(format!("{path} wasn't there after it was copied.")),
+        }
+    }
+
+    fn read_into(
+        &self,
+        path: &str,
+        out: &mut dyn std::io::Write,
         read: &mut dyn FnMut(u64),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
         let res = self.call("GET", key_of(path), &[], &[], &[])?;
         let version = etag_of(&res);
         let size = web::header(&res, "Content-Length").and_then(|n| n.parse::<u64>().ok());
-        let got = crate::device::pour(
+        let got = crate::device::pour_into(
             &mut web::reader(res),
-            to,
+            out,
             &format!("{path} from S3"),
             read,
             stop,

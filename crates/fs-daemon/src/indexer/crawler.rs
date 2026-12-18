@@ -1137,6 +1137,19 @@ pub async fn process_events(
     };
     spent.exclude = start.elapsed();
     let kept = events.len();
+    if kept > 0 {
+        let metrics = Arc::clone(&stores.metrics);
+        let store = Arc::clone(&stores.store);
+        let seen = events.clone();
+        let indexed =
+            move |p: &Path| matches!(store.get_by_path(&p.to_string_lossy()), Ok(Some(_)));
+        // Awaited, so that batches are kept in the order they were applied.
+        if let Err(e) =
+            tokio::task::spawn_blocking(move || metrics.record_changes(&seen, indexed)).await
+        {
+            tracing::warn!("keeping changes: {e}");
+        }
+    }
     let applied = stores.metrics.has_subscribers().then(|| Notice::Applied {
         events: kept as u32,
         folders: event_folders(&events),

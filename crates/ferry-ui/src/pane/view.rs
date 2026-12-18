@@ -169,6 +169,10 @@ impl Pane {
         let t = theme(cx);
         let e = &self.entries[i];
         let (e_dir, e_path) = (e.dir, e.path.clone());
+        // A search's result on a disk that isn't connected: listed, but it can't be opened.
+        let away = (self.found.is_some() && !e.dir)
+            .then(|| crate::offline::disk_of(&e.path, cx))
+            .flatten();
         let chosen = self.selected.contains(&i);
         let renaming = match &self.edit {
             Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
@@ -202,6 +206,13 @@ impl Pane {
                 if e.dir { t.accent } else { t.muted },
             ))
             .child(name)
+            .children(away.map(|disk| {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(format!("on {disk}, not connected"))
+            }))
             .when(!hug, |d| {
                 d.children(self.disk_at(&e.path).map(|s| {
                     let used = 1. - s.free as f32 / s.total.max(1) as f32;

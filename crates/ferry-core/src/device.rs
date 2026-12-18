@@ -34,6 +34,76 @@ pub fn is_phone(kind: &str) -> bool {
     matches!(kind, "adb" | "mtp" | "iphone")
 }
 
+/// A new file on this computer to `read_into`, whose write errors name it.
+pub struct FileOut<'a> {
+    f: std::fs::File,
+    to: &'a Path,
+}
+
+impl<'a> FileOut<'a> {
+    pub fn create(to: &'a Path) -> Result<FileOut<'a>> {
+        let f = std::fs::File::create(to)
+            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+        Ok(FileOut { f, to })
+    }
+}
+
+impl std::io::Write for FileOut<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.f.write(buf).map_err(|e| {
+            std::io::Error::new(e.kind(), format!("Can't write {}: {e}", self.to.display()))
+        })
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.f.flush()
+    }
+}
+
+/// Where a device's files are, for another device to fetch them itself rather than through
+/// this computer (`Transport::fetch`).
+// No Debug: it holds a login.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// A bucket, which another bucket of the same account and endpoint copies from.
+    S3 {
+        base: String,
+        region: String,
+        access: String,
+        bucket: String,
+    },
+    /// An fsd's gRPC API, which another fsd reads from with this login.
+    Fsd {
+        /// "https://host:port" or "http://host:port".
+        server: String,
+        /// The Authorization header it takes, if any.
+        authorization: Option<String>,
+        /// With https: the SHA-256 fingerprint of the certificate it was seen with.
+        certificate: Option<String>,
+    },
+}
+
+/// A file in the temporary folder, deleted when this is dropped.
+pub(crate) struct TempFile(pub std::path::PathBuf);
+
+impl TempFile {
+    pub(crate) fn new() -> TempFile {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        TempFile(std::env::temp_dir().join(format!("ferry-files-copy-{}-{n}", std::process::id())))
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A write into a `read_into` target that failed: the copy's other end stopped, or the disk did.
+pub fn wrote(e: std::io::Error) -> DevError {
+    DevError::Msg(e.to_string())
+}
+
 pub fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(DevError::Msg(msg.into()))
 }
@@ -62,7 +132,7 @@ pub trait Transport: Send + Sync {
     fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String>;
     /// Copies the file into `to` on this computer, so a big file isn't held in memory, and
     /// returns its version. `read` is told the size of each piece read, and `stop` cancels
-    /// between pieces. By default the file is read a part at a time with `read_range`.
+    /// between pieces. By default it's `read_into` the file.
     fn read_to(
         &self,
         path: &str,
@@ -70,7 +140,17 @@ pub trait Transport: Send + Sync {
         read: &mut dyn FnMut(u64),
         stop: &AtomicBool,
     ) -> Result<String> {
-        use std::io::Write;
+        self.read_into(path, &mut FileOut::create(to)?, read, stop)
+    }
+    /// As `read_to`, into `out`: a copy between two servers then needs no file on this computer.
+    /// By default the file is read a part at a time with `read_range`.
+    fn read_into(
+        &self,
+        path: &str,
+        out: &mut dyn std::io::Write,
+        read: &mut dyn FnMut(u64),
+        stop: &AtomicBool,
+    ) -> Result<String> {
         const PART: u64 = 4 << 20;
         let Some(e) = self.stat(path)?.filter(|e| !e.dir) else {
             return err(format!(
@@ -88,8 +168,6 @@ pub trait Transport: Send + Sync {
                 ))
             }
         };
-        let mut out = std::fs::File::create(to)
-            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
         let mut at = 0u64;
         while at < e.size {
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -99,8 +177,7 @@ pub trait Transport: Send + Sync {
             if part.is_empty() {
                 return err(format!("Read {at} bytes but the file has {}.", e.size));
             }
-            out.write_all(&part)
-                .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+            out.write_all(&part).map_err(wrote)?;
             at += part.len() as u64;
             read(part.len() as u64);
         }
@@ -112,6 +189,52 @@ pub trait Transport: Send + Sync {
         let data = std::fs::read(from)
             .map_err(|e| DevError::Msg(format!("Can't read {}: {e}", from.display())))?;
         self.replace(path, &data, exists)
+    }
+    /// As `replace`, with the `size` bytes `from` gives, whose read fails (rather than ends) when
+    /// they can't all come: a file cut short is never taken for the whole one. By default they're
+    /// put in a file on this computer first, for `replace_from`.
+    fn replace_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        size: u64,
+        exists: bool,
+    ) -> Result<String> {
+        let _ = size;
+        let spool = TempFile::new();
+        let mut f = std::fs::File::create(&spool.0)
+            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", spool.0.display())))?;
+        std::io::copy(from, &mut f).map_err(|e| DevError::Msg(e.to_string()))?;
+        drop(f);
+        self.replace_from(path, &spool.0, exists)
+    }
+    /// Whether `read_into` and `replace_reader` pass a file on as it comes, rather than through
+    /// memory or a file on this computer: a copy between two such devices then streams.
+    fn streams(&self) -> bool {
+        false
+    }
+    /// How another device could fetch this one's files itself (`fetch`), if any can.
+    fn reach(&self) -> Option<Reach> {
+        None
+    }
+    /// Whether `fetch` can take files from `from`, as far as can be told without asking.
+    fn fetches(&self, from: &Reach) -> bool {
+        let _ = from;
+        false
+    }
+    /// As `replace`, with the file of `size` bytes at `from_path` where `from` reaches, which
+    /// this device fetches itself. `Ok(None)` when it turned out it can't, before writing
+    /// anything: the copy then goes through this computer.
+    fn fetch(
+        &self,
+        path: &str,
+        from: &Reach,
+        from_path: &str,
+        size: u64,
+        exists: bool,
+    ) -> Result<Option<String>> {
+        let _ = (path, from, from_path, size, exists);
+        Ok(None)
     }
     fn delete(&self, path: &str, is_dir: bool) -> Result<()>;
     /// Moves a file, or a folder with everything in it, to the system's Trash (the Recycle Bin on
@@ -201,9 +324,17 @@ pub fn pour(
     read: &mut dyn FnMut(u64),
     stop: &AtomicBool,
 ) -> Result<u64> {
-    use std::io::Write;
-    let mut f = std::fs::File::create(to)
-        .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+    pour_into(from, &mut FileOut::create(to)?, what, read, stop)
+}
+
+/// As `pour`, into `out`.
+pub fn pour_into(
+    from: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    what: &str,
+    read: &mut dyn FnMut(u64),
+    stop: &AtomicBool,
+) -> Result<u64> {
     let mut buf = vec![0u8; 1 << 20];
     let mut total = 0u64;
     loop {
@@ -218,8 +349,7 @@ pub fn pour(
         if n == 0 {
             return Ok(total);
         }
-        f.write_all(&buf[..n])
-            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+        out.write_all(&buf[..n]).map_err(wrote)?;
         total += n as u64;
         read(n as u64);
     }
@@ -552,6 +682,65 @@ impl Device {
         got
     }
 
+    /// As `read_to`, into `out` (see `Transport::read_into`); not for a file inside an archive.
+    pub fn read_into(
+        &self,
+        path: &str,
+        out: &mut dyn std::io::Write,
+        read: &mut dyn FnMut(u64),
+        stop: &AtomicBool,
+    ) -> Result<String> {
+        let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err("A file inside an archive is copied through this computer.");
+        }
+        let _g = self.lock();
+        self.t.read_into(&path, out, read, stop)
+    }
+
+    /// How another device could fetch this one's files itself (`Transport::reach`).
+    pub fn reach(&self) -> Option<Reach> {
+        self.t.reach()
+    }
+
+    /// Whether this device can fetch files from `from` itself (`Transport::fetches`).
+    pub fn fetches(&self, from: &Reach) -> bool {
+        self.t.fetches(from)
+    }
+
+    /// As `write`, with the file at `from_path` where `from` reaches, fetched by this device
+    /// itself. `Ok(None)` when it can't after all, and nothing was written.
+    pub fn write_fetched(
+        &self,
+        path: &str,
+        from: &Reach,
+        from_path: &str,
+        size: u64,
+        base_version: Option<&str>,
+        create: bool,
+    ) -> Result<Option<WriteResult>> {
+        let from_path = norm(from_path)?;
+        let declined = std::cell::Cell::new(false);
+        let r = self.write_with(path, base_version, create, |t, p, exists| {
+            match t.fetch(p, from, &from_path, size, exists)? {
+                Some(v) => Ok(v),
+                None => {
+                    declined.set(true);
+                    err("The device can't fetch the file itself.")
+                }
+            }
+        });
+        if declined.get() {
+            return Ok(None);
+        }
+        r.map(Some)
+    }
+
+    /// Whether files read from or written to this device can stream (`Transport::streams`).
+    pub fn streams(&self) -> bool {
+        self.t.streams()
+    }
+
     /// Writes a file. With `base_version`, refuses if the device copy changed since it was read.
     /// With `create`, refuses if the file already exists.
     pub fn write(
@@ -577,6 +766,20 @@ impl Device {
     ) -> Result<WriteResult> {
         self.write_with(path, base_version, create, |t, p, exists| {
             t.replace_from(p, from, exists)
+        })
+    }
+
+    /// As `write`, with the `size` bytes `from` gives (see `Transport::replace_reader`).
+    pub fn write_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        size: u64,
+        base_version: Option<&str>,
+        create: bool,
+    ) -> Result<WriteResult> {
+        self.write_with(path, base_version, create, |t, p, exists| {
+            t.replace_reader(p, from, size, exists)
         })
     }
 

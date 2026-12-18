@@ -39,6 +39,12 @@ service FileSearch {
   // The disks holding "/" and the watch paths (Windows' drives), with their
   // space. An fsd without it answers UNIMPLEMENTED.
   rpc ListVolumes (ListVolumesRequest) returns (Volumes);
+  // Copies a file from another fsd's gRPC API to `path` here, with nothing
+  // passing through the caller: as WriteFile, whose rights it needs, with the
+  // file read from `from_server`. The other server's login and certificate
+  // are used for this call only and never kept. An fsd without it answers
+  // UNIMPLEMENTED.
+  rpc FetchFile (FetchRequest) returns (FileInfo);
 }
 
 message ListDrivesRequest {}
@@ -90,6 +96,22 @@ message WriteChunk {
   // ALREADY_EXISTS.
   bool replace = 2;
   bytes data = 3;
+}
+
+message FetchRequest {
+  // "https://host:port" or "http://host:port": the other fsd's gRPC API.
+  string from_server = 1;
+  // The Authorization header to send it ("Bearer …" or "Basic …"); empty for none.
+  string from_authorization = 2;
+  // With https: the SHA-256 fingerprint of its certificate ("AB:CD:…"), the
+  // only one taken, whoever signed it.
+  string from_certificate = 3;
+  string from_path = 4;
+  // Here, as in WriteChunk.
+  string path = 5;
+  bool replace = 6;
+  // The file's size there: a read that gives another is refused.
+  uint64 size = 7;
 }
 
 message MoveRequest {

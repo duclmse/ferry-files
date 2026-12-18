@@ -81,6 +81,8 @@ pub struct FsdGrpc {
     drives: Mutex<Vec<pb::Drive>>,
     /// Whether it runs on Windows: it has drives.
     windows: bool,
+    /// It answered that it can't fetch files from another fsd (`FetchFile`): older.
+    no_fetch: AtomicBool,
 }
 
 impl Drop for FsdGrpc {
@@ -161,6 +163,7 @@ impl FsdGrpc {
             places: Mutex::new(vec![]),
             drives: Mutex::new(vec![]),
             windows: false,
+            no_fetch: AtomicBool::new(false),
         };
         let places = fsd.find_places()?;
         fsd.windows = places.iter().any(|(_, p)| is_drive(p));
@@ -522,25 +525,21 @@ impl Transport for FsdGrpc {
             .map(|e| format!("{}:{}", e.size, e.mtime)))
     }
 
-    fn read_to(
+    fn read_into(
         &self,
         path: &str,
-        to: &std::path::Path,
+        out: &mut dyn std::io::Write,
         read: &mut dyn FnMut(u64),
         stop: &AtomicBool,
     ) -> Result<String> {
-        use std::io::Write;
         let Some(version) = self.version(path)? else {
             return err(format!("No such file: {path}"));
         };
-        let mut out = std::fs::File::create(to)
-            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
         self.read_pieces(path, 0, 0, &mut |piece| {
             if stop.load(Ordering::Relaxed) {
                 return err("Cancelled.");
             }
-            out.write_all(&piece)
-                .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+            out.write_all(&piece).map_err(crate::device::wrote)?;
             read(piece.len() as u64);
             Ok(true)
         })?;
@@ -583,6 +582,128 @@ impl Transport for FsdGrpc {
                 err(format!("Can't read {}: {e}", from.display()))
             }
             Err(_) => err(format!("Can't read {}.", from.display())),
+        }
+    }
+
+    /// Read here and sent from another thread, which `write` waits on.
+    fn replace_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        size: u64,
+        exists: bool,
+    ) -> Result<String> {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let (written, read) = std::thread::scope(|sc| {
+            let writer = sc.spawn(|| self.write(path, exists, Pieces::Read(rx)));
+            let mut at = 0u64;
+            let read = loop {
+                let mut buf = vec![0u8; CHUNK];
+                let n = match from.read(&mut buf) {
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => break Err(e.to_string()),
+                };
+                if n == 0 {
+                    break if at == size {
+                        Ok(())
+                    } else {
+                        Err(format!("Got {at} bytes of {size}."))
+                    };
+                }
+                at += n as u64;
+                buf.truncate(n);
+                if tx.blocking_send(Ok(buf)).is_err() {
+                    // The write ended: its error says why.
+                    break Ok(());
+                }
+            };
+            drop(tx);
+            let written = writer
+                .join()
+                .unwrap_or_else(|_| err(format!("Couldn't write {path}.")));
+            (written, read)
+        });
+        match read {
+            Ok(()) => written,
+            // fsd took what came before as the whole file: it's taken away again.
+            Err(e) => {
+                if written.is_ok() {
+                    let _ = self.delete_path(path, false);
+                }
+                err(e)
+            }
+        }
+    }
+
+    fn streams(&self) -> bool {
+        true
+    }
+
+    fn reach(&self) -> Option<crate::device::Reach> {
+        // An account's password isn't handed to another server, only a token made for fsd.
+        if self.account {
+            return None;
+        }
+        let tls = self.base.starts_with("https://");
+        let certificate = if tls {
+            Some(super::tls::seen(self.base.split_once("://")?.1)?)
+        } else {
+            None
+        };
+        Some(crate::device::Reach::Fsd {
+            server: self.base.clone(),
+            authorization: match &self.auth {
+                Some(a) => Some(a.to_str().ok()?.to_string()),
+                None => None,
+            },
+            certificate,
+        })
+    }
+
+    fn fetches(&self, from: &crate::device::Reach) -> bool {
+        matches!(from, crate::device::Reach::Fsd { server, .. } if *server != self.base)
+            && !self.no_fetch.load(Ordering::Relaxed)
+    }
+
+    fn fetch(
+        &self,
+        path: &str,
+        from: &crate::device::Reach,
+        from_path: &str,
+        size: u64,
+        exists: bool,
+    ) -> Result<Option<String>> {
+        let crate::device::Reach::Fsd {
+            server,
+            authorization,
+            certificate,
+        } = from
+        else {
+            return Ok(None);
+        };
+        if !self.fetches(from) {
+            return Ok(None);
+        }
+        let req = self.req(pb::FetchRequest {
+            from_server: server.clone(),
+            from_authorization: authorization.clone().unwrap_or_default(),
+            from_certificate: certificate.clone().unwrap_or_default(),
+            from_path: native(from_path),
+            path: native(path),
+            replace: exists,
+            size,
+        });
+        match self.run(self.client().fetch_file(req)) {
+            Ok(info) => {
+                let info = info.into_inner();
+                Ok(Some(format!("{}:{}", info.size, info.mtime_secs)))
+            }
+            Err(s) if s.code() == Code::Unimplemented => {
+                self.no_fetch.store(true, Ordering::Relaxed);
+                Ok(None)
+            }
+            Err(s) => Err(self.failed(s, path)),
         }
     }
 

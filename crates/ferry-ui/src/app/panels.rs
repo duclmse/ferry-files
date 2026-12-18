@@ -254,6 +254,71 @@ impl Ferry {
         self.show_panel(v.into(), sub, cx);
     }
 
+    /// What takes space in the active pane's folder, on the computer.
+    pub(super) fn open_space(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let (src, dir) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        if src != "pc" || ferry_core::inside::is_inside(&dir) {
+            let words = format!(
+                "What takes space can be seen in {}'s folders only.",
+                ferry_core::platform::COMPUTER
+            );
+            act.update(cx, |p, cx| p.tell(words, true, cx));
+            return;
+        }
+        let v = cx.new(|cx| crate::space::SpaceView::new(dir, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::space::SpaceEvent, cx| match ev {
+            crate::space::SpaceEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            crate::space::SpaceEvent::Show(path) => {
+                this.panel = None;
+                let pane = this.files_pane(cx);
+                pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx));
+                cx.notify();
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// What Ferry Service saw change in the active pane's folder, on the computer.
+    pub(super) fn open_changes(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let (src, dir) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        if src != "pc" || ferry_core::inside::is_inside(&dir) {
+            let words = format!(
+                "What changed can be seen in {}'s folders only.",
+                ferry_core::platform::COMPUTER
+            );
+            act.update(cx, |p, cx| p.tell(words, true, cx));
+            return;
+        }
+        let v = cx.new(|cx| crate::changes::ChangesView::new(dir, cx));
+        let sub = cx.subscribe(
+            &v,
+            |this, _, ev: &crate::changes::ChangesEvent, cx| match ev {
+                crate::changes::ChangesEvent::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                crate::changes::ChangesEvent::Show(path) => {
+                    this.panel = None;
+                    let pane = this.files_pane(cx);
+                    pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx));
+                    cx.notify();
+                }
+            },
+        );
+        self.show_panel(v.into(), sub, cx);
+    }
+
     /// Import photos from the active pane's folder into the other pane's, or Pictures.
     pub(super) fn open_import(&mut self, cx: &mut Context<Self>) {
         let act = self.active_pane();

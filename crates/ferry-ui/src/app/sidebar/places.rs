@@ -268,6 +268,31 @@ impl Ferry {
             let kids = self.side_kids(&format!("drive-{i}"), "pc", path, 0, cx);
             rows.push(Some((row, name.clone().into(), kids)));
         }
+        // Indexed disks that aren't connected: browsed from fsd's index.
+        for (i, d) in self.offline.iter().enumerate() {
+            let name = d.name();
+            let row = self
+                .side_item(
+                    format!("offline-{i}").into(),
+                    Icon::Drive,
+                    name.clone(),
+                    "pc".into(),
+                    d.path.clone(),
+                    0,
+                    false,
+                    cx,
+                )
+                .text_color(t.muted)
+                .tooltip({
+                    let tip: SharedString = format!(
+                        "{name} isn't connected. Its {} files and folders are shown as Ferry Service last saw them.",
+                        d.entries
+                    )
+                    .into();
+                    move |_, cx| crate::widgets::Tip::view(tip.clone(), cx)
+                });
+            rows.push(Some((row, name.into(), vec![])));
+        }
         let mut mac = div().flex().flex_col();
         let order = self.row_order(list, cx);
         let len = order.len();

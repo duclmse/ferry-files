@@ -314,6 +314,13 @@ impl FileSearch for FileSearchService {
         self.write_file_call(request).await
     }
 
+    async fn fetch_file(
+        &self,
+        request: Request<proto::FetchRequest>,
+    ) -> Result<Response<proto::FileInfo>, Status> {
+        self.fetch_file_call(request).await
+    }
+
     async fn make_dir(
         &self,
         request: Request<proto::PathRequest>,

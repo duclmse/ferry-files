@@ -103,6 +103,8 @@ impl Ferry {
             replace,
             resume,
             verify: prefs(cx).verify,
+            stream: prefs(cx).stream_copies,
+            direct: prefs(cx).direct_copies,
         };
         // Videos playing what's moved let go first, and play on where it went.
         let mut held = false;
@@ -514,6 +516,8 @@ impl Ferry {
         let opts = Opts {
             moving,
             verify: prefs(cx).verify,
+            stream: prefs(cx).stream_copies,
+            direct: prefs(cx).direct_copies,
             ..Opts::default()
         };
         let hidden = tell.read(cx).hidden();

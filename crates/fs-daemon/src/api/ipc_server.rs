@@ -488,6 +488,13 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
         },
         IpcRequest::SaveIndex => save_index_handler(request_id, ctx).await,
         IpcRequest::FolderSize { path } => folder_size_handler(request_id, path, ctx).await,
+        IpcRequest::Changes { path, limit } => {
+            let hidden = hidden(ctx).await;
+            let got = ctx
+                .metrics
+                .changes_under(&path, limit.min(5_000) as usize, |p| hidden.shows(p));
+            IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Changes(got)))
+        }
     }
 }
 

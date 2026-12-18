@@ -54,6 +54,32 @@ fn make_dirs(b: &Device, dir: &str) -> Result<(), String> {
     b.mkdir(dir).map_err(msg)
 }
 
+/// The folders a camera's photos may be in on a device: DCIM in its first folder, then in each
+/// of its storages (an SD card's too), in that order.
+pub fn camera_places(default_dir: &str, quick: &[(String, String)]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let tops = std::iter::once(default_dir).chain(quick.iter().map(|(_, d)| d.as_str()));
+    for top in tops {
+        let d = if top.trim_end_matches('/').ends_with("/DCIM") {
+            top.trim_end_matches('/').to_string()
+        } else {
+            device::join(top, "DCIM")
+        };
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// The camera folders device `d` has (`camera_places` that are there).
+pub fn camera_dirs(d: &Device) -> Vec<String> {
+    camera_places(&d.default_dir(), &d.quick_dirs())
+        .into_iter()
+        .filter(|p| matches!(d.stat(p), Ok(Some(e)) if e.dir))
+        .collect()
+}
+
 /// Copies (or, with `opts.moving`, moves: originals backed up) the photos and videos under
 /// `from_dir` into folders under `to_dir` by the date each was taken (see `folder_for`).
 #[allow(clippy::too_many_arguments)]
@@ -149,6 +175,27 @@ pub fn run_import(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_camera_is_looked_for_in_each_storage() {
+        let q = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+            v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        let android = q(&[("Storage", "/sdcard"), ("Documents", "/sdcard/Documents")]);
+        assert_eq!(
+            super::camera_places("/sdcard", &android),
+            ["/sdcard/DCIM", "/sdcard/Documents/DCIM"]
+        );
+        let iphone = q(&[("Photos", "/DCIM"), ("Books", "/Books")]);
+        assert_eq!(super::camera_places("/", &iphone), ["/DCIM", "/Books/DCIM"]);
+        let mtp = q(&[("Internal", "/Internal"), ("Card", "/Card")]);
+        assert_eq!(
+            super::camera_places("/Internal", &mtp),
+            ["/Internal/DCIM", "/Card/DCIM"]
+        );
+    }
+
     #[test]
     fn imports_into_dated_folders() {
         use std::fs;

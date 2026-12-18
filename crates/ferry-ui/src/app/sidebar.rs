@@ -5,6 +5,7 @@ use super::*;
 mod devices;
 mod places;
 mod saved;
+mod searches;
 mod servers;
 mod tree;
 
@@ -188,6 +189,7 @@ impl Ferry {
             ("favs", self.favs_section(cx)),
             ("workspaces", self.workspaces_section(cx)),
             ("pairs", self.pairs_section(cx)),
+            ("searches", self.searches_section(cx)),
             ("pc", self.mac_section(cx)),
             ("devices", self.devices_section(cx)),
             ("servers", self.servers_section(cx)),
@@ -200,6 +202,7 @@ impl Ferry {
                 // Something being dragged may be a folder to add: the heading is there for it.
                 "favs" => self.favs.is_empty() && !crate::pane::folder_dragging(cx),
                 "pairs" => self.pairs.is_empty(),
+                "searches" => self.searches.is_empty(),
                 _ => false,
             };
             if prefs.side_hidden.contains(key) || empty {
@@ -226,6 +229,7 @@ impl Ferry {
             .children(self.place_menu(cx).map(IntoElement::into_any_element))
             .children(self.workspace_menu(cx).map(IntoElement::into_any_element))
             .children(self.pair_menu(cx).map(IntoElement::into_any_element))
+            .children(self.search_menu(cx).map(IntoElement::into_any_element))
     }
 
     /// A section's heading: its name, which folds the section away, and its buttons, under a
@@ -551,6 +555,7 @@ impl Ferry {
                     .filter(|p| p.path == home)
                     .map(|p| p.path.clone())
                     .chain(self.devices.drives.iter().map(|(_, p)| p.clone()))
+                    .chain(self.offline.iter().map(|d| d.path.clone()))
                     .collect()
             }
             SideList::Devices => self
@@ -735,6 +740,7 @@ impl Ferry {
             SideList::Favs => moved_to(&mut self.favs, from, at),
             SideList::Workspaces => moved_to(&mut self.workspaces, from, at),
             SideList::Pairs => moved_to(&mut self.pairs, from, at),
+            SideList::Searches => moved_to(&mut self.searches, from, at),
             SideList::Servers => {
                 let done = moved_to(&mut self.servers, from, at);
                 if done {

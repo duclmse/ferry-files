@@ -43,16 +43,7 @@ impl Timeline {
     }
 }
 
-/// "just now", "5 min ago", "3 h ago", then the date.
-fn ago(secs: i64) -> String {
-    let d = chrono::Utc::now().timestamp() - secs;
-    match d {
-        ..60 => "just now".into(),
-        60..3600 => format!("{} min ago", d / 60),
-        3600..86_400 => format!("{} h ago", d / 3600),
-        _ => crate::folder::date(secs),
-    }
-}
+use crate::folder::ago;
 
 impl Pane {
     /// The file shown in the editor, as its local history knows it.

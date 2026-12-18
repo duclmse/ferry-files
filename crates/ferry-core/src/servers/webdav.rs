@@ -318,11 +318,29 @@ pub struct Dav {
     agent: ureq::Agent,
 }
 
-/// What a request sends: bytes, or a file on this computer, read as it's sent.
+/// What a request sends: bytes, a file on this computer, read as it's sent, or a stream.
 #[derive(Clone, Copy)]
 enum Body<'a> {
     Bytes(&'a [u8]),
     File(&'a std::path::Path),
+    Stream(&'a Stream<'a>),
+}
+
+/// The `size` bytes a reader gives, which can be sent only once: a retry or a redirect after it
+/// was sent is an error rather than an empty or partial file.
+struct Stream<'a> {
+    from: std::cell::RefCell<&'a mut dyn Read>,
+    size: u64,
+    sent: std::cell::Cell<bool>,
+}
+
+/// A stream's reader, borrowed for one request.
+struct Borrowed<'b, 'a>(std::cell::RefMut<'b, &'a mut dyn Read>);
+
+impl Read for Borrowed<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
 }
 
 impl Dav {
@@ -432,9 +450,20 @@ impl Dav {
                 hdrs.push(("Authorization", a));
             }
             hdrs.extend(headers.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-            let (mut bytes, mut file);
+            let (mut bytes, mut file, mut stream);
             let send: Option<(&mut dyn Read, u64)> = match body {
                 _ if method == "GET" => None,
+                Body::Stream(s) => {
+                    if s.sent.replace(true) {
+                        return Err(web::Error::from(std::io::Error::other(
+                            "The server asked for the file again, which a copy streamed to it \
+                             can't do. Turn off \"Between servers, pass big files straight through\" in \
+                             Settings > General and copy it again.",
+                        )));
+                    }
+                    stream = Borrowed(s.from.borrow_mut());
+                    Some((&mut stream, s.size))
+                }
                 Body::Bytes(b) => {
                     bytes = b;
                     Some((&mut bytes, b.len() as u64))
@@ -697,10 +726,29 @@ impl Transport for Dav {
         self.put(path, Body::File(from))
     }
 
-    fn read_to(
+    fn replace_reader(
         &self,
         path: &str,
-        to: &std::path::Path,
+        from: &mut dyn Read,
+        size: u64,
+        _exists: bool,
+    ) -> Result<String> {
+        let stream = Stream {
+            from: std::cell::RefCell::new(from),
+            size,
+            sent: std::cell::Cell::new(false),
+        };
+        self.put(path, Body::Stream(&stream))
+    }
+
+    fn streams(&self) -> bool {
+        true
+    }
+
+    fn read_into(
+        &self,
+        path: &str,
+        out: &mut dyn std::io::Write,
         read: &mut dyn FnMut(u64),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
@@ -709,7 +757,7 @@ impl Transport for Dav {
         let Some(res) = self.get(path, None)? else {
             return err(format!("Couldn't read {path}."));
         };
-        let total = crate::device::pour(&mut web::reader(res), to, path, read, stop)?;
+        let total = crate::device::pour_into(&mut web::reader(res), out, path, read, stop)?;
         Ok(item
             .map(|i| i.version())
             .unwrap_or_else(|| format!("{total}:0")))

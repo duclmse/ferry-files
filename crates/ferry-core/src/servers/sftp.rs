@@ -861,17 +861,14 @@ impl Transport for Sftp {
         })
     }
 
-    /// Read a piece at a time into the file.
-    fn read_to(
+    /// Read a piece at a time into `out`.
+    fn read_into(
         &self,
         path: &str,
-        to: &std::path::Path,
+        out: &mut dyn std::io::Write,
         read: &mut dyn FnMut(u64),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
-        use std::io::Write;
-        let mut f = std::fs::File::create(to)
-            .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
         self.with(|s| {
             let a = Self::attrs_of(s, path, STAT)?
                 .ok_or_else(|| DevError::Msg(format!("{path}: no such file.")))?;
@@ -886,8 +883,7 @@ impl Transport for Sftp {
                         return err("Cancelled.");
                     }
                     let part = Self::read_from(s, path, &h, at, PIECE)?;
-                    f.write_all(&part)
-                        .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+                    out.write_all(&part).map_err(crate::device::wrote)?;
                     at += part.len() as u64;
                     read(part.len() as u64);
                     if (part.len() as u64) < PIECE {
@@ -902,16 +898,29 @@ impl Transport for Sftp {
     }
 
     /// Sent a piece at a time from the file.
-    fn replace_from(&self, path: &str, from: &std::path::Path, _exists: bool) -> Result<String> {
-        use std::io::Read;
+    fn replace_from(&self, path: &str, from: &std::path::Path, exists: bool) -> Result<String> {
         let cant = |e: std::io::Error| DevError::Msg(format!("Can't read {}: {e}", from.display()));
         let mut f = std::fs::File::open(from).map_err(cant)?;
         let size = f.metadata().map_err(cant)?.len();
+        self.replace_reader(path, &mut f, size, exists)
+    }
+
+    fn replace_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        size: u64,
+        _exists: bool,
+    ) -> Result<String> {
         self.put(path, size, |s, tmp, h| {
             let mut buf = vec![0u8; PIECE as usize];
             let mut at = 0u64;
             loop {
-                let n = f.read(&mut buf).map_err(cant)?;
+                let n = match from.read(&mut buf) {
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return err(e.to_string()),
+                };
                 if n == 0 {
                     return Ok(());
                 }
@@ -919,6 +928,10 @@ impl Transport for Sftp {
                 at += n as u64;
             }
         })
+    }
+
+    fn streams(&self) -> bool {
+        true
     }
 
     fn delete(&self, path: &str, is_dir: bool) -> Result<()> {

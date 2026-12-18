@@ -54,7 +54,16 @@ impl Pane {
                             // seen it yet: what's gone isn't shown.
                             crate::palette::timed(|| fsd_find(&ask, 0)).map(
                                 |((mut found, next), took)| {
-                                    found.retain(|e| platform::native(&e.path).exists());
+                                    // A disk that isn't connected keeps its files.
+                                    let mut away = None;
+                                    found.retain(|e| {
+                                        platform::native(&e.path).exists()
+                                            || crate::offline::holding(
+                                                away.get_or_insert_with(crate::offline::disks),
+                                                &e.path,
+                                            )
+                                            .is_some()
+                                    });
                                     (found, next, took)
                                 },
                             )

@@ -288,6 +288,7 @@ impl Ferry {
             last: self.last.clone(),
             session: Some(self.snapshot(String::new(), cx)),
             workspaces: self.workspaces.clone(),
+            searches: self.searches.clone(),
             unfinished: self.unfinished(),
             warning: None,
         }

@@ -45,6 +45,9 @@ pub struct Saved {
     /// Named workspaces, opened from the sidebar.
     #[serde(default)]
     pub workspaces: Vec<Workspace>,
+    /// Searches of the computer kept in the sidebar, run again when opened.
+    #[serde(default)]
+    pub searches: Vec<SavedSearch>,
     /// Copies and moves between the computer's folders not finished when Ferry quit, offered
     /// again at launch.
     #[serde(default)]
@@ -62,6 +65,13 @@ pub struct KnownDevice {
     pub name: String,
     /// How it was last connected: "adb", "mtp" or "iphone".
     pub transport: String,
+}
+
+/// A search of the computer with fsd, kept in the sidebar: its name there and its query.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearch {
+    pub name: String,
+    pub query: String,
 }
 
 /// The panes' tabs and which one each shows: the session, or a named workspace.
@@ -272,6 +282,10 @@ mod tests {
             last: [("0|adb:Pixel 7".to_string(), "/sdcard/DCIM".to_string())].into(),
             session: None,
             workspaces: vec![],
+            searches: vec![crate::store::SavedSearch {
+                name: "Big videos".into(),
+                query: "ext:mp4;mov size:>1gb".into(),
+            }],
             unfinished: vec![crate::pane::Again {
                 src: "pc".into(),
                 paths: vec!["/C:/Users/me/Photos/a.jpg".into()],

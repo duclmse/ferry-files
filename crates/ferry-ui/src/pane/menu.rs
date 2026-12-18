@@ -1004,6 +1004,26 @@ impl Pane {
                 Box::new(crate::app::FindDupes),
                 cx,
             )));
+            if self.src == "pc" && !self.is_search() {
+                parts.push(Some(item(
+                    "m-space",
+                    Icon::Drive,
+                    "What takes space here",
+                    "",
+                    !ferry_core::inside::is_inside(&self.path),
+                    Box::new(crate::app::ShowSpace),
+                    cx,
+                )));
+                parts.push(Some(item(
+                    "m-changes",
+                    Icon::History,
+                    "What changed here",
+                    "",
+                    !ferry_core::inside::is_inside(&self.path),
+                    Box::new(crate::app::ShowChanges),
+                    cx,
+                )));
+            }
             parts.push(Some(item(
                 "m-import",
                 Icon::ArrowDown,

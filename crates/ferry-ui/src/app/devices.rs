@@ -109,9 +109,10 @@ impl Ferry {
                     } else {
                         connect::look_unplugged(&st)
                     };
-                    (d, connect::connections(&st))
+                    (d, connect::connections(&st), crate::offline::disks())
                 })
                 .await;
+            let (found, offline) = ((found.0, found.1), found.2);
             let Ok((shares, auto)) =
                 this.update(cx, |this, cx| (this.share_addrs(), prefs(cx).auto_connect))
             else {
@@ -127,12 +128,14 @@ impl Ferry {
             };
             // Nothing is drawn again when nothing changed (a disconnection is always acted on).
             // `found` reads the automatic connecting choice too: turning it on acts on what is listed.
-            let now = format!("{:?}", (&found.0, &found.1, &mounts, auto));
+            let now = format!("{:?}", (&found.0, &found.1, &mounts, auto, &offline));
             let changed = now != last || !found.0.gone.is_empty();
             last = now;
             let Ok(active) = this.update(cx, |this, cx| {
                 if changed {
                     this.mounts = mounts;
+                    cx.set_global(crate::offline::Known(offline.clone()));
+                    this.offline = offline;
                     this.found(found.0, found.1, cx);
                 }
                 this.plugged_in(std::mem::take(&mut plugged), cx);
@@ -285,6 +288,41 @@ impl Ferry {
         }
     }
 
+    /// Imports the photos in phone `id`'s camera folders into Pictures, as Import photos would.
+    fn import_on_connect(&mut self, id: String, label: String, cx: &mut Context<Self>) {
+        let Ok(dev) = self.st.source(Some(&id)) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let dirs = cx
+                .background_executor()
+                .spawn(async move { ferry_core::import::camera_dirs(&dev) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let to = (
+                    "pc".to_string(),
+                    ferry_core::device::join(&crate::places::home(), "Pictures"),
+                    this.st.pc.label(),
+                );
+                let saved = prefs(cx).import_pattern;
+                let pattern = crate::import::PATTERNS
+                    .iter()
+                    .find(|p| p.0 == saved)
+                    .map_or("y/m", |p| p.0);
+                for d in dirs {
+                    this.import(
+                        (id.clone(), d, label.clone()),
+                        to.clone(),
+                        pattern,
+                        false,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Remembers the phones connected now, so they're listed once they're unplugged.
     pub(super) fn note_known(&mut self, cx: &mut Context<Self>) {
         let mut known = self.known.clone();
@@ -380,6 +418,9 @@ impl Ferry {
                             }
                         }
                         this.go_device(&info.id, info.default_dir.clone(), cx);
+                        if prefs(cx).auto_import {
+                            this.import_on_connect(info.id.clone(), info.label.clone(), cx);
+                        }
                     }
                     Err(e) => {
                         if let Some(v) = this.wifi_view.as_ref().and_then(|v| v.upgrade()) {

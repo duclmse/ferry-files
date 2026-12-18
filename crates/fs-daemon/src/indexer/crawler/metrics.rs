@@ -1,12 +1,20 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-pub use fs_protocol::ipc_protocol::{Notice, RootState};
+pub use fs_protocol::ipc_protocol::{Change, ChangeKind, Notice, RootState};
 
 /// Notices a subscriber may fall behind by before it is told it lagged.
 const NOTICE_BACKLOG: usize = 256;
+
+/// Changes kept for `Changes` requests; the oldest go first. Kept in memory
+/// only, a few MB at most.
+const CHANGES_KEPT: usize = 20_000;
+
+/// A file saved again within this many seconds is one change, not one per
+/// save: editors and downloads write the same file over and over.
+const SAME_CHANGE_SECS: u64 = 60;
 
 // ---------------------------------------------------------------------------
 // IndexMetrics
@@ -26,6 +34,8 @@ pub struct IndexMetrics {
     /// What changed, for subscribers (`subscribe`). Sending never waits: a
     /// subscriber that falls behind loses the oldest and is told so.
     notices: tokio::sync::broadcast::Sender<Notice>,
+    /// The changes applied since the daemon started, oldest first.
+    changes: std::sync::Mutex<VecDeque<Change>>,
 }
 
 struct Root {
@@ -107,6 +117,104 @@ impl IndexMetrics {
         self.notices.subscribe()
     }
 
+    /// Keeps `events` as changes, before they are applied: `indexed` says
+    /// whether the index has a path yet, so a file the watcher says was
+    /// modified but that is new (FSEvents names a rename's new name so) is
+    /// kept as added. A folder's own modification (an entry added or removed
+    /// in it) is left out: that entry's change says it. Blocking: it looks
+    /// at the files `Modified` names.
+    pub fn record_changes(&self, events: &[IndexEvent], indexed: impl Fn(&Path) -> bool) {
+        let secs = unix_now();
+        let mut got: Vec<Change> = Vec::new();
+        for e in events {
+            let (kind, path, to) = match e {
+                IndexEvent::Created(p) => (ChangeKind::Created, p, None),
+                IndexEvent::Deleted(p) => (ChangeKind::Deleted, p, None),
+                IndexEvent::Renamed { from, to } => (ChangeKind::Renamed, from, Some(to)),
+                IndexEvent::Modified(p) => match std::fs::symlink_metadata(p) {
+                    Ok(m) if m.is_dir() => continue,
+                    Ok(_) if indexed(p) => (ChangeKind::Modified, p, None),
+                    Ok(_) => (ChangeKind::Created, p, None),
+                    // FSEvents may say a deleted file was modified.
+                    Err(_) => (ChangeKind::Deleted, p, None),
+                },
+                IndexEvent::ArchiveModified(_) | IndexEvent::ArchiveDeleted(_) => continue,
+            };
+            got.push(Change {
+                secs,
+                kind,
+                path: path.to_string_lossy().into_owned(),
+                to: to.map(|t| t.to_string_lossy().into_owned()),
+            });
+        }
+        let Ok(mut kept) = self.changes.lock() else {
+            return;
+        };
+        for c in got {
+            if c.kind == ChangeKind::Modified {
+                let n = kept.len();
+                let last = kept
+                    .iter()
+                    .rev()
+                    .take(64)
+                    .position(|k| k.path == c.path)
+                    .map(|j| n - 1 - j);
+                let again = last.filter(|&i| {
+                    let k = &kept[i];
+                    matches!(k.kind, ChangeKind::Modified | ChangeKind::Created)
+                        && c.secs.saturating_sub(k.secs) < SAME_CHANGE_SECS
+                });
+                if let Some(i) = again {
+                    // Moved to the end with its new time, so the list stays
+                    // in order; a file just added stays added.
+                    if let Some(mut k) = kept.remove(i) {
+                        k.secs = c.secs;
+                        kept.push_back(k);
+                    }
+                    continue;
+                }
+            }
+            if kept.len() == CHANGES_KEPT {
+                kept.pop_front();
+            }
+            kept.push_back(c);
+        }
+    }
+
+    /// The changes kept in `dir` and under it (a rename counts where it
+    /// started or ended), newest first, at most `limit`, those `shows`
+    /// allows.
+    pub fn changes_under(
+        &self,
+        dir: &str,
+        limit: usize,
+        shows: impl Fn(&str) -> bool,
+    ) -> Vec<Change> {
+        let Ok(kept) = self.changes.lock() else {
+            return vec![];
+        };
+        let dir = Path::new(dir);
+        let inside = |p: &str| Path::new(p).starts_with(dir) && shows(p);
+        kept.iter()
+            .rev()
+            .filter(|c| inside(&c.path) || c.to.as_deref().is_some_and(inside))
+            .take(limit)
+            .map(|c| {
+                let mut c = c.clone();
+                // A rename into or out of a folder not shown names only the
+                // side that is.
+                if !shows(&c.path) {
+                    c.kind = ChangeKind::Created;
+                    c.path = c.to.take().unwrap_or_default();
+                } else if c.to.as_deref().is_some_and(|t| !shows(t)) {
+                    c.kind = ChangeKind::Deleted;
+                    c.to = None;
+                }
+                c
+            })
+            .collect()
+    }
+
     /// Forgets the state of watch paths that are no longer listed.
     pub fn keep_roots(&self, roots: &[PathBuf]) {
         let keep: Vec<String> = roots
@@ -175,6 +283,7 @@ impl Default for IndexMetrics {
             archives_crawled: AtomicU64::new(0),
             roots: RwLock::new(HashMap::new()),
             notices: tokio::sync::broadcast::channel(NOTICE_BACKLOG).0,
+            changes: std::sync::Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -214,6 +323,77 @@ mod tests {
         assert_eq!(now[1].state, RootState::Pending);
         m.keep_roots(&roots[1..]);
         assert_eq!(m.roots(&roots)[0].state, RootState::Pending);
+    }
+
+    #[test]
+    fn changes_are_kept_newest_first_by_folder() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("docs");
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let elsewhere = tmp.path().join("other/b.txt");
+        let m = IndexMetrics::default();
+        let known = |p: &Path| p != dir.join("new.txt");
+        m.record_changes(
+            &[
+                IndexEvent::Created(file.clone()),
+                IndexEvent::Modified(dir.clone()),
+                IndexEvent::Modified(file.clone()),
+                IndexEvent::Created(elsewhere.clone()),
+            ],
+            known,
+        );
+        m.record_changes(
+            &[
+                IndexEvent::Modified(file.clone()),
+                IndexEvent::Modified(dir.join("gone.txt")),
+                IndexEvent::Renamed {
+                    from: dir.join("old.txt"),
+                    to: elsewhere.clone(),
+                },
+            ],
+            known,
+        );
+        std::fs::write(dir.join("new.txt"), b"y").unwrap();
+        m.record_changes(&[IndexEvent::Modified(dir.join("new.txt"))], known);
+        let d = dir.to_string_lossy().into_owned();
+        let got = m.changes_under(&d, 10, |_| true);
+        let kinds: Vec<ChangeKind> = got.iter().map(|c| c.kind).collect();
+        // The folder's own modification is left out, the file saved again is
+        // its one change, and one not indexed yet that the watcher calls
+        // modified is added.
+        assert_eq!(
+            kinds,
+            [
+                ChangeKind::Created,
+                ChangeKind::Renamed,
+                ChangeKind::Deleted,
+                ChangeKind::Created
+            ]
+        );
+        assert_eq!(got[0].path, dir.join("new.txt").to_string_lossy());
+        assert_eq!(got[3].path, file.to_string_lossy());
+        // Saved again, it moves up as the newest, still added; but not
+        // across its deletion.
+        m.record_changes(&[IndexEvent::Modified(file.clone())], known);
+        let got = m.changes_under(&d, 10, |_| true);
+        assert_eq!((got.len(), got[0].kind), (4, ChangeKind::Created));
+        assert_eq!(got[0].path, file.to_string_lossy());
+        m.record_changes(&[IndexEvent::Deleted(file.clone())], known);
+        m.record_changes(&[IndexEvent::Modified(file.clone())], known);
+        assert_eq!(m.changes_under(&d, 10, |_| true).len(), 6);
+        assert_eq!(m.changes_under(&d, 1, |_| true).len(), 1);
+        let other = tmp.path().join("other").to_string_lossy().into_owned();
+        assert_eq!(m.changes_under(&other, 10, |_| true).len(), 2);
+        // A rename out of a folder not shown is where it ended up.
+        let hidden = d.clone();
+        let got = m.changes_under(&other, 10, |p| !Path::new(p).starts_with(&hidden));
+        assert_eq!(got[0].kind, ChangeKind::Created);
+        assert_eq!(
+            (got[0].path.as_str(), got[0].to.as_ref()),
+            (elsewhere.to_str().unwrap(), None)
+        );
     }
 
     #[tokio::test]
@@ -257,7 +437,7 @@ mod tests {
 // IndexEvent
 // ---------------------------------------------------------------------------
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum IndexEvent {
     Created(PathBuf),
     Modified(PathBuf),
