@@ -514,6 +514,18 @@ pub fn word_toggle(
         .child(word_button_in(id, None, label, false, fg, t, on_click))
 }
 
+/// [`word_button`] beside a text box (Browse…): in a row whose items stretch (no
+/// `items_center`), it's as tall as the box.
+pub fn field_button(
+    id: impl Into<ElementId>,
+    i: Option<Icon>,
+    label: impl Into<SharedString>,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    word_button_in(id, i, label, false, t.text, t, on_click).h_auto()
+}
+
 /// [`word_button`] as wide as what it's in, its words in the middle: Load more under a list.
 pub fn wide_word_button(
     id: impl Into<ElementId>,
@@ -1040,5 +1052,53 @@ mod submenu_tests {
         assert_eq!(state(chevron, false), (true, 1));
         // Its click isn't the item's.
         assert_eq!(state(chevron, true), (true, 1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text_field::TextField;
+    use gpui::{Context, Entity, Render};
+
+    struct Row(Entity<TextField>);
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .debug_selector(|| "box".into())
+                        .child(self.0.clone()),
+                )
+                .child(field_button(
+                    "browse",
+                    Some(Icon::Folder),
+                    "Browse…",
+                    theme(cx),
+                    |_, _, _| {},
+                ))
+        }
+    }
+
+    /// Browse… beside a text box is as tall as the box, not a button's usual height.
+    #[gpui::test]
+    fn a_field_button_is_as_tall_as_its_box(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        let (_row, cx) = cx.add_window_view(|_, cx| Row(cx.new(|cx| TextField::new("", 0..0, cx))));
+        cx.run_until_parked();
+        let mut h = |id: &'static str| f32::from(cx.debug_bounds(id).unwrap().size.height);
+        let (b, f) = (h("word-Browse…"), h("box"));
+        assert!((b - f).abs() < 0.5, "button {b}, box {f}");
     }
 }

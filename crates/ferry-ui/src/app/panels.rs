@@ -1,4 +1,4 @@
-//! The panels shown in place of the panes, and Settings: Databases, Run script, Find duplicates, Import photos, Rename several.
+//! The panels shown in place of the panes, and Settings and the database connection dialog: Run script, Find duplicates, Import photos, Rename several.
 
 use super::*;
 
@@ -83,7 +83,7 @@ impl Ferry {
             use crate::db::connect::ConnectEvent as E;
             match ev {
                 E::Close => {
-                    this.panel = None;
+                    this.db_form = None;
                     cx.notify();
                 }
                 E::Kept(list) => {
@@ -99,7 +99,7 @@ impl Ferry {
                     driver,
                     saved,
                 } => {
-                    this.panel = None;
+                    this.db_form = None;
                     // Connected again after losing it: in the pane that showed it.
                     let pane = this
                         .dbs
@@ -120,7 +120,8 @@ impl Ferry {
                 }
             }
         });
-        self.show_panel(v.into(), sub, cx);
+        self.db_form = Some((v, sub));
+        cx.notify();
         self.tool("developer");
     }
 

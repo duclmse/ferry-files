@@ -675,10 +675,7 @@ impl Ferry {
             return;
         }
         self.keep_dbs(list.clone(), cx);
-        let shown = self
-            .panel
-            .as_ref()
-            .and_then(|p| p.view().downcast::<crate::db::connect::ConnectView>().ok());
+        let shown = self.db_form.as_ref().map(|f| f.0.clone());
         if let Some(v) = shown {
             v.update(cx, |v, cx| v.forgot(i, list, cx));
         }

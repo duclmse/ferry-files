@@ -458,6 +458,8 @@ pub struct Ferry {
     mounts: Vec<SmbMount>,
     /// The form adding or changing a connection (with the id it changes), when it's open.
     form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
+    /// The database connection dialog, when it's open.
+    db_form: Option<(Entity<crate::db::connect::ConnectView>, Subscription)>,
     /// Favourite folders on the computer, as app paths.
     favs: Vec<String>,
     /// The sidebar is shown (File browser, ⌘1, hides it).
@@ -830,6 +832,7 @@ impl Ferry {
             server_state: HashMap::new(),
             mounts: vec![],
             form: None,
+            db_form: None,
             favs: saved.favs,
             sidebar_on: true,
             panel: None,
@@ -1393,6 +1396,21 @@ impl Render for Ferry {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .bg(t.veil)
+                        .child(form),
+                )
+            })
+            .when_some(self.db_form.as_ref().map(|f| f.0.clone()), |d, form| {
+                d.child(
+                    div()
+                        .id("db-form-layer")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_4()
                         .bg(t.veil)
                         .child(form),
                 )
