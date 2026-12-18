@@ -864,6 +864,11 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) -> 
                     for child in records_under(&path, &excl) {
                         batch.upsert(child);
                         batch.spent.walked += 1;
+                        // A folder of a whole volume (a disk image, macOS's
+                        // update volume) held at once was 600 MB.
+                        if batch.changes.len() >= WALK_CHUNK {
+                            batch.flush(cfg, stores);
+                        }
                     }
                     log_if_slow(start, "walked unseen folder", &record.path);
                     batch.spent.walk += start.elapsed();
@@ -1289,26 +1294,30 @@ pub(crate) fn remove_archive(store: &FileStore, tantivy: &TantivyStore, path: &s
     }
 }
 
-/// Everything under `dir`, as the crawl would record it.
-fn records_under(dir: &Path, excl: &Arc<ExclusionEngine>) -> Vec<FileRecord> {
+/// How many walked entries are held before they're stored: a folder of a
+/// whole volume shouldn't be held whole.
+#[cfg(not(test))]
+const WALK_CHUNK: usize = 10_000;
+#[cfg(test)]
+const WALK_CHUNK: usize = 3;
+
+/// Everything under `dir`, as the crawl would record it, as it's walked.
+fn records_under(dir: &Path, excl: &Arc<ExclusionEngine>) -> impl Iterator<Item = FileRecord> {
     let prune = Arc::clone(excl);
     let walker = super::walk_builder(dir)
         .filter_entry(move |e| !prune.should_exclude(e.path(), is_hidden_name(e.path())))
         .build();
-    walker
-        .skip(1)
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let meta = entry.metadata().ok()?;
-            let path = entry.path();
-            Some(build_file_record(
-                path,
-                &meta,
-                is_hidden_name(path),
-                unix_now(),
-            ))
-        })
-        .collect()
+    walker.skip(1).filter_map(|entry| {
+        let entry = entry.ok()?;
+        let meta = entry.metadata().ok()?;
+        let path = entry.path();
+        Some(build_file_record(
+            path,
+            &meta,
+            is_hidden_name(path),
+            unix_now(),
+        ))
+    })
 }
 
 pub async fn process_event(
@@ -1363,26 +1372,27 @@ pub async fn process_event(
                 let Ok(meta) = std::fs::metadata(&to) else {
                     return;
                 };
-                let mut moved = vec![build_file_record(
-                    &to,
-                    &meta,
-                    is_hidden_name(&to),
-                    unix_now(),
-                )];
+                let top = build_file_record(&to, &meta, is_hidden_name(&to), unix_now());
                 // A directory rename is one event: nothing is reported for
                 // its contents, which now live under the new name.
-                if meta.is_dir() {
-                    match &excl {
-                        Ok(excl) => moved.extend(records_under(&to, excl)),
-                        Err(e) => tracing::warn!("rename: exclusions: {e}"),
+                let under: Box<dyn Iterator<Item = FileRecord>> = match &excl {
+                    Ok(excl) if meta.is_dir() => Box::new(records_under(&to, excl)),
+                    Ok(_) => Box::new(std::iter::empty()),
+                    Err(e) => {
+                        tracing::warn!("rename: exclusions: {e}");
+                        Box::new(std::iter::empty())
                     }
-                }
-                if let Err(e) = store.upsert_files(&moved) {
-                    tracing::warn!("rename upsert under {}: {e}", to.display());
-                    return;
-                }
-                for record in &moved {
-                    side_work.run(record);
+                };
+                let mut moved = std::iter::once(top).chain(under).peekable();
+                while moved.peek().is_some() {
+                    let chunk: Vec<FileRecord> = moved.by_ref().take(WALK_CHUNK).collect();
+                    if let Err(e) = store.upsert_files(&chunk) {
+                        tracing::warn!("rename upsert under {}: {e}", to.display());
+                        return;
+                    }
+                    for record in &chunk {
+                        side_work.run(record);
+                    }
                 }
             })
             .await

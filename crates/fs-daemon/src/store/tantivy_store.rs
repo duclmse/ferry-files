@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, RwLock, RwLockReadGuard};
 
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
@@ -36,8 +36,10 @@ pub struct TantivyStore {
     index: Index,
     reader: IndexReader,
     /// Adds and deletes share the writer, which takes them from any thread;
-    /// only a commit needs it to itself.
-    writer: RwLock<IndexWriter>,
+    /// only a commit needs it to itself. Made on the first add: its indexing
+    /// threads and memory are wasted on a daemon that indexes no content,
+    /// the usual case.
+    writer: RwLock<Option<IndexWriter>>,
     /// Makes an upsert's delete and add one step for its path, so two
     /// upserts of the same path cannot leave both documents.
     path_locks: [Mutex<()>; PATH_LOCKS],
@@ -87,13 +89,10 @@ impl TantivyStore {
             .try_into()
             .map_err(AppError::Tantivy)?;
 
-        // 128 MB writer heap
-        let writer = index.writer(128 * 1024 * 1024).map_err(AppError::Tantivy)?;
-
         Ok(Self {
             index,
             reader,
-            writer: RwLock::new(writer),
+            writer: RwLock::new(None),
             path_locks: std::array::from_fn(|_| Mutex::new(())),
             dirty: std::sync::atomic::AtomicBool::new(false),
             unseen: Mutex::new(Unseen::default()),
@@ -110,10 +109,10 @@ impl TantivyStore {
     pub fn upsert(&self, record: &FileRecord, content: Option<&str>) -> Result<()> {
         let term = tantivy::Term::from_field_text(self.f_path, &record.path);
         let _path = self.lock_path(&record.path)?;
-        let w = self
-            .writer
-            .read()
-            .map_err(|e| AppError::Index(e.to_string()))?;
+        let guard = self.writer_made()?;
+        let w = guard
+            .as_ref()
+            .ok_or_else(|| AppError::Index("no index writer".into()))?;
 
         if self.may_hold(&record.path, &term)? {
             w.delete_term(term);
@@ -148,10 +147,10 @@ impl TantivyStore {
         if !self.may_hold(path, &term)? {
             return Ok(());
         }
-        let w = self
-            .writer
-            .read()
-            .map_err(|e| AppError::Index(e.to_string()))?;
+        let guard = self.writer_made()?;
+        let w = guard
+            .as_ref()
+            .ok_or_else(|| AppError::Index("no index writer".into()))?;
         w.delete_term(term);
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
@@ -183,10 +182,6 @@ impl TantivyStore {
         let pattern = format!("{}([/\\\\].*)?", regex::escape(dir));
         let query = tantivy::query::RegexQuery::from_pattern(&pattern, self.f_path)
             .map_err(AppError::Tantivy)?;
-        let w = self
-            .writer
-            .read()
-            .map_err(|e| AppError::Index(e.to_string()))?;
         let empty = self
             .unseen
             .lock()
@@ -196,9 +191,36 @@ impl TantivyStore {
         if empty {
             return Ok(());
         }
+        let guard = self.writer_made()?;
+        let w = guard
+            .as_ref()
+            .ok_or_else(|| AppError::Index("no index writer".into()))?;
         w.delete_query(Box::new(query)).map_err(AppError::Tantivy)?;
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// The writer, made if this is the first change. Two threads keep up
+    /// with content extraction, which is far slower than indexing its text.
+    fn writer_made(&self) -> Result<RwLockReadGuard<'_, Option<IndexWriter>>> {
+        let poisoned = |e: String| AppError::Index(e);
+        {
+            let w = self.writer.read().map_err(|e| poisoned(e.to_string()))?;
+            if w.is_some() {
+                return Ok(w);
+            }
+        }
+        {
+            let mut w = self.writer.write().map_err(|e| poisoned(e.to_string()))?;
+            if w.is_none() {
+                *w = Some(
+                    self.index
+                        .writer_with_num_threads(2, 128 * 1024 * 1024)
+                        .map_err(AppError::Tantivy)?,
+                );
+            }
+        }
+        self.writer.read().map_err(|e| poisoned(e.to_string()))
     }
 
     fn lock_path(&self, path: &str) -> Result<std::sync::MutexGuard<'_, ()>> {
@@ -229,6 +251,9 @@ impl TantivyStore {
             .writer
             .write()
             .map_err(|e| AppError::Index(e.to_string()))?;
+        let Some(w) = w.as_mut() else {
+            return Ok(());
+        };
         w.commit().map_err(AppError::Tantivy)?;
         // Upserts wait for the writer, so nothing was added meanwhile.
         let mut unseen = self
@@ -446,6 +471,20 @@ mod tests {
         store.remove("/never/indexed.rs").unwrap();
         store.remove_under("/never").unwrap();
         assert!(!store.commit_if_changed().unwrap());
+    }
+
+    #[test]
+    fn no_writer_is_made_until_something_is_added() {
+        let store = make_store();
+        store.remove("/never/indexed.rs").unwrap();
+        store.remove_under("/never").unwrap();
+        store.commit().unwrap();
+        assert!(store.writer.read().unwrap().is_none());
+        store
+            .upsert(&sample_record("/a/b.txt"), Some("hello"))
+            .unwrap();
+        assert!(store.writer.read().unwrap().is_some());
+        assert!(store.commit_if_changed().unwrap());
     }
 
     #[test]

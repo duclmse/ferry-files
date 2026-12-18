@@ -40,9 +40,10 @@ log_dir = "/Users/<you>/Library/Logs/fs"
 # ── Store ─────────────────────────────────────────────────────────────────────
 
 [store]
-# Seconds between index.fsid saves while files change, so a crash
-# does not cost a full crawl. 0 saves only on clean shutdown.
-snapshot_interval_secs = 300
+# Seconds between index.fsid saves after many changes (an hour, or this
+# if longer, after a few), so a crash does not cost a full crawl. 0 saves
+# only on clean shutdown.
+snapshot_interval_secs = 600
 
 # ── Exclusions ────────────────────────────────────────────────────────────────
 
@@ -109,11 +110,20 @@ path_patterns = [
     "/System/Library/**",
     "/System/iOSSupport/**",
     "/System/Volumes/Preboot/**",
+    # A copy of the system volume that software updates mount and unmount
+    "/System/Volumes/Update/**",
+    "/System/Volumes/VM/**",
     "/Library/Developer/**",
     "/Applications/Xcode*.app/**",
     "/opt/homebrew/**",
     "/usr/local/**",
     "/private/var/folders/**",
+    # The system's own databases, which change all day and night
+    "**/Library/Metadata/CoreSpotlight/**",
+    "**/Library/Biome/**",
+    "**/Library/DuetExpertCenter/**",
+    "**/Library/IntelligencePlatform/**",
+    "/private/var/db/**",
 ]
 
 # Skip dot-files and dot-directories (e.g. .ssh, .config).

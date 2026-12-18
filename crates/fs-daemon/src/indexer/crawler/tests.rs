@@ -404,6 +404,69 @@ async fn an_unseen_folder_under_an_unindexed_parent_is_not_walked() {
     assert!(stores.store.get_by_path(&child).unwrap().is_none());
 }
 
+/// A folder of eleven entries, more than `WALK_CHUNK`, and their paths.
+fn eleven_under(dir: &std::path::Path) -> Vec<String> {
+    let mut paths = Vec::new();
+    for d in ["a", "b"] {
+        let sub = dir.join(d);
+        std::fs::create_dir_all(&sub).unwrap();
+        paths.push(sub.to_string_lossy().into_owned());
+        for i in 0..4 {
+            let f = sub.join(format!("{i}.txt"));
+            std::fs::write(&f, b"x").unwrap();
+            paths.push(f.to_string_lossy().into_owned());
+        }
+    }
+    let f = dir.join("top.txt");
+    std::fs::write(&f, b"x").unwrap();
+    paths.push(f.to_string_lossy().into_owned());
+    paths
+}
+
+#[tokio::test]
+async fn an_unseen_folder_bigger_than_a_chunk_is_stored_whole() {
+    let data = TempDir::new().unwrap();
+    let watch = TempDir::new().unwrap();
+    let cfg = make_config(watch.path()).read().await.clone();
+    let stores = stores(&data);
+    let new = watch.path().join("new");
+    let paths = eleven_under(&new);
+    apply_file_events(vec![IndexEvent::Created(new.clone())], &cfg, &stores);
+    for p in paths.iter().chain([&new.to_string_lossy().into_owned()]) {
+        assert!(stores.store.get_by_path(p).unwrap().is_some(), "{p}");
+    }
+}
+
+#[tokio::test]
+async fn a_moved_folder_bigger_than_a_chunk_is_stored_whole() {
+    let data = TempDir::new().unwrap();
+    let watch = TempDir::new().unwrap();
+    let config = make_config(watch.path());
+    let store = make_store(&data);
+    let from = watch.path().join("from");
+    let to = watch.path().join("to");
+    eleven_under(&from);
+    std::fs::rename(&from, &to).unwrap();
+    process_event(
+        IndexEvent::Renamed {
+            from: from.clone(),
+            to: to.clone(),
+        },
+        config,
+        store.clone(),
+        make_tantivy(&data),
+        IndexMetrics::new(),
+        Arc::new(ArchiveRegistry::disabled()),
+    )
+    .await;
+    for p in eleven_under(&to)
+        .iter()
+        .chain([&to.to_string_lossy().into_owned()])
+    {
+        assert!(store.get_by_path(p).unwrap().is_some(), "{p}");
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_folder_marked_swept_is_not_swept_again_soon() {

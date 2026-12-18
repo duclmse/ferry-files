@@ -231,6 +231,12 @@ impl MemoryStore {
     /// Saves only if an entry changed since the last save. Metadata alone
     /// does not count: the change-log position moves every minute even on an
     /// idle tree, and an older position only means replaying an empty range.
+    /// Entry changes since the last save (each change counted once).
+    pub fn changes_since_save(&self) -> u64 {
+        let current = self.read_state().revision();
+        current.abs_diff(self.saved_revision.load(Ordering::Acquire))
+    }
+
     pub fn flush_if_changed(&self, data_dir: &Path) -> Result<bool> {
         let current = self.read_state().revision();
         if current == self.saved_revision.load(Ordering::Acquire) {

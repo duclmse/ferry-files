@@ -583,6 +583,11 @@ impl FileStore {
         self.0.flush_to_disk(data_dir)
     }
 
+    /// Entry changes since the index was last saved.
+    pub fn changes_since_save(&self) -> u64 {
+        self.0.changes_since_save()
+    }
+
     /// Saves the index if an entry changed since its last save; returns
     /// whether it saved.
     pub fn flush_if_changed(&self, data_dir: &Path) -> Result<bool> {

@@ -316,17 +316,29 @@ const USUAL_SKIP: &[&str] = &[
 
 /// On a Mac, also the system's own files and developer tools, which a watch path of `/` reaches:
 /// half of a whole disk's 3.7 million entries, kept in memory by fsd, and the temporary files
-/// whose churn kept it busy.
+/// and system databases whose churn kept it busy.
 #[cfg(target_os = "macos")]
 const MAC_SKIP: &[&str] = &[
     "/System/Library/**",
     "/System/iOSSupport/**",
     "/System/Volumes/Preboot/**",
+    // A copy of the system volume that software updates mount and unmount: 450,000
+    // entries walked, held and dropped again each time.
+    "/System/Volumes/Update/**",
+    "/System/Volumes/VM/**",
     "/Library/Developer/**",
     "/Applications/Xcode*.app/**",
     "/opt/homebrew/**",
     "/usr/local/**",
     "/private/var/folders/**",
+    // The system's own databases, which change all day and night: Spotlight's index, Biome,
+    // Siri's and Apple Intelligence's stores, and /private/var/db. Each change made fsd save its
+    // whole index again.
+    "**/Library/Metadata/CoreSpotlight/**",
+    "**/Library/Biome/**",
+    "**/Library/DuetExpertCenter/**",
+    "**/Library/IntelligencePlatform/**",
+    "/private/var/db/**",
 ];
 
 /// What fsd leaves out unless told otherwise, on this system (`USUAL_SKIP`, and `MAC_SKIP` on a

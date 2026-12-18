@@ -1079,6 +1079,29 @@ fn dupes_by_name_ignore_unique_names() {
 }
 
 #[test]
+fn changes_since_save_counts_entries_changed() {
+    let dir = TempDir::new().unwrap();
+    let store = MemoryStore::new(dir.path()).unwrap();
+    assert_eq!(store.changes_since_save(), 0);
+    for p in ["/a/1.rs", "/a/2.rs", "/a/3.rs"] {
+        store.upsert_file(&sample(p));
+    }
+    // The folder /a is made for them too.
+    assert!(store.changes_since_save() >= 3);
+    let before = store.changes_since_save();
+    store.set_meta("journal_position", "{}");
+    assert_eq!(
+        store.changes_since_save(),
+        before,
+        "metadata isn't a change"
+    );
+    store.flush_to_disk(dir.path()).unwrap();
+    assert_eq!(store.changes_since_save(), 0);
+    store.remove_file("/a/1.rs");
+    assert!(store.changes_since_save() >= 1);
+}
+
+#[test]
 fn flush_if_changed_saves_only_after_an_entry_changes() {
     let dir = TempDir::new().unwrap();
     let store = MemoryStore::new(dir.path()).unwrap();

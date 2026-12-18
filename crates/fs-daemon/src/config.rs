@@ -212,9 +212,9 @@ impl Default for FileListsConfig {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct StoreConfig {
-    /// Seconds between saves of `index.fsid` while files are
-    /// changing, so a crash costs at most this much catch-up rather than a
-    /// full crawl. 0 saves only on clean shutdown.
+    /// Seconds between saves of `index.fsid` after many changes (an hour
+    /// or this, the longer, after a few), so a crash costs catch-up rather
+    /// than a full crawl. 0 saves only on clean shutdown.
     #[serde(default = "default_snapshot_interval")]
     pub snapshot_interval_secs: u64,
     /// Hours between tidies of the index (`indexer::tidy`): entries the

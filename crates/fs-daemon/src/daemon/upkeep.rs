@@ -149,7 +149,25 @@ pub(super) async fn catch_up_roots(
     crawl
 }
 
-/// Saves the memory store periodically so a crash does not cost a full crawl.
+/// Changes that are saved at the next interval rather than waiting for
+/// `QUIET_SAVE`.
+const SAVE_AT_ONCE: u64 = 10_000;
+
+/// The longest a few changes wait to be saved. The change-log position is
+/// saved with the index, so a crash before it loses nothing: the next start
+/// replays the log from there. Each save rewrites the whole index (18 MB for
+/// a million entries) and copies it in memory first: a disk's settings and
+/// databases change a few files all day, which saved it every 5 minutes.
+const QUIET_SAVE: Duration = Duration::from_secs(3600);
+
+/// Whether a save is due, `changes` entry changes and `since` the last one,
+/// with saves every `interval`.
+fn save_due(changes: u64, since: Duration, interval: Duration) -> bool {
+    changes >= SAVE_AT_ONCE || (changes > 0 && since >= QUIET_SAVE.max(interval))
+}
+
+/// Saves the memory store periodically so a crash does not cost a full crawl:
+/// at the interval after many changes, after `QUIET_SAVE` after a few.
 ///
 /// Skipped during a crawl: a half-crawled index is not worth the work and
 /// memory of a save, and the stored change-log position only
@@ -161,6 +179,7 @@ pub(super) async fn keep_snapshot_fresh(
     crawl_active: Arc<AtomicBool>,
     shutdown: CancellationToken,
 ) {
+    let mut last_save = std::time::Instant::now();
     loop {
         let (interval, data_dir) = {
             let c = cfg.read().await;
@@ -173,6 +192,9 @@ pub(super) async fn keep_snapshot_fresh(
             _ = tokio::time::sleep(wait) => {}
         }
         if interval == 0 || crawl_active.load(Ordering::Acquire) {
+            continue;
+        }
+        if !save_due(store.changes_since_save(), last_save.elapsed(), wait) {
             continue;
         }
         let store = Arc::clone(&store);
@@ -191,7 +213,7 @@ pub(super) async fn keep_snapshot_fresh(
         match saved.await {
             Ok(Err(e)) => tracing::warn!("periodic store save: {e}"),
             Err(e) => tracing::warn!("periodic store save: {e}"),
-            Ok(Ok(_)) => {}
+            Ok(Ok(_)) => last_save = std::time::Instant::now(),
         }
     }
 }
@@ -358,5 +380,22 @@ pub(super) async fn keep_file_lists(
             _ = shutdown.cancelled() => return,
             _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_few_changes_wait_and_many_are_saved_at_once() {
+        let five = Duration::from_secs(300);
+        assert!(!save_due(0, QUIET_SAVE * 2, five), "nothing changed");
+        assert!(!save_due(12, five, five), "a few, recently saved");
+        assert!(save_due(12, QUIET_SAVE, five), "a few, saved long ago");
+        assert!(save_due(SAVE_AT_ONCE, five, five), "many");
+        let day = Duration::from_secs(86_400);
+        assert!(!save_due(12, QUIET_SAVE, day), "a longer interval is kept");
+        assert!(save_due(12, day, day));
     }
 }

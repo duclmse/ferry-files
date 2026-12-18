@@ -155,7 +155,9 @@ enum ZidxAction {
     },
 }
 
-#[tokio::main]
+// The runtime only waits on sockets, pipes and timers: CPU work goes to
+// spawn_blocking and rayon. A worker per core was 8 more threads, mostly asleep.
+#[tokio::main(worker_threads = 4)]
 async fn main() {
     let cli = Cli::parse();
 

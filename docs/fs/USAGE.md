@@ -19,6 +19,9 @@ building and testing from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
   - [9. APIs](#9-apis)
     - [9.1 Tokens](#91-tokens)
       - [Signing in with the computer's accounts](#signing-in-with-the-computers-accounts)
+      - [A user of fsd's own](#a-user-of-fsds-own)
+      - [Downloads](#downloads)
+      - [TLS](#tls)
     - [9.2 REST](#92-rest)
     - [9.3 gRPC](#93-grpc)
     - [9.4 IPC](#94-ipc)
@@ -35,13 +38,13 @@ building and testing from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## 1. The pieces
 
-| Crate            | Binary           | What you use it for                                                                                                |
-| ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `fs-daemon`      | `fsd`            | The daemon: crawls the watch paths, follows changes, answers searches over IPC, REST and gRPC, and runs extensions |
-| `fs-cli`         | `fs`             | The command-line client and a terminal UI. It talks to `fsd` over IPC only                                         |
-| `fs-protocol`    | –                | The IPC wire format and client, for programs that talk to `fsd`                                                    |
-| `fs-ext-sftpd`   | `fs-ext-sftpd`   | Extension: serves one folder over SFTP, public-key login only                                                      |
-| `fs-common`      | –                | Logging, error types and the extension protocol, shared by the others                                              |
+| Crate          | Binary         | What you use it for                                                                                                |
+| -------------- | -------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `fs-daemon`    | `fsd`          | The daemon: crawls the watch paths, follows changes, answers searches over IPC, REST and gRPC, and runs extensions |
+| `fs-cli`       | `fs`           | The command-line client and a terminal UI. It talks to `fsd` over IPC only                                         |
+| `fs-protocol`  | –              | The IPC wire format and client, for programs that talk to `fsd`                                                    |
+| `fs-ext-sftpd` | `fs-ext-sftpd` | Extension: serves one folder over SFTP, public-key login only                                                      |
+| `fs-common`    | –              | Logging, error types and the extension protocol, shared by the others                                              |
 
 One config file drives everything. `fsd` reads all of it, `fs` reads only
 `api.ipc_path` from it, and each extension reads its own `[extensions.<name>]`
@@ -69,10 +72,10 @@ To install on another computer, copy the folder (or the zip) there and run the
 `ferry.ps1 install fs` or `./ferry.sh install fs` in it. `-Uninstall` and
 `--uninstall` remove the programs and keep the config and the index.
 
-**Starting it by hand.** `scripts/fsd.ps1 start` and
-`scripts/fsd.sh start` start fsd only if it isn't already running. If fsd is
-installed as a service and stopped, they start the service. Otherwise they start
-`fsd daemon` in the background and wait for it to answer over IPC.
+**Starting it by hand.** `scripts/fsd.ps1 start` and `scripts/fsd.sh start`
+start fsd only if it isn't already running. If fsd is installed as a service and
+stopped, they start the service. Otherwise they start `fsd daemon` in the
+background and wait for it to answer over IPC.
 
 They look for a config in this order:
 
@@ -94,8 +97,8 @@ while fsd was stopped (section 12).
 
 ## 3. Configuration
 
-[`scripts/config.default.toml`](../../scripts/config.default.toml) lists
-every field with its default and a line on what it does. `config.windows.toml`,
+[`scripts/config.default.toml`](../../scripts/config.default.toml) lists every
+field with its default and a line on what it does. `config.windows.toml`,
 `config.macos.toml` and `crates/fs-daemon/config.toml` (Linux) are commented
 examples for each platform.
 
@@ -132,8 +135,8 @@ through fsd instead:
 
 - **Keys** are dotted: `search.default_limit`, `content.extension_limits."*"`. A
   value is TOML (`200`, `true`, `"text"`, `["zip"]`); other text is taken as a
-  string, so `fs config set watcher.backend notify` works. `get` with a key the file
-  doesn't set shows the default.
+  string, so `fs config set watcher.backend notify` works. `get` with a key the
+  file doesn't set shows the default.
 - **Checked first.** A change that doesn't parse or validate changes nothing.
   Otherwise fsd writes the file in place, keeping its comments, layout and
   permissions, and runs with the new config.
@@ -141,14 +144,14 @@ through fsd instead:
   crawled and then watched, a removed one is no longer watched. These apply when
   fsd restarts, and a change lists them under `restart` until they match what
   fsd started with again: `data_dir`, `log_dir`, `[archive_service]` and
-  `[watcher]`. The API servers follow their own
-  settings at once: `api.rest_enabled`, `grpc_enabled` and `ipc_enabled` turn
-  one on or off, and a new port, bind, `ipc_path` or `rest_cors_origins` moves
-  it. A port or path it can't listen on is listed under `problems`, and fsd runs
-  on without that API until the next change. A change that turns off or moves
-  the API it came through is still answered there; that API's open connections,
-  `/events` and subscriptions then end. Turning every API off leaves fsd
-  reachable only by restarting it.
+  `[watcher]`. The API servers follow their own settings at once:
+  `api.rest_enabled`, `grpc_enabled` and `ipc_enabled` turn one on or off, and a
+  new port, bind, `ipc_path` or `rest_cors_origins` moves it. A port or path it
+  can't listen on is listed under `problems`, and fsd runs on without that API
+  until the next change. A change that turns off or moves the API it came
+  through is still answered there; that API's open connections, `/events` and
+  subscriptions then end. Turning every API off leaves fsd reachable only by
+  restarting it.
 - **Extensions.** An extension whose `[extensions.<name>]` changed is asked to
   reload (`reload` asks every one). sftpd takes new settings at restart.
 - **Not through the API:** `extensions_dir`, which names the programs fsd runs,
@@ -196,28 +199,30 @@ later in any of these ways:
   second; when the path is back, fsd catches up what changed from its own place
   in the change log, or crawls it alone if it can't. `validate-config` warns
   about such paths.
-- **Disks as they're connected.** With `[disks] watch_new = true`, fsd adds
-  each local disk to the watch paths the first time it's mounted, and crawls
-  it: on macOS the volumes in `/Volumes` (not the system's, which the Finder
-  hides, read-only disk images or network shares), on Linux devices mounted
-  read-write under `/media`, `/run/media` and `/mnt`, on Windows fixed and
-  removable drives but the system's. It looks every 3 seconds. A disk that
-  holds a watch path or lies in one isn't added. Unplugged, it's an offline
-  watch path like any other. `data_dir/disks_seen` lists the disks met, by
-  where they mounted and by their volume's identity (the volume UUID on
-  macOS, the filesystem UUID on Linux, the volume GUID on Windows), so:
+- **Disks as they're connected.** With `[disks] watch_new = true`, fsd adds each
+  local disk to the watch paths the first time it's mounted, and crawls it: on
+  macOS the volumes in `/Volumes` (not the system's, which the Finder hides,
+  read-only disk images or network shares), on Linux devices mounted read-write
+  under `/media`, `/run/media` and `/mnt`, on Windows fixed and removable drives
+  but the system's. It looks every 3 seconds. A disk that holds a watch path or
+  lies in one isn't added. Unplugged, it's an offline watch path like any other.
+  `data_dir/disks_seen` lists the disks met, by where they mounted and by their
+  volume's identity (the volume UUID on macOS, the filesystem UUID on Linux, the
+  volume GUID on Windows), so:
   - a disk whose watch path you removed isn't added again;
-  - a disk that comes back elsewhere (another drive letter, or `/Volumes/Photos
-    1` while another disk named Photos is mounted) has its watch path moved
-    there: the old path's entries go and it's crawled where it is;
-  - another disk mounted where an indexed one was isn't taken for it: that
-    watch path stays offline with its entries, and the newcomer isn't indexed
-    (the log says so) until you remove that watch path. Two disks can't share
-    one watch path, so an indexed disk that comes back where another indexed
-    disk was stays offline too, until it mounts elsewhere.
+  - a disk that comes back elsewhere (another drive letter, or
+    `/Volumes/Photos 1` while another disk named Photos is mounted) has its
+    watch path moved there: the old path's entries go and it's crawled where it
+    is;
+  - another disk mounted where an indexed one was isn't taken for it: that watch
+    path stays offline with its entries, and the newcomer isn't indexed (the log
+    says so) until you remove that watch path. Two disks can't share one watch
+    path, so an indexed disk that comes back where another indexed disk was
+    stays offline too, until it mounts elsewhere.
 
-  A disk without an identity (a filesystem without a UUID) is known by where
-  it mounts alone. Ferry turns it on for the fsd it installs.
+  A disk without an identity (a filesystem without a UUID) is known by where it
+  mounts alone. Ferry turns it on for the fsd it installs.
+
 - **The path.** To add one, it must be an existing folder. `fs watch add .`
   resolves `.` against your current folder; REST and gRPC need an absolute path.
 - **fsd's own folders.** `data_dir`, `log_dir` and the archive sidecar folders
@@ -367,20 +372,20 @@ appear inside `|` or after `!`.
 fsd [--config <file>] <command>      # --config defaults to ./config.toml
 ```
 
-| Command                                | Does                                                                                                                      |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `daemon [--service]`                   | Runs the daemon in the foreground. The service manager passes `--service` for a system service                            |
-| `stop [--wait <secs>]`                 | Stops the daemon that uses this config's data folder, cleanly: it saves its index first. Exit code 3 when none is running |
-| `export-index <file>`                  | Copies the index to a file, to keep or use elsewhere. A running fsd saves it first.                                       |
-| `import-index <file>`                  | Replaces the index with one `export-index` wrote; fsd must be stopped. The old one is kept as `index.fsid.before-import`  |
-| `validate-config`                      | Checks the config, including each extension's section, and prints every problem                                           |
-| `generate-token`                       | Prints a new bearer token, and the digest to put in `api.auth_token_hash`                                                 |
+| Command                                 | Does                                                                                                                                                                                |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `daemon [--service]`                    | Runs the daemon in the foreground. The service manager passes `--service` for a system service                                                                                      |
+| `stop [--wait <secs>]`                  | Stops the daemon that uses this config's data folder, cleanly: it saves its index first. Exit code 3 when none is running                                                           |
+| `export-index <file>`                   | Copies the index to a file, to keep or use elsewhere. A running fsd saves it first.                                                                                                 |
+| `import-index <file>`                   | Replaces the index with one `export-index` wrote; fsd must be stopped. The old one is kept as `index.fsid.before-import`                                                            |
+| `validate-config`                       | Checks the config, including each extension's section, and prints every problem                                                                                                     |
+| `generate-token`                        | Prints a new bearer token, and the digest to put in `api.auth_token_hash`                                                                                                           |
 | `generate-cert [--name N]... [--dir D]` | Writes a self-signed `cert.pem` and `key.pem` (beside the config unless `--dir`) for `--name`s (default `localhost`), and prints the config lines and the fingerprint (section 9.1) |
-| `install-service [--user\|--system]`   | Registers fsd with the service manager and starts it (section 8)                                                          |
-| `uninstall-service [--user\|--system]` | Stops and removes it                                                                                                      |
-| `zidx build <zip> [-o <out>]`          | Builds a `.zidx` index for a ZIP (section 10)                                                                             |
-| `zidx ls <zidx> [path] [-d <depth>]`   | Lists a `.zidx` as a tree                                                                                                 |
-| `zidx stat <zidx> <path>`              | Shows one entry's metadata                                                                                                |
+| `install-service [--user\|--system]`    | Registers fsd with the service manager and starts it (section 8)                                                                                                                    |
+| `uninstall-service [--user\|--system]`  | Stops and removes it                                                                                                                                                                |
+| `zidx build <zip> [-o <out>]`           | Builds a `.zidx` index for a ZIP (section 10)                                                                                                                                       |
+| `zidx ls <zidx> [path] [-d <depth>]`    | Lists a `.zidx` as a tree                                                                                                                                                           |
+| `zidx stat <zidx> <path>`               | Shows one entry's metadata                                                                                                                                                          |
 
 fsd logs JSON lines to `log_dir`, one file per day.
 
@@ -429,8 +434,8 @@ Three APIs serve the same index:
 | gRPC | `127.0.0.1:7701`                        | `api.grpc_enabled` |
 
 Each also needs fsd built with its cargo feature (`ipc`, `http`, `grpc`; all on
-by default). A build without one logs that at startup. Each can be turned on
-and off while fsd runs (`fs config set api.grpc_enabled false`).
+by default). A build without one logs that at startup. Each can be turned on and
+off while fsd runs (`fs config set api.grpc_enabled false`).
 
 ### 9.1 Tokens
 
@@ -440,10 +445,10 @@ fsd generate-token     # prints the token, and the digest for api.auth_token_has
 
 Send it as `Authorization: Bearer <token>` (gRPC: `authorization` metadata).
 
-| `api.auth_mode`      | Needs the token                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `"all"` (default)    | Every REST route but `/health` and the pages, and every gRPC call                                                         |
-| `"writes"`           | REST routes that change files (`/fs/write`, `copy`, `move`, `delete`, `mkdir`), and watch-path changes over REST and gRPC |
+| `api.auth_mode`   | Needs the token                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `"all"` (default) | Every REST route but `/health` and the pages, and every gRPC call                                                         |
+| `"writes"`        | REST routes that change files (`/fs/write`, `copy`, `move`, `delete`, `mkdir`), and watch-path changes over REST and gRPC |
 
 Without `api.auth_token_hash` (and without `api.os_login`, below), the routes
 that need a token are refused (401 or 403, gRPC `UNAUTHENTICATED` or
@@ -468,32 +473,30 @@ os_login  = true
 # admin_group = "fsadmin"  # Unix: members may do what the token may
 ```
 
-Clients then may also send a user name and password of this computer, as
-HTTP Basic (`curl -u ann localhost:7700/search?q=x`; gRPC: `authorization:
-Basic <base64 of user:password>` metadata). PAM checks them on Linux and
-macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
-`user`). The bearer token keeps working alongside.
+Clients then may also send a user name and password of this computer, as HTTP
+Basic (`curl -u ann localhost:7700/search?q=x`; gRPC:
+`authorization: Basic <base64 of user:password>` metadata). PAM checks them on
+Linux and macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a
+local `user`). The bearer token keeps working alongside.
 
 - **Only from this computer, unless fsd uses TLS** (below). Without it, a
-  password from any other address is refused (403) rather than read off
-  the network.
-- **Who may do what.** An administrator (root or a member of
-  `api.admin_group` on Unix, a member of Administrators on Windows) or the
-  account fsd runs as may do what the token may. Any other user may only
-  search, read `/stats`, `/metrics` and `/watch_paths`, and follow `/events`
-  (gRPC: `Search`, `SearchStream`, `GetStats`, `ListWatchPaths`,
-  `Subscribe`); the rest is refused (403, `PERMISSION_DENIED`). Their
-  searches and notices leave out other users' home folders, as IPC does for
-  a system service (section 8).
-- **Checking takes time.** PAM waits after a wrong password, and fsd checks
-  at most 8 passwords at once (503, `UNAVAILABLE` beyond that). A right one
-  is remembered for 5 minutes, so a changed password or a removed
-  administrator right counts after that.
-- **Linux:** PAM's `pam_unix` reads `/etc/shadow`, so fsd must run as root
-  (a system service) to check other users' passwords. `login` may hold
-  rules that need a terminal; if sign-ins fail, make an `/etc/pam.d/fsd`
-  with only the `auth` and `account` lines you want and set
-  `pam_service = "fsd"`.
+  password from any other address is refused (403) rather than read off the
+  network.
+- **Who may do what.** An administrator (root or a member of `api.admin_group`
+  on Unix, a member of Administrators on Windows) or the account fsd runs as may
+  do what the token may. Any other user may only search, read `/stats`,
+  `/metrics` and `/watch_paths`, and follow `/events` (gRPC: `Search`,
+  `SearchStream`, `GetStats`, `ListWatchPaths`, `Subscribe`); the rest is
+  refused (403, `PERMISSION_DENIED`). Their searches and notices leave out other
+  users' home folders, as IPC does for a system service (section 8).
+- **Checking takes time.** PAM waits after a wrong password, and fsd checks at
+  most 8 passwords at once (503, `UNAVAILABLE` beyond that). A right one is
+  remembered for 5 minutes, so a changed password or a removed administrator
+  right counts after that.
+- **Linux:** PAM's `pam_unix` reads `/etc/shadow`, so fsd must run as root (a
+  system service) to check other users' passwords. `login` may hold rules that
+  need a terminal; if sign-ins fail, make an `/etc/pam.d/fsd` with only the
+  `auth` and `account` lines you want and set `pam_service = "fsd"`.
 
 #### A user of fsd's own
 
@@ -504,11 +507,11 @@ http_password_hash = "$argon2id$v=19$m=19456,t=2,p=1$…"
 ```
 
 A user name and password that only fsd knows, for a client that can't keep a
-token: HTTP Basic (`curl -u ferry …`), gRPC's `authorization: Basic …`
-metadata, or the web page's sign-in. It may do what the token may, and is
-taken from any address as the token is, so use TLS (below) off a trusted
-network. The file keeps the password's argon2 hash only; Ferry writes it from
-Settings > Search. The two keys go together.
+token: HTTP Basic (`curl -u ferry …`), gRPC's `authorization: Basic …` metadata,
+or the web page's sign-in. It may do what the token may, and is taken from any
+address as the token is, so use TLS (below) off a trusted network. The file
+keeps the password's argon2 hash only; Ferry writes it from Settings > Search.
+The two keys go together.
 
 #### Downloads
 
@@ -534,77 +537,78 @@ tls_cert = "/etc/fsd/cert.pem"
 tls_key  = "/etc/fsd/key.pem"
 ```
 
-With both set, REST answers over https only and gRPC over TLS only, on the
-same ports; one without the other is a config error. A certificate of your own
-(PEM, any CA) works the same. `generate-cert` never writes over a file, and
-prints the certificate's SHA-256 fingerprint: a client that doesn't know the
-certificate's signer (Ferry's "Trust this server's certificate") should show
-the same one. Tokens and passwords then cross the network encrypted, and
-`api.os_login` takes passwords from other computers. fsd warns at start when
-REST or gRPC is reachable from the network without TLS.
+With both set, REST answers over https only and gRPC over TLS only, on the same
+ports; one without the other is a config error. A certificate of your own (PEM,
+any CA) works the same. `generate-cert` never writes over a file, and prints the
+certificate's SHA-256 fingerprint: a client that doesn't know the certificate's
+signer (Ferry's "Trust this server's certificate") should show the same one.
+Tokens and passwords then cross the network encrypted, and `api.os_login` takes
+passwords from other computers. fsd warns at start when REST or gRPC is
+reachable from the network without TLS.
 
 ### 9.2 REST
 
-| Method and path                                           | Does                                                                             |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `GET /search?q=&limit=&offset=`                           | Search: `{result: [...], total, took_ms, mode}`                                  |
-| `GET /stats`                                              | Index statistics                                                                 |
-| `POST /reindex` `{"full": bool}`                          | Asks for a crawl                                                                 |
-| `GET /file?path=`                                         | One indexed entry's metadata                                                     |
-| `POST /open` `{"path": "..."}`                            | Opens a file on the daemon's machine; for a file inside a ZIP, extracts it first |
-| `GET /watch_paths`                                        | Watch paths, each with its crawl state and entry count                           |
-| `POST /watch_paths` `{"path": "..."}`                     | Adds a watch path (token)                                                        |
-| `DELETE /watch_paths?path=[&forget=true]`                 | Removes one (token); `forget` drops its entries too                              |
-| `GET /config[?key=]`                                      | The config file, or a key's value: `{text, from_file}` (token)                   |
-| `PATCH /config` `{"key", "value"}`, `DELETE /config?key=` | Sets or removes a key (token)                                                    |
-| `PUT /config`, `POST /config/reload`                      | Replaces the file with the body, or applies it after a hand edit (token)         |
-| `GET /metrics`                                            | Archive scheduler metrics, Prometheus text                                       |
-| `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                |
-| `POST /terminal` `{"rows", "cols", "dir"?}`               | A ticket for a shell, where `api.terminal` is on (token): `{ticket}`, good once, for 30 s |
-| `GET /terminal/ws?ticket=`                                | The shell, over a WebSocket: binary messages are what it prints and what is typed; `{"rows", "cols"}` as text resizes it, and it says `{"exit": code}` when it ends |
-| `GET /health`                                             | `{"status": "ok", "sign_in": {…}}`, never needs a token. `sign_in` says how a client signs in |
-| `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
+| Method and path                                           | Does                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /search?q=&limit=&offset=`                           | Search: `{result: [...], total, took_ms, mode}`                                                                                                                                                                                                                                                                                                                                                                               |
+| `GET /stats`                                              | Index statistics                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `POST /reindex` `{"full": bool}`                          | Asks for a crawl                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `GET /file?path=`                                         | One indexed entry's metadata                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `POST /open` `{"path": "..."}`                            | Opens a file on the daemon's machine; for a file inside a ZIP, extracts it first                                                                                                                                                                                                                                                                                                                                              |
+| `GET /watch_paths`                                        | Watch paths, each with its crawl state and entry count                                                                                                                                                                                                                                                                                                                                                                        |
+| `POST /watch_paths` `{"path": "..."}`                     | Adds a watch path (token)                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `DELETE /watch_paths?path=[&forget=true]`                 | Removes one (token); `forget` drops its entries too                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /config[?key=]`                                      | The config file, or a key's value: `{text, from_file}` (token)                                                                                                                                                                                                                                                                                                                                                                |
+| `PATCH /config` `{"key", "value"}`, `DELETE /config?key=` | Sets or removes a key (token)                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `PUT /config`, `POST /config/reload`                      | Replaces the file with the body, or applies it after a hand edit (token)                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /metrics`                                            | Archive scheduler metrics, Prometheus text                                                                                                                                                                                                                                                                                                                                                                                    |
+| `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /terminal` `{"rows", "cols", "dir"?}`               | A ticket for a shell, where `api.terminal` is on (token): `{ticket}`, good once, for 30 s                                                                                                                                                                                                                                                                                                                                     |
+| `GET /terminal/ws?ticket=`                                | The shell, over a WebSocket: binary messages are what it prints and what is typed; `{"rows", "cols"}` as text resizes it, and it says `{"exit": code}` when it ends                                                                                                                                                                                                                                                           |
+| `GET /health`                                             | `{"status": "ok", "sign_in": {…}}`, never needs a token. `sign_in` says how a client signs in                                                                                                                                                                                                                                                                                                                                 |
+| `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed                                                                                                                                                                                 |
 | `GET /fs/zip?path=`                                       | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
-| `GET /fs/drives`                                          | Windows' drives (none elsewhere)                                                 |
-| `GET /fs/volumes`                                         | The disks holding `/` and the watch paths (Windows' drives), each with `path` (its highest folder above them: `/`, `/Users`, `C:\`), `name`, `total_bytes` and `free_bytes` |
-| `PUT /fs/write?path=`                                     | Writes the request body to a new file (token); `&replace=true` writes over one that's there |
-| `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token); `?replace=true` replaces what's at `to` |
-| `DELETE /fs/delete?path=`                                 | Deletes a file or folder (token); `&trash=true` moves it to the Trash of fsd's account instead, refused where there's none |
-| `POST /fs/restore?path=`                                  | Puts back the item last moved to the Trash from `path` (token). On macOS only items this fsd moved since it started; refused if something is at `path` now |
-| `POST /fs/mkdir?path=`                                    | Creates a folder with its parents (token)                                        |
-| `/archive/...`                                            | The archive service, when enabled (section 10)                                   |
+| `GET /fs/drives`                                          | Windows' drives (none elsewhere)                                                                                                                                                                                                                                                                                                                                                                                              |
+| `GET /fs/volumes`                                         | The disks holding `/` and the watch paths (Windows' drives), each with `path` (its highest folder above them: `/`, `/Users`, `C:\`), `name`, `total_bytes` and `free_bytes`                                                                                                                                                                                                                                                   |
+| `PUT /fs/write?path=`                                     | Writes the request body to a new file (token); `&replace=true` writes over one that's there                                                                                                                                                                                                                                                                                                                                   |
+| `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token); `?replace=true` replaces what's at `to`                                                                                                                                                                                                                                                                                                                                             |
+| `DELETE /fs/delete?path=`                                 | Deletes a file or folder (token); `&trash=true` moves it to the Trash of fsd's account instead, refused where there's none                                                                                                                                                                                                                                                                                                    |
+| `POST /fs/restore?path=`                                  | Puts back the item last moved to the Trash from `path` (token). On macOS only items this fsd moved since it started; refused if something is at `path` now                                                                                                                                                                                                                                                                    |
+| `POST /fs/mkdir?path=`                                    | Creates a folder with its parents (token)                                                                                                                                                                                                                                                                                                                                                                                     |
+| `/archive/...`                                            | The archive service, when enabled (section 10)                                                                                                                                                                                                                                                                                                                                                                                |
 
 **Rules for `/fs/*` and progress.**
 
-- `/fs/*` paths must be absolute; `..` is refused.
-  `/fs/read` takes a Windows drive without its slash (`G:`) as its root.
+- `/fs/*` paths must be absolute; `..` is refused. `/fs/read` takes a Windows
+  drive without its slash (`G:`) as its root.
 - Write, copy and move refuse a `to` that's taken with 409 Conflict before they
   start, unless `replace=true` is given: a client asks its user first. A move
   checks in the rename itself on Linux, macOS and Windows, so a file that
   arrives meanwhile isn't replaced either; a copy checks only before it starts.
   A rename that changes only the case of a name is no conflict.
 - Copy, move and delete take `?stream=true` and then report progress as
-  server-sent events: `{processed, total, current, done, error?, bytes_done,
-  bytes_total}`. `processed` counts files; a file of 4 MB or more reports its
-  bytes as it copies, about four times a second.
+  server-sent events:
+  `{processed, total, current, done, error?, bytes_done, bytes_total}`.
+  `processed` counts files; a file of 4 MB or more reports its bytes as it
+  copies, about four times a second.
 
 **Browsers.** A browser may read responses only from origins listed in
-`api.rest_cors_origins`, which is empty by default. Don't use `["*"]`:
-in `"writes"` mode, `/fs/read` and `/fs/zip` need no token.
+`api.rest_cors_origins`, which is empty by default. Don't use `["*"]`: in
+`"writes"` mode, `/fs/read` and `/fs/zip` need no token.
 
-**fsd's page.** Open `http://localhost:7700/` in a browser for a file browser
-on fsd: search with the query language above, folders to open, previews of
-pictures, video, sound, PDFs, text and zips, and bookmarks. Its filter
-button narrows by kind, size and date at once, with or without words typed.
-With the token (Settings in the page, kept in that browser) it also makes
-folders, renames, copies and moves (to a folder picked by browsing, with
-progress), moves to the Trash (with undo) or deletes for good, and uploads (drop files on a
-folder's list). Settings shows the index's counts and can update it. It finds
-by itself whether it talks to fsd or to voidtools Everything's HTTP server,
-whose pages it came from. Its source is `web/` in the repo; `npm run build`
-there writes `crates/fs-daemon/web/index.html`, and `npm run wasm` the
-`logic.wasm` it fetches (fsd's `/logic.wasm`), which fsd builds in. Reading
-and searching need a sign-in too unless `auth_mode` is `"writes"`.
+**fsd's page.** Open `http://localhost:7700/` in a browser for a file browser on
+fsd: search with the query language above, folders to open, previews of
+pictures, video, sound, PDFs, text and zips, and bookmarks. Its filter button
+narrows by kind, size and date at once, with or without words typed. With the
+token (Settings in the page, kept in that browser) it also makes folders,
+renames, copies and moves (to a folder picked by browsing, with progress), moves
+to the Trash (with undo) or deletes for good, and uploads (drop files on a
+folder's list). Settings shows the index's counts and can update it. It finds by
+itself whether it talks to fsd or to voidtools Everything's HTTP server, whose
+pages it came from. Its source is `web/` in the repo; `npm run build` there
+writes `crates/fs-daemon/web/index.html`, and `npm run wasm` the `logic.wasm` it
+fetches (fsd's `/logic.wasm`), which fsd builds in. Reading and searching need a
+sign-in too unless `auth_mode` is `"writes"`.
 
 **A terminal in the page.** Off by default. To turn it on, stop fsd, set it in
 the config file and start fsd again:
@@ -614,20 +618,20 @@ the config file and start fsd again:
 terminal = true
 ```
 
-The page's terminal button, or Ctrl+`, then opens a shell in the folder shown:
-Windows PowerShell on Windows, `$SHELL` (else `/bin/sh`) elsewhere. Hiding the
-panel keeps the shell; closing it, or the page, ends it. At most 16 are open at
-once.
+The page's terminal button, or
+Ctrl+`, then opens a shell in the folder shown: Windows PowerShell on Windows, `$SHELL`(else`/bin/sh`)
+elsewhere. Hiding the panel keeps the shell; closing it, or the page, ends it.
+At most 16 are open at once.
 
-- **It runs as fsd's own account.** For a system service that is root or
-  SYSTEM: whoever signs in with the token, or as an administrator, can then do
-  anything on that computer. Turn it on only for an fsd whose token you guard
-  as you would that account's password.
+- **It runs as fsd's own account.** For a system service that is root or SYSTEM:
+  whoever signs in with the token, or as an administrator, can then do anything
+  on that computer. Turn it on only for an fsd whose token you guard as you
+  would that account's password.
 - **fsd has no TLS.** What is typed and printed crosses the network unencrypted.
   From another computer, go through an SSH tunnel or a TLS proxy (one that
   passes WebSockets on).
-- A new token ends the shells opened on the old one, within about 10 s.
-  Signing out in the page ends that page's shell.
+- A new token ends the shells opened on the old one, within about 10 s. Signing
+  out in the page ends that page's shell.
 - fsd's log says when a terminal opens and closes and for whom, not what is
   typed.
 
@@ -637,12 +641,12 @@ their paths in the folder, so `/js/app.js` is `<web_dir>/js/app.js`. A page
 served this way has fsd's own origin, so its calls to the API need no CORS
 setting.
 
-- The pages need no token in any `auth_mode`: a browser loads a page before
-  it can send one. The API calls a page makes need the token as anyone's do.
-  Put nothing in the folder you wouldn't show everyone who can reach the port.
+- The pages need no token in any `auth_mode`: a browser loads a page before it
+  can send one. The API calls a page makes need the token as anyone's do. Put
+  nothing in the folder you wouldn't show everyone who can reach the port.
 - `..` can't leave the folder, but links inside it are followed.
-- A change of folder (`fs config set api.web_dir …`, or the file and a
-  reload) applies at once. While the folder is missing, its paths answer 404.
+- A change of folder (`fs config set api.web_dir …`, or the file and a reload)
+  applies at once. While the folder is missing, its paths answer 404.
 - Set, it takes `/` from fsd's own page. To serve fsd's page from the folder,
   copy both `index.html` and `logic.wasm` there.
 - Ferry sets it in Settings > Search > Web pages.
@@ -662,35 +666,34 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 The service is `fs.FileSearch` in
 [`crates/fs-protocol/proto/fs.proto`](../../crates/fs-protocol/proto/fs.proto),
-with reflection, so `grpcurl` needs no proto file. fsd serves it and Ferry
-calls it; each builds it from that file.
+with reflection, so `grpcurl` needs no proto file. fsd serves it and Ferry calls
+it; each builds it from that file.
 
-| Call                                                | Does                                           |
-| --------------------------------------------------- | ---------------------------------------------- |
-| `Search`, `SearchStream`                            | Search, as one response or a stream of results |
-| `GetStats`                                          | Index statistics                               |
-| `Reindex`                                           | Asks for a crawl                               |
-| `ListWatchPaths`, `AddWatchPath`, `RemoveWatchPath` | Watch paths; add and remove need the token     |
-| `Subscribe`                                         | What changes, as a stream (section 9.5)        |
-| `GetConfig`, `ChangeConfig`                         | The config (section 3); both need the token    |
+| Call                                                       | Does                                                                                       |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `Search`, `SearchStream`                                   | Search, as one response or a stream of results                                             |
+| `GetStats`                                                 | Index statistics                                                                           |
+| `Reindex`                                                  | Asks for a crawl                                                                           |
+| `ListWatchPaths`, `AddWatchPath`, `RemoveWatchPath`        | Watch paths; add and remove need the token                                                 |
+| `Subscribe`                                                | What changes, as a stream (section 9.5)                                                    |
+| `GetConfig`, `ChangeConfig`                                | The config (section 3); both need the token                                                |
 | `ListDrives`, `ListVolumes`, `ListDir`, `Stat`, `ReadFile` | Files, as `/fs/read`, `/fs/drives` and `/fs/volumes` read them; `ReadFile` streams a range |
-| `WriteFile`, `MakeDir`, `MovePath`, `DeletePath`    | Changes, as `/fs/*`'s; they need the token     |
+| `WriteFile`, `MakeDir`, `MovePath`, `DeletePath`           | Changes, as `/fs/*`'s; they need the token                                                 |
 
 The file calls check paths as `/fs/*` does: absolute, without `..`, never the
 config file or the extensions folder (`PERMISSION_DENIED`). A limited user
 (section 9.1) may not read files. `WriteFile` is a stream: the first message
-names the file (and `replace`), every one may carry data; the file appears
-whole when the stream ends, or not at all. A file or folder already at the
-destination is `ALREADY_EXISTS` unless `replace` is set; a missing one
-`NOT_FOUND`.
+names the file (and `replace`), every one may carry data; the file appears whole
+when the stream ends, or not at all. A file or folder already at the destination
+is `ALREADY_EXISTS` unless `replace` is set; a missing one `NOT_FOUND`.
 
 Ferry reaches another computer's fsd this way when its connection (Settings >
 Connections, type Ferry) has "Through its gRPC API" ticked: its files are
-listed, read and changed there, Ferry keeping a backup on this computer of
-what it changes or deletes.
-Without the tick, Ferry uses the REST API and only reads. An address starting
-with `https://` connects with TLS; a self-signed certificate is taken once
-"Trust this server's certificate" is ticked, and remembered by its fingerprint.
+listed, read and changed there, Ferry keeping a backup on this computer of what
+it changes or deletes. Without the tick, Ferry uses the REST API and only reads.
+An address starting with `https://` connects with TLS; a self-signed certificate
+is taken once "Trust this server's certificate" is ticked, and remembered by its
+fingerprint.
 
 ```sh
 grpcurl -plaintext 127.0.0.1:7701 list
@@ -802,10 +805,10 @@ poll_secs = 30
 
 ## 12. The index: restarts and catch-up
 
-**The index** is kept in memory and saved as `data_dir/index.fsid` (~19 B per entry), every
-`store.snapshot_interval_secs` while files change and on a clean stop. Full text is in a
-Tantivy index under `data_dir`. Measured numbers are in
-[BENCHMARKS.md](BENCHMARKS.md).
+**The index** is kept in memory and saved as `data_dir/index.fsid` (~19 B per
+entry), every `store.snapshot_interval_secs` after many changes, hourly after a
+few, and on a clean stop. Full text is in a Tantivy index under `data_dir`.
+Measured numbers are in [BENCHMARKS.md](BENCHMARKS.md).
 
 **Restarts.** fsd stores a position in the OS change log and replays it on the
 next start:
@@ -836,16 +839,19 @@ Windows; elsewhere every root is crawled in turn.
 **Tuning.**
 
 - Linux: the default inotify limit (8192 watches) is too low for large trees:
-  `sudo sysctl -w fs.inotify.max_user_watches=524288` (add it to `/etc/sysctl.conf` to keep it).
-- `indexer.crawl_threads` (default: the cores, at most 12) sets how many threads walk a crawl.
-- `indexer.commit_interval_secs` (default 5): lower makes content search see changes sooner, at
-  the cost of more disk writes.
-- `search.max_fuzzy_candidates` caps how many entries `fuzzy:` scores; lower it if fuzzy
-  searches are slow.
-- `regex:`, `startwith:`, `endwith:`, `ww:`, and `|` or `!` over them are checked on every
-  entry as the store reads it. For `child:` they are checked after entries are fetched, in growing batches until a page is full, up to
-  `search.max_filter_candidates`. Lower it if such searches are slow; results may then be short
-  when matches are rare.
+  `sudo sysctl -w fs.inotify.max_user_watches=524288` (add it to
+  `/etc/sysctl.conf` to keep it).
+- `indexer.crawl_threads` (default: the cores, at most 12) sets how many threads
+  walk a crawl.
+- `indexer.commit_interval_secs` (default 5): lower makes content search see
+  changes sooner, at the cost of more disk writes.
+- `search.max_fuzzy_candidates` caps how many entries `fuzzy:` scores; lower it
+  if fuzzy searches are slow.
+- `regex:`, `startwith:`, `endwith:`, `ww:`, and `|` or `!` over them are
+  checked on every entry as the store reads it. For `child:` they are checked
+  after entries are fetched, in growing batches until a page is full, up to
+  `search.max_filter_candidates`. Lower it if such searches are slow; results
+  may then be short when matches are rare.
 
 ## 13. Extensions
 
@@ -867,9 +873,9 @@ executable = "fs-ext-sftpd"
 ```
 
 From a clone, `scripts/ferry.sh build ext [NAME...]` (`scripts\ferry.ps1` on
-Windows) builds the extensions and copies them like this into the installed
-fs's `extensions` folder, or another with `--to DIR`, and prints the
-`extensions_dir` line for the config.
+Windows) builds the extensions and copies them like this into the installed fs's
+`extensions` folder, or another with `--to DIR`, and prints the `extensions_dir`
+line for the config.
 
 **Lifecycle.**
 
@@ -879,8 +885,8 @@ fs's `extensions` folder, or another with `--to DIR`, and prints the
   config.
 - `fsd validate-config` checks those sections too.
 - `fs ext <name> <command>` sends it a command.
-- The executables also run alone: `fs-ext-sftpd --config <file> validate`
-  checks the config without fsd.
+- The executables also run alone: `fs-ext-sftpd --config <file> validate` checks
+  the config without fsd.
 
 **Extensions run with the daemon's rights.**
 
@@ -956,19 +962,19 @@ only.
 
 Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 
-| Script                | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ferry`               | `build fs`: release build of fsd, fs and fsd's extensions, in a folder to install elsewhere. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `--no-restart` leaves it stopped). `install fs`: the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it. `clean`: deletes this repo's build output. It also builds and runs Ferry: `--help` lists the commands             |
-| `fsd`                 | `run`, `start`, `stop` or `restart` fsd. `run` keeps it in the foreground; `start` starts it only if it isn't running (section 2); `stop` stops the service, or each background fsd through `fsd stop` (SIGTERM on Unix), and `-Force` / `FS_FORCE=1` kills one that doesn't stop                                                                                                                                                                                           |
-| `config.default.toml` | Every config field at its default                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `bench`               | Benchmarks: `crawl` (the default) and `query`, crawl throughput and query latency; `live`, live-change latency per watcher backend (`bench-live.py`, with Python). The PowerShell version also has `windows`, the Windows end-to-end benchmark; `drives`, indexing whole drives; and `everything`, the same as `windows` against voidtools Everything                                                                                                                       |
-| `worktree`            | Git worktree helpers for development                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Script                | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ferry`               | `build fs`: release build of fsd, fs and fsd's extensions, in a folder to install elsewhere. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `--no-restart` leaves it stopped). `install fs`: the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it. `clean`: deletes this repo's build output. It also builds and runs Ferry: `--help` lists the commands |
+| `fsd`                 | `run`, `start`, `stop` or `restart` fsd. `run` keeps it in the foreground; `start` starts it only if it isn't running (section 2); `stop` stops the service, or each background fsd through `fsd stop` (SIGTERM on Unix), and `-Force` / `FS_FORCE=1` kills one that doesn't stop                                                                                                                                                                               |
+| `config.default.toml` | Every config field at its default                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `bench`               | Benchmarks: `crawl` (the default) and `query`, crawl throughput and query latency; `live`, live-change latency per watcher backend (`bench-live.py`, with Python). The PowerShell version also has `windows`, the Windows end-to-end benchmark; `drives`, indexing whole drives; and `everything`, the same as `windows` against voidtools Everything                                                                                                           |
+| `worktree`            | Git worktree helpers for development                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## 16. Troubleshooting
 
 | Symptom                                                  | Look at                                                                                                      |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `fs`: cannot connect                                     | Is fsd running (`scripts/fsd.sh start`)? Does `fs` read the same config, so the same `api.ipc_path`?      |
+| `fs`: cannot connect                                     | Is fsd running (`scripts/fsd.sh start`)? Does `fs` read the same config, so the same `api.ipc_path`?         |
 | `fs`: unsupported version                                | `fs` and `fsd` come from different builds; rebuild both                                                      |
 | A config edit has no effect                              | fsd reads the file only at startup: run `fs config reload`, which says what is wrong with it, or restart fsd |
 | Search finds nothing yet                                 | `fs stats`: the first crawl may still be running (`last_crawl_secs` is 0 until it ends)                      |
@@ -976,5 +982,5 @@ Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 | REST 403 "this route is disabled"                        | No `api.auth_token_hash` (section 9.1)                                                                       |
 | REST 401                                                 | Missing or wrong bearer token, or wrong user name or password                                                |
 | REST 403 "taken only from this computer"                 | A password sent from another address with `api.os_login` (section 9.1)                                       |
-| Linux: "too many open files" from the watcher           | Raise `fs.inotify.max_user_watches` (section 12)                                                             |
+| Linux: "too many open files" from the watcher            | Raise `fs.inotify.max_user_watches` (section 12)                                                             |
 | Changes made while stopped are missing                   | On Windows without administrator rights, catch-up is a timestamp scan; `fs reindex` crawls everything again  |

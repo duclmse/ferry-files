@@ -41,9 +41,10 @@ log_dir = "logs"
 # ── Store ─────────────────────────────────────────────────────────────────────
 
 [store]
-# Seconds between saves of index.fsid while files change, so a
-# crash costs a catch-up rather than a full crawl. 0 saves only on a clean stop.
-snapshot_interval_secs = 300
+# Seconds between saves of index.fsid after many changes (an hour, or this
+# if longer, after a few), so a crash costs a catch-up rather than a full
+# crawl. 0 saves only on a clean stop.
+snapshot_interval_secs = 600
 
 # ── Exclusions ────────────────────────────────────────────────────────────────
 

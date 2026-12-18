@@ -404,8 +404,14 @@ mod tests {
     #[test]
     fn an_older_fsd_is_known_by_its_index_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let index =
-            crate::store::tantivy_store::TantivyStore::new(&dir.path().join("tantivy")).unwrap();
+        // An older fsd took the index's writer at start; this one takes it
+        // only when it indexes text.
+        let tantivy = dir.path().join("tantivy");
+        crate::store::tantivy_store::TantivyStore::new(&tantivy).unwrap();
+        let index = tantivy::Index::open_in_dir(&tantivy)
+            .unwrap()
+            .writer::<tantivy::TantivyDocument>(15_000_000)
+            .unwrap();
         assert!(is_running(dir.path()));
         let said = acquire(dir.path()).err().unwrap().to_string();
         assert!(said.contains("already running"), "{said}");

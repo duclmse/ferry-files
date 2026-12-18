@@ -228,8 +228,10 @@ bounds-check it.
 4. Rename over `index.fsid`.
 
 A crash at any point leaves the previous snapshot intact. `fsd` saves on clean
-shutdown and, when entries have changed and no crawl is running, every
-`store.snapshot_interval_secs` (default 300; 0 disables it).
+shutdown and, when no crawl is running, every `store.snapshot_interval_secs`
+(default 300; 0 disables it) after 10,000 entries changed, or an hour after
+fewer. The change-log position is saved with it, so a crash before the next
+save is caught up from the log on the next start.
 
 ## Versions
 
