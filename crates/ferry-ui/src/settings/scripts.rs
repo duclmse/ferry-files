@@ -282,7 +282,7 @@ impl SettingsView {
                             "The scripts folder"
                         })
                         .child(
-                            path_link("scripts-folder", &folder, false, cx)
+                            self.path_link("scripts-folder", &folder, false, cx)
                                 .text_xs()
                                 .text_color(t.muted),
                         ),
@@ -319,7 +319,7 @@ impl SettingsView {
             list = list.child(
                 row()
                     .child(
-                        path_link(
+                        self.path_link(
                             ("scripts-place", i),
                             place,
                             place.to_lowercase().ends_with(".lua"),

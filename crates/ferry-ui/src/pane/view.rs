@@ -325,7 +325,8 @@ impl Pane {
                         .map(ferry_core::inside::shown_name)
                         .collect::<Vec<_>>()
                         .join("/");
-                    return super::columns::link_cell(i, text, e_path.clone(), w, t, cx)
+                    let hot = self.hot.is(&("found-folder", i).into());
+                    return super::columns::link_cell(i, text, e_path.clone(), w, hot, t, cx)
                         .into_any_element();
                 }
                 let text = match key {

@@ -248,6 +248,8 @@ enum Answer {
 struct Corner;
 
 pub struct Browse {
+    /// Show all files, under the pointer: drawn brighter.
+    hot: crate::widgets::Hot,
     ask: Ask,
     answer: Option<Answer>,
     dev: Arc<Device>,
@@ -330,6 +332,7 @@ impl Browse {
             }));
         }
         let mut b = Browse {
+            hot: Default::default(),
             ask,
             answer: Some(answer),
             dev,
@@ -988,8 +991,16 @@ impl Render for Browse {
                                 .gap_1p5()
                                 .cursor_pointer()
                                 .text_xs()
-                                .text_color(t.muted)
-                                .hover(|s| s.text_color(t.text))
+                                .text_color(if self.hot.is(&"browse-any-kind".into()) {
+                                    t.text
+                                } else {
+                                    t.muted
+                                })
+                                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                                    if this.hot.follow("browse-any-kind".into(), *on) {
+                                        cx.notify()
+                                    }
+                                }))
                                 .child(crate::widgets::check_box(self.any_kind, t))
                                 .child("Show all files")
                                 .on_click(cx.listener(|this, _, _, cx| {

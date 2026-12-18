@@ -339,6 +339,8 @@ impl Meter {
 type SubRoom = Rc<std::cell::RefCell<HashMap<&'static str, (gpui::Bounds<Pixels>, Pixels)>>>;
 
 pub struct Pane {
+    /// The column heading or folder link under the pointer, drawn brighter.
+    pub(crate) hot: crate::widgets::Hot,
     st: Arc<AppState>,
     /// "pc", or a connected device's id.
     pub src: String,
@@ -641,6 +643,7 @@ impl Pane {
         })
         .detach();
         let mut this = Pane {
+            hot: Default::default(),
             label: dev.label(),
             dev,
             st,

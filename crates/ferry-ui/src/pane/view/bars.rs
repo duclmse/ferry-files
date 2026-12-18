@@ -138,20 +138,26 @@ impl Pane {
             let mark = key
                 .is_some_and(|k| self.sort.key == k)
                 .then_some(if self.sort.down { Icon::Down } else { Icon::Up });
+            let id = gpui::ElementId::from(label);
             div()
-                .id(label)
+                .id(id.clone())
                 .px_2()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_1()
+                .when(key.is_some() && self.hot.is(&id), |d| d.text_color(t.text))
                 .child(div().min_w_0().truncate().child(label))
                 .when_some(mark, |d, i| {
                     d.child(crate::widgets::sized_icon(i, 10., t.subtle).flex_none())
                 })
                 .when_some(key, |d, key| {
-                    d.hover(|s| s.text_color(t.text))
-                        .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
+                    d.on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if this.hot.follow(id.clone(), *on) {
+                            cx.notify()
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
                 })
         };
         let mut head = div()

@@ -192,7 +192,7 @@ it back to the workspace.
 | `ask.rs`, `password_ask.rs`, `name_ask.rs`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's password (`password_ask`); the name of a file about to be made (`name_ask`).                                                                                                                                                                                                                                                                                    |
 | `servers.rs`                                                                          | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                    |
 | `text_field.rs`                                                                       | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                    |
-| `widgets.rs`, `icons.rs`, `theme.rs`                                                  | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                |
+| `widgets/`, `icons.rs`, `theme.rs`                                                    | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                |
 | `folder.rs`, `places.rs`, `store.rs`                                                  | Reading and sorting a folder and its words; the usual folders; `ferry.settings.json`. No GPUI in them, so they're unit-tested.                                                                                                                                                                                                                                                                                  |
 
 ### The window, panes and what goes where
@@ -377,9 +377,14 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   it, so `text_xs` is the size picked), so give text sizes in rems (`text_xs`,
   `text_sm`), and the code editor's is `size::code_text()` with lines
   `code_line()` tall.
-  Tabs are 100 to 150 px wide. `widgets.rs` has the pieces built to these rules
-  (buttons, menus, `dialog_box`, `empty_state`, `panel_label`): use them before
-  drawing a new one.
+  Tabs are 100 to 150 px wide. `widgets/` has the pieces built to these rules
+  (`buttons`, `groups`, `menus`, `dialogs` with `dialog_box`, `empty_state` and
+  `panel_label`, `fields`): use them before drawing a new one.
+- **Hover colours**: `.hover(|s| s.bg(..))` works, but `.hover(|s| s.text_color(..))`
+  never shows, as text is laid out, its colour with it, before the pointer is
+  known. Text that changes colour under the pointer keeps a `widgets::Hot` in its
+  view: drawn in the hover colour while `hot.is(&id)`, followed with
+  `hot.follow(id, on)` (and `cx.notify()` when it says so) in its `on_hover`.
 - **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's
   text colour. To add one, add its drawing and name to `icons.rs`.
 

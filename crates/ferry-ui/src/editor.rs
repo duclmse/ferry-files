@@ -215,6 +215,8 @@ type Pos = (usize, usize);
 type Picked = (Pos, Pos, u64, (usize, usize));
 
 pub struct Editor {
+    /// The status bar's language or Wrap under the pointer, drawn brighter.
+    hot: crate::widgets::Hot,
     focus: FocusHandle,
     /// What the text is called (a file's name): its notes say it, and it names the language.
     name: String,
@@ -345,6 +347,7 @@ impl Editor {
         let lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
         let size = bytes_of(&lines);
         let mut this = Editor {
+            hot: Default::default(),
             focus: cx.focus_handle(),
             name,
             eol,

@@ -3,6 +3,21 @@
 use super::*;
 
 impl Editor {
+    /// Follows the pointer onto and off the status bar's `id`, drawn brighter under it.
+    fn hovering(
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
+        let me = cx.entity().downgrade();
+        move |on: &bool, _: &mut gpui::Window, cx: &mut gpui::App| {
+            let _ = me.update(cx, |this, cx| {
+                if this.hot.follow(id.into(), *on) {
+                    cx.notify()
+                }
+            });
+        }
+    }
+
     /// Colours the text again, in the background, a moment after the last edit: from the first
     /// line that may have changed, a piece at a time (each shown as it's done), and only until a
     /// line past the edits is parsed as it was before.
@@ -511,7 +526,11 @@ impl Editor {
                         .font_features = Some(digits.clone());
                     d
                 })
-                .text_color(t.muted)
+                .text_color(if self.hot.is(&id.into()) {
+                    t.text
+                } else {
+                    t.muted
+                })
                 .child(text)
                 .when_some(tip, |d, tip| {
                     d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
@@ -592,7 +611,7 @@ impl Editor {
                     "ed-language",
                 )
                 .cursor_pointer()
-                .hover(|s| s.text_color(t.text))
+                .on_hover(Self::hovering("ed-language", cx))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -614,9 +633,11 @@ impl Editor {
                     }),
                     "ed-wrap",
                 )
-                .when(self.wrap.get(), |d| d.text_color(t.accent))
+                .when(self.wrap.get() && !self.hot.is(&"ed-wrap".into()), |d| {
+                    d.text_color(t.accent)
+                })
                 .cursor_pointer()
-                .hover(|s| s.text_color(t.text))
+                .on_hover(Self::hovering("ed-wrap", cx))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|_, _, _, cx| {

@@ -81,7 +81,7 @@ impl SettingsView {
                     .flex_col()
                     .child("The drivers folder")
                     .child(
-                        path_link(
+                        self.path_link(
                             "drivers-folder",
                             &ferry_core::platform::app_path(std::path::Path::new(
                                 &self.drivers.folder,
@@ -131,7 +131,7 @@ impl SettingsView {
                                 .flex_col()
                                 .child(d.title.clone().unwrap_or_else(|| d.name.clone()))
                                 .child(
-                                    path_link(("driver-path", i), &d.path, true, cx)
+                                    self.path_link(("driver-path", i), &d.path, true, cx)
                                         .text_xs()
                                         .text_color(t.muted),
                                 )

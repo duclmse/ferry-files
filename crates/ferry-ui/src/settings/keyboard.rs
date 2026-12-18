@@ -530,15 +530,20 @@ impl SettingsView {
                             None => {
                                 let tip: SharedString =
                                     format!("{ctx}\n\nClick to change where its keys work").into();
-                                cell.id(("key-context", i))
+                                let hot_id = gpui::ElementId::from(("key-context", i));
+                                cell.id(hot_id.clone())
                                     .truncate()
                                     .cursor_pointer()
-                                    .text_color(if p.key_context.contains_key(id) {
-                                        t.accent
-                                    } else {
-                                        t.subtle
-                                    })
-                                    .hover(|s| s.text_color(t.accent))
+                                    .text_color(
+                                        if p.key_context.contains_key(id) || self.hot.is(&hot_id) {
+                                            t.accent
+                                        } else {
+                                            t.subtle
+                                        },
+                                    )
+                                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                                        this.hover(hot_id.clone(), *on, cx)
+                                    }))
                                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.edit_context(id, cx)),

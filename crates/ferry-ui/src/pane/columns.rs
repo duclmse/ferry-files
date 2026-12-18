@@ -299,9 +299,11 @@ pub(super) fn link_cell(
     text: String,
     path: String,
     w: f32,
+    hot: bool,
     t: Theme,
     cx: &mut Context<Pane>,
 ) -> impl IntoElement {
+    let id = gpui::ElementId::from(("found-folder", i));
     div()
         .w(px(w))
         .flex_none()
@@ -311,11 +313,16 @@ pub(super) fn link_cell(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .id(("found-folder", i))
+                .id(id.clone())
                 .min_w_0()
                 .flex()
                 .cursor_pointer()
-                .hover(|s| s.text_color(t.accent))
+                .when(hot, |d| d.text_color(t.accent))
+                .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                    if this.hot.follow(id.clone(), *on) {
+                        cx.notify()
+                    }
+                }))
                 .tooltip(|_, cx| crate::widgets::Tip::view("Open the folder it's in".into(), cx))
                 .on_click(
                     cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenLocation(path.clone()))),

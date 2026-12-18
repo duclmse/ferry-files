@@ -407,6 +407,8 @@ pub struct SettingsView {
     /// Hands the note to the window's notifications as it's drawn (`told.rs`).
     teller: crate::told::Teller,
     search: search::Search,
+    /// The path or key context under the pointer, drawn in the accent colour.
+    hot: crate::widgets::Hot,
     keyboard: keyboard::Keyboard,
     /// The Video tab's field for the subtitle languages.
     langs: Option<(
@@ -444,6 +446,7 @@ impl SettingsView {
             note: None,
             teller: Default::default(),
             search: Default::default(),
+            hot: Default::default(),
             keyboard: Default::default(),
             langs: None,
             scripts: Default::default(),
@@ -703,6 +706,7 @@ impl SettingsView {
             let (row_w, open_w, clear_w) =
                 (which.to_string(), which.to_string(), which.to_string());
             let group = SharedString::from(format!("folder-row-{which}"));
+            let path_id = gpui::ElementId::from(SharedString::from(format!("folder-path-{which}")));
             list = list.child(
                 div()
                     .id(SharedString::from(format!("folder-{which}")))
@@ -730,11 +734,17 @@ impl SettingsView {
                             // The row shows the folder too; the path alone turns the accent colour.
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("folder-path-{which}")))
+                                    .id(path_id.clone())
                                     .text_xs()
-                                    .text_color(t.muted)
+                                    .text_color(if self.hot.is(&path_id) {
+                                        t.accent
+                                    } else {
+                                        t.muted
+                                    })
                                     .truncate()
-                                    .hover(|s| s.text_color(t.accent))
+                                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                                        this.hover(path_id.clone(), *on, cx)
+                                    }))
                                     .child(SharedString::from(path)),
                             ),
                     )
@@ -782,8 +792,30 @@ impl SettingsView {
 /// A path of the computer's (an app path), written as the computer writes it ("C:\Users\me" on
 /// Windows), that shows its folder in Ferry when clicked (for a file, the folder it's in), in the
 /// accent colour under the pointer. Its click isn't the click of the row it's in.
-fn path_link(
-    id: impl Into<gpui::ElementId>,
+impl SettingsView {
+    fn path_link(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        path: &str,
+        file: bool,
+        cx: &mut Context<SettingsView>,
+    ) -> gpui::Div {
+        let id: gpui::ElementId = id.into();
+        let hot = self.hot.is(&id);
+        path_link_drawn(id, hot, path, file, cx)
+    }
+
+    /// Follows the pointer onto and off `id`.
+    fn hover(&mut self, id: gpui::ElementId, on: bool, cx: &mut Context<Self>) {
+        if self.hot.follow(id, on) {
+            cx.notify();
+        }
+    }
+}
+
+fn path_link_drawn(
+    id: gpui::ElementId,
+    hot: bool,
     path: &str,
     file: bool,
     cx: &mut Context<SettingsView>,
@@ -801,11 +833,14 @@ fn path_link(
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .id(id)
+                .id(id.clone())
                 .min_w_0()
                 .truncate()
                 .cursor_pointer()
-                .hover(|s| s.text_color(t.accent))
+                .when(hot, |d| d.text_color(t.accent))
+                .on_hover(
+                    cx.listener(move |this, on: &bool, _, cx| this.hover(id.clone(), *on, cx)),
+                )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(SettingsEvent::ShowFolder(folder.clone()))
                 }))

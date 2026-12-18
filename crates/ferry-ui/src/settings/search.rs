@@ -26,8 +26,10 @@ pub(super) struct Search {
     new_token: Option<String>,
     /// The user name and password fields of fsd's own user, saved with Enter or Save.
     account: Option<[(gpui::Entity<TextField>, gpui::Subscription); 2]>,
-    /// Those fields are shown over the user there is: Change was clicked.
+    /// Those fields are shown: Change was clicked, or the box ticked while there's no user.
     changing_account: bool,
+    /// The info button is on: the table of how Ferry Service is doing is shown.
+    info: bool,
 }
 
 impl SettingsView {
@@ -91,7 +93,9 @@ impl SettingsView {
             self.search.account =
                 Some([field("User name", false, cx), field("Password", true, cx)]);
         }
-        self.load_memory(cx);
+        if self.search.info {
+            self.load_memory(cx);
+        }
         cx.spawn(async move |this, cx| {
             let (here, settings) = cx
                 .background_executor()
@@ -150,25 +154,6 @@ impl SettingsView {
         let mut line = |label, text: String| {
             rows.push((label, div().child(text).into_any_element()));
         };
-        let state = match st.state {
-            "ready" => "Running, index complete",
-            "indexing" => "Running, indexing",
-            "off" => "Not running",
-            "asking" => "Asking…",
-            _ => "Unknown: this build can't ask it",
-        };
-        line("Status", state.to_string());
-        line(
-            "Service",
-            match (&st.service, st.ours) {
-                (None, _) => "Not installed".to_string(),
-                (Some(p), true) => format!("Installed ({p})"),
-                (Some(p), false) => format!(
-                    "Installed with its own settings ({p}): Ferry Files searches with it and \
-                     leaves it as it is"
-                ),
-            },
-        );
         let mem = match &self.search.memory {
             Some(Ok(Some(m))) => Some(m),
             _ => None,
@@ -241,7 +226,7 @@ impl SettingsView {
             }
         }
         let mut link = |label, id: &'static str, path: &str, file: bool, cx: &mut Context<Self>| {
-            rows.push((label, path_link(id, path, file, cx).into_any_element()));
+            rows.push((label, self.path_link(id, path, file, cx).into_any_element()));
         };
         link("Settings", "fsd-info-config", &st.config, true, cx);
         if let Some(l) = &st.logs {
@@ -376,7 +361,9 @@ impl SettingsView {
                     Err(e) => (e, true),
                 });
                 // The counts and memory shown change with it.
-                this.load_memory(cx);
+                if this.search.info {
+                    this.load_memory(cx);
+                }
                 cx.notify();
             });
         })
@@ -741,7 +728,15 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.info_box(st, cx))
+            .child(div().child(state_words(st)))
+            .child(div().text_color(t.muted).child(service_words(st)))
+            .when(st.exe.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_color(t.warn)
+                        .child("The Ferry Service program isn't on this computer."),
+                )
+            })
             .children(st.daemon.iter().flat_map(|a| &a.extension_problems).map(|p| {
                 div()
                     .text_xs()
@@ -843,6 +838,25 @@ impl SettingsView {
                             }),
                         ))
                     })
+                    .child(crate::widgets::icon_toggle(
+                        "fsd-info",
+                        Icon::Info,
+                        if self.search.info {
+                            "Hide how Ferry Service is doing"
+                        } else {
+                            "How Ferry Service is doing: its files, memory, process and program"
+                        },
+                        self.search.info,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.search.info = !this.search.info;
+                            if this.search.info {
+                                this.search.memory = None;
+                                this.load_memory(cx);
+                            }
+                            cx.notify();
+                        }),
+                    ))
                     .child(icon_button(
                         "fsd-again",
                         Icon::Refresh,
@@ -852,6 +866,7 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.load_search(cx)),
                     )),
             )
+            .when(self.search.info, |d| d.child(self.info_box(st, cx)))
             .when_some(mac_hint(st), |d, h| {
                 d.child(
                     div()
@@ -942,7 +957,7 @@ impl SettingsView {
                                     .hover(|s| s.bg(t.hover))
                                     .when(i + 1 < rows, |d| d.border_b_1().border_color(t.line))
                                     .child(
-                                        path_link(("fsd-folder-path", i), f, false, cx)
+                                        self.path_link(("fsd-folder-path", i), f, false, cx)
                                             .flex_1(),
                                     )
                                     .child(icon_button(
@@ -997,7 +1012,7 @@ impl SettingsView {
                                 .px_1()
                                 .hover(|s| s.bg(t.hover))
                                 .child(
-                                    path_link(("fsd-list-path", i), f, true, cx)
+                                    self.path_link(("fsd-list-path", i), f, true, cx)
                                         .flex_1(),
                                 )
                                 .child(icon_button(
@@ -1242,7 +1257,7 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .hover(|s| s.bg(t.hover))
-                    .child(path_link("fsd-web-path", dir, false, cx).flex_1())
+                    .child(self.path_link("fsd-web-path", dir, false, cx).flex_1())
                     .child(icon_button(
                         "fsd-web-stop",
                         Icon::Close,
@@ -1254,29 +1269,46 @@ impl SettingsView {
             }))
     }
 
-    /// fsd's own user name and password as a way to sign in: the user there is, with Change and
-    /// Remove, or the fields to set one.
+    /// fsd's own user name and password as a way to sign in: a box ticked while there's one
+    /// (ticking shows the fields to set it, unticking removes it), and Change.
     fn account_row(&self, user: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
+        let adding = user.is_none() && self.search.changing_account;
+        let has = user.is_some();
         let row = div()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
             .py_1()
-            .child(crate::widgets::sized_icon(
-                if user.is_some() {
-                    Icon::Check
-                } else {
-                    Icon::Blank
-                },
-                16.,
-                t.accent,
-            ))
-            .child(div().flex_1().child(match user {
-                Some(u) => format!("A user name and password of its own: {u}"),
-                None => "A user name and password of its own: none yet".to_string(),
-            }))
+            .child(
+                div()
+                    .id("fsd-account")
+                    .flex_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::widgets::check_box(has || adding, t))
+                    .child(match user {
+                        Some(u) => format!("A user name and password of its own: {u}"),
+                        None => "A user name and password of its own".to_string(),
+                    })
+                    // On: type them; off: removed, once asked (or, not saved yet, put away).
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if has {
+                            this.ask_remove_account(cx);
+                        } else if adding {
+                            this.stop_changing_account(cx);
+                        } else {
+                            this.search.changing_account = true;
+                            if let Some([(f, _), _]) = &this.search.account {
+                                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                            }
+                            cx.notify();
+                        }
+                    })),
+            )
             .when(user.is_some() && !self.search.changing_account, |d| {
                 d.child(word_button(
                     "fsd-account-change",
@@ -1292,20 +1324,12 @@ impl SettingsView {
                         cx.notify();
                     }),
                 ))
-                .child(word_button(
-                    "fsd-account-remove",
-                    None,
-                    "Remove…",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.ask_remove_account(cx)),
-                ))
             });
         let fields = self
             .search
             .account
             .as_ref()
-            .filter(|_| user.is_none() || self.search.changing_account)
+            .filter(|_| self.search.changing_account)
             .map(|[(name, _), (password, _)]| {
                 crate::text_field::tab_between(
                     div()
@@ -1324,7 +1348,7 @@ impl SettingsView {
                             t,
                             cx.listener(|this, _, _, cx| this.save_account(cx)),
                         ))
-                        .when(self.search.changing_account, |d| {
+                        .when(has, |d| {
                             d.child(word_button(
                                 "fsd-account-cancel",
                                 None,
@@ -1345,7 +1369,8 @@ impl SettingsView {
         )
     }
 
-    /// The token as a way to sign in: whether there's one, and Create, or Replace and Remove.
+    /// The token as a way to sign in: a box ticked while there's one (ticking makes one, unticking
+    /// removes it), and Replace.
     fn token_row(&self, set: bool, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         div()
@@ -1354,26 +1379,25 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .py_1()
-            .child(crate::widgets::sized_icon(
-                if set { Icon::Check } else { Icon::Blank },
-                16.,
-                t.accent,
-            ))
-            .child(div().flex_1().child(if set {
-                "A token, for scripts and other devices: set"
-            } else {
-                "A token, for scripts and other devices: none yet"
-            }))
-            .when(!set, |d| {
-                d.child(word_button(
-                    "fsd-token-new",
-                    None,
-                    "Create token",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.change_token(true, cx)),
-                ))
-            })
+            .child(
+                div()
+                    .id("fsd-token")
+                    .flex_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::widgets::check_box(set, t))
+                    .child("A token, for scripts and other devices")
+                    // On: one is made and shown; off: removed, once asked.
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if set {
+                            this.ask_token(false, cx)
+                        } else {
+                            this.change_token(true, cx)
+                        }
+                    })),
+            )
             .when(set, |d| {
                 d.child(word_button(
                     "fsd-token-replace",
@@ -1382,14 +1406,6 @@ impl SettingsView {
                     false,
                     t,
                     cx.listener(|this, _, _, cx| this.ask_token(true, cx)),
-                ))
-                .child(word_button(
-                    "fsd-token-remove",
-                    None,
-                    "Remove…",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.ask_token(false, cx)),
                 ))
             })
     }
@@ -1502,6 +1518,27 @@ fn http_words(h: &svc::FsdHttp, account: bool) -> String {
 
 /// On macOS, what Ferry's fsd service needs to search the folders macOS keeps it out of, until it
 /// has shown it can look in them.
+fn state_words(st: &FsdStatus) -> &'static str {
+    match st.state {
+        "ready" => "Running, index complete",
+        "indexing" => "Running, indexing",
+        "off" => "Not running",
+        "asking" => "Asking…",
+        _ => "Unknown: this build can't ask it",
+    }
+}
+
+fn service_words(st: &FsdStatus) -> String {
+    match (&st.service, st.ours) {
+        (None, _) => "Not installed".to_string(),
+        (Some(p), true) => format!("Installed ({p})"),
+        (Some(p), false) => format!(
+            "Installed with its own settings ({p}): Ferry Files searches with it and leaves it as \
+             it is"
+        ),
+    }
+}
+
 fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
     if !cfg!(target_os = "macos") || !st.ours {
         return None;
