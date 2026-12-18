@@ -601,17 +601,22 @@ impl Preview {
         }
     }
 
-    /// Keeps a picture read to show it again, freeing what that pushed out.
-    pub(super) fn keep_ahead(&mut self, id: FileId, read: Read) {
+    /// Keeps a picture read to show it again, freeing what that pushed out: pixels from the
+    /// atlas, and a file's decode from GPUI's assets (it was never drawn while it was only kept;
+    /// once drawn, it's freed as `pic_render`).
+    pub(super) fn keep_ahead(&mut self, id: FileId, read: Read, cx: &mut gpui::App) {
         for (pic, _) in self.ahead.put(id, read) {
-            let Pic::Pixels(r) = pic else { continue };
             // On show or about to be, it goes when it's let go of (`free_picture`) instead.
-            let shown = |s: &Shown| matches!(s, Shown::Picture(_, p, _) if p.is_pixels(&r));
+            let shown = |s: &Shown| matches!(s, Shown::Picture(_, p, _) if p.same(&pic));
             let in_use = shown(&self.shown)
                 || self.next_pic.as_ref().is_some_and(|p| shown(&p.shown))
-                || self.pic_render.as_ref().is_some_and(|p| Arc::ptr_eq(p, &r));
-            if !in_use {
-                self.doomed.push(r);
+                || self.pic_render.as_ref().is_some_and(|r| pic.is_pixels(r));
+            if in_use {
+                continue;
+            }
+            match pic {
+                Pic::Pixels(r) => self.doomed.push(r),
+                Pic::File(_) => pic.forget(cx),
             }
         }
     }

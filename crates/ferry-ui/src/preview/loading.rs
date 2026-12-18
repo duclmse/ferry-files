@@ -68,7 +68,7 @@ impl Preview {
                 }
                 if let Shown::Picture(_, image, dims) = &shown {
                     if let Some(id) = this.showing.clone() {
-                        this.keep_ahead(id, (image.clone(), *dims));
+                        this.keep_ahead(id, (image.clone(), *dims), cx);
                     }
                     this.picture_ready(shown, cx);
                     return;
@@ -220,11 +220,11 @@ impl Preview {
                     .await;
                 let id = (key.clone(), e.path.clone(), e.size, e.mtime);
                 let go = this
-                    .update(cx, |this, _| {
+                    .update(cx, |this, cx| {
                         // Another picture came up meanwhile: what's next to it is wanted now.
                         let same = this.asked == asked;
                         if let Shown::Picture(_, image, dims) = got {
-                            this.keep_ahead(id, (image, dims));
+                            this.keep_ahead(id, (image, dims), cx);
                         }
                         same
                     })

@@ -71,6 +71,15 @@ impl Pic {
         matches!(self, Pic::Pixels(p) if Arc::ptr_eq(p, r))
     }
 
+    /// Whether these are the same picture (not just alike).
+    pub fn same(&self, other: &Pic) -> bool {
+        match (self, other) {
+            (Pic::Pixels(a), Pic::Pixels(b)) => Arc::ptr_eq(a, b),
+            (Pic::File(a), Pic::File(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     /// Lets GPUI forget a file's decoded copy. (What's drawn leaves the atlas through
     /// `doomed`, as `render` gave it.)
     pub fn forget(&self, cx: &mut gpui::App) {
@@ -954,6 +963,15 @@ pub(super) struct PanDrag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_picture_is_the_one_kept_not_one_alike() {
+        let a = Pic::file(ImageFormat::Svg, b"<svg/>".to_vec());
+        let b = Pic::file(ImageFormat::Svg, b"<svg/>".to_vec());
+        let p = Pic::pixels(image::RgbaImage::new(1, 1));
+        assert!(a.same(&a.clone()) && p.same(&p.clone()));
+        assert!(!a.same(&b) && !a.same(&p));
+    }
 
     #[test]
     fn the_bar_leaves_out_the_turns_then_the_steps_then_the_tools() {
