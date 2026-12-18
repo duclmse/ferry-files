@@ -431,6 +431,10 @@ impl Pane {
         let got = self.thumbs.peek(&e.path).cloned();
         let chosen = self.selected.contains(&i);
         let (line1, line2) = two_lines(&e.name, TILE_W - 8., window, cx);
+        let renaming = match &self.edit {
+            Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
+            _ => None,
+        };
         let about = if e.dir {
             folder::kind(&e)
         } else {
@@ -482,9 +486,17 @@ impl Pane {
                     .child(picture),
             )
             // A long name takes two lines, the second cut with an ellipsis when the rest doesn't
-            // fit; its kind and size below.
-            .child(
-                div()
+            // fit; its kind and size below. Being renamed, the field to type the name in instead,
+            // in the room of the two lines.
+            .child(match renaming {
+                Some(f) => div()
+                    .w_full()
+                    .h(px(2. * TILE_LINE))
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .child(f),
+                None => div()
                     .w_full()
                     .px_0p5()
                     .text_xs()
@@ -492,7 +504,7 @@ impl Pane {
                     .text_center()
                     .child(div().truncate().child(line1))
                     .children(line2.map(|l| div().truncate().child(l))),
-            )
+            })
             .child(
                 div()
                     .w_full()

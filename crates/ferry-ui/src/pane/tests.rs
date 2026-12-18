@@ -845,3 +845,59 @@ fn a_search_says_how_long_it_took() {
     assert_eq!(took_text(ms(1234)), "1.2 s");
     assert_eq!(took_text(ms(125_400)), "2 min 5 s");
 }
+
+/// In the thumbnails, a file being renamed has the field in its tile, which takes the keys typed:
+/// the name typed there is the file's new name.
+#[gpui::test]
+fn a_tile_is_renamed_by_typing_in_it(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-tile-rename-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("old.txt"), "x").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        crate::text_field::bind_keys(cx);
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), path.clone(), cx));
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| p.set_view(super::View::Thumbs, cx));
+    // Drawn as thumbnails (which takes the keys to the pane) before the rename starts.
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        pane.update(cx, |p, cx| {
+            let e = p
+                .entries
+                .iter()
+                .find(|e| e.name == "old.txt")
+                .unwrap()
+                .clone();
+            p.rename_entry(&e, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    // The name without its extension is selected: typing replaces it.
+    cx.simulate_input("new");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let renamed = || dir.join("new.txt").exists() && !dir.join("old.txt").exists();
+    for _ in 0..200 {
+        if renamed() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+    assert!(
+        renamed(),
+        "{:?}",
+        std::fs::read_dir(&dir).unwrap().collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
