@@ -37,8 +37,8 @@ mod typing;
 pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
 pub use reading::bind_keys;
 pub use text::{
-    blocks, free_all, list_depth, picture_block, picture_of, picture_of_type, picture_paths,
-    resplice, Picture, COVER_PX, PICTURE, PICTURE_PX,
+    blocks, free_all, list_depth, picture_block, picture_of, picture_of_format, picture_of_type,
+    picture_paths, resplice, Picture, COVER_PX, PICTURE, PICTURE_PX,
 };
 
 /// Each chapter and its text (None: not readable as text).

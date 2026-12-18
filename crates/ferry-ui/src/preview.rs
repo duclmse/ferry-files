@@ -366,6 +366,9 @@ pub struct Preview {
     /// Pictures to free from the window's atlas at the next render (GPUI frees only the windows
     /// not being updated, so doing it in a handler would free nothing).
     doomed: Vec<Arc<gpui::RenderImage>>,
+    /// Pictures GPUI decoded (a document's SVGs), freed with `doomed`: their decode's texture
+    /// and the decode itself.
+    doomed_decodes: Vec<Arc<gpui::Image>>,
     /// The picture shown as decoded, to free when another is shown.
     pic_render: Option<Arc<gpui::RenderImage>>,
     stage: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
@@ -434,11 +437,23 @@ impl Preview {
         // A preview going away (its tab closed) frees its pictures from the atlas, deferred: the
         // window may be in the middle of an update, which `drop_image` can't reach.
         cx.on_release(|this: &mut Preview, cx| {
-            let pictures = this.let_go_all(cx);
-            if !pictures.is_empty() {
+            let (pictures, decodes) = this.let_go_all(cx);
+            if !pictures.is_empty() || !decodes.is_empty() {
                 cx.defer(move |cx| {
                     for p in pictures {
                         cx.drop_image(p, None);
+                    }
+                    for i in decodes {
+                        // GPUI's decode is found through a window (any: its cache is the app's).
+                        let r = cx.windows().first().and_then(|w| {
+                            w.update(cx, |_, w, cx| i.clone().get_render_image(w, cx))
+                                .ok()
+                                .flatten()
+                        });
+                        if let Some(r) = r {
+                            cx.drop_image(r, None);
+                        }
+                        i.remove_asset(cx);
                     }
                 });
             }
@@ -503,6 +518,7 @@ impl Preview {
             turned: None,
             turning: None,
             doomed: Vec::new(),
+            doomed_decodes: Vec::new(),
             pic_render: None,
             stage: Default::default(),
             find: find::TextFind::new(cx),
@@ -516,8 +532,13 @@ impl Preview {
 
     /// Every picture this preview put on the atlas, once each, for the caller to free as the
     /// preview goes away: the one shown and its copies, the one waiting, those kept to show
-    /// again, the photo strip's and those waiting to be freed at the next render.
-    fn let_go_all(&mut self, cx: &mut gpui::App) -> Vec<Arc<gpui::RenderImage>> {
+    /// again, the photo strip's and those waiting to be freed at the next render; and the
+    /// pictures GPUI decoded.
+    #[allow(clippy::type_complexity)]
+    fn let_go_all(
+        &mut self,
+        cx: &mut gpui::App,
+    ) -> (Vec<Arc<gpui::RenderImage>>, Vec<Arc<gpui::Image>>) {
         self.drop_pending(cx);
         self.free_picture(cx);
         for (pic, _) in self.ahead.drain() {
@@ -534,7 +555,7 @@ impl Preview {
                 all.push(r);
             }
         }
-        all
+        (all, std::mem::take(&mut self.doomed_decodes))
     }
 
     /// Frees the picture shown (and its turned copy) before something else is shown.
@@ -559,8 +580,12 @@ impl Preview {
         self.clear_turned();
         self.turns = 0;
         if let Shown::Office(_, view) = &self.shown {
-            for image in view.update(cx, |v, _| v.take_images()) {
-                image.remove_asset(cx);
+            // Freed at this preview's next render, like its other pictures.
+            for p in view.update(cx, |v, _| v.take_images()) {
+                match p {
+                    crate::books::Picture::Raster(r) => self.doomed.push(r),
+                    crate::books::Picture::Vector(i) => self.doomed_decodes.push(i),
+                }
             }
         }
         // A PDF's pages are in the atlas too: freed at this preview's next render.

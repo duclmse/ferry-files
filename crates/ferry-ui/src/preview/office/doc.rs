@@ -13,20 +13,19 @@
 //! line was painted is kept for the mouse.
 
 use super::{Body, OfficeView};
-use crate::books::{glyph_starts, runs_in, wrap_indented};
+use crate::books::{glyph_starts, picture_of_format, runs_in, wrap_indented, Picture, PICTURE_PX};
 use crate::theme::Theme;
 use ferry_core::preview::office::{Align, Block, Doc, Line, Para, Pic, Run, Table};
 use ferry_core::preview::pdfium::openable;
 use gpui::{
     canvas, div, fill, img, list, point, prelude::*, px, rgb, rgba, size, AnyElement, App, Bounds,
-    Context, Font, FontStyle, FontWeight, Image, ImageFormat, ListAlignment, ListOffset, ListState,
+    Context, Font, FontStyle, FontWeight, ImageFormat, ListAlignment, ListOffset, ListState,
     Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// Pixels in a point, at 100%.
 const PX_PT: f32 = 4.0 / 3.0;
@@ -138,9 +137,30 @@ struct LineSpot {
 
 type Spots = Rc<RefCell<Vec<LineSpot>>>;
 
+/// The document's pictures, decoded and scaled to at most `PICTURE_PX` on their longer side (so
+/// they're pixels the preview owns and frees from the atlas, not GPUI's cached decodes). Slow: on a
+/// background thread.
+pub(super) fn pictures(doc: &Doc) -> Vec<Option<Picture>> {
+    doc.pictures
+        .iter()
+        .map(|p| {
+            let format = match p.ext {
+                "png" => ImageFormat::Png,
+                "gif" => ImageFormat::Gif,
+                "webp" => ImageFormat::Webp,
+                "bmp" => ImageFormat::Bmp,
+                "tiff" => ImageFormat::Tiff,
+                "svg" => ImageFormat::Svg,
+                _ => ImageFormat::Jpeg,
+            };
+            picture_of_format(format, p.bytes.clone(), PICTURE_PX)
+        })
+        .collect()
+}
+
 pub(super) struct DocView {
     doc: Rc<Doc>,
-    pub(super) images: Vec<Arc<Image>>,
+    pub(super) images: Vec<Option<Picture>>,
     list: ListState,
     units: Rc<Vec<Unit>>,
     /// Every unit shaped at 100%, once.
@@ -157,23 +177,7 @@ pub(super) struct DocView {
 }
 
 impl DocView {
-    pub(super) fn new(doc: Doc) -> Self {
-        let images = doc
-            .pictures
-            .iter()
-            .map(|p| {
-                let format = match p.ext {
-                    "png" => ImageFormat::Png,
-                    "gif" => ImageFormat::Gif,
-                    "webp" => ImageFormat::Webp,
-                    "bmp" => ImageFormat::Bmp,
-                    "tiff" => ImageFormat::Tiff,
-                    "svg" => ImageFormat::Svg,
-                    _ => ImageFormat::Jpeg,
-                };
-                Arc::new(Image::from_bytes(format, p.bytes.clone()))
-            })
-            .collect();
+    pub(super) fn new(doc: Doc, images: Vec<Option<Picture>>) -> Self {
         let mut w = Walk {
             out: vec![],
             next: "",
@@ -1227,7 +1231,7 @@ struct PageCx {
     lay: Rc<Layout>,
     units: Rc<Vec<Unit>>,
     shapes: Rc<Vec<Shaped>>,
-    images: Rc<Vec<Arc<Image>>>,
+    images: Rc<Vec<Option<Picture>>>,
     sel: Option<Sel>,
     spots: Spots,
 }
@@ -1344,7 +1348,7 @@ fn page_view(ix: usize, p: &PageCx) -> AnyElement {
         .bg(rgb(PAPER))
         .overflow_hidden()
         .children(page.pics.iter().filter_map(|(b, i)| {
-            let image = p.images.get(*i)?.clone();
+            let image = p.images.get(*i)?.as_ref()?.source();
             Some(
                 img(image)
                     .absolute()
@@ -1511,18 +1515,21 @@ mod tests {
                 marker: "1.".into(),
             });
         }
-        let mut v = DocView::new(Doc {
-            blocks: vec![
-                para("Title"),
-                Block::Table(Table {
-                    widths: vec![],
-                    rows: vec![vec![cell("a"), cell("b")], vec![cell("c"), cell("d")]],
-                }),
-                Block::PageBreak,
-                item,
-            ],
-            ..Default::default()
-        });
+        let mut v = DocView::new(
+            Doc {
+                blocks: vec![
+                    para("Title"),
+                    Block::Table(Table {
+                        widths: vec![],
+                        rows: vec![vec![cell("a"), cell("b")], vec![cell("c"), cell("d")]],
+                    }),
+                    Block::PageBreak,
+                    item,
+                ],
+                ..Default::default()
+            },
+            vec![],
+        );
         assert_eq!(v.selected_text(), "");
         v.select_all();
         assert_eq!(v.selected_text(), "Title\na\tb\nc\td\n1. item");
@@ -1608,5 +1615,31 @@ mod tests {
         assert_eq!(pick(Some("Courier New"), &has).as_deref(), Some("Menlo"));
         assert_eq!(pick(None, &has).as_deref(), Some("Times"));
         assert_eq!(pick(Some("x"), &|_| None), None);
+    }
+
+    #[test]
+    fn pictures_are_decoded_as_pixels_or_left_out() {
+        let mut png = vec![];
+        image::RgbaImage::from_pixel(4000, 10, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let pic = |bytes, ext| ferry_core::preview::office::Picture {
+            bytes,
+            ext,
+            size: None,
+        };
+        let doc = Doc {
+            pictures: vec![pic(png, "png"), pic(b"not a picture".to_vec(), "jpeg")],
+            ..Default::default()
+        };
+        let got = pictures(&doc);
+        match &got[0] {
+            Some(Picture::Raster(r)) => {
+                // Scaled down to PICTURE_PX on its longer side.
+                assert_eq!(r.size(0).width.0 as u32, PICTURE_PX);
+            }
+            _ => panic!("the PNG wasn't decoded to pixels"),
+        }
+        assert!(got[1].is_none());
     }
 }

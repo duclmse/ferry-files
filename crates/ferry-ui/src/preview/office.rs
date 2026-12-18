@@ -5,6 +5,7 @@
 mod doc;
 
 use super::Shown;
+use crate::books::Picture;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::theme::{theme, Theme};
@@ -14,19 +15,18 @@ use ferry_core::device::{Device, Entry};
 use ferry_core::preview::office::{self, Doc, Sheet, Workbook};
 use gpui::{
     canvas, div, prelude::*, px, uniform_list, AnyElement, App, Context, FocusHandle, Focusable,
-    Image, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, UniformListScrollHandle,
-    Window,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, UniformListScrollHandle, Window,
 };
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// What was read, on its way to the UI thread.
 pub(super) enum Parsed {
     Sheet(Workbook),
-    Doc(Doc),
+    /// A document and its pictures, decoded (None: one that couldn't be).
+    Doc(Doc, Vec<Option<Picture>>),
 }
 
 /// Reads `e` if it's a spreadsheet or document this preview shows. Slow: on a background thread.
@@ -45,7 +45,10 @@ pub(super) fn read(dev: &Device, e: &Entry) -> Option<Shown> {
     let parsed = if sheet {
         office::read_sheet_from(src, e.size).map(Parsed::Sheet)
     } else {
-        office::read_doc_from(src, e.size).map(Parsed::Doc)
+        office::read_doc_from(src, e.size).map(|d| {
+            let pics = doc::pictures(&d);
+            Parsed::Doc(d, pics)
+        })
     };
     Some(match parsed {
         Ok(p) => Shown::ToOffice(e.name.clone(), Box::new(p)),
@@ -87,7 +90,7 @@ impl OfficeView {
     fn new(parsed: Parsed, cx: &mut Context<Self>) -> Self {
         let body = match parsed {
             Parsed::Sheet(wb) => Body::Sheets(SheetsView::new(wb)),
-            Parsed::Doc(doc) => Body::Doc(DocView::new(doc)),
+            Parsed::Doc(doc, pics) => Body::Doc(DocView::new(doc, pics)),
         };
         OfficeView {
             body,
@@ -96,9 +99,12 @@ impl OfficeView {
     }
 
     /// The document's pictures, to free when it's no longer shown.
-    pub fn take_images(&mut self) -> Vec<Arc<Image>> {
+    pub fn take_images(&mut self) -> Vec<Picture> {
         match &mut self.body {
-            Body::Doc(d) => std::mem::take(&mut d.images),
+            Body::Doc(d) => std::mem::take(&mut d.images)
+                .into_iter()
+                .flatten()
+                .collect(),
             Body::Sheets(_) => vec![],
         }
     }

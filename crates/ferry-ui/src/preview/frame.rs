@@ -10,6 +10,12 @@ impl Preview {
         for old in std::mem::take(&mut self.doomed) {
             cx.drop_image(old, Some(window));
         }
+        for i in std::mem::take(&mut self.doomed_decodes) {
+            if let Some(r) = i.clone().get_render_image(window, cx) {
+                cx.drop_image(r, Some(window));
+            }
+            i.remove_asset(cx);
+        }
         if std::mem::take(&mut self.refocus_text) {
             window.focus(&self.focus);
         }

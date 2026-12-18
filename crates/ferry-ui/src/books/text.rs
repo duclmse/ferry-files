@@ -232,7 +232,11 @@ pub fn picture_of(path: &str, bytes: Vec<u8>, max: u32) -> Option<Picture> {
 
 /// `picture_of`, with the media type known.
 pub fn picture_of_type(mime: &str, bytes: Vec<u8>, max: u32) -> Option<Picture> {
-    let f = crate::epub_peek::picture_format(mime)?;
+    picture_of_format(crate::epub_peek::picture_format(mime)?, bytes, max)
+}
+
+/// `picture_of`, with the picture's format known (any GPUI shows).
+pub fn picture_of_format(f: gpui::ImageFormat, bytes: Vec<u8>, max: u32) -> Option<Picture> {
     if f == gpui::ImageFormat::Svg {
         return Some(Picture::Vector(Arc::new(gpui::Image::from_bytes(f, bytes))));
     }
