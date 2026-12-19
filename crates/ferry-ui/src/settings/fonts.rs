@@ -8,8 +8,8 @@ use crate::theme::{size, theme};
 use gpui::{div, prelude::*, px, Context, Entity, Pixels, Point, SharedString, Subscription};
 
 /// Which font a menu picks.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Which {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Which {
     Ui,
     Code,
 }
@@ -104,7 +104,7 @@ impl SettingsView {
     }
 
     /// Up or down a point, within the sizes offered.
-    fn step_size(&mut self, which: Which, by: f32, cx: &mut Context<Self>) {
+    pub(super) fn step_size(&mut self, which: Which, by: f32, cx: &mut Context<Self>) {
         let (least, _, most) = which.range();
         let pt = ((which.size(&prefs(cx)) + by).round()).clamp(least, most);
         self.set(move |p| which.set_size(p, pt), cx);

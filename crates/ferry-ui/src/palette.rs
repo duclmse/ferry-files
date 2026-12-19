@@ -62,6 +62,8 @@ pub enum Cmd {
     Open(String, Entry),
     /// Run the script at this path on what's selected in the active pane.
     Script(String),
+    /// Open Settings at its page and do this there.
+    Settings(crate::settings::SettingsDo),
 }
 
 pub struct Choice {
@@ -212,7 +214,7 @@ fn mode_of(c: &Choice) -> char {
         Cmd::Go(..) | Cmd::Show(_) | Cmd::Open(..) => '@',
         Cmd::Script(_) => '!',
         Cmd::Act(_) if SAVED.contains(&c.group) => '#',
-        Cmd::Act(_) => '>',
+        Cmd::Act(_) | Cmd::Settings(_) => '>',
     }
 }
 

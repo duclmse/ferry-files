@@ -85,8 +85,8 @@ ways building without warnings.
   `ferry.sh build` on Git Bash runs `ferry.ps1 build`.
 - `scripts/ferry.ps1 build` does the same on Windows, with its own copies of the
   PDFium and ffmpeg fetches: change the two scripts together.
-- A debug build of ferry-core looks for fsd in `libs/fsd/bin`; plain
-  `cargo build` needs none. Settings > Search (`fsd_service.rs`) installs it
+- A debug build of ferry-core looks for fsd in `target/debug`, then
+  `libs/fsd/bin`; plain `cargo build` needs none. Settings > Search (`fsd_service.rs`) installs it
   with fsd's own `install-service`, and only ever changes the service it
   installed: the one started with Ferry's config in `platform::fsd_dir()`.
 

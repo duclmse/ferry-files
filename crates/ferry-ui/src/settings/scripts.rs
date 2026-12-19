@@ -37,6 +37,15 @@ fn usable(k: &gpui::Keystroke) -> bool {
 }
 
 impl SettingsView {
+    /// Shows the new script's name field, to type in.
+    pub(super) fn start_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scripts.naming = true;
+        if let Some((f, _)) = &self.scripts.name {
+            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
+        }
+        cx.notify();
+    }
+
     /// Finds the scripts again, and makes the name field the first time.
     pub(super) fn load_scripts(&mut self, cx: &mut Context<Self>) {
         if self.scripts.name.is_none() {
@@ -101,7 +110,7 @@ impl SettingsView {
         }
     }
 
-    fn set_script_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+    pub(super) fn set_script_folder(&mut self, folder: String, cx: &mut Context<Self>) {
         self.set(move |p| p.script_folder = folder, cx);
         self.load_scripts(cx);
     }
@@ -113,7 +122,7 @@ impl SettingsView {
 
     /// Asks for files (or a folder, with `folder`): added to the places, or, with `as_folder`,
     /// used as the scripts folder.
-    fn pick_scripts(&mut self, folder: bool, as_folder: bool, cx: &mut Context<Self>) {
+    pub(super) fn pick_scripts(&mut self, folder: bool, as_folder: bool, cx: &mut Context<Self>) {
         let o = gpui::PathPromptOptions {
             files: !folder,
             directories: folder,
@@ -150,7 +159,7 @@ impl SettingsView {
     }
 
     /// Shows the scripts folder in the active pane: the app's, made if it isn't there yet.
-    fn open_script_folder(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_script_folder(&mut self, cx: &mut Context<Self>) {
         let f = prefs(cx).script_folder;
         if f.is_empty() {
             self.show_folder("scripts", cx);
@@ -159,7 +168,7 @@ impl SettingsView {
         }
     }
 
-    fn guide(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn guide(&mut self, cx: &mut Context<Self>) {
         match scripts::guide() {
             Ok(path) => cx.emit(SettingsEvent::Edit(path)),
             Err(e) => {
@@ -417,16 +426,15 @@ impl SettingsView {
                         true,
                         t,
                         cx.listener(|this, _, window, cx| {
-                            this.scripts.naming = !this.scripts.naming;
-                            if let Some((f, _)) = &this.scripts.name {
-                                if this.scripts.naming {
-                                    window
-                                        .focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
-                                } else {
+                            if this.scripts.naming {
+                                this.scripts.naming = false;
+                                if let Some((f, _)) = &this.scripts.name {
                                     f.update(cx, |f, cx| f.set_text("", cx));
                                 }
+                                cx.notify();
+                            } else {
+                                this.start_script(window, cx);
                             }
-                            cx.notify();
                         }),
                     )),
             );

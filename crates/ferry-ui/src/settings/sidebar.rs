@@ -184,13 +184,7 @@ impl SettingsView {
                         })),
                 ),
             )
-            .child(check(
-                "side-follow",
-                p.follow_folder,
-                "Show the current folder in the sidebar",
-                |p| p.follow_folder = !p.follow_folder,
-                cx,
-            ))
+            .child(self.pref_check("side-follow", cx))
             .into_any_element()
     }
 }

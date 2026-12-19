@@ -32,63 +32,34 @@ impl SettingsView {
         let t = theme(cx);
         let langs = ferry_core::preview::subs::pref_langs(&prefs(cx).sub_langs);
         let speed = prefs(cx).hold_speed;
-        let turn = prefs(cx).turn_controls;
-        let plays = prefs(cx).preview_plays;
         let hold = prefs(cx).hold_play;
-        let tick = |id: &'static str,
-                    on: bool,
-                    words: &'static str,
-                    tip: &'static str,
-                    flip: fn(&mut Prefs),
-                    cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .py_1()
-                .cursor_pointer()
-                .child(crate::widgets::check_box(on, t))
-                .child(words)
-                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
-                .on_click(cx.listener(move |this, _, _, cx| this.set(flip, cx)))
+        let tip = |tip: &'static str| {
+            move |_: &mut Window, cx: &mut App| crate::widgets::Tip::view(tip.into(), cx)
         };
         div()
             .p_4()
             .flex()
             .flex_col()
             .gap_2()
-            .child(tick(
-                "preview-plays",
-                plays,
-                "Play in the preview when selected",
+            .child(self.pref_check("preview-plays", cx).tooltip(tip(
                 "Off: a video waits on its first picture until you press Play.",
-                |p| p.preview_plays = !p.preview_plays,
-                cx,
-            ))
-            .child(tick(
-                "turn-controls",
-                turn,
-                "Turn the controls with the video",
+            )))
+            .child(self.pref_check("turn-controls", cx).tooltip(tip(
                 "A video turned on its side gets its controls along its bottom edge.",
-                |p| p.turn_controls = !p.turn_controls,
-                cx,
-            ))
+            )))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .child(div().mr_2().child(tick(
-                        "hold-play",
-                        hold,
-                        "Hold to play at",
-                        "While the picture, → or L is held. Off: → and L skip on 10 seconds.",
-                        |p| p.hold_play = !p.hold_play,
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .mr_2()
+                            .child(self.pref_check("hold-play", cx).tooltip(tip(
+                            "While the picture, → or L is held. Off: → and L skip on 10 seconds.",
+                        ))),
+                    )
                     .children(crate::player::HOLD_SPEEDS.iter().map(|&s| {
                         crate::widgets::word_button(
                             ("hold-speed", (s * 10.0) as usize),

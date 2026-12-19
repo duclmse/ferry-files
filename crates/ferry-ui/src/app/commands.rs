@@ -308,6 +308,15 @@ impl Ferry {
                 cmd: Cmd::Act(Box::new(RunPair(i))),
             });
         }
+        let open = self.settings.as_ref().map(|(v, _)| v.read(cx));
+        for (group, label, d) in crate::settings::palette_commands(cx, open) {
+            out.push(Choice {
+                group,
+                label,
+                keys: "",
+                cmd: Cmd::Settings(d),
+            });
+        }
         // After `!`: run on what's selected.
         for s in crate::scripts::found(cx) {
             out.push(Choice {
@@ -388,6 +397,12 @@ impl Ferry {
                     .update(cx, |p, cx| p.open_found(src, e.clone(), cx)),
                 PaletteEvent::Run(Cmd::Script(path)) => {
                     this.open_scripts_in(Some((path.clone(), false)), None, cx)
+                }
+                PaletteEvent::Run(Cmd::Settings(d)) => {
+                    this.open_settings_at(None, window, cx);
+                    if let Some((v, _)) = &this.settings {
+                        v.update(cx, |s, cx| s.run(*d, window, cx));
+                    }
                 }
                 PaletteEvent::OpenTab {
                     query,

@@ -141,11 +141,15 @@ fn fsd_exe() -> Option<PathBuf> {
         .map(Path::to_path_buf);
     dirs.extend(here);
     dirs.extend(dev);
-    // The one scripts/ferry.sh build builds, for a debug build run from the source tree.
+    // For a debug build run from the source tree: the workspace's own debug fsd (cargo build -p
+    // fs-daemon, or scripts/ferry.sh run --rebuild-fsd), the newest when someone works on fsd,
+    // then the one scripts/ferry.sh build builds.
     #[cfg(debug_assertions)]
     {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        dirs.push(root.canonicalize().unwrap_or(root).join("libs/fsd/bin"));
+        let root = root.canonicalize().unwrap_or(root);
+        dirs.push(root.join("target/debug"));
+        dirs.push(root.join("libs/fsd/bin"));
     }
     dirs.push(home.join(".cargo").join("bin"));
     if cfg!(target_os = "macos") {

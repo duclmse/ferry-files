@@ -10,6 +10,7 @@ use ferry_core::settings::{self, Folder};
 use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
+mod commands;
 mod connections;
 mod databases;
 mod fonts;
@@ -19,6 +20,8 @@ mod scripts;
 mod search;
 mod sidebar;
 mod video;
+
+pub use commands::{offered as palette_commands, SettingsDo};
 
 /// The light or dark look: as the system, or always one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,8 +356,9 @@ pub enum SettingsAt {
     History,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Tab {
+/// A page of Settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tab {
     General,
     Search,
     Connections,
@@ -554,11 +558,6 @@ impl SettingsView {
     fn general(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let p = prefs(cx);
-        let check = |id: &'static str,
-                     on: bool,
-                     words: &'static str,
-                     flip: fn(&mut Prefs),
-                     cx: &mut Context<Self>| check(id, on, words, flip, cx);
         let look = |l: Look, words: &'static str, cx: &mut Context<Self>| {
             let on = p.look == l;
             div()
@@ -627,132 +626,54 @@ impl SettingsView {
             .child(div().pt_2().text_color(t.muted).child("Fonts"))
             .child(self.font_rows(cx))
             .child(div().pt_2().text_color(t.muted).child("View"))
-            .child(check(
-                "p-compact",
-                p.compact,
-                "Compact: lower rows and less room around the panes",
-                |p| p.compact = !p.compact,
-                cx,
-            ))
+            .child(self.pref_check("p-compact", cx))
             .child(div().pt_2().text_color(t.muted).child("General"))
-            .child(check(
-                "p-restore",
-                p.restore,
-                "Bring back the panes at launch",
-                |p| p.restore = !p.restore,
-                cx,
-            ))
-            .child(check(
-                "p-hidden",
-                p.hidden,
-                "Show hidden files (names starting with a dot)",
-                |p| p.hidden = !p.hidden,
-                cx,
-            ))
-            .child(check(
-                "p-colour",
-                p.colour,
-                "Colour code in the preview and the editor",
-                |p| p.colour = !p.colour,
-                cx,
-            ))
-            .child(check(
-                "p-local-history",
-                p.local_history,
-                "Keep each save from the editor in the file's local history",
-                |p| p.local_history = !p.local_history,
-                cx,
-            ))
+            .child(self.pref_check("p-restore", cx))
+            .child(self.pref_check("p-hidden", cx))
+            .child(self.pref_check("p-colour", cx))
+            .child(self.pref_check("p-local-history", cx))
             .child(div().pt_2().text_color(t.muted).child("Copies"))
-            .child(check(
-                "p-verify",
-                p.verify,
-                "Check copies by reading them back",
-                |p| p.verify = !p.verify,
-                cx,
-            ))
-            .child(
-                check(
-                    "p-stream-copies",
-                    p.stream_copies,
-                    "Between servers, pass big files straight through",
-                    |p| p.stream_copies = !p.stream_copies,
-                    cx,
-                )
-                .tooltip(|_, cx| {
-                    crate::widgets::Tip::view(
-                        "A file goes from one server to the other as it's read, without a \
+            .child(self.pref_check("p-verify", cx))
+            .child(self.pref_check("p-stream-copies", cx).tooltip(|_, cx| {
+                crate::widgets::Tip::view(
+                    "A file goes from one server to the other as it's read, without a \
                          temporary file on this computer: faster, and no room needed here. If \
                          the connection drops, the file is copied again from the start."
-                            .into(),
-                        cx,
-                    )
-                }),
-            )
-            .child(
-                check(
-                    "p-direct-copies",
-                    p.direct_copies,
-                    "Let a server fetch files from another server itself",
-                    |p| p.direct_copies = !p.direct_copies,
+                        .into(),
                     cx,
                 )
-                .tooltip(|_, cx| {
-                    crate::widgets::Tip::view(
-                        "Two S3 buckets on one account copy on the server. Two Ferry servers \
+            }))
+            .child(self.pref_check("p-direct-copies", cx).tooltip(|_, cx| {
+                crate::widgets::Tip::view(
+                    "Two S3 buckets on one account copy on the server. Two Ferry servers \
                          signed in with a token: the one copied to reads from the other, and gets \
                          its token and certificate for that copy. Otherwise, or with an older \
                          Ferry server, the copy goes through this computer."
-                            .into(),
-                        cx,
-                    )
-                }),
-            )
-            .child(div().pt_2().text_color(t.muted).child("Phones"))
-            .child(
-                check(
-                    "p-auto",
-                    p.auto_connect,
-                    "Connect phones when they're plugged in (adb if allowed, else MTP)",
-                    |p| p.auto_connect = !p.auto_connect,
+                        .into(),
                     cx,
                 )
-                .tooltip(|_, cx| {
-                    crate::widgets::Tip::view(
-                        "One that doesn't connect (locked, or not allowing this computer yet) is \
+            }))
+            .child(div().pt_2().text_color(t.muted).child("Phones"))
+            .child(self.pref_check("p-auto", cx).tooltip(|_, cx| {
+                crate::widgets::Tip::view(
+                    "One that doesn't connect (locked, or not allowing this computer yet) is \
                      tried again, after 2 seconds, then twice as long each time up to 2 \
                      minutes, until it's unplugged. One you disconnect stays so until it's \
                      plugged in again."
-                            .into(),
-                        cx,
-                    )
-                }),
-            )
-            .child(
-                check(
-                    "p-auto-import",
-                    p.auto_import,
-                    "Import a phone's photos into Pictures when it connects",
-                    |p| p.auto_import = !p.auto_import,
+                        .into(),
                     cx,
                 )
-                .tooltip(|_, cx| {
-                    crate::widgets::Tip::view(
-                        "Its camera folders (DCIM) are copied into folders by date, as Import \
+            }))
+            .child(self.pref_check("p-auto-import", cx).tooltip(|_, cx| {
+                crate::widgets::Tip::view(
+                    "Its camera folders (DCIM) are copied into folders by date, as Import \
                          photos last made them. Ones imported before are left out, and nothing \
                          is removed from the phone."
-                            .into(),
-                        cx,
-                    )
-                }),
-            )
-            .child(check(
-                "p-thumbs",
-                p.phone_thumbs,
-                "Thumbnails of phone files",
-                |p| p.phone_thumbs = !p.phone_thumbs,
-                cx,
-            ))
+                        .into(),
+                    cx,
+                )
+            }))
+            .child(self.pref_check("p-thumbs", cx))
             .child(div().pt_2().text_color(t.muted).child("Sidebar"))
             .child(self.sidebar_part(cx))
             .into_any_element()
@@ -918,6 +839,16 @@ fn path_link_drawn(
         )
 }
 
+impl SettingsView {
+    /// One of the app's choices that are on or off (`commands::PREF_FLAGS`), as a box and its
+    /// words.
+    fn pref_check(&self, id: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let f = commands::pref_flag(id);
+        let on = (f.on)(prefs_ref(cx));
+        check(f.id, on, f.words, f.flip, cx)
+    }
+}
+
 /// A choice that's on or off: a box and its words, flipped by a click.
 fn check(
     id: impl Into<gpui::ElementId>,
@@ -935,18 +866,8 @@ fn check(
         .items_center()
         .gap_2()
         .py_1()
-        .child(
-            div()
-                .size(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(crate::theme::size::r2())
-                .border_1()
-                .border_color(if on { t.accent } else { t.line_strong })
-                .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓")),
-        )
+        .cursor_pointer()
+        .child(crate::widgets::check_box(on, t))
         .child(words.into())
         .on_click(cx.listener(move |this, _, _, cx| {
             let flip = flip.clone();
@@ -975,30 +896,7 @@ impl Render for SettingsView {
                         .hover(|s| s.bg(t.hover).text_color(t.text))
                 })
                 .child(words)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.tab = id;
-                    this.note = None;
-                    if id == Tab::Search {
-                        this.load_search(cx);
-                    }
-                    if id == Tab::Media {
-                        this.load_video(cx);
-                    }
-                    this.stop_script_key();
-                    if id == Tab::Databases {
-                        this.load_drivers(cx);
-                    }
-                    if id == Tab::Connections {
-                        this.load_conns(window, cx);
-                    }
-                    if id == Tab::Scripts {
-                        this.load_scripts(cx);
-                    }
-                    if id == Tab::Backups {
-                        this.load_backups(cx);
-                    }
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.go_to(id, window, cx)))
         };
         let body = match self.tab {
             Tab::General => self.general(cx),

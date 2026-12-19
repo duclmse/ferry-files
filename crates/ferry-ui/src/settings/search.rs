@@ -30,6 +30,8 @@ pub(super) struct Search {
     changing_account: bool,
     /// The info button is on: the table of how Ferry Service is doing is shown.
     info: bool,
+    /// A palette command for this page, done once Ferry Service has answered (`load_search`).
+    then: Option<super::SettingsDo>,
 }
 
 impl SettingsView {
@@ -125,10 +127,150 @@ impl SettingsView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.search.status = Some(status);
+                if let Some(d) = this.search.then.take() {
+                    this.search_do(d, cx);
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub(super) fn search_known(&self) -> Option<&FsdSettings> {
+        self.search.settings.as_ref()
+    }
+
+    /// A palette command for this page, done once the page has read Ferry Service's state (in
+    /// place of one waiting before). A folder to add is typed in the page's field, shown at once.
+    pub(super) fn search_then(
+        &mut self,
+        d: super::SettingsDo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = match d {
+            super::SettingsDo::AddIndexFolder => {
+                self.search.adding = true;
+                self.search.field.as_ref().map(|(f, _)| f.clone())
+            }
+            super::SettingsDo::SetAccount => {
+                self.search.changing_account = true;
+                self.search.account.as_ref().map(|[(f, _), _]| f.clone())
+            }
+            _ => None,
+        };
+        if let Some(f) = field {
+            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
+        }
+        self.search.then = Some(d);
+    }
+
+    /// Does a palette command for this page as its control does, or says why it can't.
+    fn search_do(&mut self, d: super::SettingsDo, cx: &mut Context<Self>) {
+        use super::SettingsDo as D;
+        let Some(st) = self.search.status.clone() else {
+            return;
+        };
+        let s = self.search.settings.clone();
+        let token = s.as_ref().is_some_and(|s| s.http.token);
+        let account = s.as_ref().is_some_and(|s| s.http_user.is_some());
+        let can_change = st.service.is_none() || st.ours;
+        let say = |this: &mut Self, words: &str, cx: &mut Context<Self>| {
+            this.note = Some((words.to_string(), true));
+            cx.notify();
+        };
+        if self.search.busy && matches!(d, D::Service(_) | D::Tidy) {
+            return say(self, "Ferry Service is busy. Try again when it's done.", cx);
+        }
+        let not_ours =
+            "This Ferry Service wasn't installed by Ferry Files, so Ferry leaves it as it is.";
+        match d {
+            D::Service("install") if !can_change => say(self, not_ours, cx),
+            D::Service("restart" | "remove") if !st.ours => say(
+                self,
+                "Ferry Files hasn't installed Ferry Service on this computer.",
+                cx,
+            ),
+            D::Service("reindex") | D::Tidy | D::FsdInfo if st.daemon.is_none() => say(
+                self,
+                "Ferry Service isn't running. Start it, then try again.",
+                cx,
+            ),
+            D::Service(what) => self.service(what, cx),
+            D::Tidy => self.tidy_now(cx),
+            D::FsdInfo => {
+                if !self.search.info {
+                    self.search.info = true;
+                    self.search.memory = None;
+                    self.load_memory(cx);
+                }
+            }
+            D::FsdLogs => match st.logs {
+                Some(logs) => cx.emit(SettingsEvent::ShowFolder(logs)),
+                None => say(self, "Ferry Service has no logs on this computer yet.", cx),
+            },
+            D::FsdAllow => self.allow_fsd(cx),
+            D::FsdAsk | D::AddIndexFolder | D::SetAccount => {}
+            _ if !can_change => say(self, not_ours, cx),
+            _ if s.is_none() => say(
+                self,
+                "Ferry Service's settings couldn't be read, so they can't be changed.",
+                cx,
+            ),
+            D::FsdFlag(id) => self.change(super::commands::fsd_flag(id).flip, cx),
+            D::AddLists => self.add_lists(cx),
+            D::ServeFolder => self.serve_folder(cx),
+            D::StopServing => match s.and_then(|s| s.web_dir) {
+                Some(_) => self.change(|s| s.web_dir = None, cx),
+                None => say(
+                    self,
+                    "Ferry Service isn't serving a folder of web pages.",
+                    cx,
+                ),
+            },
+            D::OpenWebPage => match s.filter(|s| s.http.on) {
+                Some(s) => cx.open_url(&s.web_address),
+                None => say(
+                    self,
+                    "Ferry Service doesn't answer over HTTP. Turn on “Answer over HTTP” first.",
+                    cx,
+                ),
+            },
+            D::NewToken if token => self.ask_token(true, cx),
+            D::NewToken => self.change_token(true, cx),
+            D::RemoveToken if token => self.ask_token(false, cx),
+            D::RemoveToken => say(self, "Ferry Service has no token to remove.", cx),
+            D::RemoveAccount if account => self.ask_remove_account(cx),
+            D::RemoveAccount => say(
+                self,
+                "Ferry Service has no user name and password of its own.",
+                cx,
+            ),
+            _ => {}
+        }
+    }
+
+    /// One of Ferry Service's choices that are on or off (`commands::FSD_FLAGS`), as a box and
+    /// its words.
+    fn fsd_check(
+        &self,
+        id: &'static str,
+        s: &FsdSettings,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = theme(cx);
+        let f = super::commands::fsd_flag(id);
+        div()
+            .id(f.id)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .py_1()
+            .cursor_pointer()
+            .child(crate::widgets::check_box((f.on)(s), t))
+            .child(f.words)
+            .on_click(cx.listener(move |this, _, _, cx| this.change(f.flip, cx)))
     }
 
     /// Asks Ferry Service where its memory goes, in the background, for the info shown.
@@ -715,22 +857,6 @@ impl SettingsView {
                 .child("Asking Ferry Service…")
                 .into_any_element();
         };
-        let check = |id: &'static str,
-                     on: bool,
-                     words: &'static str,
-                     flip: fn(&mut FsdSettings),
-                     cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .py_1()
-                .child(crate::widgets::check_box(on, t))
-                .child(words)
-                .on_click(cx.listener(move |this, _, _, cx| this.change(flip, cx)))
-        };
         let can_change = st.service.is_none() || st.ours;
         div()
             .p_4()
@@ -1036,34 +1162,10 @@ impl SettingsView {
                                 ))
                         }))
                         .child(self.http_part(&s, cx))
-                        .child(check(
-                            "fsd-hidden",
-                            s.hidden,
-                            "Leave out hidden files and folders",
-                            |s| s.hidden = !s.hidden,
-                            cx,
-                        ))
-                        .child(check(
-                            "fsd-text",
-                            s.text,
-                            "Find the words inside text files (reads them)",
-                            |s| s.text = !s.text,
-                            cx,
-                        ))
-                        .child(check(
-                            "fsd-tidy",
-                            s.tidy,
-                            "Tidy the index once a day: drop what's left out or no longer in these folders",
-                            |s| s.tidy = !s.tidy,
-                            cx,
-                        ))
-                        .child(check(
-                            "fsd-disks",
-                            s.disks,
-                            "Index each disk the first time it's connected",
-                            |s| s.disks = !s.disks,
-                            cx,
-                        ))
+                        .child(self.fsd_check("fsd-hidden", &s, cx))
+                        .child(self.fsd_check("fsd-text", &s, cx))
+                        .child(self.fsd_check("fsd-tidy", &s, cx))
+                        .child(self.fsd_check("fsd-disks", &s, cx))
                         .children(self.search.skip_box.as_ref().map(|(b, _)| {
                             let dirty = b.read(cx).is_dirty();
                             let b = b.clone();
@@ -1119,22 +1221,6 @@ impl SettingsView {
     fn http_part(&self, s: &FsdSettings, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let h = s.http;
-        let check = |id: &'static str,
-                     on: bool,
-                     words: &'static str,
-                     flip: fn(&mut FsdSettings),
-                     cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .py_1()
-                .child(crate::widgets::check_box(on, t))
-                .child(words)
-                .on_click(cx.listener(move |this, _, _, cx| this.change(flip, cx)))
-        };
         let heading = |words: &'static str| div().pt_2().text_color(t.muted).child(words);
         let address = s.web_address.clone();
         let port = self.search.port.as_ref().map(|p| p.0.clone());
@@ -1165,20 +1251,8 @@ impl SettingsView {
                             }),
                     ),
             )
-            .child(check(
-                "fsd-http-network",
-                h.network,
-                "Let other devices on the network reach it",
-                |s| s.http.network = !s.http.network,
-                cx,
-            ))
-            .child(check(
-                "fsd-http-downloads",
-                h.downloads,
-                "Allow file downloads",
-                |s| s.http.downloads = !s.http.downloads,
-                cx,
-            ))
+            .child(self.fsd_check("fsd-http-network", s, cx))
+            .child(self.fsd_check("fsd-http-downloads", s, cx))
             .child(div().text_xs().text_color(t.muted).child(if h.downloads {
                 "Callers who may read files can download them and see them in previews."
             } else {
@@ -1187,23 +1261,11 @@ impl SettingsView {
             }))
             .child(self.web_pages(s, cx))
             .child(heading("Ways to sign in"))
-            .child(check(
-                "fsd-http-login",
-                h.os_login,
-                "This computer's user names and passwords (only from this computer)",
-                |s| s.http.os_login = !s.http.os_login,
-                cx,
-            ))
+            .child(self.fsd_check("fsd-http-login", s, cx))
             .child(self.token_row(h.token, cx))
             .children(self.new_token_box(cx))
             .child(self.account_row(s.http_user.as_deref(), cx))
-            .child(check(
-                "fsd-http-all",
-                h.sign_in_for_all,
-                "Sign in to search and read files too, not only to change them",
-                |s| s.http.sign_in_for_all = !s.http.sign_in_for_all,
-                cx,
-            ))
+            .child(self.fsd_check("fsd-http-all", s, cx))
             .child(
                 div()
                     .text_xs()
@@ -1215,13 +1277,7 @@ impl SettingsView {
             .flex_col()
             .gap_1()
             .child(heading("HTTP server"))
-            .child(check(
-                "fsd-http",
-                h.on,
-                "Answer over HTTP",
-                |s| s.http.on = !s.http.on,
-                cx,
-            ))
+            .child(self.fsd_check("fsd-http", s, cx))
             .child(
                 div()
                     .pl_6()

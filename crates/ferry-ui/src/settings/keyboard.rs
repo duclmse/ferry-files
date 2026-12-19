@@ -304,7 +304,7 @@ impl SettingsView {
     }
 
     /// Puts every command's own key back, and only that.
-    fn reset_all_keys(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_all_keys(&mut self, cx: &mut Context<Self>) {
         self.set(
             |p| {
                 p.keys.clear();
