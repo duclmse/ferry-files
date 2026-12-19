@@ -2,7 +2,7 @@
 //! sensor's picture is, so a thumbnail or a similar pictures search can use it without
 //! decoding the RAW. Most RAW formats are TIFF inside (DNG, Canon's CR2, Nikon's NEF, Sony's
 //! ARW, Olympus' ORF, Panasonic's RW2, Pentax's PEF, Samsung's SRW); Fuji's RAF has a header
-//! of its own. Canon's CR3 (ISO media boxes) isn't read.
+//! of its own; Canon's CR3 is ISO media boxes, the JPEG one of its tracks.
 //!
 //! The file is read a piece at a time through a callback, so a phone's or a server's RAW is
 //! read only where its directories and its preview are.
@@ -10,6 +10,7 @@
 /// The extensions of the RAW files read here.
 pub const EXTS: &[&str] = &[
     "dng", "cr2", "nef", "nrw", "arw", "sr2", "srf", "orf", "rw2", "raw", "pef", "srw", "raf",
+    "cr3",
 ];
 
 /// Whether a file of this name is a RAW file read here.
@@ -50,7 +51,158 @@ pub fn preview(size: u64, read: &mut ReadAt) -> Option<Preview> {
     if head.starts_with(b"FUJIFILMCCD-RAW ") {
         return raf(&head, size, read);
     }
+    if head.get(4..12) == Some(b"ftypcrx ") {
+        return cr3(size, read);
+    }
     tiff(&head, size, read)
+}
+
+/// Boxes looked at most in a CR3, against loops and damaged files.
+const MAX_BOXES: usize = 256;
+/// The `uuid` box in a CR3's `moov` with Canon's own boxes (`CMT1`, its TIFF IFD0, among them).
+const CANON_UUID: [u8; 16] = [
+    0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
+];
+
+/// An ISO media box: its type, and where its contents are and how long they are.
+struct Box4 {
+    kind: [u8; 4],
+    at: u64,
+    len: u64,
+}
+
+/// The boxes from `at` to `end`, `budget` counting down every box read in the file.
+fn boxes(at: u64, end: u64, budget: &mut usize, read: &mut ReadAt) -> Vec<Box4> {
+    let mut out = Vec::new();
+    let mut at = at;
+    while at + 8 <= end && *budget > 0 {
+        *budget -= 1;
+        let Some(h) = read(at, 16).filter(|h| h.len() >= 8) else {
+            break;
+        };
+        let kind: [u8; 4] = h[4..8].try_into().unwrap_or_default();
+        let (head, len) = match u32::from_be_bytes(h[..4].try_into().unwrap_or_default()) {
+            0 => (8, end - at),
+            1 => match h.get(8..16) {
+                Some(b) => (16, u64::from_be_bytes(b.try_into().unwrap_or_default())),
+                None => break,
+            },
+            n => (8, n as u64),
+        };
+        if len < head || at.checked_add(len).is_none_or(|e| e > end) {
+            break;
+        }
+        out.push(Box4 {
+            kind,
+            at: at + head,
+            len: len - head,
+        });
+        at += len;
+    }
+    out
+}
+
+/// Canon's CR3: each track's first sample, the JPEG among them, and the orientation from `CMT1`.
+fn cr3(size: u64, read: &mut ReadAt) -> Option<Preview> {
+    let mut budget = MAX_BOXES;
+    let budget = &mut budget;
+    let top = boxes(0, size, budget, read);
+    let moov = top.iter().find(|b| &b.kind == b"moov")?;
+    let mut orientation = None;
+    let mut pixels = None;
+    let mut found: Vec<(u64, u64)> = Vec::new();
+    for b in &boxes(moov.at, moov.at + moov.len, budget, read) {
+        match &b.kind {
+            b"uuid" if read(b.at, 16).as_deref() == Some(&CANON_UUID[..]) => {
+                let canon = boxes(b.at + 16, b.at + b.len, budget, read);
+                if let Some(c) = canon.iter().find(|c| &c.kind == b"CMT1") {
+                    let base = c.at;
+                    let mut sub = |at: u64, len: usize| read(base + at, len);
+                    if let Some(t) = cmt1(c.len, &mut sub) {
+                        (orientation, pixels) = t;
+                    }
+                }
+            }
+            b"trak" => {
+                if let Some(s) = sample(b, budget, read) {
+                    found.push(s);
+                }
+            }
+            _ => {}
+        }
+    }
+    found.sort_unstable_by_key(|&(at, len)| (std::cmp::Reverse(len), at));
+    found.into_iter().find_map(|(at, len)| {
+        let p = Preview {
+            at,
+            len,
+            orientation: Some(orientation.unwrap_or(1)),
+            pixels,
+        };
+        usable(&p, size, read).then_some(p)
+    })
+}
+
+/// A track's first sample: where it is and how long, from its `stco` (or `co64`) and `stsz`.
+fn sample(trak: &Box4, budget: &mut usize, read: &mut ReadAt) -> Option<(u64, u64)> {
+    let (mut at, mut end) = (trak.at, trak.at + trak.len);
+    for kind in [b"mdia", b"minf", b"stbl"] {
+        let b = boxes(at, end, budget, read)
+            .into_iter()
+            .find(|c| &c.kind == kind)?;
+        (at, end) = (b.at, b.at + b.len);
+    }
+    let stbl = boxes(at, end, budget, read);
+    let be32 = |b: &[u8], o: usize| Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?));
+    // Each a full box: version and flags, then the count and the first entries.
+    let stsz = stbl.iter().find(|c| &c.kind == b"stsz")?;
+    let z = read(stsz.at, 16)?;
+    let len = match be32(&z, 4)? {
+        0 if be32(&z, 8)? > 0 => be32(&z, 12)?,
+        n => n,
+    };
+    let at = if let Some(c) = stbl.iter().find(|c| &c.kind == b"co64") {
+        let b = read(c.at, 16)?;
+        (be32(&b, 4)? > 0).then_some(())?;
+        u64::from_be_bytes(b.get(8..16)?.try_into().ok()?)
+    } else {
+        let c = stbl.iter().find(|c| &c.kind == b"stco")?;
+        let b = read(c.at, 12)?;
+        (be32(&b, 4)? > 0).then_some(())?;
+        be32(&b, 8)? as u64
+    };
+    Some((at, len as u64))
+}
+
+/// A photo's orientation and picture size, as a RAW's directory names them.
+type Facts = (Option<u8>, Option<(u32, u32)>);
+
+/// `CMT1`, `len` bytes of TIFF read from its start: IFD0's orientation and picture size.
+fn cmt1(len: u64, read: &mut ReadAt) -> Option<Facts> {
+    let head = read(0, 8)?;
+    let t = Tiff {
+        le: match head.get(..2)? {
+            b"II" => true,
+            b"MM" => false,
+            _ => return None,
+        },
+    };
+    let at = t.u32(head.get(4..)?)? as u64;
+    if at >= len {
+        return None;
+    }
+    let (fields, _) = t.dir(at, read)?;
+    let value = |tag: u16| {
+        fields
+            .iter()
+            .find(|f| f.tag == tag)
+            .and_then(|f| t.first(f))
+    };
+    let orientation = value(0x0112)
+        .map(|o| o as u8)
+        .filter(|o| (1..=8).contains(o));
+    let pixels = value(0x0100).zip(value(0x0101));
+    Some((orientation, pixels))
 }
 
 /// Fuji's RAF: a header with the JPEG's place, which has its own EXIF.
@@ -389,6 +541,75 @@ mod tests {
         f.extend(jpeg(0xC0, 8000));
         let p = preview(f.len() as u64, &mut reader(&f)).unwrap();
         assert_eq!((p.at, p.len, p.orientation), (0x100, 8000, None));
+    }
+
+    /// An ISO media box.
+    fn iso(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut b = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+        b.extend(kind);
+        b.extend(body);
+        b
+    }
+
+    /// A track whose first sample is at `at`, `len` long: `stco`, or `co64` when `wide`.
+    fn track(at: u64, len: u32, wide: bool) -> Vec<u8> {
+        let mut z = vec![0; 4];
+        z.extend(0u32.to_be_bytes());
+        z.extend(1u32.to_be_bytes());
+        z.extend(len.to_be_bytes());
+        let mut c = vec![0; 4];
+        c.extend(1u32.to_be_bytes());
+        let co = if wide {
+            c.extend(at.to_be_bytes());
+            iso(b"co64", &c)
+        } else {
+            c.extend((at as u32).to_be_bytes());
+            iso(b"stco", &c)
+        };
+        let stbl = iso(
+            b"stbl",
+            &[iso(b"stsd", &[0; 8]), iso(b"stsz", &z), co].concat(),
+        );
+        iso(b"trak", &iso(b"mdia", &iso(b"minf", &stbl)))
+    }
+
+    /// A CR3: Canon's `uuid` box with `CMT1` (big-endian, orientation 8), the sensor's track
+    /// (not a JPEG, and bigger) and the JPEG's track, both in `mdat`.
+    fn cr3_file() -> (Vec<u8>, u64) {
+        let mut cmt1 = b"MM\0*\0\0\0\x08\0\x01".to_vec();
+        cmt1.extend([0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 8, 0, 0]);
+        cmt1.extend([0; 4]);
+        let canon = iso(b"uuid", &[&CANON_UUID[..], &iso(b"CMT1", &cmt1)].concat());
+        let jpeg = jpeg(0xC0, 6000);
+        let sensor = vec![0x12; 9000];
+        let ftyp = iso(b"ftyp", b"crx \0\0\0\x01crx isom");
+        // The tracks' places depend on moov's length, which doesn't on their values.
+        let moov = iso(
+            b"moov",
+            &[canon.clone(), track(0, 0, false), track(0, 0, true)].concat(),
+        );
+        let data = (ftyp.len() + moov.len()) as u64 + 8;
+        let (s_at, j_at) = (data, data + sensor.len() as u64);
+        let moov = iso(
+            b"moov",
+            &[canon, track(s_at, 9000, false), track(j_at, 6000, true)].concat(),
+        );
+        let f = [ftyp, moov, iso(b"mdat", &[sensor, jpeg].concat())].concat();
+        (f, j_at)
+    }
+
+    #[test]
+    fn a_cr3s_jpeg_is_the_track_that_is_one() {
+        let (f, at) = cr3_file();
+        assert!(is_raw("IMG_0001.CR3"));
+        let p = preview(f.len() as u64, &mut reader(&f)).unwrap();
+        assert_eq!(
+            (p.at, p.len, p.orientation, p.pixels),
+            (at, 6000, Some(8), None)
+        );
+        // A box longer than the file ends the walk, with nothing found.
+        let cut = &f[..f.len() - 10];
+        assert_eq!(preview(cut.len() as u64, &mut reader(cut)), None);
     }
 
     #[test]

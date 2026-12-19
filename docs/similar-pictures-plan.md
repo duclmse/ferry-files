@@ -544,8 +544,10 @@ above.
   server too.
   - The hashes, the AI and "Same photo" all use that preview. Thumbnails use it as
     well, whatever the RAW's size.
-  - Not read: Canon's CR3 (ISO media boxes), and RAWs whose only JPEG is a small
-    thumbnail (under 4 KB).
+  - Canon's CR3 is ISO media boxes: its JPEG is the track whose first sample is one
+    (the first track, full size), and the orientation is in `CMT1`, the TIFF in
+    Canon's `uuid` box. Its smaller PRVW preview isn't used.
+  - Not read: RAWs whose only JPEG is a small thumbnail (under 4 KB).
   - The preview pane shows a RAW as its preview, turned upright, at full size too
     (`thumbs::fitted`, `thumbs::original`). It names the size the RAW records.
     Turning and cropping aren't offered, because they would write a JPEG over the RAW.
