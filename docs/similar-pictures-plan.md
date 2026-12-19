@@ -505,8 +505,10 @@ Where it differs from the plan above, the built version wins.
    preprocessing, embedding, f16 cache, blocked neighbours.
 6. _Done (As built, stage 2)._ **Combine** with stage 1: the reason shown per group, the mirror and rotation
    options, Settings > Media.
-7. **Tune** the threshold on the private pair set; measure CPU and Metal times.
-   **Ship stage 2.**
+7. _Times measured (As built, stage 2); the tuning on a photo library isn't
+   done on this computer._ The thresholds stay as measured on the generated
+   pairs and the project folder: `DEFAULT_CLOSENESS` 4, `DEFAULT_LIKENESS` 0.94,
+   `SAME` 0.98. **Ship stage 2.**
 8. _Done (As built, stage 3)._ Stage 3. Then fsd, if wanted.
 
 Checks for each step: `cargo fmt` in the root and in ferry-ui; clippy clean for
@@ -519,8 +521,19 @@ above.
 - **Decode cost dominates** on big JPEGs and on phones. Reduced-size JPEG
   decoding and the thumbnail-cache shortcut are what keep it fast. Measure
   before adding anything cleverer.
-- **Build time and size of candle.** It's behind `ai`, and the `metal` feature
-  only on macOS. Check how much it adds to a clean ferry-ui build.
+- **Build time and size of candle** (measured; M-series Mac, release build of
+  ferry-core):
+  - `ai` adds 83 crates. A clean release build took 118 s without it, and 156 s
+    more with it, the `similar_pair` example included.
+  - candle and its crates take 106 s of CPU time: candle-core 43 s, tokenizers
+    23 s, candle-nn 7 s, objc2-metal 6 s. Cargo runs them in parallel with other
+    crates.
+  - The program is about 1 MiB bigger (by a linker map of the example, 5.7 MiB
+    in all): candle-core 0.85 MiB, plus gemm and the Metal kernels. The Metal
+    shaders' source text is part of what's left over.
+  - candle-core 0.11 always depends on `tokenizers` (for its GGUF models), and
+    no feature turns that off. Nothing of it is linked; it only costs the 23 s.
+    Dropping it would mean patching candle, which isn't worth it.
 - **False matches** in burst shots and screenshots of the same app. The finer
   hash keeps screens and pages apart at the default; the looser choices let them
   in on purpose. Nothing is deleted without being ticked and confirmed.
