@@ -4,12 +4,21 @@ import { downloadUrl } from "../server/fetch.js";
 import { html } from "../utils/html.js";
 import { joinPath } from "../utils/path.js";
 
+/** `name` split at its last dot: the stem (truncated with an ellipsis when the name doesn't
+    fit) and the extension after it (kept whole, so a cut name still shows its kind). A folder's
+    name is never split: a dot in it isn't an extension. */
+function splitExt(name, isDir) {
+  const i = isDir ? -1 : name.lastIndexOf(".");
+  return i > 0 && i < name.length - 1 ? [name.slice(0, i), name.slice(i)] : [name, ""];
+}
+
 export function buildThumbCard(pane, item, query) {
   const name = item.name || "";
   const ext = getFileExt(name);
   const url = downloadUrl(item);
   const isImg = is(name, "image");
   const isDir = item.type === "folder";
+  const [nameStem, nameExt] = splitExt(name, isDir);
 
   const preview = isImg
     ? html`<img
@@ -40,7 +49,12 @@ export function buildThumbCard(pane, item, query) {
       </label>
     </div>
     <div class="thumb-info">
-      <div class="thumb-name">${highlight(name, query)}</div>
+      <div class="thumb-name">
+        <span class="thumb-name-stem">${highlight(nameStem, query)}</span><span
+          class="thumb-name-ext"
+          >${highlight(nameExt, query)}</span
+        >
+      </div>
       <div class="thumb-meta">${isDir ? escHtml(item.path || "") : fmtSize(item.size)}</div>
     </div>
   </div>`;

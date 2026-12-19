@@ -64,12 +64,24 @@
 }
 
 .thumb-name {
+  display: flex;
   font-size: 12px;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   font-weight: 500;
+}
+
+.thumb-name-stem {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thumb-name-ext {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .thumb-meta {

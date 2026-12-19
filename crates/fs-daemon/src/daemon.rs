@@ -174,7 +174,11 @@ pub async fn run_with_options(
     std::fs::create_dir_all(&cfg.log_dir).map_err(AppError::Io)?;
 
     // ── 2. Logging ─────────────────────────────────────────────────────────
-    let file_appender = tracing_appender::rolling::daily(&cfg.log_dir, "fs.log");
+    let file_appender = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_suffix("fs.log")
+        .build(&cfg.log_dir)
+        .map_err(|e| AppError::Io(std::io::Error::other(e)))?;
     let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
     // Ignore error when already initialised (happens in integration tests that
     // run multiple daemon instances within the same process).

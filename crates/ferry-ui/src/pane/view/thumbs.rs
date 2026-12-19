@@ -430,7 +430,7 @@ impl Pane {
         let (e_dir, e_path) = (e.dir, e.path.clone());
         let got = self.thumbs.peek(&e.path).cloned();
         let chosen = self.selected.contains(&i);
-        let (line1, line2) = two_lines(&e.name, TILE_W - 8., window, cx);
+        let (line1, line2) = two_lines(&e.name, e.dir, TILE_W - 8., window, cx);
         let renaming = match &self.edit {
             Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
             _ => None,
@@ -510,6 +510,7 @@ impl Pane {
             .child(
                 div()
                     .w_full()
+                    .mt(px(2.))
                     .text_xs()
                     .line_height(px(TILE_LINE))
                     .text_center()
@@ -550,10 +551,17 @@ impl Pane {
 
 /// `name` as the tile's two lines: the first as much as fits in `width` (broken after a word
 /// when it can be), the rest for the second. A second line that doesn't fit is cut to what
-/// fits with an ellipsis, so neither line runs past the tile's edges. Both are cut between
-/// whole letters as read (grapheme clusters), so an accent stays on its letter: a Mac's file
-/// names keep "ế" as an e and two marks after it.
-fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Option<String>) {
+/// fits with an ellipsis, so neither line runs past the tile's edges; a file's extension (not a
+/// folder's) is kept after the ellipsis where there's room, so its kind still shows. Both are cut
+/// between whole letters as read (grapheme clusters), so an accent stays on its letter: a Mac's
+/// file names keep "ế" as an e and two marks after it.
+fn two_lines(
+    name: &str,
+    dir: bool,
+    width: f32,
+    window: &Window,
+    cx: &App,
+) -> (String, Option<String>) {
     use unicode_segmentation::UnicodeSegmentation;
     // As drawn: the window's font at text_xs (0.75 rem).
     let size = window.rem_size() * 0.75;
@@ -577,6 +585,11 @@ fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Opti
             .last()
             .unwrap_or(0)
     };
+    let ext = (!dir)
+        .then(|| name.rsplit_once('.'))
+        .flatten()
+        .filter(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+        .map(|(_, ext)| format!(".{ext}"));
     let first = breaks(name).map(|ix| letter_start(name, ix));
     match first {
         Some(ix) if ix > 0 && ix < name.len() => {
@@ -587,7 +600,13 @@ fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Opti
                 let letters: Vec<&str> = rest.graphemes(true).collect();
                 (1..letters.len())
                     .rev()
-                    .map(|keep| format!("{}…", letters[..keep].concat()))
+                    .map(|keep| {
+                        let head = letters[..keep].concat();
+                        match &ext {
+                            Some(ext) if !head.ends_with(ext.as_str()) => format!("{head}…{ext}"),
+                            _ => format!("{head}…"),
+                        }
+                    })
                     .find(|s| breaks(s).is_none())
                     .unwrap_or_else(|| "…".to_string())
             };
@@ -606,19 +625,34 @@ mod tests {
         let cx = cx.add_empty_window();
         cx.update(|window, cx| {
             let name = "holiday_photos_from_the_long_summer_trip_to_the_coast.zip";
-            let (one, two) = two_lines(name, TILE_W - 8., window, cx);
+            let (one, two) = two_lines(name, false, TILE_W - 8., window, cx);
             let two = two.expect("two lines");
             assert!(name.starts_with(&one), "{one}");
-            let head = two.strip_suffix('…').expect("an ellipsis");
+            // Cut short, but its extension (.zip) still shows past the ellipsis.
+            let head = two
+                .strip_suffix(".zip")
+                .and_then(|s| s.strip_suffix('…'))
+                .expect("an ellipsis before the kept extension");
             assert!(
                 name[one.len()..].starts_with(head) && !head.is_empty(),
                 "{two}"
             );
-            let (one, two) = two_lines("holiday_photos_2024.zip", TILE_W - 8., window, cx);
+            let (one, two) = two_lines("holiday_photos_2024.zip", false, TILE_W - 8., window, cx);
             assert_eq!(
                 format!("{one}{}", two.unwrap_or_default()),
                 "holiday_photos_2024.zip"
             );
+        });
+    }
+
+    #[gpui::test]
+    fn a_folders_dot_isnt_kept_as_an_extension(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let name = "holiday_photos_from_the_long_summer_trip_to_the_coast.old";
+            let (_, two) = two_lines(name, true, TILE_W - 8., window, cx);
+            let two = two.expect("two lines");
+            assert!(two.ends_with('…'), "{two}");
         });
     }
 
@@ -632,7 +666,7 @@ mod tests {
                         nhu\u{031b}\u{0303}ng nga\u{0300}y mu\u{0300}a he\u{0300} o\u{031b}\u{0309} \
                         bie\u{0302}\u{0309}n ca\u{0309}.jpg";
             for width in [60., 75., 90., TILE_W - 8.] {
-                let (one, two) = two_lines(name, width, window, cx);
+                let (one, two) = two_lines(name, false, width, window, cx);
                 let mark = |s: &str| {
                     s.chars().next().is_some_and(|c| {
                         ('\u{0300}'..='\u{036f}').contains(&c) || ('\u{1dc0}'..='\u{1dff}').contains(&c)
@@ -640,9 +674,11 @@ mod tests {
                 };
                 let two = two.expect("two lines");
                 assert!(!mark(&two), "the second line starts with an accent: {two:?}");
-                // Each line is whole letters of the name: none split off its marks.
+                // Each line is whole letters of the name: none split off its marks. The ellipsis
+                // itself isn't one of them, kept extension aside (.jpg, after it).
                 let all: Vec<&str> = name.graphemes(true).collect();
-                for g in one.graphemes(true).chain(two.trim_end_matches('…').graphemes(true)) {
+                let two_kept = two.replace('…', "");
+                for g in one.graphemes(true).chain(two_kept.graphemes(true)) {
                     assert!(all.contains(&g), "{g:?} isn't a letter of the name ({width})");
                 }
             }
