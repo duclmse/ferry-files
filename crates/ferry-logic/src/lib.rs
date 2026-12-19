@@ -9,6 +9,7 @@
 //! - `books`: EPUB books in memory, their XML, chapters as text, names in another case.
 //! - `diff`: texts compared line by line, and patches.
 //! - `office`: Word documents, spreadsheets and CSV files read for the preview.
+//! - `similar`: pictures' perceptual hashes, and the groups of those alike.
 //! - `tar`: a tar archive's entries, read from its stream a step at a time.
 //! - `zip`: zip files read a part at a time (from bytes, a reader or parts fetched over HTTP) and
 //!   written.
@@ -24,6 +25,7 @@ pub mod fsd_query;
 #[cfg(feature = "zip")]
 pub mod office;
 pub mod rename;
+pub mod similar;
 pub mod tar;
 #[cfg(feature = "zip")]
 pub mod zip;

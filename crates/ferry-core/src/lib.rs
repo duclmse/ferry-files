@@ -29,6 +29,7 @@ pub mod safety;
 pub mod scripts;
 pub mod servers;
 pub mod settings;
+pub mod similar;
 pub mod space;
 pub mod state;
 pub mod terminal;

@@ -72,6 +72,7 @@ actions!(
         ToggleSidebar,
         UndoLast,
         FindDupes,
+        FindSimilarPictures,
         ShowSpace,
         ShowChanges,
         ImportPhotos,
@@ -1075,7 +1076,12 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
             .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
-            .on_action(cx.listener(|this, _: &FindDupes, _, cx| this.open_dupes(cx)))
+            .on_action(cx.listener(|this, _: &FindDupes, _, cx| {
+                this.open_dupes(crate::dupes::Look::Same, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindSimilarPictures, _, cx| {
+                this.open_dupes(crate::dupes::Look::Pictures, cx)
+            }))
             .on_action(cx.listener(|this, _: &ShowSpace, _, cx| this.open_space(cx)))
             .on_action(cx.listener(|this, _: &ShowChanges, _, cx| this.open_changes(cx)))
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))

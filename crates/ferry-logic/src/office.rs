@@ -13,6 +13,7 @@ use std::io::{Cursor, Read};
 mod delimited;
 mod docx;
 mod picture_size;
+pub use picture_size::picture_size;
 mod scan;
 mod xlsx;
 

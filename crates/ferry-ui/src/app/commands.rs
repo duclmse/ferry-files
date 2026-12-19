@@ -152,6 +152,12 @@ impl Ferry {
                 Box::new(p::Forward),
             ),
             act("Here", "Find duplicates…", "", Box::new(FindDupes)),
+            act(
+                "Here",
+                "Find similar pictures…",
+                "",
+                Box::new(FindSimilarPictures),
+            ),
             act("Here", "What takes space here", "", Box::new(ShowSpace)),
             act("Here", "What changed here", "", Box::new(ShowChanges)),
             act(

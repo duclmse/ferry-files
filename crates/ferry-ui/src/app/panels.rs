@@ -224,8 +224,8 @@ impl Ferry {
             .update(cx, |p, cx| p.show_script_run(run, cx));
     }
 
-    /// Find duplicates, in the active pane's folder and the other pane's.
-    pub(super) fn open_dupes(&mut self, cx: &mut Context<Self>) {
+    /// Find duplicates or similar pictures, in the active pane's folder and the other pane's.
+    pub(super) fn open_dupes(&mut self, look: crate::dupes::Look, cx: &mut Context<Self>) {
         let act = self.active_pane();
         let mut folders = vec![Self::place_of(&act, cx)];
         for p in &self.panes {
@@ -236,7 +236,7 @@ impl Ferry {
         }
         let hidden = act.read(cx).hidden();
         let st = self.st.clone();
-        let v = cx.new(|_| DupesView::new(st, folders, hidden));
+        let v = cx.new(|_| DupesView::new(st, folders, hidden, look));
         let sub = cx.subscribe(&v, |this, _, ev: &DupesEvent, cx| match ev {
             DupesEvent::Close => {
                 this.panel = None;

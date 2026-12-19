@@ -1,6 +1,7 @@
 //! The Find duplicates panel: files with the same content under one or two folders (on any
-//! devices), in groups, to pick the extra copies and delete them (backed up first). The search is
-//! ferry-core's (`dupes`).
+//! devices), or pictures that look the same (resized, recompressed, converted, lightly edited),
+//! in groups, to pick the extra copies and delete them (backed up first). The searches are
+//! ferry-core's (`dupes`, `similar`).
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -8,6 +9,7 @@ use crate::theme::theme;
 use crate::widgets::{check_box, icon, icon_button, word_button};
 use ferry_core::device::{basename, dirname};
 use ferry_core::dupes::{self, Dupe, Dupes};
+use ferry_core::similar::{self, Picture};
 use ferry_core::state::AppState;
 use ferry_core::undo::Undo;
 use gpui::{div, prelude::*, px, uniform_list, Context, EventEmitter, SharedString, Window};
@@ -24,6 +26,36 @@ const MIN_SIZES: [(&str, u64); 5] = [
     ("10 MB and up", 10_000_000),
     ("100 MB and up", 100_000_000),
 ];
+
+/// How close two pictures' hashes must be, by the bits they may differ in: label and bits.
+const CLOSENESS: [(&str, u32); 4] = [
+    ("Strict", 4),
+    ("Close", similar::DEFAULT_CLOSENESS),
+    ("Loose", 12),
+    ("Looser", similar::MAX_CLOSENESS),
+];
+
+/// What the panel looks for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    /// Files with the same bytes.
+    Same,
+    /// Pictures that look the same.
+    Pictures,
+}
+
+/// A similar pictures search's result, kept for regrouping at another closeness.
+struct Pictures {
+    all: Vec<Picture>,
+    /// Which folders searched are on the computer, by `Picture::at` (before mapping to all).
+    pc: Vec<bool>,
+    /// The folders searched, as indexes into all the panel's.
+    index: Vec<usize>,
+    /// Pictures listed, read or not.
+    files: u32,
+    unread: u32,
+    read: u32,
+}
 
 pub enum DupesEvent {
     Close,
@@ -69,19 +101,32 @@ pub struct DupesView {
     /// Hands the note to the window's notifications as it's drawn (`told.rs`).
     teller: crate::told::Teller,
     deleting: bool,
+    look: Look,
+    /// Index into CLOSENESS.
+    closeness: usize,
+    pictures: Option<Pictures>,
+    /// Each picture's size in pixels, by (folder index, path).
+    pixels: HashMap<(usize, String), (u32, u32)>,
+    /// When the last search started, for how long it took.
+    started: Option<std::time::Instant>,
+    took: Option<Duration>,
 }
 
 impl EventEmitter<DupesEvent> for DupesView {}
 
-/// The copy to keep in a group: one on the computer, else the oldest.
-fn keeper(g: &[Dupe], folders: &[Place]) -> usize {
+/// The copy to keep in a group: one on the computer, else the oldest. Similar pictures come
+/// with theirs first (the most pixels: `similar::regroup`).
+fn keeper(g: &[Dupe], folders: &[Place], look: Look) -> usize {
+    if look == Look::Pictures {
+        return 0;
+    }
     (0..g.len())
         .min_by_key(|&i| (folders[g[i].at].0 != "pc", g[i].mtime, i))
         .unwrap_or(0)
 }
 
 impl DupesView {
-    pub fn new(st: Arc<AppState>, folders: Vec<Place>, hidden: bool) -> Self {
+    pub fn new(st: Arc<AppState>, folders: Vec<Place>, hidden: bool, look: Look) -> Self {
         DupesView {
             st,
             use_folder: vec![true; folders.len()],
@@ -97,7 +142,50 @@ impl DupesView {
             note: None,
             teller: Default::default(),
             deleting: false,
+            look,
+            closeness: 1,
+            pictures: None,
+            pixels: HashMap::new(),
+            started: None,
+            took: None,
         }
+    }
+
+    fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
+        if self.look == look {
+            return;
+        }
+        self.stop(cx);
+        self.stop = None;
+        self.asked += 1;
+        self.look = look;
+        self.found = None;
+        self.pictures = None;
+        self.pixels.clear();
+        self.rows.clear();
+        self.chosen.clear();
+        self.note = None;
+        cx.notify();
+    }
+
+    /// The groups again at closeness `i`, from the hashes found: nothing is read. What's chosen
+    /// stays chosen where it's still in a group.
+    fn set_closeness(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.closeness = i;
+        if let Some(p) = &self.pictures {
+            let groups = similar::regroup(&p.pc, &p.all, CLOSENESS[i].1);
+            let complete = self.found.as_ref().is_none_or(|d| d.complete);
+            self.found = Some(picture_groups(p, &groups, complete));
+            let kept: HashSet<(usize, String)> = self
+                .found
+                .iter()
+                .flat_map(|d| d.groups.iter().flatten())
+                .map(|x| (x.at, x.path.clone()))
+                .collect();
+            self.chosen.retain(|k| kept.contains(k));
+            self.rows_again();
+        }
+        cx.notify();
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -133,7 +221,15 @@ impl DupesView {
         }
         let (hidden, min) = (self.hidden, MIN_SIZES[self.min].1);
         let progress = self.progress.clone();
+        self.started = Some(std::time::Instant::now());
+        self.took = None;
+        self.pictures = None;
+        self.pixels.clear();
         cx.notify();
+        if self.look == Look::Pictures {
+            self.search_pictures(devs, index, asked, stop, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
@@ -150,6 +246,7 @@ impl DupesView {
                     return;
                 }
                 this.stop = None;
+                this.took = this.started.map(|s| s.elapsed());
                 let mut d = done;
                 // Results index the folders searched; map them back to all of them.
                 for g in &mut d.groups {
@@ -163,7 +260,63 @@ impl DupesView {
             });
         })
         .detach();
-        // Shows how far along it is while it looks.
+        self.tick(cx);
+    }
+
+    fn search_pictures(
+        &mut self,
+        devs: Vec<(Arc<ferry_core::device::Device>, String)>,
+        index: Vec<usize>,
+        asked: u32,
+        stop: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        let (hidden, closeness) = (self.hidden, CLOSENESS[self.closeness].1);
+        let progress = self.progress.clone();
+        cx.spawn(async move |this, cx| {
+            let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    similar::find_similar(&devs, hidden, closeness, &stop, |text| {
+                        if let Ok(mut p) = progress.lock() {
+                            *p = text;
+                        }
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.stop = None;
+                this.took = this.started.map(|s| s.elapsed());
+                let p = Pictures {
+                    all: done.pictures,
+                    pc,
+                    index,
+                    files: done.files,
+                    unread: done.unread,
+                    read: done.read,
+                };
+                let found = picture_groups(&p, &done.groups, done.complete);
+                this.pixels = p
+                    .all
+                    .iter()
+                    .map(|x| ((p.index[x.at], x.path.clone()), (x.w, x.h)))
+                    .collect();
+                this.found = Some(found);
+                this.pictures = Some(p);
+                this.rows_again();
+                cx.notify();
+            });
+        })
+        .detach();
+        self.tick(cx);
+    }
+
+    /// Shows how far along it is while it looks.
+    fn tick(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(250))
@@ -202,7 +355,7 @@ impl DupesView {
         let Some(d) = &self.found else { return };
         self.chosen.clear();
         for g in &d.groups {
-            let k = keeper(g, &self.folders);
+            let k = keeper(g, &self.folders, self.look);
             self.chosen.extend(
                 g.iter()
                     .enumerate()
@@ -308,10 +461,10 @@ impl DupesView {
             let _ = this.update(cx, |this, cx| {
                 this.deleting = false;
                 for (src, items) in undo {
-                    let what = if items.len() == 1 {
-                        basename(&items[0].0).to_string()
-                    } else {
-                        format!("{} duplicates", items.len())
+                    let what = match (items.len(), this.look) {
+                        (1, _) => basename(&items[0].0).to_string(),
+                        (n, Look::Same) => format!("{n} duplicates"),
+                        (n, Look::Pictures) => format!("{n} similar pictures"),
                     };
                     let place = this
                         .folders
@@ -340,6 +493,11 @@ impl DupesView {
                         g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
                     }
                     d.groups.retain(|g| g.len() > 1);
+                }
+                if let Some(p) = &mut this.pictures {
+                    let index = p.index.clone();
+                    p.all
+                        .retain(|x| !gone.contains(&(index[x.at], x.path.clone())));
                 }
                 this.chosen.retain(|x| !gone.contains(x));
                 this.rows_again();
@@ -401,24 +559,32 @@ impl DupesView {
                     }),
             )
             .child(div().w_full())
-            .children(MIN_SIZES.iter().enumerate().map(|(i, (label, _))| {
-                let on = self.min == i;
-                div()
-                    .id(("dupe-min", i))
-                    .px_2()
-                    .h(px(24.))
-                    .flex()
-                    .items_center()
-                    .rounded(crate::theme::size::r6())
-                    .border_1()
-                    .border_color(if on { t.accent } else { t.line_strong })
-                    .when(on, |d| d.bg(t.selected))
-                    .child(*label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.min = i;
-                        cx.notify();
+            .when(self.look == Look::Same, |d| {
+                d.children(MIN_SIZES.iter().enumerate().map(|(i, (label, _))| {
+                    chip(("dupe-min", i), label, self.min == i, cx).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.min = i;
+                            cx.notify();
+                        },
+                    ))
+                }))
+            })
+            .when(self.look == Look::Pictures, |d| {
+                d.child(div().text_color(t.muted).child("Closeness:"))
+                    .children(CLOSENESS.iter().enumerate().map(|(i, (label, bits))| {
+                        chip(("dupe-close", i), label, self.closeness == i, cx)
+                            .tooltip(move |_, cx| {
+                                crate::widgets::Tip::view(
+                                    format!(
+                                    "Pictures whose fingerprints differ in up to {bits} of 64 bits"
+                                )
+                                    .into(),
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_closeness(i, cx)))
                     }))
-            }))
+            })
             .child(if searching {
                 icon_button(
                     "dupes-stop",
@@ -433,7 +599,10 @@ impl DupesView {
                 icon_button(
                     "dupes-find",
                     Icon::Search,
-                    "Find duplicates",
+                    match self.look {
+                        Look::Same => "Find duplicates",
+                        Look::Pictures => "Find similar pictures",
+                    },
                     true,
                     t,
                     cx.listener(|this, _, _, cx| this.search(cx)),
@@ -445,26 +614,54 @@ impl DupesView {
     fn summary(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let t = theme(cx);
         let d = self.found.as_ref()?;
+        // All but the one each group would keep.
         let extra: u64 = d
             .groups
             .iter()
-            .map(|g| g[0].size * (g.len() as u64 - 1))
+            .map(|g| {
+                let k = keeper(g, &self.folders, self.look);
+                g.iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != k)
+                    .map(|(_, x)| x.size)
+                    .sum::<u64>()
+            })
             .sum();
-        let mut words = if d.groups.is_empty() {
-            format!("No duplicates among {} files.", d.files)
-        } else {
-            format!(
+        let n = |n: u32| n.to_string();
+        let mut words = match (self.look, d.groups.is_empty()) {
+            (Look::Same, true) => format!("No duplicates among {} files.", n(d.files)),
+            (Look::Same, false) => format!(
                 "{} groups of the same files among {} looked at; the extra copies take {}.",
                 d.groups.len(),
-                d.files,
+                n(d.files),
                 crate::folder::human_size(extra)
-            )
+            ),
+            (Look::Pictures, true) => {
+                format!("No similar pictures among {}.", n(d.files))
+            }
+            (Look::Pictures, false) => format!(
+                "{} pictures, {} groups; {} could be freed.",
+                n(d.files),
+                d.groups.len(),
+                crate::folder::human_size(extra)
+            ),
         };
+        if let Some(p) = self.pictures.as_ref().filter(|p| p.unread > 0) {
+            words += &format!(" {} couldn't be read.", n(p.unread));
+        }
         if !d.complete {
             words += " The search stopped early, so there may be more.";
         }
         if d.from_index {
             words += " The files came from Ferry Service's index.";
+        }
+        if let Some(took) = self.took {
+            let read = self
+                .pictures
+                .as_ref()
+                .map(|p| format!(", {} read now", n(p.read)))
+                .unwrap_or_default();
+            words += &format!(" ({:.1} s{read})", took.as_secs_f64());
         }
         let n = self.chosen.len();
         Some(
@@ -547,12 +744,19 @@ impl Render for DupesView {
                     .border_color(t.line)
                     .child(icon(Icon::Copy, t.muted))
                     .child(div().text_base().child("Find duplicates"))
+                    .child(chip("dupes-same", "Same content", self.look == Look::Same, cx).on_click(
+                        cx.listener(|this, _, _, cx| this.set_look(Look::Same, cx)),
+                    ))
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child("Files with the same content, compared byte for byte."),
+                        chip("dupes-pictures", "Similar pictures", self.look == Look::Pictures, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.set_look(Look::Pictures, cx))),
                     )
+                    .child(div().text_xs().text_color(t.muted).child(match self.look {
+                        Look::Same => "Files with the same content, compared byte for byte.",
+                        Look::Pictures => {
+                            "Pictures that look the same: resized, recompressed, converted or lightly edited."
+                        }
+                    }))
                     .child(div().flex_1())
                     .child(icon_button(
                         "dupes-close",
@@ -572,10 +776,12 @@ impl Render for DupesView {
                 div()
                     .p_4()
                     .text_color(t.muted)
-                    .child(if self.found.is_none() && !searching {
-                        "Pick the folders and the smallest size, then Find."
-                    } else {
-                        ""
+                    .child(match (self.found.is_none() && !searching, self.look) {
+                        (true, Look::Same) => "Pick the folders and the smallest size, then Find.",
+                        (true, Look::Pictures) => {
+                            "Pick the folders and how close pictures must be, then Find. Mirrored or cropped copies aren't found yet."
+                        }
+                        _ => "",
                     })
                     .into_any_element()
             } else {
@@ -589,6 +795,17 @@ impl Render for DupesView {
                         };
                         range
                             .map(|i| match this.rows[i] {
+                                Row::Head(gi) if this.look == Look::Pictures => div()
+                                    .id(("dupe-row", i))
+                                    .w_full()
+                                    .h(px(28.))
+                                    .px_3()
+                                    .flex()
+                                    .items_end()
+                                    .text_xs()
+                                    .text_color(t.muted)
+                                    .child(format!("{} pictures alike", d.groups[gi].len()))
+                                    .into_any_element(),
                                 Row::Head(gi) => {
                                     let g = &d.groups[gi];
                                     div()
@@ -620,6 +837,15 @@ impl Render for DupesView {
                                         .unwrap_or(&f.path);
                                     let shown = ferry_core::platform::shown_on(src, shown);
                                     let (src, path) = (src.clone(), f.path.clone());
+                                    // A similar picture's own size, its pixels, and the one kept.
+                                    let detail = (this.look == Look::Pictures).then(|| {
+                                        let px = match this.pixels.get(&key) {
+                                            Some(&(w, h)) if w > 0 => format!("{w}×{h}, "),
+                                            _ => String::new(),
+                                        };
+                                        let best = if fi == 0 { " · best" } else { "" };
+                                        format!("{px}{}{best}", crate::folder::human_size(f.size))
+                                    });
                                     div()
                                         .id(("dupe-row", i))
                                         .w_full()
@@ -641,6 +867,9 @@ impl Render for DupesView {
                                                 .truncate()
                                                 .child(SharedString::from(shown)),
                                         )
+                                        .children(detail.map(|w| {
+                                            div().text_xs().text_color(t.muted).child(w)
+                                        }))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -679,5 +908,53 @@ impl Render for DupesView {
                 .scrollbars()
                 .into_any_element()
             })
+    }
+}
+
+/// A choice among a few, as a rounded word.
+fn chip(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    on: bool,
+    cx: &mut Context<DupesView>,
+) -> gpui::Stateful<gpui::Div> {
+    let t = theme(cx);
+    div()
+        .id(id)
+        .px_2()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(crate::theme::size::r6())
+        .border_1()
+        .border_color(if on { t.accent } else { t.line_strong })
+        .when(on, |d| d.bg(t.selected))
+        .cursor_pointer()
+        .child(label.to_string())
+}
+
+/// `groups` of `p`'s pictures as the panel lists them, their folders mapped to all the panel's.
+fn picture_groups(p: &Pictures, groups: &[Vec<usize>], complete: bool) -> Dupes {
+    Dupes {
+        groups: groups
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .map(|&i| {
+                        let x = &p.all[i];
+                        Dupe {
+                            at: p.index[x.at],
+                            path: x.path.clone(),
+                            name: x.name.clone(),
+                            size: x.size,
+                            mtime: x.mtime,
+                        }
+                    })
+                    .collect()
+            })
+            .collect(),
+        files: p.files,
+        complete,
+        from_index: false,
     }
 }

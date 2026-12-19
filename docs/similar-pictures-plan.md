@@ -1,0 +1,354 @@
+# Similar pictures: plan
+
+The duplicate finder (`ferry-core/src/dupes.rs`, `ferry-ui/src/dupes.rs`) finds
+files with the same bytes. This adds a second mode, **Similar pictures**: the
+same photo resized, recompressed, converted, edited a little, cropped or
+mirrored, so the user keeps the best copy and puts the rest in the Trash.
+
+It comes in three stages. Each one ships on its own, and each is worth having
+without the next.
+
+| Stage                        | Finds                                                   | Needs                    | Cost per picture                 |
+| ---------------------------- | ------------------------------------------------------- | ------------------------ | -------------------------------- |
+| 1. Perceptual hash           | resized, recompressed, converted, lightly edited        | nothing new              | decode + shrink                  |
+| 2. AI embedding              | also crops, heavier edits, mirrored, burst shots        | a ~90 MB model, `candle` | decode + a small network         |
+| 3. Point matching (optional) | tells "the same photo" from "a photo of the same thing" | a feature matcher        | only for the pairs stage 2 found |
+
+Everything runs on this computer. No picture leaves it.
+
+---
+
+## Stage 1: perceptual hash
+
+### How it works
+
+1. Read the picture, then decode it and turn it upright from its EXIF
+   orientation. That code is already there:
+   `preview::thumbs::{orientation, upright}`, and `heif_still` for HEIF with
+   libav.
+2. Make it gray and shrink it to 32×32 with `fast_image_resize`, as the
+   thumbnails are shrunk.
+3. **pHash**: take a 2-D DCT of the 32×32. Keep the top-left 8×8 low
+   frequencies, leaving out the first (DC) one. Each bit is 1 when its
+   coefficient is above the median. That gives 64 bits. pHash stands up to
+   brightness, contrast and compression changes better than dHash, at about the
+   same cost.
+4. Two pictures are similar when their hashes differ in at most **T** bits
+   (Hamming distance). The default T is 8; the dialog's slider goes from 0
+   to 16.
+
+### Grouping
+
+- A **BK-tree** over the hashes, with Hamming distance. For each picture, look
+  up the others within T bits.
+- Join the matches into groups with **union-find**. Then split any group whose
+  farthest pair is more than 2T apart, so a chain of close pairs (A~B~C…)
+  doesn't swallow unrelated pictures.
+- Each group's suggested **keeper** is the most pixels, then the most bytes,
+  then the oldest, then one on the computer. Today's `keeper` in ferry-ui
+  prefers the computer, then the oldest. Similar pictures needs the resolution
+  first, since the biggest copy is the one worth keeping.
+
+### Where the code goes
+
+| What                                                            | Where                                     | Why                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `phash(gray32: &[u8; 1024]) -> u64`, DCT, median                | `crates/ferry-logic/src/similar.rs` (new) | Pure maths, nothing of the computer: belongs in ferry-logic (builds for wasm too) |
+| `BkTree`, `groups(hashes, t)` (union-find, split)               | same file                                 | same                                                                              |
+| Decode → upright → gray 32×32 → hash; reading the device; cache | `crates/ferry-core/src/similar.rs` (new)  | Touches devices, files and decoders                                               |
+| `find_similar(devs, hidden, t, stop, emit) -> Similar`          | same                                      | Same shape as `dupes::find_dupes`                                                 |
+| Mode switch, slider, side-by-side thumbnails, keeper            | `crates/ferry-ui/src/dupes.rs`            | View only                                                                         |
+
+`ferry_core::similar` re-exports the ferry-logic part under its own name, as the
+other modules do.
+
+### Listing the pictures
+
+- On the computer, with fsd answering: ask fsd's index for pictures under the
+  folder, with an extension filter over `thumbs::IMAGE_EXTS` plus HEIC/HEIF.
+  This is the same route as `dupes::from_index`, and it doesn't walk the disk.
+- Otherwise walk the folder as `find_dupes` does, keeping only the names
+  `thumbs::supported` takes (leaving EPUB out). Skip files under 8 KiB: icons
+  and the like.
+- The limit is `MAX_FILES` (200,000), as now. If it's reached, the result says
+  it's incomplete.
+
+### Reading and decoding
+
+- **Computer:** decode on every core with rayon, `AT_ONCE`-style. Decoding at
+  reduced size is faster: JPEG can decode at 1/8 scale
+  (`zune-jpeg`/`jpeg-decoder` scaling). _To check:_ whether `image` 0.25 exposes
+  that. If not, decode in full and shrink.
+- **Phones and servers:** read one file at a time, as `dupes` does. Reading the
+  whole file is the main cost, so there are two speed-ups:
+  - The thumbnail cache (`thumbs::cached`): if a thumbnail of the file exists
+    (same src, path, size and mtime), hash the thumbnail instead. It's upright
+    and at least 32 px.
+  - The JPEG's embedded EXIF thumbnail, from the first 64 KiB. This is **off by
+    default**: an editor can leave a stale one, which would match the unedited
+    original. It would be an "Accept quicker, less exact" switch, with phones'
+    files only.
+- Can't decode it (corrupt, unknown format)? It drops out and is counted in "N
+  pictures couldn't be read". It isn't shown as an error.
+
+### Cache
+
+- SQLite at `dirs::cache_dir()/ferry-files/similar.sqlite`. It's beside the
+  thumbnails, and safe to delete.
+- Table
+  `pictures(src TEXT, path TEXT, size INT, mtime INT, w INT, h INT, phash INT, emb BLOB, model TEXT, PRIMARY KEY(src, path))`.
+  `src` is the same key as the thumbnails' ("pc" or the device's name).
+- A row counts only when its size and mtime still match. Otherwise the picture
+  is hashed again.
+- Rows for files that have gone are dropped when a search over their folder
+  doesn't see them.
+- The size is capped with the same least-recently-used trim as
+  `thumbs::trim_caches` (by row count, say 1,000,000).
+
+### UI (ferry-ui `dupes.rs`)
+
+- A segmented switch at the top: **Same content** | **Similar pictures**.
+- In Similar pictures mode:
+  - A **Closeness** slider (Strict … Loose) sets T. Moving it regroups from the
+    hashes already found, with nothing read again.
+  - Each group is a row of thumbnails, each with its dimensions, its size and
+    where it is.
+  - The keeper has a "Keep" badge; the others are ticked for the Trash. Clicking
+    one opens it in the preview, to compare.
+  - "Keep one in each group", "Delete…" and the confirmation work as now.
+    Deletes go through the existing `delete_now` path: the Trash on the
+    computer, `Device::remove` with its backup elsewhere. Nothing new deletes.
+- The status line reads "12,431 pictures, 318 groups, 2.1 GB could be freed · 41
+  s", plus "N couldn't be read" when some couldn't.
+- Progress uses the existing `emit` words: "Reading pictures: 4,210 of 12,431".
+
+### Tests (stage 1)
+
+- **ferry-logic:**
+  - `phash` of a known 32×32 gives a known hash.
+  - Brightness +10% changes at most 4 bits; an inverted picture changes
+    nearly all of them (56 or more).
+  - BK-tree lookups match a brute-force check on 10,000 random hashes.
+  - The group split stops a chain from merging.
+- **ferry-core:** make a picture (gradient plus shapes, made in the test) and
+  write these variants to a scratch folder:
+  - half size, JPEG quality 50, PNG copy, +15% brightness: these **are** grouped
+    with it;
+  - a different picture: **not** grouped;
+  - mirrored: **not** grouped. This is stage 1's documented limit; stage 2
+    changes it.
+
+  Also check that the keeper is the biggest, and that a second run reads nothing
+  (the cache hits).
+
+- **ferry-ui:** switching mode, moving the slider regroups without a search,
+  "Keep one" ticks the right ones.
+- **Timing:** time 10,000 photos on the computer. My guess, unmeasured, is under
+  a minute on an M-series Mac with a cold cache.
+
+---
+
+## Stage 2: AI embedding (DINOv2)
+
+### Why this model
+
+- **DINOv2 ViT-S/14** (`facebook/dinov2-small`): 22M parameters, a 384-number
+  vector per picture, Apache-2.0 code and weights.
+- It's trained without labels to recognise the same object or scene. That makes
+  it good at "the same photo, cropped or edited", and less likely than CLIP to
+  group two different pictures that merely show the same kind of thing (two
+  different cats).
+- CLIP stays a later, separate feature: searching photos by words.
+
+_To check before building:_ the licence on the exact weights file used, and that
+`candle-transformers`' `dinov2` module loads `dinov2-small`'s safetensors as
+they are, or with a documented conversion.
+
+### Running it
+
+- **`candle`** (`candle-core`, `candle-nn`, `candle-transformers`): Hugging
+  Face's pure-Rust ML library.
+  - No C library to ship, and the Metal backend on macOS for the GPU (`metal`
+    feature), with the CPU elsewhere.
+  - CUDA is left out: it would tie the build to NVIDIA's toolkit.
+- Behind a ferry-core cargo feature **`ai`**: off in ferry-core, on in ferry-ui,
+  as `libav` and `archive` are. Without it, the mode offers stage 1 only and
+  says so.
+- **Alternative if candle disappoints:** ONNX Runtime through `ort` with
+  `load-dynamic`, loaded at runtime like PDFium. That's one more library for
+  `ferry.sh libs` and `ferry.ps1` to fetch, together.
+
+### Steps per picture
+
+1. Decode, turn upright, then resize the short side to 224 and center-crop to
+   224×224. Use ImageNet mean/std normalisation, as DINOv2 was trained with.
+2. Run the model and take the CLS token (384 floats). L2-normalise it.
+3. **Mirrors:** also embed the picture flipped left-to-right. This doubles the
+   model's cost, so it's an option ("Also find mirrored copies", on by default).
+   A pair's similarity is the larger of a·b and a·flip(b).
+4. **Rotations without an EXIF tag:** an option, off by default, embedding the
+   90°, 180° and 270° turns. That's four times the cost.
+5. Batch 16–32 pictures per run of the model. Decoding runs on rayon threads and
+   feeds the batches through a bounded channel, so memory stays flat.
+
+### Storing and comparing
+
+- Store each embedding as f16, 768 bytes, in the cache's `emb` column, with
+  `model` naming the model and the preprocessing version. Another model or
+  version means embedding again.
+- 100,000 pictures take about 77 MB of embeddings.
+- **Nearest neighbours:**
+  - Start with blocked brute force: the matrix product of the normalised
+    embeddings, done with candle on the GPU, in blocks of 4,096. For each
+    picture, keep the pairs above the threshold.
+  - That's about 100,000² × 384 multiply-adds for 100k pictures. It's fine on
+    the GPU; on the CPU it gets slow past roughly 30k pictures (to measure).
+  - If measured times are too long, switch to an HNSW index (`instant-distance`
+    or `hnsw_rs`) and keep the top 10 neighbours of each picture.
+- **Default threshold:** cosine about 0.90 for "the same photo". That value is a
+  guess; set it from the test set below. The slider covers 0.80–0.98.
+- **Grouping:** union-find with the same chain split as stage 1.
+
+### Combining with stage 1
+
+- Stage 1 runs first. Its groups are certain matches and need no model.
+- Stage 2 adds pairs stage 1 missed. In the UI, each group says why it was
+  formed: "Resized copy" when stage 1 found it, "Looks the same (AI)" when only
+  stage 2 did.
+
+### Getting the model
+
+- It's downloaded the first time the user turns on **"Find crops and edits with
+  AI (downloads 90 MB)"** in Settings > Media, or answers yes when first asked
+  in the duplicate finder.
+- It's fetched from Hugging Face at a fixed revision. The SHA-256 is pinned in
+  the source and checked before use. A mismatch deletes the file and says so.
+- It's kept in `dirs::data_local_dir()/ferry-files/models/` (the data folder,
+  not the cache, so a cache cleanup doesn't cost another download). Settings
+  shows its size, with a Remove button.
+- It isn't bundled in the app, and it isn't committed.
+
+### Tests (stage 2)
+
+- **Unit tests, no model needed:** preprocessing gives a 224×224 normalised
+  tensor; f16 round-trip; blocked brute force matches a naive check; the flip
+  rule.
+- **With the model,** as an `#[ignore]` test run with
+  `FERRY_TEST_MODEL=/path/to/model`:
+  - a crop of 80% of the picture, a mirrored copy, +20% saturation, and a
+    picture with text stamped on it **are** grouped with the original;
+  - two different photos of a similar scene (made from two different generated
+    pictures) are **not** grouped.
+- **Choosing the threshold:** a set of about 200 pairs from the user's own
+  pictures, kept out of the repo. Pick the threshold with no false matches at
+  the default.
+
+### Bigger models
+
+`dinov2-small` is the default. `dinov2-base` can be offered as a choice; large
+and giant aren't worth it here. The figures below come from the DINOv2 paper and
+the model cards; none of them has been measured on our machines.
+
+| Model                  | Parameters | Numbers per picture | Weights (fp32) | Cost against small |
+| ---------------------- | ---------- | ------------------- | -------------- | ------------------ |
+| ViT-S/14 `dinov2-small` | 21M        | 384                 | ~88 MB         | 1×                 |
+| ViT-B/14 `dinov2-base`  | 86M        | 768                 | ~350 MB        | ~4×                |
+| ViT-L/14 `dinov2-large` | 300M       | 1024                | ~1.2 GB        | ~13×               |
+| ViT-g/14 `dinov2-giant` | 1.1B       | 1536                | ~4.5 GB        | ~50×               |
+
+- **Copies** (crops, re-encodes, colour edits, mirrors, burst frames nearly
+  alike) are what this mode is for, and small finds them well: the pictures are
+  nearly the same, so the model only has to see past edits. Base adds little
+  there, for 4× the time and the download.
+- **Similar scenes** (other shots of one place or thing, another angle, a
+  moment later) are where base is better: it ranks "the same scene" above "the
+  same kind of scene" more reliably.
+- Offer base when the user wants similar shots grouped and not only copies, and
+  when there's a GPU (Metal through candle): on the CPU alone, 4× small's time
+  makes the first scan of a big library take hours. The embeddings are cached,
+  so only the first scan pays.
+- Large and giant cost 13–50× the time and gigabytes of download for a gain
+  in duplicate matching that's hard to see. They suit a server's photo search,
+  not a file manager's.
+
+If base is offered:
+
+- The cache's `model` column names the model; embeddings of two models can't be
+  compared, so another model means embedding again.
+- Each model has its own thresholds: a cosine of 0.9 doesn't mean the same for
+  small and base. The slider's range is per model, set from the pair set.
+- 768 numbers per picture: 1.5 KB as f16, still fine for a million pictures.
+- It's downloaded only when chosen: "More thorough: also finds similar shots,
+  about 4× slower (downloads 350 MB)".
+- `facebook/dinov2-with-registers-*` give cleaner features for the same cost.
+  _To check:_ whether candle's `dinov2` module loads them.
+- Decide with numbers: an ignored test runs small and base over a few hundred
+  of the user's own pictures, with copies and similar shots marked, and reports
+  what each found and how long it took.
+
+---
+
+## Stage 3 (optional): confirming a match by its points
+
+This is only needed if stage 2 groups "two photos of the same thing, taken a
+second apart" when the user wants only true copies.
+
+- For each pair stage 2 found, find keypoints in both pictures, match them, and
+  fit a transform with RANSAC. Many matches that agree on one transform means
+  the same photo (cropped, scaled or mirrored). Few means a different photo.
+- **Options:** rust-cv's `akaze` and `cv` crates, or `imageproc`'s corners with
+  BRIEF descriptors. _To check:_ how mature and fast they are. If none is good
+  enough, match DINOv2's own patch tokens between the two pictures instead, with
+  no new dependency.
+- In the UI it's a third closeness setting: **Exact copies only**.
+
+---
+
+## Later: fsd computes them
+
+- fsd could keep the pHash, and later the embeddings, of the pictures it
+  indexes, as a sidecar beside the index. A NAS's fsd would then answer "similar
+  to this" for its own pictures, without Ferry reading them over the network.
+- That needs a gRPC call (`SimilarPictures`) and a new `ipc_protocol` request,
+  which means a `PROTOCOL_VERSION` bump with Ferry building in the same change,
+  as `crates/CLAUDE.md` says. Leave it until stages 1 and 2 have settled.
+
+---
+
+## Order of work
+
+1. **ferry-logic `similar.rs`:** pHash, BK-tree, groups, with tests.
+2. **ferry-core `similar.rs`:** listing (fsd index or walk), decoding, the
+   thumbnail-cache shortcut, the SQLite cache, `find_similar` with progress and
+   stop. Tests on generated pictures in a scratch folder.
+3. **ferry-ui `dupes.rs`:** mode switch, slider, thumbnail rows, the
+   resolution-first keeper, status line, tests.
+4. **Measure** on a real photo folder; tune T and the decode path. **Ship
+   stage 1.**
+5. **ferry-core `ai` feature:** candle, the model download and check,
+   preprocessing, embedding, f16 cache, blocked neighbours.
+6. **Combine** with stage 1: the reason shown per group, the mirror and rotation
+   options, Settings > Media.
+7. **Tune** the threshold on the private pair set; measure CPU and Metal times.
+   **Ship stage 2.**
+8. Stage 3, then fsd, if wanted.
+
+Checks for each step: `cargo fmt` in the root and in ferry-ui; clippy clean for
+ferry-core with and without `ai`; ferry-ui with default and
+`--no-default-features`; ferry-logic for `wasm32-unknown-unknown`; the tests
+above.
+
+## Risks and open questions
+
+- **Decode cost dominates** on big JPEGs and on phones. Reduced-size JPEG
+  decoding and the thumbnail-cache shortcut are what keep it fast. Measure
+  before adding anything cleverer.
+- **Build time and size of candle.** It's behind `ai`, and the `metal` feature
+  only on macOS. Check how much it adds to a clean ferry-ui build.
+- **False matches** in burst shots and screenshots of the same app. The
+  per-group reason and the slider let the user judge. Nothing is deleted without
+  being ticked and confirmed.
+- **RAW files** (CR2, NEF, ARW, DNG): not decoded today. Stage 1 could use their
+  embedded JPEG preview. Leave them out at first, and say so in the dialog.
+- **Videos:** not part of this. A later "similar videos" could hash a few frames
+  with libav.

@@ -1004,6 +1004,15 @@ impl Pane {
                 Box::new(crate::app::FindDupes),
                 cx,
             )));
+            parts.push(Some(item(
+                "m-similar",
+                Icon::Grid,
+                "Find similar pictures…",
+                "",
+                true,
+                Box::new(crate::app::FindSimilarPictures),
+                cx,
+            )));
             if self.src == "pc" && !self.is_search() {
                 parts.push(Some(item(
                     "m-space",
