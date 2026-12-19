@@ -191,7 +191,7 @@ impl Preview {
             .iter()
             .filter(|e| {
                 !e.dir
-                    && e.size <= thumbs::MAX_SOURCE
+                    && (e.size <= thumbs::MAX_SOURCE || is_raw(&e.name))
                     && is_picture(&e.name)
                     && !self
                         .ahead
@@ -253,7 +253,7 @@ impl Preview {
         let dims = *dims;
         let big = dims.is_some_and(|(w, h)| w as u64 * h as u64 > MAX_PIXELS);
         if big
-            || e.size > thumbs::PREVIEW_MAX
+            || (e.size > thumbs::PREVIEW_MAX && !is_raw(&e.name))
             || matches!(
                 picture_format(&e.name),
                 Some(ImageFormat::Svg | ImageFormat::Gif | ImageFormat::Tiff)
@@ -517,12 +517,16 @@ pub(super) fn read(
     if let Some(format) = picture_format(&e.name) {
         return picture(key, &dev, e, format);
     }
+    if is_raw(&e.name) {
+        return picture(key, &dev, e, ImageFormat::Jpeg);
+    }
     text(&dev, e, colour, false)
 }
 
 /// A picture file as `format`: shrunk when big (cached), with its size from the header.
 pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) -> Shown {
-    if e.size > thumbs::PREVIEW_MAX {
+    // A RAW file's embedded JPEG is read alone, whatever the file's size.
+    if e.size > thumbs::PREVIEW_MAX && !is_raw(&e.name) {
         return Shown::About(e);
     }
     // Big photos come shrunk (and cached); all come decoded here, off the UI thread, but those GPUI
@@ -765,6 +769,55 @@ pub(super) fn about(
 mod tests {
     use super::*;
     use ferry_core::preview::archive::Packed;
+
+    /// A camera's RAW file shows as the picture inside it, read where it is, with its size,
+    /// however big the file is.
+    #[test]
+    fn a_raw_file_shows_its_embedded_jpeg() {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(400, 300, |x, y| {
+            image::Rgb([x as u8, y as u8, (x ^ y) as u8])
+        })
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+        let jpeg = jpeg.into_inner();
+        // A little-endian TIFF: one directory, upright (so nothing is cached: ferry-core's tests
+        // turn one) and the JPEG's place.
+        let at = 8 + 2 + 3 * 12 + 4u32;
+        let mut f = b"II*\0\x08\0\0\0\x03\0".to_vec();
+        for (tag, kind, v) in [
+            (0x0112u16, 3u16, 1u32),
+            (0x0201, 4, at),
+            (0x0202, 4, jpeg.len() as u32),
+        ] {
+            f.extend(tag.to_le_bytes());
+            f.extend(kind.to_le_bytes());
+            f.extend(1u32.to_le_bytes());
+            f.extend(v.to_le_bytes());
+        }
+        f.extend([0; 4]);
+        f.extend(&jpeg);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("DSC_1.NEF");
+        std::fs::write(&file, &f).unwrap();
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let e = Entry {
+            name: "DSC_1.NEF".into(),
+            path: ferry_core::platform::app_path(&file),
+            dir: false,
+            size: thumbs::PREVIEW_MAX + 1,
+            mtime: 1,
+            hidden: false,
+        };
+        assert!(is_picture(&e.name) && picture_format(&e.name).is_none());
+        let key = format!("test-raw-{}", std::process::id());
+        match read(&key, dev, e, false, None) {
+            Shown::Picture(name, _, dims) => {
+                assert_eq!((name.as_str(), dims), ("DSC_1.NEF", Some((400, 300))))
+            }
+            _ => panic!("not shown as a picture"),
+        }
+    }
 
     #[test]
     fn a_picture_from_its_bytes_is_shrunk_when_big_and_keeps_its_size() {

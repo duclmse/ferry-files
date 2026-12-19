@@ -292,9 +292,17 @@ pub fn turned_size((w, h): (f32, f32), turns: u8) -> (f32, f32) {
 }
 
 /// Whether the preview shows `name` as a picture. HEIC, HEIF and AVIF are only with an ffmpeg to
-/// decode them.
+/// decode them; a RAW file shows the JPEG the camera put in it.
 pub fn is_picture(name: &str) -> bool {
-    picture_format(name).is_some() || (is_heif(name) && ferry_core::preview::ffmpeg::available())
+    picture_format(name).is_some()
+        || is_raw(name)
+        || (is_heif(name) && ferry_core::preview::ffmpeg::available())
+}
+
+/// Whether `name` is a camera's RAW file, shown by its embedded JPEG (`thumbs::fitted`). Its
+/// edits (turn, crop) aren't offered: they would write a JPEG over it.
+pub fn is_raw(name: &str) -> bool {
+    ferry_core::raw::is_raw(name)
 }
 
 /// Whether `name` is a HEIC, HEIF or AVIF photo (decoded by ffmpeg).

@@ -64,6 +64,15 @@ pub fn wanted(path: &str, size: u64) -> bool {
 /// else the RAW's), read from `dev` a block at a time: only the file's directories and the
 /// preview are read.
 pub(crate) fn raw_jpeg(dev: &Device, path: &str, size: u64) -> Option<(Vec<u8>, u8)> {
+    raw_preview(dev, path, size).map(|(jpeg, o, _)| (jpeg, o))
+}
+
+/// A RAW file's preview: its JPEG, the orientation it's shown at and the photo's size.
+type RawPreview = (Vec<u8>, u8, Option<(u32, u32)>);
+
+/// `raw_jpeg`, and the photo's size in pixels as stored (before turning): the biggest the
+/// RAW's directories name, else the preview's.
+fn raw_preview(dev: &Device, path: &str, size: u64) -> Option<RawPreview> {
     const BLOCK: u64 = 64 * 1024;
     let mut blocks: std::collections::HashMap<u64, Vec<u8>> = Default::default();
     let mut read = |at: u64, len: usize| -> Option<Vec<u8>> {
@@ -99,7 +108,15 @@ pub(crate) fn raw_jpeg(dev: &Device, path: &str, size: u64) -> Option<(Vec<u8>, 
     } else {
         p.orientation.unwrap_or(1)
     };
-    Some((jpeg, o))
+    let head = &jpeg[..jpeg.len().min(crate::preview::media::HEAD as usize)];
+    let dims = p.pixels.or_else(|| crate::preview::media::picture(head));
+    Some((jpeg, o, dims))
+}
+
+/// A RAW file's preview for `fitted` and `original`: its JPEG, its orientation and its size.
+fn raw_for_preview(dev: &Device, path: &str, size: u64) -> Result<RawPreview, String> {
+    raw_preview(dev, path, size)
+        .ok_or_else(|| "This RAW file has no preview picture Ferry can show.".to_string())
 }
 
 /// A RAW file's embedded preview, decoded and upright.
@@ -454,12 +471,19 @@ pub fn fitted(
             }
         }
     }
-    // Part of the file to its end, not `read`: no version to work out (an MD5 of it, on a
-    // phone through adb), and no waiting behind a copy to or from the device.
-    let data = dev.read_range(path, 0, size).map_err(|e| e.to_string())?;
-    let head = &data[..data.len().min(crate::preview::media::HEAD as usize)];
-    let dims = crate::preview::media::picture(head);
-    let (fit, img) = fit_of(data);
+    let (fit, img, dims) = if ferry_logic::raw::is_raw(path) {
+        let (jpeg, o, dims) = raw_for_preview(dev, path, size)?;
+        let (fit, img) = fit_of(jpeg, Some(o));
+        (fit, img, dims)
+    } else {
+        // Part of the file to its end, not `read`: no version to work out (an MD5 of it, on a
+        // phone through adb), and no waiting behind a copy to or from the device.
+        let data = dev.read_range(path, 0, size).map_err(|e| e.to_string())?;
+        let head = &data[..data.len().min(crate::preview::media::HEAD as usize)];
+        let dims = crate::preview::media::picture(head);
+        let (fit, img) = fit_of(data, None);
+        (fit, img, dims)
+    };
     if let Some(img) = img {
         std::thread::spawn(move || {
             if let Ok((out, mime)) = to_bytes(img, 85) {
@@ -571,13 +595,14 @@ fn crc32(bytes: &[u8]) -> u32 {
 
 /// A photo's bytes for the preview as `fitted` gives them, kept nowhere (one in a ZIP).
 pub fn fit_bytes(data: Vec<u8>) -> Fit {
-    fit_of(data).0
+    fit_of(data, None).0
 }
 
 /// A photo's bytes as they're shown: as they are when small enough and upright, else shrunk
-/// and turned upright (and that picture, to cache).
-fn fit_of(data: Vec<u8>) -> (Fit, Option<DynamicImage>) {
-    let orientation = exif(&data).map_or(1, |x| x.orientation);
+/// and turned upright (and that picture, to cache). `turn` is the orientation when it isn't the
+/// picture's own (a RAW's preview).
+fn fit_of(data: Vec<u8>, turn: Option<u8>) -> (Fit, Option<DynamicImage>) {
+    let orientation = turn.unwrap_or_else(|| exif(&data).map_or(1, |x| x.orientation));
     // The size is in the header: no need to decode a photo that's small enough.
     let dims = ImageReader::new(Cursor::new(&data))
         .with_guessed_format()
@@ -614,16 +639,20 @@ pub const SIDE_MAX: u32 = 16384;
 /// more than `side` on its longest side. The file itself when it's upright and fits; else
 /// decoded, turned and shrunk. Not cached: it's wanted only while zoomed in.
 pub fn original(dev: &Device, path: &str, size: u64, side: u32) -> Result<Fit, String> {
+    if ferry_logic::raw::is_raw(path) {
+        let (jpeg, o, _) = raw_for_preview(dev, path, size)?;
+        return full(jpeg, side, Some(o));
+    }
     if size > PREVIEW_MAX {
         return Err("Too big to show at full size".into());
     }
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
-    full(data, side)
+    full(data, side, None)
 }
 
-/// A photo's bytes as `original` gives them.
-fn full(data: Vec<u8>, side: u32) -> Result<Fit, String> {
-    let o = exif(&data).map_or(1, |x| x.orientation);
+/// A photo's bytes as `original` gives them; `turn` as `fit_of` takes it.
+fn full(data: Vec<u8>, side: u32, turn: Option<u8>) -> Result<Fit, String> {
+    let o = turn.unwrap_or_else(|| exif(&data).map_or(1, |x| x.orientation));
     let dims = ImageReader::new(Cursor::new(&data))
         .with_guessed_format()
         .ok()
@@ -943,11 +972,14 @@ pub(crate) mod tests {
         // A real JPEG, 40 wide and 20 high, with an EXIF block (turn a quarter) put after its
         // start.
         let plain = jpeg(40, 20);
-        assert!(matches!(full(plain.clone(), SIDE_MAX), Ok(Fit::File(_))));
+        assert!(matches!(
+            full(plain.clone(), SIDE_MAX, None),
+            Ok(Fit::File(_))
+        ));
         let mut f = exif_jpeg(6, (40, 20), &jpeg(200, 100));
         f.truncate(f.len() - 4);
         f.extend(&plain[2..]);
-        let Ok(Fit::Pixels(img)) = full(f, SIDE_MAX) else {
+        let Ok(Fit::Pixels(img)) = full(f, SIDE_MAX, None) else {
             panic!("not turned");
         };
         assert_eq!((img.width(), img.height()), (20, 40));
@@ -955,12 +987,12 @@ pub(crate) mod tests {
         let mut g = exif_jpeg(1, (40, 20), &jpeg(200, 100));
         g.truncate(g.len() - 4);
         g.extend(&plain[2..]);
-        assert!(matches!(full(g, SIDE_MAX), Ok(Fit::File(_))));
+        assert!(matches!(full(g, SIDE_MAX, None), Ok(Fit::File(_))));
     }
 
     #[test]
     fn a_photo_too_wide_to_draw_is_shrunk_to_fit() {
-        let Ok(Fit::Pixels(img)) = full(jpeg(40, 20), 10) else {
+        let Ok(Fit::Pixels(img)) = full(jpeg(40, 20), 10, None) else {
             panic!("not shrunk");
         };
         assert_eq!((img.width(), img.height()), (10, 5));
@@ -1026,6 +1058,29 @@ pub(crate) mod tests {
         let img = raw_picture(&dev, &p, size).unwrap();
         assert_eq!((img.width(), img.height()), (300, 400));
         assert!(wanted(&p, MAX_SOURCE * 4) && !wanted("/a/b.png", MAX_SOURCE + 1));
+        // The preview pane shows the same picture, with the size the file names (here none
+        // but the preview's), and at full size from the preview too.
+        let src = format!("test-raw-{}", std::process::id());
+        let (fit, dims) = fitted(&src, &dev, &p, size, 1).unwrap();
+        let Fit::Pixels(px) = fit else {
+            panic!("a RAW on its side comes turned")
+        };
+        assert_eq!(
+            (px.width(), px.height(), dims),
+            (300, 400, Some((400, 300)))
+        );
+        let Ok(Fit::Pixels(px)) = original(&dev, &p, size, SIDE_MAX) else {
+            panic!("the full-size picture is the preview, turned")
+        };
+        assert_eq!(px.dimensions(), (300, 400));
+        let base = previews_dir().join(key(&src, &p, size, 1, FIT));
+        for _ in 0..500 {
+            if base.with_extension("jpg").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_file(base.with_extension("jpg"));
         // Cut short: no preview.
         let cut = dir.path().join("cut.dng");
         std::fs::write(&cut, &std::fs::read(&file).unwrap()[..150_000]).unwrap();

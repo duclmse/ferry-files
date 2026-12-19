@@ -46,7 +46,7 @@ mod zipped;
 use self::fonts::{font_data, FONT_EXTS, FONT_MAX};
 use self::loading::{about, ext, picture_format};
 use self::photo_tools::{checkerboard, Backdrop, Tools};
-use self::pictures::is_heif;
+use self::pictures::{is_heif, is_raw};
 use self::pictures::{turn, turned_size, Pic};
 use self::text::text;
 pub(crate) use diffs::comparable;

@@ -23,6 +23,7 @@ pub mod inside;
 pub mod local;
 pub mod local_history;
 pub mod platform;
+pub use ferry_logic::raw;
 pub mod preview;
 pub mod rename;
 pub mod safety;

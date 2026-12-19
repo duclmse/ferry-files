@@ -97,7 +97,7 @@ impl Preview {
         if is_delimited(&name) {
             v.push((Some(As::Table), "As a table".into()));
         }
-        if picture_format(&name).is_none() {
+        if !crate::preview::is_picture(&name) {
             v.push((Some(As::Picture), "As a picture".into()));
         }
         if !crate::player::plays(&name) {

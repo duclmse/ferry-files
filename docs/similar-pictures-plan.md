@@ -546,6 +546,8 @@ above.
     well, whatever the RAW's size.
   - Not read: Canon's CR3 (ISO media boxes), and RAWs whose only JPEG is a small
     thumbnail (under 4 KB).
-  - The preview pane doesn't show RAWs yet.
+  - The preview pane shows a RAW as its preview, turned upright, at full size too
+    (`thumbs::fitted`, `thumbs::original`). It names the size the RAW records.
+    Turning and cropping aren't offered, because they would write a JPEG over the RAW.
 - **Videos:** not part of this. A later "similar videos" could hash a few frames
   with libav.
