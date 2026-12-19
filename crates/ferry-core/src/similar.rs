@@ -293,7 +293,31 @@ fn ext(name: &str) -> String {
 /// Whether a file of this name is looked at.
 pub fn is_picture(name: &str) -> bool {
     let e = ext(name);
-    EXTS.contains(&e.as_str()) || HEIF.contains(&e.as_str()) && crate::preview::ffmpeg::available()
+    EXTS.contains(&e.as_str())
+        || ferry_logic::raw::EXTS.contains(&e.as_str())
+        || HEIF.contains(&e.as_str()) && crate::preview::ffmpeg::available()
+}
+
+/// A RAW file's embedded preview decoded as `decode` does a JPEG, with the photo's upright size:
+/// the rest of the file isn't read.
+fn raw(dev: &Device, path: &str, size: u64, at: u16) -> Option<(DynamicImage, u32, u32)> {
+    let (jpeg, o) = thumbs::raw_jpeg(dev, path, size)?;
+    let (img, w, h) = jpeg_any(&jpeg, at)?;
+    let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
+    Some((thumbs::upright(img, o), w, h))
+}
+
+/// A JPEG decoded small (`jpeg_small`), else whole by the image crate, as it's stored.
+fn jpeg_any(data: &[u8], at: u16) -> Option<(DynamicImage, u32, u32)> {
+    if let Some(x) = std::panic::catch_unwind(|| jpeg_small(data, at))
+        .ok()
+        .flatten()
+    {
+        return Some(x);
+    }
+    let img = image::load_from_memory(data).ok()?;
+    let (w, h) = (img.width(), img.height());
+    Some((img, w, h))
 }
 
 /// `img` as SIDE×SIDE gray pixels: stretched to a square, as the hash is made from one, and on
@@ -334,20 +358,12 @@ fn decode(
         return Some((img, w, h));
     }
     let o = thumbs::orientation(data);
-    let small = matches!(e.as_str(), "jpg" | "jpeg")
-        .then(|| {
-            std::panic::catch_unwind(|| jpeg_small(data, at))
-                .ok()
-                .flatten()
-        })
-        .flatten();
-    let (img, w, h) = match small {
-        Some(x) => x,
-        None => {
-            let img = image::load_from_memory(data).ok()?;
-            let (w, h) = (img.width(), img.height());
-            (img, w, h)
-        }
+    let (img, w, h) = if matches!(e.as_str(), "jpg" | "jpeg") {
+        jpeg_any(data, at)?
+    } else {
+        let img = image::load_from_memory(data).ok()?;
+        let (w, h) = (img.width(), img.height());
+        (img, w, h)
     };
     let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
     Some((thumbs::upright(img, o), w, h))
@@ -391,6 +407,10 @@ fn hashes(img: &DynamicImage, w: u32, h: u32, ai: bool) -> Read {
 }
 
 fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
+    if ferry_logic::raw::is_raw(&e.name) {
+        let (img, w, h) = raw(dev, &e.path, e.size, 256)?;
+        return Some(hashes(&img, w, h, ai));
+    }
     if e.size > MAX_SOURCE {
         return None;
     }
@@ -423,6 +443,12 @@ fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
 /// for `ai::confirm`, which lines pictures up finer than a hash does.
 #[cfg_attr(not(feature = "ai"), allow(dead_code))]
 fn picture(dev: &Device, p: &Picture, short: u16) -> Option<DynamicImage> {
+    // `scale` makes the long side at least this; the short one is what's wanted.
+    let (w, h) = (p.w.max(1), p.h.max(1));
+    let at = (short as u32 * w.max(h) / w.min(h)).min(u16::MAX as u32) as u16;
+    if ferry_logic::raw::is_raw(&p.name) {
+        return raw(dev, &p.path, p.size, at).map(|d| d.0);
+    }
     if p.size > MAX_SOURCE {
         return None;
     }
@@ -431,9 +457,6 @@ fn picture(dev: &Device, p: &Picture, short: u16) -> Option<DynamicImage> {
         Some(_) if HEIF.contains(&ext(&p.name).as_str()) => Vec::new(),
         _ => dev.read(&p.path).ok()?.0,
     };
-    // `scale` makes the long side at least this; the short one is what's wanted.
-    let (w, h) = (p.w.max(1), p.h.max(1));
-    let at = (short as u32 * w.max(h) / w.min(h)).min(u16::MAX as u32) as u16;
     decode(&p.name, &data, native.as_deref(), at).map(|d| d.0)
 }
 
@@ -611,6 +634,7 @@ pub fn cache_file() -> PathBuf {
 fn from_index(dir: &str, hidden: bool, max: usize) -> Option<(Vec<Entry>, bool)> {
     let exts: Vec<&str> = EXTS
         .iter()
+        .chain(ferry_logic::raw::EXTS)
         .chain(if crate::preview::ffmpeg::available() {
             HEIF
         } else {
@@ -943,6 +967,27 @@ fn read_all(
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+
+    /// A RAW file is looked at through its embedded preview: hashed small, with its upright size,
+    /// and decoded bigger for "Same photo".
+    #[test]
+    fn a_raw_file_is_hashed_from_its_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.arw");
+        crate::preview::thumbs::tests::raw_file(&file);
+        let dev = Device::new(Box::new(crate::local::Local));
+        let path = crate::platform::app_path(&file);
+        let size = std::fs::metadata(&file).unwrap().len();
+        assert!(is_picture("a.ARW"));
+        let (img, w, h) = raw(&dev, &path, size, 64).unwrap();
+        assert_eq!((w, h), (300, 400));
+        assert!(
+            img.width() < 300 && img.height() > img.width(),
+            "decoded small and upright"
+        );
+        let (img, ..) = raw(&dev, &path, size, 400).unwrap();
+        assert_eq!((img.width(), img.height()), (300, 400));
+    }
 
     /// A photo-like picture made here: a gradient with a disc, a bar and a ring, `seed` moving
     /// them about.

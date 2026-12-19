@@ -51,7 +51,62 @@ fn ext(path: &str) -> String {
 /// Whether a file of this name can have a thumbnail.
 pub fn supported(path: &str) -> bool {
     let e = ext(path);
-    e == "epub" || IMAGE_EXTS.contains(&e.as_str())
+    e == "epub" || IMAGE_EXTS.contains(&e.as_str()) || ferry_logic::raw::EXTS.contains(&e.as_str())
+}
+
+/// Whether a thumbnail is made for this file: a RAW file's is its embedded preview, read alone,
+/// so its size doesn't matter.
+pub fn wanted(path: &str, size: u64) -> bool {
+    supported(path) && (size <= MAX_SOURCE || ferry_logic::raw::is_raw(path))
+}
+
+/// A RAW file's embedded JPEG preview and the EXIF orientation it's shown at (the JPEG's own,
+/// else the RAW's), read from `dev` a block at a time: only the file's directories and the
+/// preview are read.
+pub(crate) fn raw_jpeg(dev: &Device, path: &str, size: u64) -> Option<(Vec<u8>, u8)> {
+    const BLOCK: u64 = 64 * 1024;
+    let mut blocks: std::collections::HashMap<u64, Vec<u8>> = Default::default();
+    let mut read = |at: u64, len: usize| -> Option<Vec<u8>> {
+        let end = (at + len as u64).min(size);
+        let mut out = Vec::with_capacity(len);
+        let mut b = at / BLOCK;
+        while b * BLOCK < end {
+            if !blocks.contains_key(&b) {
+                if blocks.len() >= 64 {
+                    blocks.clear();
+                }
+                let got = dev
+                    .read_range(path, b * BLOCK, BLOCK.min(size - b * BLOCK))
+                    .ok()?;
+                blocks.insert(b, got);
+            }
+            let block = &blocks[&b];
+            let from = at.max(b * BLOCK) - b * BLOCK;
+            let to = (end - b * BLOCK).min(block.len() as u64);
+            out.extend(block.get(from as usize..to as usize)?);
+            if (block.len() as u64) < BLOCK {
+                break;
+            }
+            b += 1;
+        }
+        Some(out)
+    };
+    let p = ferry_logic::raw::preview(size, &mut read)?;
+    let jpeg = dev.read_range(path, p.at, p.len).ok()?;
+    let own = orientation(&jpeg);
+    let o = if own > 1 {
+        own
+    } else {
+        p.orientation.unwrap_or(1)
+    };
+    Some((jpeg, o))
+}
+
+/// A RAW file's embedded preview, decoded and upright.
+fn raw_picture(dev: &Device, path: &str, size: u64) -> Option<DynamicImage> {
+    let (jpeg, o) = raw_jpeg(dev, path, size)?;
+    let img = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).ok()?;
+    Some(upright(img, o))
 }
 
 pub fn cache_dir() -> PathBuf {
@@ -702,8 +757,10 @@ pub fn make(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Resul
     let base = dir.join(key(src, path, size, mtime, SIZE));
     let thumb = if let Some(img) = system(src, path) {
         Some(encode(img)?)
-    } else if !supported(path) || size > MAX_SOURCE {
+    } else if !wanted(path, size) {
         None
+    } else if ferry_logic::raw::is_raw(path) {
+        raw_picture(dev, path, size).map(encode).transpose()?
     } else if let Some(img) = embedded(dev, path, size) {
         Some(encode(img)?)
     } else {
@@ -724,7 +781,7 @@ pub fn make(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// An AVIF photo made by ffmpeg comes back as a BMP fitted to the size asked, read where
     /// it is and from its bytes alike. Needs an ffmpeg that writes AVIF; without one, there's
     /// nothing to check.
@@ -919,6 +976,60 @@ mod tests {
         let (_, mime) = encode(DynamicImage::new_rgba8(10, 10)).unwrap();
         assert_eq!(mime, "image/png");
         assert!(supported("/a/B.JPG") && supported("/a/b.epub") && !supported("/a/b.txt"));
+    }
+
+    /// A made-up RAW file at `file`: a big-endian TIFF whose first directory says the camera was
+    /// on its side and names a 400×300 JPEG preview, after 200 KB of sensor data, so the
+    /// directories and the preview are read in blocks of their own.
+    pub(crate) fn raw_file(file: &Path) {
+        let mut px = image::RgbImage::new(400, 300);
+        for (x, y, p) in px.enumerate_pixels_mut() {
+            *p = image::Rgb([((x * 7) ^ (y * 13)) as u8, (x * y) as u8, (x + y * 3) as u8]);
+        }
+        let mut jpeg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode_image(&px)
+            .unwrap();
+        let at = 8 + 2 + 3 * 12 + 4 + 200_000u32;
+        let mut f = b"MM\0*\0\0\0\x08\0\x03".to_vec();
+        for (tag, kind, v) in [
+            (0x0112u16, 3u16, 6u32),
+            (0x0201, 4, at),
+            (0x0202, 4, jpeg.len() as u32),
+        ] {
+            f.extend(tag.to_be_bytes());
+            f.extend(kind.to_be_bytes());
+            f.extend(1u32.to_be_bytes());
+            if kind == 3 {
+                f.extend((v as u16).to_be_bytes());
+                f.extend([0, 0]);
+            } else {
+                f.extend(v.to_be_bytes());
+            }
+        }
+        f.extend([0; 4]);
+        f.resize(at as usize, 0x5A);
+        f.extend(&jpeg);
+        std::fs::write(file, f).unwrap();
+    }
+
+    /// A RAW file's thumbnail is its embedded preview, turned upright by the RAW's orientation,
+    /// whatever the file's size.
+    #[test]
+    fn a_raw_file_shows_its_embedded_preview_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("IMG_1.NEF");
+        raw_file(&file);
+        let dev = Device::new(Box::new(crate::local::Local));
+        let p = crate::platform::app_path(&file);
+        let size = std::fs::metadata(&file).unwrap().len();
+        let img = raw_picture(&dev, &p, size).unwrap();
+        assert_eq!((img.width(), img.height()), (300, 400));
+        assert!(wanted(&p, MAX_SOURCE * 4) && !wanted("/a/b.png", MAX_SOURCE + 1));
+        // Cut short: no preview.
+        let cut = dir.path().join("cut.dng");
+        std::fs::write(&cut, &std::fs::read(&file).unwrap()[..150_000]).unwrap();
+        assert!(raw_picture(&dev, &crate::platform::app_path(&cut), 150_000).is_none());
     }
 
     #[test]

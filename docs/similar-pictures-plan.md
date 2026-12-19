@@ -524,7 +524,15 @@ above.
 - **False matches** in burst shots and screenshots of the same app. The finer
   hash keeps screens and pages apart at the default; the looser choices let them
   in on purpose. Nothing is deleted without being ticked and confirmed.
-- **RAW files** (CR2, NEF, ARW, DNG): not decoded today. Stage 1 could use their
-  embedded JPEG preview. Leave them out at first, and say so in the dialog.
+- **RAW files** (done): they are seen through their biggest embedded JPEG preview
+  (`ferry_logic::raw`). For the TIFF kinds (DNG, CR2, NEF, ARW, ORF, RW2, PEF, SRW
+  and others) it walks the directories. For Fuji's RAF it reads the header. Only
+  the directories and the preview are read: a block at a time, from a phone or a
+  server too.
+  - The hashes, the AI and "Same photo" all use that preview. Thumbnails use it as
+    well, whatever the RAW's size.
+  - Not read: Canon's CR3 (ISO media boxes), and RAWs whose only JPEG is a small
+    thumbnail (under 4 KB).
+  - The preview pane doesn't show RAWs yet.
 - **Videos:** not part of this. A later "similar videos" could hash a few frames
   with libav.

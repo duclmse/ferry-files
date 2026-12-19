@@ -147,15 +147,7 @@ impl Pane {
             return;
         }
         let system = self.on_disk() && platform::SYSTEM_THUMBS;
-        let ext = e
-            .name
-            .rsplit_once('.')
-            .map(|(_, x)| x.to_lowercase())
-            .unwrap_or_default();
-        let wanted = !e.dir
-            && (system
-                || (e.size <= ferry_core::preview::thumbs::MAX_SOURCE
-                    && THUMB_EXTS.contains(&ext.as_str())));
+        let wanted = !e.dir && (system || ferry_core::preview::thumbs::wanted(&e.name, e.size));
         let allowed = self.src == "pc" || crate::settings::prefs_ref(cx).phone_thumbs;
         if !wanted || !allowed {
             return;

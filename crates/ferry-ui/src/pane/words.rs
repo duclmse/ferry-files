@@ -53,10 +53,8 @@ pub(super) const TEXT_EXTS: &[&str] = &[
     "ps1",
     "gradle",
 ];
-/// Files bigger than this get no thumbnail (unless the system makes it). Thumbnails a pane keeps
-/// before it starts over.
+/// Thumbnails a pane keeps before it starts over.
 pub(super) const THUMBS_KEPT: usize = 300;
-pub(super) const THUMB_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "epub"];
 
 /// Keys as each system writes them: the Mac's signs there, words elsewhere.
 pub const fn keys(mac: &'static str, other: &'static str) -> &'static str {

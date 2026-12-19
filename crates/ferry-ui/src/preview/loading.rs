@@ -380,8 +380,7 @@ impl Preview {
         let system = key == "pc"
             && !ferry_core::inside::is_inside(&e.path)
             && ferry_core::platform::SYSTEM_THUMBS;
-        let wanted =
-            system || (!e.dir && e.size <= thumbs::MAX_SOURCE && thumbs::supported(&e.path));
+        let wanted = system || (!e.dir && thumbs::wanted(&e.path, e.size));
         let allowed = key == "pc" || crate::settings::prefs_ref(cx).phone_thumbs;
         if !wanted || !allowed || self.about_thumb.as_ref().is_some_and(|t| t.0 == e.path) {
             return;
