@@ -10,6 +10,7 @@ use ferry_core::settings::{self, Folder};
 use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
+mod ai;
 mod commands;
 mod connections;
 mod databases;
@@ -445,6 +446,8 @@ pub struct SettingsView {
     state: Option<std::sync::Arc<ferry_core::state::AppState>>,
     history: records::History,
     fonts: fonts::Fonts,
+    /// The AI model for Find similar pictures (Settings > Media).
+    model: ai::Model,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -475,6 +478,7 @@ impl SettingsView {
             state: None,
             history: std::rc::Rc::new(|_| vec![]),
             fonts: Default::default(),
+            model: Default::default(),
         };
         this.load_folders(cx);
         this.size_fields(cx);

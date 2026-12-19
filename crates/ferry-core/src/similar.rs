@@ -4,12 +4,63 @@
 //! (`ferry_logic::similar`); pictures whose hashes differ in few bits are grouped. The hashes are kept in a cache by device, path, size and modified time, so a
 //! second search reads only what changed. `emit` gets how far along it is, in words.
 //!
-//! A mirrored or cropped copy isn't found: its hash is another (`docs/similar-pictures-plan.md`,
-//! stage 2).
+//! A mirrored or cropped copy has another hash. With the `ai` feature and its model downloaded,
+//! an AI model looks too (`ai`, `docs/similar-pictures-plan.md` stage 2): it finds those, and
+//! pictures with their colours changed or text stamped on them, and its pairs join the hashes'.
 
 pub use ferry_logic::similar::{
-    cluster, detail, detail_distance, distance, groups, groups_where, phash, BkTree, SIDE,
+    cluster, detail, detail_distance, distance, groups, groups_where, pairs_where, phash, BkTree,
+    SIDE,
 };
+
+#[cfg(feature = "ai")]
+pub mod ai;
+#[cfg(feature = "ai")]
+pub mod dino;
+
+/// Stand-ins for a build without the AI model: no model loads, so the rest is never reached.
+#[cfg(not(feature = "ai"))]
+pub mod ai {
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
+
+    const NOT_BUILT: &str = "This copy of Ferry was built without the AI model.";
+    pub const BATCH: usize = 16;
+    pub const MODEL_BYTES: u64 = 88_249_960;
+    pub fn model_file() -> PathBuf {
+        PathBuf::new()
+    }
+    pub fn remove_model() -> std::io::Result<()> {
+        Ok(())
+    }
+    pub fn download(_: &AtomicBool, _: impl Fn(u64, u64)) -> Result<PathBuf, String> {
+        Err(NOT_BUILT.into())
+    }
+    pub struct Embedder;
+    impl Embedder {
+        pub fn load() -> Result<Self, String> {
+            Err(NOT_BUILT.into())
+        }
+        pub fn embed(&self, _: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
+            Ok(Vec::new())
+        }
+        pub fn pairs(&self, _: &[f32], _: f32) -> Result<Vec<super::Look>, String> {
+            Ok(Vec::new())
+        }
+    }
+    pub fn have_model() -> bool {
+        false
+    }
+    pub fn input(_: &image::DynamicImage) -> Vec<f32> {
+        Vec::new()
+    }
+    pub fn pack(_: &[f32]) -> Vec<u8> {
+        Vec::new()
+    }
+    pub fn unpack(_: &[u8]) -> Option<Vec<f32>> {
+        None
+    }
+}
 
 use crate::device::{Device, Entry};
 use crate::preview::thumbs;
@@ -45,9 +96,35 @@ const CACHE_ROWS: i64 = 1_000_000;
 const HEAD: u64 = 128 << 10;
 /// How the hash is made: another value makes the cache's rows count for nothing.
 const HOW: &str = "phash-3";
+/// The AI model and how a picture is made ready for it: another value makes the cache's vectors
+/// count for nothing.
+const AI_HOW: &str = "dinov2-small-1";
+/// How alike (the cosine of their vectors) the AI model must see two pictures to group them:
+/// the least the panel offers, its default and its most. Pairs from the least are kept, so the
+/// panel's setting regroups without the model.
+pub const MIN_LIKENESS: f32 = 0.80;
+pub const DEFAULT_LIKENESS: f32 = 0.94;
+pub const MAX_LIKENESS: f32 = 0.98;
+
+/// The most pictures the AI model may see alike to one picture (that aren't copies of it by
+/// their hashes) for its pairs to count. The model sees what a picture shows, not its text:
+/// pages of one document are 0.99 alike, any two dialog windows 0.95. A copy or an edit stands
+/// out from a picture's other neighbours; a page among its book's pages doesn't.
+pub const CROWD: usize = 4;
+
+/// Two pictures the AI model sees alike, as indexes into `Similar::pictures`, and how alike.
+pub type Look = (u32, u32, f32);
+
+/// Whether this build can look with the AI model (the `ai` feature).
+pub const AI_BUILT: bool = cfg!(feature = "ai");
+
+/// Whether the AI model is downloaded.
+pub fn have_model() -> bool {
+    ai::have_model()
+}
 
 /// A picture looked at; `at` is the index of the folder it was found under.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Picture {
     pub at: usize,
     pub path: String,
@@ -76,6 +153,14 @@ pub struct Similar {
     pub read: u32,
     /// False when stopped, or the limits cut the search short.
     pub complete: bool,
+    /// The pairs the AI model sees alike, from MIN_LIKENESS, when it looked.
+    pub looks: Vec<Look>,
+    /// Whether the AI model looked at every picture read.
+    pub ai_looked: bool,
+    /// Pictures the AI model looked at now; the others' vectors came from the cache.
+    pub embedded: u32,
+    /// Why the AI model didn't look, when asked to.
+    pub ai_problem: Option<String>,
 }
 
 /// Groups `pictures` whose hashes are within `closeness` bits, each group's keeper first: the
@@ -83,10 +168,53 @@ pub struct Similar {
 /// the most to free come first. `pc` says which folders (by `at`) are on the computer. For the
 /// panel's closeness setting: nothing is read again.
 pub fn regroup(pc: &[bool], pictures: &[Picture], closeness: u32) -> Vec<Vec<usize>> {
+    regroup_with(pc, pictures, closeness, &[], None)
+}
+
+/// Whether `b` is a copy of `a` by their hashes (within `closeness`), rather than only alike to
+/// the AI model.
+pub fn is_copy(pictures: &[Picture], closeness: u32, a: usize, b: usize) -> bool {
+    let (p, q) = (&pictures[a], &pictures[b]);
+    distance(p.hash, q.hash) <= closeness
+        && detail_distance(&p.detail, &q.detail) <= closeness * DETAIL_PER_BIT
+}
+
+/// `regroup`, joining the pairs the AI model sees `likeness` alike or more (`looks`, from
+/// `Similar`) to the hashes' when `likeness` is given. Two pictures are alike if either says so.
+pub fn regroup_with(
+    pc: &[bool],
+    pictures: &[Picture],
+    closeness: u32,
+    looks: &[Look],
+    likeness: Option<f32>,
+) -> Vec<Vec<usize>> {
     let hashes: Vec<u64> = pictures.iter().map(|p| p.hash).collect();
     let fine = closeness * DETAIL_PER_BIT;
     let alike =
         |a: usize, b: usize| detail_distance(&pictures[a].detail, &pictures[b].detail) <= fine;
+    let mut pairs = pairs_where(&hashes, closeness, alike);
+    let seen: HashSet<(usize, usize)> = match likeness {
+        Some(l) => {
+            let near: Vec<(usize, usize)> = looks
+                .iter()
+                .filter(|l2| l2.2 >= l)
+                .map(|&(a, b, _)| (a as usize, b as usize))
+                .filter(|&(a, b)| !is_copy(pictures, closeness, a, b))
+                .collect();
+            let mut count = vec![0usize; pictures.len()];
+            for &(a, b) in &near {
+                count[a] += 1;
+                count[b] += 1;
+            }
+            near.into_iter()
+                .filter(|&(a, b)| count[a] <= CROWD && count[b] <= CROWD)
+                .collect()
+        }
+        None => HashSet::new(),
+    };
+    pairs.extend(seen.iter().copied());
+    pairs.sort_unstable();
+    pairs.dedup();
     let on_pc = |p: &Picture| pc.get(p.at).copied().unwrap_or(false);
     let rank = |&i: &usize| {
         let p = &pictures[i];
@@ -99,7 +227,10 @@ pub fn regroup(pc: &[bool], pictures: &[Picture], closeness: u32) -> Vec<Vec<usi
             p.path.clone(),
         )
     };
-    let mut out = groups_where(&hashes, closeness, alike);
+    let far = |a: usize, b: usize| {
+        !is_copy(pictures, closeness, a, b) && !seen.contains(&(a.min(b), a.max(b)))
+    };
+    let mut out = cluster(pictures.len(), &pairs, far);
     for g in &mut out {
         g.sort_by_key(rank);
     }
@@ -197,12 +328,15 @@ fn jpeg_small(data: &[u8]) -> Option<(DynamicImage, u32, u32)> {
 /// What reading a picture gives: its hash, finer hash, width and height.
 type Seen = (u64, [u64; 4], u32, u32);
 
-fn hashes(img: &DynamicImage, w: u32, h: u32) -> Seen {
+/// What reading a picture gives: its hashes and size, and the AI model's input when asked for.
+type Read = (Seen, Option<Vec<f32>>);
+
+fn hashes(img: &DynamicImage, w: u32, h: u32, ai: bool) -> Read {
     let g = gray(img);
-    (phash(&g), detail(&g), w, h)
+    ((phash(&g), detail(&g), w, h), ai.then(|| ai::input(img)))
 }
 
-fn hash_of(dev: &Device, src: &str, e: &Entry) -> Option<Seen> {
+fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
     if e.size > MAX_SOURCE {
         return None;
     }
@@ -216,7 +350,7 @@ fn hash_of(dev: &Device, src: &str, e: &Entry) -> Option<Seen> {
                 } else {
                     (w, h)
                 };
-                return Some(hashes(&img, w, h));
+                return Some(hashes(&img, w, h, ai));
             }
         }
     }
@@ -227,7 +361,7 @@ fn hash_of(dev: &Device, src: &str, e: &Entry) -> Option<Seen> {
         _ => dev.read(&e.path).ok()?.0,
     };
     let (img, w, h) = decode(&e.name, &data, native.as_deref())?;
-    Some(hashes(&img, w, h))
+    Some(hashes(&img, w, h, ai))
 }
 
 /// Hashes already made, in SQLite beside the thumbnails: safe to delete.
@@ -243,6 +377,13 @@ impl Cache {
         if c.prepare("SELECT detail FROM pictures LIMIT 0").is_err() {
             let _ = c.execute_batch("DROP TABLE IF EXISTS pictures");
         }
+        // One from before the AI model: its hashes still count.
+        if c.prepare("SELECT emb FROM pictures LIMIT 0").is_err() {
+            let _ = c.execute_batch(
+                "ALTER TABLE pictures ADD COLUMN emb BLOB;
+                 ALTER TABLE pictures ADD COLUMN emb_how TEXT;",
+            );
+        }
         c.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
@@ -250,7 +391,7 @@ impl Cache {
                  src TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
                  mtime INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL,
                  phash INTEGER NOT NULL, detail BLOB NOT NULL, how TEXT NOT NULL,
-                 used INTEGER NOT NULL,
+                 used INTEGER NOT NULL, emb BLOB, emb_how TEXT,
                  PRIMARY KEY (src, path));
              CREATE INDEX IF NOT EXISTS pictures_used ON pictures (used);",
         )
@@ -258,41 +399,44 @@ impl Cache {
         Some(Cache(c))
     }
 
-    /// The hash kept for this file as it is now.
-    fn get(&self, src: &str, e: &Entry) -> Option<Seen> {
+    /// The hash kept for this file as it is now, and the AI model's vector for it (packed,
+    /// `ai::pack`) when there is one.
+    fn get(&self, src: &str, e: &Entry) -> Option<(Seen, Option<Vec<u8>>)> {
         self.0
             .query_row(
-                "SELECT phash, detail, w, h FROM pictures
+                "SELECT phash, detail, w, h, CASE WHEN emb_how = ?6 THEN emb END FROM pictures
                  WHERE src = ?1 AND path = ?2 AND size = ?3 AND mtime = ?4 AND how = ?5",
-                params![src, e.path, e.size as i64, e.mtime, HOW],
+                params![src, e.path, e.size as i64, e.mtime, HOW, AI_HOW],
                 |r| {
                     Ok((
                         r.get::<_, i64>(0)? as u64,
                         r.get::<_, Vec<u8>>(1)?,
                         r.get(2)?,
                         r.get(3)?,
+                        r.get::<_, Option<Vec<u8>>>(4)?,
                     ))
                 },
             )
             .optional()
             .ok()
             .flatten()
-            .and_then(|(hash, d, w, h)| Some((hash, unpack(&d)?, w, h)))
+            .and_then(|(hash, d, w, h, emb)| Some(((hash, unpack(&d)?, w, h), emb)))
     }
 
-    /// Keeps these hashes, and marks those `used` (by src and path) as used now, in one write.
-    fn put(&mut self, made: &[(String, Entry, Seen)], used: &[(String, String)]) {
+    /// Keeps these hashes (and vectors, packed), and marks those `used` (by src and path) as
+    /// used now, in one write.
+    fn put(&mut self, made: &[(String, Entry, Seen, Option<Vec<u8>>)], used: &[(String, String)]) {
         let now = chrono_secs();
         let Ok(tx) = self.0.transaction() else { return };
         {
             let Ok(mut put) = tx.prepare_cached(
                 "INSERT OR REPLACE INTO pictures
-                 (src, path, size, mtime, w, h, phash, detail, how, used)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 (src, path, size, mtime, w, h, phash, detail, how, used, emb, emb_how)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             ) else {
                 return;
             };
-            for (src, e, (hash, fine, w, h)) in made {
+            for (src, e, (hash, fine, w, h), emb) in made {
                 let _ = put.execute(params![
                     src,
                     e.path,
@@ -303,7 +447,9 @@ impl Cache {
                     *hash as i64,
                     pack(fine),
                     HOW,
-                    now
+                    now,
+                    emb,
+                    emb.as_ref().map(|_| AI_HOW)
                 ]);
             }
             let Ok(mut touch) =
@@ -452,14 +598,17 @@ fn walk(
     (out, true)
 }
 
+/// Similar pictures under the folders `devs`, looking with the AI model too when `ai` (and it's
+/// downloaded): see the module's comment.
 pub fn find_similar(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
     closeness: u32,
+    ai: bool,
     stop: &AtomicBool,
     emit: impl Fn(String),
 ) -> Similar {
-    find_with(devs, hidden, closeness, &cache_file(), stop, emit)
+    find_with(devs, hidden, closeness, ai, &cache_file(), stop, emit)
 }
 
 /// `find_similar`, keeping its hashes in `cache` (tests and `examples/similar_bench.rs` use their
@@ -468,6 +617,7 @@ pub fn find_with(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
     closeness: u32,
+    ai: bool,
     cache: &Path,
     stop: &AtomicBool,
     emit: impl Fn(String),
@@ -512,29 +662,82 @@ pub fn find_with(
     report.files = todo.len() as u32;
     let srcs: Vec<String> = devs.iter().map(|(d, _)| d.key()).collect();
 
-    // The cache's hashes first; what's left is read.
-    let mut hashes: Vec<Option<Seen>> = todo
+    let model = if ai && !todo.is_empty() && !stop.load(Ordering::Relaxed) {
+        emit("Loading the AI model…".into());
+        ai::Embedder::load()
+            .map_err(|e| report.ai_problem = Some(e))
+            .ok()
+    } else {
+        None
+    };
+    let ai = model.is_some();
+
+    // The cache's hashes and vectors first; what's left is read.
+    let cached: Vec<Option<(Seen, Option<Vec<u8>>)>> = todo
         .iter()
         .map(|(at, e)| cache.as_ref().and_then(|c| c.get(&srcs[*at], e)))
         .collect();
-    let used: Vec<(String, String)> = todo
+    let mut hashes: Vec<Option<Seen>> = cached.iter().map(|c| c.as_ref().map(|c| c.0)).collect();
+    let mut vectors: Vec<Option<Vec<f32>>> = cached
         .iter()
-        .zip(&hashes)
-        .filter(|(_, h)| h.is_some())
-        .map(|((at, e), _)| (srcs[*at].clone(), e.path.clone()))
+        .map(|c| ai.then(|| ai::unpack(c.as_ref()?.1.as_deref()?)).flatten())
+        .collect();
+    drop(cached);
+    let wanted = |i: usize| hashes[i].is_none() || ai && vectors[i].is_none();
+    let used: Vec<(String, String)> = (0..todo.len())
+        .filter(|&i| !wanted(i))
+        .map(|i| (srcs[todo[i].0].clone(), todo[i].1.path.clone()))
         .collect();
     let (here, there): (Vec<usize>, Vec<usize>) = (0..todo.len())
-        .filter(|&i| hashes[i].is_none())
+        .filter(|&i| wanted(i))
         .partition(|&i| devs[todo[i].0].0.kind() == "pc");
     let n = here.len() + there.len();
     if n > 0 {
         emit(format!("Reading pictures: 0 of {n}…"));
     }
-    let made = read_all(devs, &srcs, &todo, &here, &there, stop, |done| {
-        if done % 25 == 0 || done == n {
-            emit(format!("Reading pictures: {done} of {n}…"));
+    // The model's inputs, a batch at a time, as the pictures are read.
+    let mut batch: Vec<(usize, Vec<f32>)> = Vec::new();
+    let mut problem = None;
+    let mut run = |batch: &mut Vec<(usize, Vec<f32>)>, vectors: &mut Vec<Option<Vec<f32>>>| {
+        let (Some(m), None) = (&model, &problem) else {
+            batch.clear();
+            return;
+        };
+        let inputs: Vec<Vec<f32>> = batch.iter_mut().map(|(_, x)| std::mem::take(x)).collect();
+        match m.embed(&inputs) {
+            Ok(out) => {
+                for ((i, _), v) in batch.iter().zip(out) {
+                    vectors[*i] = Some(v);
+                }
+            }
+            Err(e) => problem = Some(e),
         }
-    });
+        batch.clear();
+    };
+    let made = read_all(
+        devs,
+        &srcs,
+        &todo,
+        &here,
+        &there,
+        ai,
+        stop,
+        |done| {
+            if done % 25 == 0 || done == n {
+                emit(format!("Reading pictures: {done} of {n}…"));
+            }
+        },
+        |i, input| {
+            batch.push((i, input));
+            if batch.len() >= ai::BATCH && !stop.load(Ordering::Relaxed) {
+                run(&mut batch, &mut vectors);
+            }
+        },
+    );
+    if !stop.load(Ordering::Relaxed) {
+        run(&mut batch, &mut vectors);
+    }
+    report.ai_problem = report.ai_problem.take().or(problem);
     let mut to_keep = Vec::new();
     for (i, h) in made {
         report.read += 1;
@@ -542,7 +745,9 @@ pub fn find_with(
         hashes[i] = h;
         if let Some(seen) = h {
             let (at, e) = &todo[i];
-            to_keep.push((srcs[*at].clone(), e.clone(), seen));
+            let packed = vectors[i].as_deref().map(ai::pack);
+            report.embedded += packed.is_some() as u32;
+            to_keep.push((srcs[*at].clone(), e.clone(), seen, packed));
         }
     }
     if stop.load(Ordering::Relaxed) {
@@ -557,8 +762,15 @@ pub fn find_with(
         }
         c.trim();
     }
-    for ((at, e), h) in todo.into_iter().zip(hashes) {
+    // The vectors of the pictures kept, one after another, and whose they are.
+    let mut flat = Vec::new();
+    let mut whose = Vec::new();
+    for (((at, e), h), v) in todo.into_iter().zip(hashes).zip(vectors) {
         if let Some((hash, detail, w, h)) = h {
+            if let Some(v) = v {
+                flat.extend(v);
+                whose.push(report.pictures.len() as u32);
+            }
             report.pictures.push(Picture {
                 at,
                 path: e.path,
@@ -572,26 +784,44 @@ pub fn find_with(
             });
         }
     }
+    if let (Some(m), None, false) = (&model, &report.ai_problem, stop.load(Ordering::Relaxed)) {
+        emit("Comparing pictures…".into());
+        match m.pairs(&flat, MIN_LIKENESS) {
+            Ok(pairs) => {
+                report.looks = pairs
+                    .into_iter()
+                    .map(|(a, b, s)| (whose[a as usize], whose[b as usize], s))
+                    .collect();
+                report.ai_looked = whose.len() == report.pictures.len();
+            }
+            Err(e) => report.ai_problem = Some(e),
+        }
+    }
     let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
-    report.groups = regroup(&pc, &report.pictures, closeness);
+    let likeness = report.ai_looked.then_some(DEFAULT_LIKENESS);
+    report.groups = regroup_with(&pc, &report.pictures, closeness, &report.looks, likeness);
     report
 }
 
 /// Hashes the pictures `here` (the computer's, on every core) and `there` (other devices', one
 /// at a time beside them), as (index into `todo`, hash): None for one that couldn't be read.
-/// `done` hears how many are done after each.
+/// `done` hears how many are done after each; `input` gets each one's input for the AI model,
+/// when `ai`, on this thread.
+#[allow(clippy::too_many_arguments)]
 fn read_all(
     devs: &[(Arc<Device>, String)],
     srcs: &[String],
     todo: &[(usize, Entry)],
     here: &[usize],
     there: &[usize],
+    ai: bool,
     stop: &AtomicBool,
     mut done: impl FnMut(usize),
+    mut input: impl FnMut(usize, Vec<f32>),
 ) -> Vec<(usize, Option<Seen>)> {
     let hash = |i: usize| {
         let (at, e) = &todo[i];
-        (i, hash_of(&devs[*at].0, &srcs[*at], e))
+        (i, hash_of(&devs[*at].0, &srcs[*at], e, ai))
     };
     // Decoding is the work: a core each, but not so many that big photos fill the memory.
     let threads = std::thread::available_parallelism()
@@ -622,8 +852,14 @@ fn read_all(
             });
         }
         drop(tx);
-        for r in rx {
-            out.push(r);
+        for (i, r) in rx {
+            let seen = r.map(|(seen, x)| {
+                if let Some(x) = x {
+                    input(i, x);
+                }
+                seen
+            });
+            out.push((i, seen));
             done(out.len());
         }
     });
@@ -704,7 +940,15 @@ mod tests {
         )];
         let cache = dir.path().join("similar.sqlite");
         let stop = AtomicBool::new(false);
-        let r = find_with(&devs, false, DEFAULT_CLOSENESS, &cache, &stop, |_| {});
+        let r = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            false,
+            &cache,
+            &stop,
+            |_| {},
+        );
         assert!(r.complete);
         assert_eq!((r.files, r.read, r.unread), (7, 7, 0));
         let names = |r: &Similar| -> Vec<Vec<String>> {
@@ -734,7 +978,15 @@ mod tests {
         assert_eq!((first.w, first.h), (1200, 900));
 
         // Again: every hash from the cache, the same groups.
-        let again = find_with(&devs, false, DEFAULT_CLOSENESS, &cache, &stop, |_| {});
+        let again = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            false,
+            &cache,
+            &stop,
+            |_| {},
+        );
         assert_eq!(again.read, 0);
         assert_eq!(names(&again), got);
         // A strict closeness leaves only the closest together.
@@ -744,13 +996,120 @@ mod tests {
         // A file that changed is read again; one gone is dropped from the cache.
         std::fs::remove_file(root.join("worse.jpg")).unwrap();
         w("other.jpg", &jpeg(&picture(1200, 900, 6), 80));
-        let third = find_with(&devs, false, DEFAULT_CLOSENESS, &cache, &stop, |_| {});
+        let third = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            false,
+            &cache,
+            &stop,
+            |_| {},
+        );
         assert_eq!((third.files, third.read), (6, 1));
         let c = Cache::open(&cache).unwrap();
         let rows: i64 =
             c.0.query_row("SELECT COUNT(*) FROM pictures", [], |r| r.get(0))
                 .unwrap();
         assert_eq!(rows, 6);
+    }
+
+    /// With the model: `FERRY_AI_MODEL=/path/to/dinov2-small.safetensors cargo test -p
+    /// ferry-core --features ai the_ai_model -- --ignored`.
+    #[cfg(feature = "ai")]
+    #[test]
+    #[ignore]
+    fn the_ai_model_groups_crops_and_edits_the_hashes_miss() {
+        assert!(
+            std::env::var_os("FERRY_AI_MODEL").is_some(),
+            "FERRY_AI_MODEL names the model's file"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pictures");
+        std::fs::create_dir_all(&root).unwrap();
+        let w = |name: &str, img: &RgbImage| {
+            std::fs::write(root.join(name), jpeg(img, 90)).unwrap();
+        };
+        let orig = picture(1200, 900, 1);
+        w("original.jpg", &orig);
+        w(
+            "crop.jpg",
+            &image::imageops::crop_imm(&orig, 120, 90, 960, 720).to_image(),
+        );
+        w("mirrored.jpg", &image::imageops::flip_horizontal(&orig));
+        let mut vivid = orig.clone();
+        for p in vivid.pixels_mut() {
+            let g = p.0.iter().map(|&v| v as f32).sum::<f32>() / 3.0;
+            p.0 =
+                p.0.map(|v| (g + (v as f32 - g) * 1.2).clamp(0.0, 255.0) as u8);
+        }
+        w("vivid.jpg", &vivid);
+        let mut stamped = orig.clone();
+        for (x, y, p) in stamped.enumerate_pixels_mut() {
+            if (780..840).contains(&y) && (100..700).contains(&x) && (x / 9 + y / 13) % 3 != 0 {
+                p.0 = [255, 255, 255];
+            }
+        }
+        w("stamped.jpg", &stamped);
+        // Another picture: stripes and checks, nothing like the first. (The first's scene with
+        // its shapes moved, `picture(_, _, 4)`, is 0.93 alike to it: as a burst shot would be.)
+        let other = RgbImage::from_fn(1200, 900, |x, y| {
+            let on = (x / 60 + y / 60) % 2 == 0;
+            Rgb(if y > 450 {
+                [(x % 255) as u8, 30, 90]
+            } else if on {
+                [250, 250, 240]
+            } else {
+                [10, 120, 40]
+            })
+        });
+        w("other.jpg", &other);
+
+        let devs = [(
+            Arc::new(Device::new(Box::new(crate::local::Local))),
+            crate::platform::app_path(&root),
+        )];
+        let cache = dir.path().join("similar.sqlite");
+        let stop = AtomicBool::new(false);
+        let r = find_with(&devs, false, DEFAULT_CLOSENESS, true, &cache, &stop, |_| {});
+        assert_eq!(r.ai_problem, None);
+        assert!(r.ai_looked);
+        assert_eq!(r.embedded, 6);
+        let name = |i: u32| r.pictures[i as usize].name.as_str();
+        let looks: Vec<String> = r
+            .looks
+            .iter()
+            .map(|&(a, b, s)| format!("{} {} {s:.3}", name(a), name(b)))
+            .collect();
+        let mut got: Vec<Vec<&str>> = r
+            .groups
+            .iter()
+            .map(|g| {
+                let mut g: Vec<&str> = g.iter().map(|&i| name(i as u32)).collect();
+                g.sort();
+                g
+            })
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [[
+                "crop.jpg",
+                "mirrored.jpg",
+                "original.jpg",
+                "stamped.jpg",
+                "vivid.jpg"
+            ]],
+            "{looks:#?}"
+        );
+        // The hashes alone don't see the crop or the mirror.
+        let pc = [true];
+        let by_hash = regroup(&pc, &r.pictures, DEFAULT_CLOSENESS);
+        assert!(by_hash.iter().all(|g| g.len() < 5), "{by_hash:?}");
+
+        // Again: every vector from the cache.
+        let again = find_with(&devs, false, DEFAULT_CLOSENESS, true, &cache, &stop, |_| {});
+        assert_eq!((again.read, again.embedded), (0, 0));
+        assert_eq!(again.groups.len(), 1);
     }
 
     #[test]
@@ -763,7 +1122,15 @@ mod tests {
         )];
         let stop = AtomicBool::new(false);
         let cache = dir.path().join("c.sqlite");
-        let r = find_with(&devs, false, DEFAULT_CLOSENESS, &cache, &stop, |_| {});
+        let r = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            false,
+            &cache,
+            &stop,
+            |_| {},
+        );
         assert_eq!((r.files, r.unread, r.pictures.len()), (1, 1, 0));
         assert!(r.groups.is_empty());
     }
@@ -820,7 +1187,33 @@ mod tests {
         };
         assert_eq!(c.get("pc", &e), None);
         let seen = (5, [1, 2, 3, u64::MAX], 10, 10);
-        c.put(&[("pc".into(), e.clone(), seen)], &[]);
-        assert_eq!(c.get("pc", &e), Some(seen));
+        c.put(&[("pc".into(), e.clone(), seen, None)], &[]);
+        assert_eq!(c.get("pc", &e), Some((seen, None)));
+        c.put(&[("pc".into(), e.clone(), seen, Some(vec![7; 4]))], &[]);
+        assert_eq!(c.get("pc", &e), Some((seen, Some(vec![7; 4]))));
+    }
+
+    #[test]
+    fn the_ai_pairs_join_groups_unless_a_picture_has_a_crowd_of_them() {
+        // Hashes far apart, so only the AI's pairs can group them.
+        let pictures: Vec<Picture> = (0..9u32)
+            .map(|i| Picture {
+                path: format!("/{i}.jpg"),
+                w: 100 - i,
+                h: 100,
+                hash: (0x9e37_79b9_7f4a_7c15u64).wrapping_mul(i as u64 + 1),
+                detail: [(i as u64) << 40; 4],
+                ..Default::default()
+            })
+            .collect();
+        // 0 and 1 alike; 2 alike to 3..=8, as a page is to its book's other pages.
+        let mut looks: Vec<Look> = vec![(0, 1, 0.95)];
+        looks.extend((3..9).map(|b| (2, b, 0.99)));
+        let pc = [true];
+        assert!(regroup(&pc, &pictures, DEFAULT_CLOSENESS).is_empty());
+        let groups = |l| regroup_with(&pc, &pictures, DEFAULT_CLOSENESS, &looks, Some(l));
+        assert_eq!(groups(0.94), vec![vec![0, 1]]);
+        assert!(groups(0.96).is_empty());
+        assert!(regroup_with(&pc, &pictures, DEFAULT_CLOSENESS, &looks, None).is_empty());
     }
 }

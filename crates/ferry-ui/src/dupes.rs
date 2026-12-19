@@ -37,6 +37,16 @@ const CLOSENESS: [(&str, u32); 4] = [
     ("Looser", similar::MAX_CLOSENESS),
 ];
 
+/// How alike the AI model must see two pictures that aren't copies by their hashes: label and
+/// likeness (cosine of their DINOv2 vectors, `similar::regroup_with`). Off, or without the model
+/// downloaded, the hashes alone group them.
+const LIKENESS: [(&str, Option<f32>); 4] = [
+    ("Off", None),
+    ("Close", Some(0.97)),
+    ("Alike", Some(similar::DEFAULT_LIKENESS)),
+    ("Loose", Some(0.90)),
+];
+
 /// What the panel looks for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
@@ -53,6 +63,8 @@ struct Pictures {
     pc: Vec<bool>,
     /// The folders searched, as indexes into all the panel's.
     index: Vec<usize>,
+    /// The pairs the AI model saw alike, from `similar::MIN_LIKENESS`.
+    looks: Vec<similar::Look>,
     /// Pictures listed, read or not.
     files: u32,
     unread: u32,
@@ -117,6 +129,8 @@ pub struct DupesView {
     look: Look,
     /// Index into CLOSENESS.
     closeness: usize,
+    /// Index into LIKENESS.
+    likeness: usize,
     pictures: Option<Pictures>,
     /// Each picture's size in pixels, by (folder index, path).
     pixels: HashMap<(usize, String), (u32, u32)>,
@@ -133,6 +147,12 @@ pub struct DupesView {
 }
 
 impl EventEmitter<DupesEvent> for DupesView {}
+
+/// The groups of a search's pictures at closeness `c` and likeness `l` (indexes into CLOSENESS
+/// and LIKENESS).
+fn groups_of(p: &Pictures, c: usize, l: usize) -> Vec<Vec<usize>> {
+    similar::regroup_with(&p.pc, &p.all, CLOSENESS[c].1, &p.looks, LIKENESS[l].1)
+}
 
 /// The copy to keep in a group: one on the computer, else the oldest. Similar pictures come
 /// with theirs first (the most pixels: `similar::regroup`).
@@ -181,6 +201,7 @@ impl DupesView {
             deleting: false,
             look,
             closeness: 1,
+            likeness: if similar::have_model() { 2 } else { 0 },
             pictures: None,
             pixels: HashMap::new(),
             started: None,
@@ -307,8 +328,25 @@ impl DupesView {
     /// stays chosen where it's still in a group.
     fn set_closeness(&mut self, i: usize, cx: &mut Context<Self>) {
         self.closeness = i;
+        self.regroup(cx);
+    }
+
+    /// The groups again at likeness `i`, from the pairs the AI model found. A search without
+    /// it is needed to have them, when the last one didn't look with it.
+    fn set_likeness(&mut self, i: usize, cx: &mut Context<Self>) {
+        let had = LIKENESS[self.likeness].1.is_some();
+        self.likeness = i;
+        let looked = self.pictures.as_ref().is_some_and(|p| !p.looks.is_empty());
+        if LIKENESS[i].1.is_some() && !had && !looked && self.pictures.is_some() {
+            self.search(cx);
+            return;
+        }
+        self.regroup(cx);
+    }
+
+    fn regroup(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = &self.pictures {
-            let groups = similar::regroup(&p.pc, &p.all, CLOSENESS[i].1);
+            let groups = groups_of(p, self.closeness, self.likeness);
             let complete = self.found.as_ref().is_none_or(|d| d.complete);
             self.found = Some(picture_groups(p, &groups, complete));
             let kept: HashSet<(usize, String)> = self
@@ -408,13 +446,14 @@ impl DupesView {
         cx: &mut Context<Self>,
     ) {
         let (hidden, closeness) = (self.hidden, CLOSENESS[self.closeness].1);
+        let (ai, at) = (LIKENESS[self.likeness].1.is_some(), self.likeness);
         let progress = self.progress.clone();
         cx.spawn(async move |this, cx| {
             let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    similar::find_similar(&devs, hidden, closeness, &stop, |text| {
+                    similar::find_similar(&devs, hidden, closeness, ai, &stop, |text| {
                         if let Ok(mut p) = progress.lock() {
                             *p = text;
                         }
@@ -431,11 +470,20 @@ impl DupesView {
                     all: done.pictures,
                     pc,
                     index,
+                    looks: done.looks,
                     files: done.files,
                     unread: done.unread,
                     read: done.read,
                 };
-                this.take_pictures(p, &done.groups, done.complete);
+                let groups = if done.ai_looked {
+                    groups_of(&p, this.closeness, at)
+                } else {
+                    done.groups
+                };
+                if let Some(e) = done.ai_problem {
+                    this.note = Some((e, true));
+                }
+                this.take_pictures(p, &groups, done.complete);
                 cx.notify();
             });
         })
@@ -898,6 +946,29 @@ impl DupesView {
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.set_closeness(i, cx)))
                     }))
+                    .when(similar::AI_BUILT, |d| {
+                        d.child(div().ml_2().text_color(t.muted).child("AI:"))
+                            .children(LIKENESS.iter().enumerate().map(|(i, (label, l))| {
+                                let tip = match l {
+                                    None => "Group by the pictures' hashes alone".to_string(),
+                                    Some(l) if similar::have_model() => format!(
+                                        "Also pictures the AI model sees {:.0}% alike: crops, \
+                                         colour changes, retouches",
+                                        l * 100.0
+                                    ),
+                                    Some(_) => "Needs the AI model: download it in Settings > \
+                                                Media"
+                                        .to_string(),
+                                };
+                                chip(("dupe-ai", i), label, self.likeness == i, cx)
+                                    .tooltip(move |_, cx| {
+                                        crate::widgets::Tip::view(tip.clone().into(), cx)
+                                    })
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.set_likeness(i, cx)),
+                                    )
+                            }))
+                    })
             })
             .child(if searching {
                 icon_button(
@@ -1316,6 +1387,7 @@ mod tests {
                 all,
                 pc,
                 index: vec![0],
+                looks: vec![],
                 files: 5,
                 unread: 0,
                 read: 5,

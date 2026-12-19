@@ -7,6 +7,10 @@
 //!   --cache PATH the hash cache (default: one in the scratch folder, so Ferry's isn't touched)
 //!   --show N     list the first N groups, with each picture's distance from the first (its
 //!                pHash's, then its finer hash's, out of 256)
+//!   --ai 1       look with the AI model too (feature `ai`; `FERRY_AI_MODEL` names its file,
+//!                else the one Settings downloads), and say how many groups each likeness makes
+//!                (with --show N: the first N groups the AI's pairs made, too)
+//!   --looks A:B  list the AI model's pairs whose likeness is from A to B (as 0.85:0.92)
 //!
 //! It searches twice: the first run reads every picture (a cold cache), the second only what
 //! changed (nothing). Made pictures are a gradient with noise, so JPEG has work to do; one in ten
@@ -107,6 +111,7 @@ fn parts(file: &std::path::Path) {
 fn main() {
     let (mut make, mut side, mut dir, mut cache, mut show) =
         (300usize, (4032u32, 3024u32), None, None, 0usize);
+    let (mut ai, mut looks) = (false, None::<(f32, f32)>);
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().unwrap_or_else(|| panic!("{k} needs a value"));
@@ -119,6 +124,11 @@ fn main() {
             "--dir" => dir = Some(v),
             "--cache" => cache = Some(std::path::PathBuf::from(v)),
             "--show" => show = v.parse().expect("--show takes a number"),
+            "--ai" => ai = v != "0",
+            "--looks" => {
+                let (a, b) = v.split_once(':').expect("--looks takes A:B");
+                looks = Some((a.parse().expect("A"), b.parse().expect("B")));
+            }
             _ => panic!("unknown option {k}; see the top of examples/similar_bench.rs"),
         }
     }
@@ -176,7 +186,7 @@ fn main() {
     let mut last = None;
     for run in ["cold", "warm"] {
         let t = Instant::now();
-        let r = find_with(&devs, false, DEFAULT_CLOSENESS, &cache, &stop, |_| {});
+        let r = find_with(&devs, false, DEFAULT_CLOSENESS, ai, &cache, &stop, |_| {});
         let s = t.elapsed().as_secs_f64();
         println!(
             "{run}: {} pictures, {} read, {} unread, {} groups ({} pictures in them), {:.2} s{}",
@@ -192,6 +202,15 @@ fn main() {
                 String::new()
             }
         );
+        if ai {
+            println!(
+                "  AI: {} looked at now, {} pairs from {}, {}",
+                r.embedded,
+                r.looks.len(),
+                ferry_core::similar::MIN_LIKENESS,
+                r.ai_problem.as_deref().unwrap_or("no problem")
+            );
+        }
         last = Some(r);
     }
     if let Some(r) = last {
@@ -206,6 +225,88 @@ fn main() {
                 sizes.iter().sum::<usize>(),
                 &sizes[..sizes.len().min(6)]
             );
+        }
+        for l in [0.80, 0.85, 0.88, 0.90, 0.92, 0.94, 0.96]
+            .into_iter()
+            .filter(|_| ai)
+        {
+            let groups = ferry_core::similar::regroup_with(
+                &pc,
+                &r.pictures,
+                DEFAULT_CLOSENESS,
+                &r.looks,
+                Some(l),
+            );
+            let mut sizes: Vec<usize> = groups.iter().map(|g| g.len()).collect();
+            sizes.sort_unstable_by(|a, b| b.cmp(a));
+            let by_ai = groups
+                .iter()
+                .filter(|g| {
+                    g[1..].iter().any(|&b| {
+                        !ferry_core::similar::is_copy(&r.pictures, DEFAULT_CLOSENESS, g[0], b)
+                    })
+                })
+                .count();
+            println!(
+                "likeness {l}: {} groups ({by_ai} with the AI's), {} pictures in them, the biggest {:?}",
+                groups.len(),
+                sizes.iter().sum::<usize>(),
+                &sizes[..sizes.len().min(6)]
+            );
+        }
+        if let Some((lo, hi)) = looks {
+            let mut band: Vec<_> = r
+                .looks
+                .iter()
+                .filter(|l| (lo..=hi).contains(&l.2))
+                .filter(|l| {
+                    !ferry_core::similar::is_copy(
+                        &r.pictures,
+                        DEFAULT_CLOSENESS,
+                        l.0 as usize,
+                        l.1 as usize,
+                    )
+                })
+                .collect();
+            band.sort_by(|a, b| b.2.total_cmp(&a.2));
+            println!(
+                "-- the AI's pairs from {lo} to {hi} that aren't copies: {}",
+                band.len()
+            );
+            for (a, b, l) in band {
+                let (a, b) = (&r.pictures[*a as usize], &r.pictures[*b as usize]);
+                println!("  {l:.3}  {}\n         {}", a.path, b.path);
+            }
+        }
+        if ai && show > 0 {
+            let groups = ferry_core::similar::regroup_with(
+                &pc,
+                &r.pictures,
+                DEFAULT_CLOSENESS,
+                &r.looks,
+                Some(ferry_core::similar::DEFAULT_LIKENESS),
+            );
+            let score = |a: usize, b: usize| {
+                r.looks
+                    .iter()
+                    .find(|l| (l.0 as usize, l.1 as usize) == (a.min(b), a.max(b)))
+                    .map_or(0.0, |l| l.2)
+            };
+            println!("-- groups with the AI's pairs, likeness from the first:");
+            for g in groups
+                .iter()
+                .filter(|g| {
+                    g[1..].iter().any(|&b| {
+                        !ferry_core::similar::is_copy(&r.pictures, DEFAULT_CLOSENESS, g[0], b)
+                    })
+                })
+                .take(show)
+            {
+                println!("--");
+                for &i in g {
+                    println!("  {:.3}  {}", score(g[0], i), r.pictures[i].path);
+                }
+            }
         }
         for g in r.groups.iter().take(show) {
             let first = r.pictures[g[0]].hash;

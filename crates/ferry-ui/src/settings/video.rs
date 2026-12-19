@@ -1,6 +1,7 @@
 //! Settings > Media: whether the preview plays a video when it's selected, whether the controls
 //! turn with a video turned on its side, whether holding plays faster and at what speed, the languages of the subtitles
-//! the player shows first, and how subtitles look.
+//! the player shows first, how subtitles look, and the AI model
+//! for Find similar pictures (`ai.rs`).
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
@@ -99,6 +100,7 @@ impl SettingsView {
             })
             .child(div().mt_4().child("How subtitles look"))
             .child(self.sub_style_rows(cx))
+            .child(self.model_rows(cx))
             .into_any_element()
     }
 

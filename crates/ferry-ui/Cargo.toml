@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [features]
 # All on unless built with --no-default-features.
-default = ["fsd", "archive", "libav", "grpc"]
+default = ["fsd", "archive", "libav", "grpc", "ai"]
 # fsd's search of the computer (the palette's `:`) and folders that list again when fsd sees
 # them change.
 fsd = ["ferry-core/fsd"]
@@ -24,6 +24,9 @@ libav = ["ferry-core/libav"]
 # Ferry servers reached through fsd's gRPC API, which also changes their files (tonic, and a
 # bundled protoc to build its client).
 grpc = ["ferry-core/grpc"]
+# Find similar pictures with an AI model too (DINOv2 run by candle, on Metal on macOS), once
+# it's downloaded in Settings > Media.
+ai = ["ferry-core/ai"]
 
 [build-dependencies]
 # The app's icon in the Windows exe (build.rs).

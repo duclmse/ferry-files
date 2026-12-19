@@ -22,6 +22,7 @@ cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
+FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p ferry-core --features ai -- --ignored the_ai_model   # Find similar pictures' AI model (Settings > Media downloads it)
 FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferry-db-mysql -- --ignored   # against a server
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 FERRY_TEST_PG="host=localhost user=postgres" cargo test -p ferry-db-postgres   # makes and drops databases of its own

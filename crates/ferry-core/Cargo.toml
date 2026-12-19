@@ -29,6 +29,10 @@ archive = ["dep:ferry-ext-archive"]
 # from the app's ffmpeg folder, never linked in), not by an ffmpeg process each
 # (`preview::ffmpeg::libav`). Without the libraries, the ffmpeg program is run as before.
 libav = []
+# Find similar pictures with an AI model too (DINOv2, `similar::dino`), on candle: crops, edits
+# and mirrored copies that the perceptual hash misses. The model is downloaded when asked for,
+# never bundled. On macOS it runs on the GPU with Metal.
+ai = ["dep:candle-core", "dep:candle-nn", "dep:half"]
 # What other crates' tests use: `db::testdb`, a sample SQLite database.
 test-support = ["dep:tempfile"]
 
@@ -104,6 +108,9 @@ ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
 # S3's request signatures (AWS Signature Version 4).
 hmac = "0.13"
 sha2 = "0.11"
+candle-core = { version = "0.11.1", optional = true }
+candle-nn = { version = "0.11.1", optional = true }
+half = { version = "2", optional = true }
 hex = "0.4"
 base64 = "0.23"
 # Run script…: Lua 5.4, built from source with the app (needs a C compiler).
@@ -168,6 +175,9 @@ rusqlite = { workspace = true, features = ["column_decltype", "backup"] }
 tempfile = { version = "3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The `ai` feature's model on the GPU (`similar::dino::device`).
+candle-core = { version = "0.11.1", optional = true, features = ["metal"] }
+candle-nn = { version = "0.11.1", optional = true, features = ["metal"] }
 # The Trash through NSFileManager, which says where the item went, so Undo can put it back.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }

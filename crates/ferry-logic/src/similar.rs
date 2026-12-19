@@ -150,6 +150,18 @@ pub fn groups_where(
     t: u32,
     alike: impl Fn(usize, usize) -> bool,
 ) -> Vec<Vec<usize>> {
+    let pairs = pairs_where(hashes, t, &alike);
+    cluster(hashes.len(), &pairs, |a, b| {
+        distance(hashes[a], hashes[b]) > t || !alike(a, b)
+    })
+}
+
+/// The pairs `groups_where` joins, each once, the lower index first: within `t` and `alike`.
+pub fn pairs_where(
+    hashes: &[u64],
+    t: u32,
+    alike: impl Fn(usize, usize) -> bool,
+) -> Vec<(usize, usize)> {
     let mut tree = BkTree::new();
     for (i, &h) in hashes.iter().enumerate() {
         tree.add(h, i);
@@ -163,9 +175,7 @@ pub fn groups_where(
                 .map(|(j, _)| (i, j)),
         );
     }
-    cluster(hashes.len(), &pairs, |a, b| {
-        distance(hashes[a], hashes[b]) > t || !alike(a, b)
-    })
+    pairs
 }
 
 /// Joins `n` things into groups by the pairs found alike (union-find), then splits any group

@@ -293,6 +293,70 @@ they are, or with a documented conversion.
   pictures, kept out of the repo. Pick the threshold with no false matches at
   the default.
 
+### As built (stage 2)
+
+Where it differs from the plan above, the built version wins.
+
+- **Model:** `facebook/dinov2-small` at revision `ed25f3a3`, Apache-2.0; 88,249,960
+  bytes, SHA-256 pinned in `similar/ai.rs`. Its safetensors use transformers'
+  tensor names, so `similar/dino.rs` is our own forward pass on `candle-core` and
+  `candle-nn` (no `candle-transformers`). It differs from candle-transformers'
+  `dinov2` in two ways: eps 1e-6 and the exact (erf) GELU. With those two set
+  as candle's are, the outputs matched candle's on the same weights (largest
+  difference 0). The 37×37 position table is resized to 16×16 once, at load,
+  bicubic as PyTorch does it.
+- **Input:** short side to 256 (Lanczos3, `thumbs::resized`), centre crop 224,
+  alpha over white, ImageNet mean/std. The output is the CLS token after the last
+  norm, L2-normalised.
+- **Mirrors: no flip embedding.** DINOv2 already sees a mirrored photo 0.96
+  alike, so step 3's option was dropped. Rotations without an EXIF tag are
+  still left out: a 90° turn is 0.39.
+- **Measured on real city photos** (likeness to the original): crop 80% 0.94,
+  crop 60% 0.91, corner crop 70% 0.81, mirrored 0.96, +40% saturation 0.999,
+  text stamped 0.995, 320 px copy 0.99. Other photos of the same city:
+  0.14–0.31.
+- **Speed** (M-series Mac, batches of 16): Metal 25 ms a picture, CPU 62 ms; the
+  model loads in about 60 ms. 2,849 pictures took 113 s cold (decoding
+  included) and 27 s with the cache.
+- **Pairs:** blocked matmul (tiles of 2,048, upper triangle), kept from 0.80
+  (`MIN_LIKENESS`) in `Similar::looks`, so the AI chips regroup without the
+  model. They're kept in memory, never in the cache.
+- **Crowds.** On screenshots, diagrams and document pages, the model sees what
+  a picture shows, not its text:
+  - two pages of one document are 0.98–0.998 alike;
+  - any two dialog windows are about 0.95.
+
+  Without a guard, a folder of 2,849 such pictures made a group of 282 at 0.90.
+  So an AI pair counts only when neither picture has more than `CROWD` (4)
+  pairs at that likeness that aren't copies by their hashes. A copy or an edit
+  stands out from a picture's other neighbours; a page among its book's
+  doesn't. With the guard there, the biggest group was 17, made by the hashes.
+- **Default likeness 0.94** (`DEFAULT_LIKENESS`), with chips Off / Close 0.97 /
+  Alike 0.94 / Loose 0.90 beside the closeness ones. At 0.90–0.92 that folder
+  still grouped diagrams that look alike (0.92). At 0.94 and above, what was left
+  was mostly real edits: a game's raw and processed textures, a product photo
+  in another colour (0.957), app screenshots in two languages.
+- **Not yet measured on a photo library:** there was none on the test Mac. The
+  default should be checked on one (burst shots especially), with the bench:
+  `FERRY_AI_MODEL=… cargo run --release -p ferry-core --features ai --example
+  similar_bench -- --dir DIR --ai 1 --show 50`.
+- **Not done yet:** the per-group reason ("Resized copy" against "Looks the same
+  (AI)"). `similar::is_copy` gives it. Also not done: a prompt in the finder to
+  download the model; instead, the chips' tooltip and the search's note send
+  the user to Settings > Media.
+- **The model file:** `dirs::data_local_dir()/ferry-files/models/`, or
+  `FERRY_AI_MODEL` (tests, the bench). Settings > Media downloads it (with
+  progress and Stop), shows its size, and removes it after asking. A damaged
+  file is deleted when it's loaded, and the message says to download it again.
+- **Tests:**
+  - without the model: the cubic weights and the position table; pixels; the
+    input crop; f16; blocked pairs against naive pairs; a damaged model deleted;
+    the crowd rule;
+  - with it, `#[ignore]`, `FERRY_AI_MODEL=…`
+    (`the_ai_model_groups_crops_and_edits_the_hashes_miss`): crop, mirror, +20%
+    saturation and a stamp join the original; a striped picture doesn't. A
+    second run reads and embeds nothing.
+
 ### Bigger models
 
 `dinov2-small` is the default. `dinov2-base` can be offered as a choice; large
