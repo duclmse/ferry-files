@@ -34,6 +34,11 @@ impl Ferry {
         self.mounts.iter().find(|m| m.share == addr)
     }
 
+    /// Whether `c` is connected right now (a session, or its share mounted).
+    pub(super) fn server_connected(&self, c: &Conn) -> bool {
+        self.server_info(c).is_some() || self.mount_of(c).is_some()
+    }
+
     /// Connects `c` (mounts a share) in the background; then does `then` with it.
     pub(super) fn connect_server(&mut self, c: Conn, then: Then, cx: &mut Context<Self>) {
         self.server_state.insert(c.id.clone(), Server::Connecting);

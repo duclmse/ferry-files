@@ -10,7 +10,11 @@ impl Ferry {
         let t = theme(cx);
         let mut srv = div().flex().flex_col();
         let list = crate::app::SideList::Servers;
-        for (i, c) in self.servers.iter().enumerate() {
+        // Connected servers first, each group in the order they were dragged to.
+        let mut order: Vec<usize> = (0..self.servers.len()).collect();
+        order.sort_by_key(|&i| !self.server_connected(&self.servers[i]));
+        for i in order {
+            let c = &self.servers[i];
             let id = c.id.clone();
             let (edit_id, remove_id) = (id.clone(), id.clone());
             let buttons = div()
