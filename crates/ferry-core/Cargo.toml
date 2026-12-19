@@ -65,6 +65,10 @@ image = { version = "0.25", default-features = false, features = [
     "webp",
     "bmp",
 ] }
+# Find similar pictures decodes a JPEG at 1/8 of its size (`Decoder::scale`), which the image
+# crate's decoder (zune-jpeg) can't: a 12-megapixel photo in a fifth of the time. Its own threads
+# are off, as each picture is read on a thread of its own.
+jpeg-decoder = { version = "0.3", default-features = false }
 trash = "5.4.0"
 regex = { version = "1", default-features = false, features = [
     "std",

@@ -28,10 +28,12 @@ const MIN_SIZES: [(&str, u64); 5] = [
 ];
 
 /// How close two pictures' hashes must be, by the bits they may differ in: label and bits.
+/// Loose and Looser take in other screens of one app or pages of one document
+/// (`similar::DETAIL_PER_BIT`).
 const CLOSENESS: [(&str, u32); 4] = [
-    ("Strict", 4),
+    ("Strict", 2),
     ("Close", similar::DEFAULT_CLOSENESS),
-    ("Loose", 12),
+    ("Loose", 8),
     ("Looser", similar::MAX_CLOSENESS),
 ];
 
@@ -77,11 +79,22 @@ pub enum DupesEvent {
 pub type Place = (String, String, String);
 
 /// A row of the results: a group's heading, or one of its files.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
     Head(usize),
     File(usize, usize),
+    /// A group of similar pictures, as a row of tiles.
+    Group(usize),
 }
+
+/// A similar picture's tile: its width, and its picture's height.
+const TILE_W: f32 = 148.;
+const PICTURE_H: f32 = 116.;
+/// A group's row: its heading, the tiles with two lines under each, and a gap.
+const GROUP_H: f32 = 28. + PICTURE_H + 44. + 12.;
+
+/// A thumbnail asked for: (folder index, path, size, mtime).
+type ThumbAsk = (usize, String, u64, i64);
 
 pub struct DupesView {
     st: Arc<AppState>,
@@ -110,6 +123,13 @@ pub struct DupesView {
     /// When the last search started, for how long it took.
     started: Option<std::time::Instant>,
     took: Option<Duration>,
+    /// The pictures' thumbnails by (folder index, path), None for one that couldn't be made.
+    thumbs: HashMap<(usize, String), Option<Arc<gpui::RenderImage>>>,
+    /// Asked for as their rows came into view, not yet started.
+    thumb_queue: Vec<ThumbAsk>,
+    thumb_active: usize,
+    /// Moves on when the results change, so a thumbnail for the ones before is dropped.
+    thumb_round: u32,
 }
 
 impl EventEmitter<DupesEvent> for DupesView {}
@@ -126,7 +146,24 @@ fn keeper(g: &[Dupe], folders: &[Place], look: Look) -> usize {
 }
 
 impl DupesView {
-    pub fn new(st: Arc<AppState>, folders: Vec<Place>, hidden: bool, look: Look) -> Self {
+    pub fn new(
+        st: Arc<AppState>,
+        folders: Vec<Place>,
+        hidden: bool,
+        look: Look,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Closed, its thumbnails leave the window's atlas (deferred: the window may be in the
+        // middle of an update, which `drop_image` can't reach).
+        cx.on_release(|this: &mut DupesView, cx| {
+            let imgs: Vec<_> = this.thumbs.drain().filter_map(|(_, i)| i).collect();
+            cx.defer(move |cx| {
+                for i in imgs {
+                    cx.drop_image(i, None);
+                }
+            });
+        })
+        .detach();
         DupesView {
             st,
             use_folder: vec![true; folders.len()],
@@ -148,6 +185,103 @@ impl DupesView {
             pixels: HashMap::new(),
             started: None,
             took: None,
+            thumbs: HashMap::new(),
+            thumb_queue: vec![],
+            thumb_active: 0,
+            thumb_round: 0,
+        }
+    }
+
+    /// Lets every thumbnail go, for results that changed.
+    fn let_thumbs_go(&mut self, cx: &mut Context<Self>) {
+        self.thumb_round += 1;
+        self.thumb_queue.clear();
+        let imgs: Vec<_> = self.thumbs.drain().filter_map(|(_, i)| i).collect();
+        if !imgs.is_empty() {
+            cx.defer(move |cx| {
+                for i in imgs {
+                    cx.drop_image(i, None);
+                }
+            });
+        }
+    }
+
+    /// Asks for `f`'s thumbnail, once, as its row is drawn.
+    fn want_thumb(&mut self, f: &Dupe, cx: &mut Context<Self>) {
+        let key = (f.at, f.path.clone());
+        if self.thumbs.contains_key(&key)
+            || self
+                .thumb_queue
+                .iter()
+                .any(|q| q.0 == f.at && q.1 == f.path)
+        {
+            return;
+        }
+        if self.folders[f.at].0 != "pc" && !crate::settings::prefs_ref(cx).phone_thumbs {
+            self.thumbs.insert(key, None);
+            return;
+        }
+        self.thumb_queue
+            .push((f.at, f.path.clone(), f.size, f.mtime));
+    }
+
+    /// Starts the thumbnails asked for, four at a time, the last asked first (the rows in view):
+    /// the cached one or one made from the file, as the panes' tiles get theirs, a phone's one
+    /// at a time (`AppState::thumb_lock`).
+    fn pump_thumbs(&mut self, cx: &mut Context<Self>) {
+        while self.thumb_active < 4 {
+            let Some((at, path, size, mtime)) = self.thumb_queue.pop() else {
+                break;
+            };
+            let Ok(dev) = self.st.source(Some(&self.folders[at].0)) else {
+                self.thumbs.insert((at, path), None);
+                continue;
+            };
+            self.thumb_active += 1;
+            let (st, round, svg) = (self.st.clone(), self.thumb_round, cx.svg_renderer());
+            let phone = self.folders[at].0 != "pc";
+            cx.spawn(async move |this, cx| {
+                let p = path.clone();
+                let made = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use ferry_core::preview::thumbs;
+                        let key = dev.key();
+                        let t = match thumbs::cached(&key, &p, size, mtime) {
+                            Some(t) => t,
+                            None => {
+                                let _one = phone.then(|| st.thumb_lock.lock());
+                                thumbs::make(&key, &dev, &p, size, mtime)
+                                    .unwrap_or(thumbs::Thumb::None)
+                            }
+                        };
+                        match t {
+                            thumbs::Thumb::Image(bytes, mime) => {
+                                let format = if mime == "image/png" {
+                                    gpui::ImageFormat::Png
+                                } else {
+                                    gpui::ImageFormat::Jpeg
+                                };
+                                gpui::Image::from_bytes(format, bytes)
+                                    .to_image_data(svg)
+                                    .ok()
+                            }
+                            thumbs::Thumb::None => None,
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.thumb_active = this.thumb_active.saturating_sub(1);
+                    if this.thumb_round == round {
+                        this.thumbs.insert((at, path), made);
+                        cx.notify();
+                    } else if let Some(img) = made {
+                        cx.defer(move |cx| cx.drop_image(img, None));
+                    }
+                    this.pump_thumbs(cx);
+                });
+            })
+            .detach();
         }
     }
 
@@ -159,6 +293,7 @@ impl DupesView {
         self.stop = None;
         self.asked += 1;
         self.look = look;
+        self.let_thumbs_go(cx);
         self.found = None;
         self.pictures = None;
         self.pixels.clear();
@@ -225,6 +360,7 @@ impl DupesView {
         self.took = None;
         self.pictures = None;
         self.pixels.clear();
+        self.let_thumbs_go(cx);
         cx.notify();
         if self.look == Look::Pictures {
             self.search_pictures(devs, index, asked, stop, cx);
@@ -299,20 +435,24 @@ impl DupesView {
                     unread: done.unread,
                     read: done.read,
                 };
-                let found = picture_groups(&p, &done.groups, done.complete);
-                this.pixels = p
-                    .all
-                    .iter()
-                    .map(|x| ((p.index[x.at], x.path.clone()), (x.w, x.h)))
-                    .collect();
-                this.found = Some(found);
-                this.pictures = Some(p);
-                this.rows_again();
+                this.take_pictures(p, &done.groups, done.complete);
                 cx.notify();
             });
         })
         .detach();
         self.tick(cx);
+    }
+
+    /// A similar pictures search's result, grouped as `groups`.
+    fn take_pictures(&mut self, p: Pictures, groups: &[Vec<usize>], complete: bool) {
+        self.pixels = p
+            .all
+            .iter()
+            .map(|x| ((p.index[x.at], x.path.clone()), (x.w, x.h)))
+            .collect();
+        self.found = Some(picture_groups(&p, groups, complete));
+        self.pictures = Some(p);
+        self.rows_again();
     }
 
     /// Shows how far along it is while it looks.
@@ -344,6 +484,10 @@ impl DupesView {
     fn rows_again(&mut self) {
         self.rows.clear();
         if let Some(d) = &self.found {
+            if self.look == Look::Pictures {
+                self.rows.extend((0..d.groups.len()).map(Row::Group));
+                return;
+            }
             for (gi, g) in d.groups.iter().enumerate() {
                 self.rows.push(Row::Head(gi));
                 self.rows.extend((0..g.len()).map(|fi| Row::File(gi, fi)));
@@ -522,6 +666,174 @@ impl DupesView {
         cx.emit(DupesEvent::Close);
     }
 
+    /// A group of similar pictures: a heading, then a tile for each, the keeper first.
+    fn group_row(
+        &self,
+        i: usize,
+        gi: usize,
+        g: &[Dupe],
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let t = theme(cx);
+        let k = keeper(g, &self.folders, self.look);
+        let freed: u64 = g
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != k)
+            .map(|(_, x)| x.size)
+            .sum();
+        let several = self.folders.len() > 1;
+        div()
+            .id(("dupe-row", i))
+            .w_full()
+            .h(px(GROUP_H))
+            .px_3()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .h(px(28.))
+                    .flex()
+                    .items_end()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(format!(
+                        "{} pictures alike; {} could be freed",
+                        g.len(),
+                        crate::folder::human_size(freed)
+                    )),
+            )
+            .child(
+                div()
+                    .id(("dupe-tiles", gi))
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .overflow_x_scroll()
+                    .children(g.iter().enumerate().map(|(fi, f)| {
+                        let key = (f.at, f.path.clone());
+                        let on = self.chosen.contains(&key);
+                        let (src, _, label) = &self.folders[f.at];
+                        let size = match self.pixels.get(&key) {
+                            Some(&(w, h)) if w > 0 => {
+                                format!("{w}×{h} · {}", crate::folder::human_size(f.size))
+                            }
+                            _ => crate::folder::human_size(f.size),
+                        };
+                        let picture = match self.thumbs.get(&key) {
+                            Some(Some(img)) => {
+                                let s = img.size(0);
+                                let (w, h) = (s.width.0.max(1) as f32, s.height.0.max(1) as f32);
+                                let z = ((TILE_W - 8.) / w).min((PICTURE_H - 8.) / h);
+                                gpui::img(gpui::ImageSource::Render(img.clone()))
+                                    .w(px((w * z).round()))
+                                    .h(px((h * z).round()))
+                                    .into_any_element()
+                            }
+                            Some(None) => gpui::svg()
+                                .path(Icon::File.path())
+                                .size(px(40.))
+                                .text_color(t.muted)
+                                .into_any_element(),
+                            None => div().into_any_element(),
+                        };
+                        let (src, path) = (src.clone(), f.path.clone());
+                        div()
+                            .id(SharedString::from(format!("dupe-tile-{}-{}", f.at, f.path)))
+                            .w(px(TILE_W))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .rounded(crate::theme::size::r6())
+                            .border_1()
+                            .border_color(if on { t.accent } else { t.line })
+                            .when(on, |d| d.bg(t.selected))
+                            .when(!on, |d| d.hover(|s| s.bg(t.hover)))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .relative()
+                                    .h(px(PICTURE_H))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(picture)
+                                    .child(
+                                        div().absolute().top_1().left_1().child(check_box(on, t)),
+                                    )
+                                    .when(fi == k && !on, |d| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top_1()
+                                                .right_1()
+                                                .px_1()
+                                                .rounded(crate::theme::size::r6())
+                                                .bg(t.accent)
+                                                .text_xs()
+                                                .text_color(t.bg)
+                                                .child("Keep"),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .px_1()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .truncate()
+                                                    .child(SharedString::from(f.name.clone())),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .truncate()
+                                                    .text_color(t.muted)
+                                                    .child(if several {
+                                                        format!("{size} · {label}")
+                                                    } else {
+                                                        size
+                                                    }),
+                                            ),
+                                    )
+                                    .child(icon_button(
+                                        SharedString::from(format!(
+                                            "dupe-show-{}-{}",
+                                            f.at, f.path
+                                        )),
+                                        Icon::Folder,
+                                        "Show in its folder",
+                                        true,
+                                        t,
+                                        cx.listener(move |_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.emit(DupesEvent::Show {
+                                                src: src.clone(),
+                                                path: path.clone(),
+                                            })
+                                        }),
+                                    )),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.flip(key.clone(), cx)))
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let searching = self.stop.is_some();
@@ -576,8 +888,10 @@ impl DupesView {
                             .tooltip(move |_, cx| {
                                 crate::widgets::Tip::view(
                                     format!(
-                                    "Pictures whose fingerprints differ in up to {bits} of 64 bits"
-                                )
+                                        "Pictures whose fingerprints differ in up to {bits} of 64 \
+                                         bits, and their fine detail in up to {} of 256",
+                                        bits * similar::DETAIL_PER_BIT
+                                    )
                                     .into(),
                                     cx,
                                 )
@@ -790,23 +1104,25 @@ impl Render for DupesView {
                     n,
                     cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                         let t = theme(cx);
-                        let Some(d) = &this.found else {
+                        if this.found.is_none() {
                             return vec![];
-                        };
-                        range
+                        }
+                        let out = range
                             .map(|i| match this.rows[i] {
-                                Row::Head(gi) if this.look == Look::Pictures => div()
-                                    .id(("dupe-row", i))
-                                    .w_full()
-                                    .h(px(28.))
-                                    .px_3()
-                                    .flex()
-                                    .items_end()
-                                    .text_xs()
-                                    .text_color(t.muted)
-                                    .child(format!("{} pictures alike", d.groups[gi].len()))
-                                    .into_any_element(),
+                                Row::Group(gi) => {
+                                    let Some(g) = this.found.as_ref().map(|d| d.groups[gi].clone())
+                                    else {
+                                        return div().into_any_element();
+                                    };
+                                    for f in &g {
+                                        this.want_thumb(f, cx);
+                                    }
+                                    this.group_row(i, gi, &g, cx)
+                                }
                                 Row::Head(gi) => {
+                                    let Some(d) = &this.found else {
+                                        return div().into_any_element();
+                                    };
                                     let g = &d.groups[gi];
                                     div()
                                         .id(("dupe-row", i))
@@ -825,6 +1141,9 @@ impl Render for DupesView {
                                         .into_any_element()
                                 }
                                 Row::File(gi, fi) => {
+                                    let Some(d) = &this.found else {
+                                        return div().into_any_element();
+                                    };
                                     let f = &d.groups[gi][fi];
                                     let key = (f.at, f.path.clone());
                                     let on = this.chosen.contains(&key);
@@ -837,15 +1156,6 @@ impl Render for DupesView {
                                         .unwrap_or(&f.path);
                                     let shown = ferry_core::platform::shown_on(src, shown);
                                     let (src, path) = (src.clone(), f.path.clone());
-                                    // A similar picture's own size, its pixels, and the one kept.
-                                    let detail = (this.look == Look::Pictures).then(|| {
-                                        let px = match this.pixels.get(&key) {
-                                            Some(&(w, h)) if w > 0 => format!("{w}×{h}, "),
-                                            _ => String::new(),
-                                        };
-                                        let best = if fi == 0 { " · best" } else { "" };
-                                        format!("{px}{}{best}", crate::folder::human_size(f.size))
-                                    });
                                     div()
                                         .id(("dupe-row", i))
                                         .w_full()
@@ -867,9 +1177,6 @@ impl Render for DupesView {
                                                 .truncate()
                                                 .child(SharedString::from(shown)),
                                         )
-                                        .children(detail.map(|w| {
-                                            div().text_xs().text_color(t.muted).child(w)
-                                        }))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -901,7 +1208,9 @@ impl Render for DupesView {
                                         .into_any_element()
                                 }
                             })
-                            .collect::<Vec<_>>()
+                            .collect::<Vec<_>>();
+                        this.pump_thumbs(cx);
+                        out
                     }),
                 )
                 .flex_1()
@@ -956,5 +1265,136 @@ fn picture_groups(p: &Pictures, groups: &[Vec<usize>], complete: bool) -> Dupes 
         files: p.files,
         complete,
         from_index: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture whose finer hash differs from others' as much as its hash does.
+    fn pic(path: &str, side: u32, size: u64, hash: u64) -> Picture {
+        Picture {
+            at: 0,
+            path: path.into(),
+            name: basename(path).into(),
+            size,
+            mtime: 0,
+            w: side,
+            h: side,
+            hash,
+            detail: [hash, 0, 0, 0],
+        }
+    }
+
+    /// A panel in Similar pictures mode with five pictures found: b is 1 bit from a, c is 4,
+    /// d is far from all of them, and e has a's hash but none of its detail.
+    fn panel(cx: &mut gpui::TestAppContext) -> gpui::Entity<DupesView> {
+        let view = cx.new(|cx| {
+            DupesView::new(
+                Arc::new(AppState::default()),
+                vec![("pc".into(), "/p".into(), "Mac".into())],
+                false,
+                Look::Pictures,
+                cx,
+            )
+        });
+        view.update(cx, |v, _| {
+            let all = vec![
+                pic("/p/a.jpg", 1000, 300, 0),
+                pic("/p/b.jpg", 4000, 900, 0b1),
+                pic("/p/c.png", 500, 100, 0b1111),
+                pic("/p/d.jpg", 4000, 900, u64::MAX),
+                Picture {
+                    detail: [0, u64::MAX, u64::MAX, 0],
+                    ..pic("/p/e.png", 4000, 900, 0)
+                },
+            ];
+            let pc = vec![true];
+            let groups = similar::regroup(&pc, &all, CLOSENESS[v.closeness].1);
+            let p = Pictures {
+                all,
+                pc,
+                index: vec![0],
+                files: 5,
+                unread: 0,
+                read: 5,
+            };
+            v.take_pictures(p, &groups, true);
+        });
+        view
+    }
+
+    fn paths(v: &DupesView) -> Vec<Vec<String>> {
+        v.found.as_ref().map_or(vec![], |d| {
+            d.groups
+                .iter()
+                .map(|g| g.iter().map(|x| x.path.clone()).collect())
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn closeness_regroups_without_searching(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            // Close (4 bits): a, b and c, the most pixels first; d and e alone aren't listed.
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+            assert_eq!(v.rows, vec![Row::Group(0)]);
+            v.chosen.insert((0, "/p/c.png".into()));
+            v.set_closeness(0, cx);
+            // Strict (2 bits): c drops out, and stops being chosen.
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg"]]);
+            assert!(v.chosen.is_empty());
+            assert!(v.stop.is_none(), "nothing was searched");
+            v.set_closeness(1, cx);
+            assert_eq!(paths(v).len(), 1);
+            // Even Looser leaves e out: its detail is 128 bits from a's.
+            v.set_closeness(3, cx);
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+        });
+    }
+
+    #[gpui::test]
+    fn keep_one_keeps_the_most_pixels(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            v.keep_one(cx);
+            let mut chosen: Vec<_> = v.chosen.iter().map(|x| x.1.clone()).collect();
+            chosen.sort();
+            assert_eq!(chosen, vec!["/p/a.jpg", "/p/c.png"]);
+            assert!(!v.all_of_one());
+            assert_eq!(v.chosen_bytes(), 400);
+        });
+    }
+
+    #[gpui::test]
+    fn switching_mode_clears_the_results(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            v.keep_one(cx);
+            v.set_look(Look::Same, cx);
+            assert!(v.found.is_none() && v.pictures.is_none());
+            assert!(v.rows.is_empty() && v.chosen.is_empty());
+            // Same content keeps the computer's oldest copy, not the biggest picture.
+            let g = vec![
+                Dupe {
+                    at: 0,
+                    path: "/p/new".into(),
+                    name: "new".into(),
+                    size: 1,
+                    mtime: 20,
+                },
+                Dupe {
+                    at: 0,
+                    path: "/p/old".into(),
+                    name: "old".into(),
+                    size: 1,
+                    mtime: 10,
+                },
+            ];
+            assert_eq!(keeper(&g, &v.folders, Look::Same), 1);
+            assert_eq!(keeper(&g, &v.folders, Look::Pictures), 0);
+        });
     }
 }

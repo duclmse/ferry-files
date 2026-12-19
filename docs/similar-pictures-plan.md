@@ -27,23 +27,32 @@ Everything runs on this computer. No picture leaves it.
    `preview::thumbs::{orientation, upright}`, and `heif_still` for HEIF with
    libav.
 2. Make it gray and shrink it to 32×32 with `fast_image_resize`, as the
-   thumbnails are shrunk.
+   thumbnails are shrunk. A transparent picture is put on white first: an
+   icon's transparent pixels are black, mostly, and without the white every
+   icon hashed alike.
 3. **pHash**: take a 2-D DCT of the 32×32. Keep the top-left 8×8 low
    frequencies, leaving out the first (DC) one. Each bit is 1 when its
    coefficient is above the median. That gives 64 bits. pHash stands up to
    brightness, contrast and compression changes better than dHash, at about the
    same cost.
-4. Two pictures are similar when their hashes differ in at most **T** bits
-   (Hamming distance). The default T is 8; the dialog's slider goes from 0
-   to 16.
+4. A finer hash, `detail`, the same way from the 16×16 lowest frequencies:
+   256 bits. Measured on 2,849 real pictures (below), pHash alone takes pages of
+   one document and screens of one app for copies; the finer bits tell them
+   apart.
+5. Two pictures are similar when their hashes differ in at most **T** bits
+   (Hamming distance) and their finer hashes in at most **4T** of 256. The
+   default T is 4; the closeness choices are 2, 4, 8 and 12.
 
 ### Grouping
 
 - A **BK-tree** over the hashes, with Hamming distance. For each picture, look
   up the others within T bits.
-- Join the matches into groups with **union-find**. Then split any group whose
-  farthest pair is more than 2T apart, so a chain of close pairs (A~B~C…)
-  doesn't swallow unrelated pictures.
+- Join the matches into groups with **union-find**. Then split any group with
+  two members more than T apart or with finer hashes more than 4T apart, so a
+  chain of close pairs (A~B~C…) doesn't swallow unrelated pictures. A group is
+  split around its member with the most matches, which takes those it matches.
+  (At first the split was at 2T: on real pictures, chains of text pages still
+  made one group of 57.)
 - Each group's suggested **keeper** is the most pixels, then the most bytes,
   then the oldest, then one on the computer. Today's `keeper` in ferry-ui
   prefers the computer, then the oldest. Similar pictures needs the resolution
@@ -54,7 +63,8 @@ Everything runs on this computer. No picture leaves it.
 | What                                                            | Where                                     | Why                                                                               |
 | --------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
 | `phash(gray32: &[u8; 1024]) -> u64`, DCT, median                | `crates/ferry-logic/src/similar.rs` (new) | Pure maths, nothing of the computer: belongs in ferry-logic (builds for wasm too) |
-| `BkTree`, `groups(hashes, t)` (union-find, split)               | same file                                 | same                                                                              |
+| `detail(gray32) -> [u64; 4]`, the finer hash                    | same file                                 | same                                                                              |
+| `BkTree`, `groups_where(hashes, t, alike)` (union-find, split)  | same file                                 | same                                                                              |
 | Decode → upright → gray 32×32 → hash; reading the device; cache | `crates/ferry-core/src/similar.rs` (new)  | Touches devices, files and decoders                                               |
 | `find_similar(devs, hidden, t, stop, emit) -> Similar`          | same                                      | Same shape as `dupes::find_dupes`                                                 |
 | Mode switch, slider, side-by-side thumbnails, keeper            | `crates/ferry-ui/src/dupes.rs`            | View only                                                                         |
@@ -75,10 +85,14 @@ other modules do.
 
 ### Reading and decoding
 
-- **Computer:** decode on every core with rayon, `AT_ONCE`-style. Decoding at
-  reduced size is faster: JPEG can decode at 1/8 scale
-  (`zune-jpeg`/`jpeg-decoder` scaling). _To check:_ whether `image` 0.25 exposes
-  that. If not, decode in full and shrink.
+- **Computer:** decode on every core, up to 8 threads. `image` 0.25 (zune-jpeg)
+  can't decode a JPEG at reduced size, so JPEGs go through `jpeg-decoder`
+  (`Decoder::scale`), at the smallest of 1/8, 1/4, 1/2 or whole that's still
+  256 px across; what it can't read (CMYK, 16-bit gray) goes to `image`.
+  Measured on generated 12 MP JPEGs, one thread: a full decode and the 1/8
+  decode take about the same 42 ms, but the 32×32 shrink starts from 504×378
+  instead of 4032×3024 and a thread holds 0.6 MB instead of 36 MB. With 8
+  threads it went from 11.8 to 7.1 ms a picture.
 - **Phones and servers:** read one file at a time, as `dupes` does. Reading the
   whole file is the main cost, so there are two speed-ups:
   - The thumbnail cache (`thumbs::cached`): if a thumbnail of the file exists
@@ -96,7 +110,10 @@ other modules do.
 - SQLite at `dirs::cache_dir()/ferry-files/similar.sqlite`. It's beside the
   thumbnails, and safe to delete.
 - Table
-  `pictures(src TEXT, path TEXT, size INT, mtime INT, w INT, h INT, phash INT, emb BLOB, model TEXT, PRIMARY KEY(src, path))`.
+  `pictures(src TEXT, path TEXT, size INT, mtime INT, w INT, h INT, phash INT, detail BLOB, how TEXT, used INT, PRIMARY KEY(src, path))`
+  (stage 2 adds `emb BLOB, model TEXT`). `how` names how the hashes were made
+  (`phash-3`): a row of another is read again. A table without `detail` is
+  dropped and made again.
   `src` is the same key as the thumbnails' ("pc" or the device's name).
 - A row counts only when its size and mtime still match. Otherwise the picture
   is hashed again.
@@ -109,12 +126,15 @@ other modules do.
 
 - A segmented switch at the top: **Same content** | **Similar pictures**.
 - In Similar pictures mode:
-  - A **Closeness** slider (Strict … Loose) sets T. Moving it regroups from the
-    hashes already found, with nothing read again.
-  - Each group is a row of thumbnails, each with its dimensions, its size and
-    where it is.
-  - The keeper has a "Keep" badge; the others are ticked for the Trash. Clicking
-    one opens it in the preview, to compare.
+  - **Closeness** chips, Strict (2), Close (4), Loose (8) and Looser (12), set T;
+    each one's tooltip gives its bits. Changing it regroups from the hashes
+    already found, with nothing read again, and unticks pictures no longer in a
+    group.
+  - Each group is a row of thumbnail tiles, each with its check box, name,
+    dimensions, size, its folder when there are several, and a button that shows
+    it in its folder. Thumbnails come from the pane's cache (4 made at a time,
+    a phone's only when its thumbnails are on) and are freed with the panel.
+  - The keeper (the first) has a "Keep" badge while it's unticked.
   - "Keep one in each group", "Delete…" and the confirmation work as now.
     Deletes go through the existing `delete_now` path: the Trash on the
     computer, `Device::remove` with its backup elsewhere. Nothing new deletes.
@@ -130,6 +150,7 @@ other modules do.
     nearly all of them (56 or more).
   - BK-tree lookups match a brute-force check on 10,000 random hashes.
   - The group split stops a chain from merging.
+  - Pages of text with one layout are far apart in their finer hash.
 - **ferry-core:** make a picture (gradient plus shapes, made in the test) and
   write these variants to a scratch folder:
   - half size, JPEG quality 50, PNG copy, +15% brightness: these **are** grouped
@@ -139,12 +160,41 @@ other modules do.
     changes it.
 
   Also check that the keeper is the biggest, and that a second run reads nothing
-  (the cache hits).
+  (the cache hits); that two transparent icons aren't hashed alike; and that a
+  cache from before the finer hash is made again.
 
 - **ferry-ui:** switching mode, moving the slider regroups without a search,
   "Keep one" ticks the right ones.
-- **Timing:** time 10,000 photos on the computer. My guess, unmeasured, is under
-  a minute on an M-series Mac with a cold cache.
+- **Timing:** `cargo run --release -p ferry-core --example similar_bench`
+  makes 300 12 MP JPEGs in a scratch folder (one in ten a half-size copy) and
+  searches them twice; `--dir PATH` reads a real folder instead, `--show N`
+  lists the groups with each picture's two distances.
+
+### Measured (stage 1)
+
+On an M-series Mac with 6 performance and 2 efficiency cores:
+
+- 300 generated 12 MP JPEGs: 2.1 s cold (7.1 ms a picture), 0.01 s warm, the
+  30 copies found and nothing else. 10,000 photos would take about 70 s cold.
+- A folder of projects, 2,849 pictures (PNG mostly, icons, screenshots, scans,
+  photos): 30 s cold, 27 s warm. Without fsd the walk is the time, not the
+  hashing.
+
+What the distances were there (pHash of 64, then finer of 256):
+
+| Pictures                              | pHash | finer   |
+| ------------------------------------- | ----- | ------- |
+| one copy resized or in another format | 0–2   | 0–2     |
+| an icon shrunk to 96–180 px           | 0–2   | 4–14    |
+| other screens of one app              | 0–6   | 8–28    |
+| other pages of one document           | 2–8   | 30–60   |
+| unrelated                             | ~32   | ~128    |
+
+With pHash alone at T = 8 there were 265 groups, the biggest 57 pages of
+text; at T = 4 still a group of 33 pages. With the finer hash and T = 4 there
+are 196 groups, the biggest the 17 sizes of one app icon, and no document or
+screenshot groups. Loose (8) brings some screens of one app back, Looser (12)
+the pages.
 
 ---
 
@@ -317,13 +367,14 @@ second apart" when the user wants only true copies.
 
 ## Order of work
 
-1. **ferry-logic `similar.rs`:** pHash, BK-tree, groups, with tests.
-2. **ferry-core `similar.rs`:** listing (fsd index or walk), decoding, the
+1. _Done._ **ferry-logic `similar.rs`:** pHash, BK-tree, groups, with tests.
+2. _Done._ **ferry-core `similar.rs`:** listing (fsd index or walk), decoding, the
    thumbnail-cache shortcut, the SQLite cache, `find_similar` with progress and
    stop. Tests on generated pictures in a scratch folder.
-3. **ferry-ui `dupes.rs`:** mode switch, slider, thumbnail rows, the
+3. _Done._ **ferry-ui `dupes.rs`:** mode switch, slider, thumbnail rows, the
    resolution-first keeper, status line, tests.
-4. **Measure** on a real photo folder; tune T and the decode path. **Ship
+4. _Done (above), but on a folder of projects, not of photos; a photo
+   library is still to try._ **Measure** on a real photo folder; tune T and the decode path. **Ship
    stage 1.**
 5. **ferry-core `ai` feature:** candle, the model download and check,
    preprocessing, embedding, f16 cache, blocked neighbours.
@@ -345,9 +396,9 @@ above.
   before adding anything cleverer.
 - **Build time and size of candle.** It's behind `ai`, and the `metal` feature
   only on macOS. Check how much it adds to a clean ferry-ui build.
-- **False matches** in burst shots and screenshots of the same app. The
-  per-group reason and the slider let the user judge. Nothing is deleted without
-  being ticked and confirmed.
+- **False matches** in burst shots and screenshots of the same app. The finer
+  hash keeps screens and pages apart at the default; the looser choices let them
+  in on purpose. Nothing is deleted without being ticked and confirmed.
 - **RAW files** (CR2, NEF, ARW, DNG): not decoded today. Stage 1 could use their
   embedded JPEG preview. Leave them out at first, and say so in the dialog.
 - **Videos:** not part of this. A later "similar videos" could hash a few frames

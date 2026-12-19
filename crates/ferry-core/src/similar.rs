@@ -1,13 +1,15 @@
 //! Similar pictures across folders on any devices: the same photo resized, recompressed,
 //! converted or lightly edited. Each picture is decoded, turned upright, shrunk to 32×32 gray
-//! and given a perceptual hash (`ferry_logic::similar`); pictures whose hashes differ in few bits
-//! are grouped. The hashes are kept in a cache by device, path, size and modified time, so a
+//! (on white, where it's transparent) and given a perceptual hash and a finer one
+//! (`ferry_logic::similar`); pictures whose hashes differ in few bits are grouped. The hashes are kept in a cache by device, path, size and modified time, so a
 //! second search reads only what changed. `emit` gets how far along it is, in words.
 //!
 //! A mirrored or cropped copy isn't found: its hash is another (`docs/similar-pictures-plan.md`,
 //! stage 2).
 
-pub use ferry_logic::similar::{cluster, distance, groups, phash, BkTree, SIDE};
+pub use ferry_logic::similar::{
+    cluster, detail, detail_distance, distance, groups, groups_where, phash, BkTree, SIDE,
+};
 
 use crate::device::{Device, Entry};
 use crate::preview::thumbs;
@@ -29,15 +31,20 @@ const MAX_SOURCE: u64 = 120 << 20;
 /// Most pictures looked at in one search.
 const MAX_FILES: usize = 200_000;
 /// How many bits two hashes may differ in by default, and at most.
-pub const DEFAULT_CLOSENESS: u32 = 8;
-pub const MAX_CLOSENESS: u32 = 16;
+pub const DEFAULT_CLOSENESS: u32 = 4;
+pub const MAX_CLOSENESS: u32 = 12;
+/// How many of the finer hash's 256 bits two pictures may differ in, for each bit of closeness.
+/// Measured: a copy resized, recompressed or converted differs in 0 to 2, an icon shrunk to a
+/// tenth in up to 14, other screens of one app in 8 to 28, other pages of one document in 30
+/// to 60, unrelated pictures in about 128.
+pub const DETAIL_PER_BIT: u32 = 4;
 /// Rows the cache keeps: past this, the least recently used are dropped down to 80% of it.
 const CACHE_ROWS: i64 = 1_000_000;
 /// Bytes read from a file for its size in pixels and its orientation, when the picture itself
 /// comes from its thumbnail: a JPEG's EXIF block is at most 64 KiB.
 const HEAD: u64 = 128 << 10;
 /// How the hash is made: another value makes the cache's rows count for nothing.
-const HOW: &str = "phash-1";
+const HOW: &str = "phash-3";
 
 /// A picture looked at; `at` is the index of the folder it was found under.
 #[derive(Clone, Debug)]
@@ -51,6 +58,8 @@ pub struct Picture {
     pub w: u32,
     pub h: u32,
     pub hash: u64,
+    /// Its finer hash (`ferry_logic::similar::detail`).
+    pub detail: [u64; 4],
 }
 
 #[derive(Default)]
@@ -75,6 +84,9 @@ pub struct Similar {
 /// panel's closeness setting: nothing is read again.
 pub fn regroup(pc: &[bool], pictures: &[Picture], closeness: u32) -> Vec<Vec<usize>> {
     let hashes: Vec<u64> = pictures.iter().map(|p| p.hash).collect();
+    let fine = closeness * DETAIL_PER_BIT;
+    let alike =
+        |a: usize, b: usize| detail_distance(&pictures[a].detail, &pictures[b].detail) <= fine;
     let on_pc = |p: &Picture| pc.get(p.at).copied().unwrap_or(false);
     let rank = |&i: &usize| {
         let p = &pictures[i];
@@ -87,7 +99,7 @@ pub fn regroup(pc: &[bool], pictures: &[Picture], closeness: u32) -> Vec<Vec<usi
             p.path.clone(),
         )
     };
-    let mut out = groups(&hashes, closeness);
+    let mut out = groups_where(&hashes, closeness, alike);
     for g in &mut out {
         g.sort_by_key(rank);
     }
@@ -108,34 +120,87 @@ pub fn is_picture(name: &str) -> bool {
     EXTS.contains(&e.as_str()) || HEIF.contains(&e.as_str()) && crate::preview::ffmpeg::available()
 }
 
-/// `img` as SIDE×SIDE gray pixels: stretched to a square, as the hash is made from one.
-fn gray(img: &DynamicImage) -> [u8; SIDE * SIDE] {
-    let small = thumbs::resized(img, SIDE as u32, SIDE as u32).to_luma8();
+/// `img` as SIDE×SIDE gray pixels: stretched to a square, as the hash is made from one, and on
+/// white where it's transparent. Without the white, icons' transparent pixels (black, mostly)
+/// would be all their hashes saw.
+pub fn gray(img: &DynamicImage) -> [u8; SIDE * SIDE] {
+    let small = thumbs::resized(img, SIDE as u32, SIDE as u32);
     let mut out = [0u8; SIDE * SIDE];
-    out.copy_from_slice(small.as_raw());
+    if small.color().has_alpha() {
+        let la = small.to_luma_alpha8();
+        for (o, px) in out.iter_mut().zip(la.pixels()) {
+            let [v, a] = px.0;
+            *o = ((v as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8;
+        }
+    } else {
+        out.copy_from_slice(small.to_luma8().as_raw());
+    }
     out
 }
 
-/// The picture in `data`, a file named `name`: decoded and upright.
-fn decode(name: &str, data: &[u8], native: Option<&Path>) -> Option<DynamicImage> {
-    if HEIF.contains(&ext(name).as_str()) {
+/// The picture in `data`, a file named `name`: decoded (a JPEG at down to 1/8 of its size, which
+/// is plenty for 32×32) and upright, with its whole size, upright too.
+fn decode(name: &str, data: &[u8], native: Option<&Path>) -> Option<(DynamicImage, u32, u32)> {
+    let e = ext(name);
+    if HEIF.contains(&e.as_str()) {
         let photo = match native {
             Some(p) => thumbs::Photo::File(p),
             None => thumbs::Photo::Bytes(data),
         };
         let bmp = thumbs::heif_still(photo, None)?;
-        return image::load_from_memory(&bmp).ok();
+        let img = image::load_from_memory(&bmp).ok()?;
+        let (w, h) = (img.width(), img.height());
+        return Some((img, w, h));
     }
-    let img = image::load_from_memory(data).ok()?;
-    Some(thumbs::upright(img, thumbs::orientation(data)))
+    let o = thumbs::orientation(data);
+    let small = matches!(e.as_str(), "jpg" | "jpeg")
+        .then(|| std::panic::catch_unwind(|| jpeg_small(data)).ok().flatten())
+        .flatten();
+    let (img, w, h) = match small {
+        Some(x) => x,
+        None => {
+            let img = image::load_from_memory(data).ok()?;
+            let (w, h) = (img.width(), img.height());
+            (img, w, h)
+        }
+    };
+    let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
+    Some((thumbs::upright(img, o), w, h))
+}
+
+/// A JPEG decoded at the smallest of 1/8, 1/4, 1/2 or whole that is still 256 pixels across, and
+/// its whole size. None for what jpeg-decoder can't read, which the image crate then tries.
+fn jpeg_small(data: &[u8]) -> Option<(DynamicImage, u32, u32)> {
+    use jpeg_decoder::{Decoder, PixelFormat};
+    let mut d = Decoder::new(data);
+    d.read_info().ok()?;
+    let whole = d.info()?;
+    let (w, h) = (whole.width as u32, whole.height as u32);
+    d.scale(256, 256).ok()?;
+    let px = d.decode().ok()?;
+    let info = d.info()?;
+    let (sw, sh) = (info.width as u32, info.height as u32);
+    let img = match info.pixel_format {
+        PixelFormat::RGB24 => DynamicImage::ImageRgb8(image::RgbImage::from_raw(sw, sh, px)?),
+        PixelFormat::L8 => DynamicImage::ImageLuma8(image::GrayImage::from_raw(sw, sh, px)?),
+        // Adobe's CMYK JPEGs store it inverted; the hash only needs the gray, so leave those
+        // (and 16-bit gray) to the image crate.
+        PixelFormat::CMYK32 | PixelFormat::L16 => return None,
+    };
+    Some((img, w, h))
 }
 
 /// A picture's hash and upright size in pixels, read from `dev`. Another device's picture is
 /// hashed from its cached thumbnail when there is one, so only the start of the file is read
 /// (for its size); a thumbnail made from a JPEG's EXIF picture can be older than an edit, but on
 /// a phone reading every file whole is what makes the search slow.
-/// What reading a picture gives: its hash, width and height.
-type Seen = (u64, u32, u32);
+/// What reading a picture gives: its hash, finer hash, width and height.
+type Seen = (u64, [u64; 4], u32, u32);
+
+fn hashes(img: &DynamicImage, w: u32, h: u32) -> Seen {
+    let g = gray(img);
+    (phash(&g), detail(&g), w, h)
+}
 
 fn hash_of(dev: &Device, src: &str, e: &Entry) -> Option<Seen> {
     if e.size > MAX_SOURCE {
@@ -151,7 +216,7 @@ fn hash_of(dev: &Device, src: &str, e: &Entry) -> Option<Seen> {
                 } else {
                     (w, h)
                 };
-                return Some((phash(&gray(&img)), w, h));
+                return Some(hashes(&img, w, h));
             }
         }
     }
@@ -161,8 +226,8 @@ fn hash_of(dev: &Device, src: &str, e: &Entry) -> Option<Seen> {
         Some(_) if HEIF.contains(&ext(&e.name).as_str()) => Vec::new(),
         _ => dev.read(&e.path).ok()?.0,
     };
-    let img = decode(&e.name, &data, native.as_deref())?;
-    Some((phash(&gray(&img)), img.width(), img.height()))
+    let (img, w, h) = decode(&e.name, &data, native.as_deref())?;
+    Some(hashes(&img, w, h))
 }
 
 /// Hashes already made, in SQLite beside the thumbnails: safe to delete.
@@ -174,13 +239,18 @@ impl Cache {
             std::fs::create_dir_all(dir).ok()?;
         }
         let c = Connection::open(file).ok()?;
+        // A cache from before the finer hash: its rows are of no use now (HOW).
+        if c.prepare("SELECT detail FROM pictures LIMIT 0").is_err() {
+            let _ = c.execute_batch("DROP TABLE IF EXISTS pictures");
+        }
         c.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              CREATE TABLE IF NOT EXISTS pictures (
                  src TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
                  mtime INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL,
-                 phash INTEGER NOT NULL, how TEXT NOT NULL, used INTEGER NOT NULL,
+                 phash INTEGER NOT NULL, detail BLOB NOT NULL, how TEXT NOT NULL,
+                 used INTEGER NOT NULL,
                  PRIMARY KEY (src, path));
              CREATE INDEX IF NOT EXISTS pictures_used ON pictures (used);",
         )
@@ -192,28 +262,37 @@ impl Cache {
     fn get(&self, src: &str, e: &Entry) -> Option<Seen> {
         self.0
             .query_row(
-                "SELECT phash, w, h FROM pictures
+                "SELECT phash, detail, w, h FROM pictures
                  WHERE src = ?1 AND path = ?2 AND size = ?3 AND mtime = ?4 AND how = ?5",
                 params![src, e.path, e.size as i64, e.mtime, HOW],
-                |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, r.get(2)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)? as u64,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                    ))
+                },
             )
             .optional()
             .ok()
             .flatten()
+            .and_then(|(hash, d, w, h)| Some((hash, unpack(&d)?, w, h)))
     }
 
     /// Keeps these hashes, and marks those `used` (by src and path) as used now, in one write.
-    fn put(&mut self, made: &[(String, Entry, u64, u32, u32)], used: &[(String, String)]) {
+    fn put(&mut self, made: &[(String, Entry, Seen)], used: &[(String, String)]) {
         let now = chrono_secs();
         let Ok(tx) = self.0.transaction() else { return };
         {
             let Ok(mut put) = tx.prepare_cached(
-                "INSERT OR REPLACE INTO pictures (src, path, size, mtime, w, h, phash, how, used)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT OR REPLACE INTO pictures
+                 (src, path, size, mtime, w, h, phash, detail, how, used)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             ) else {
                 return;
             };
-            for (src, e, hash, w, h) in made {
+            for (src, e, (hash, fine, w, h)) in made {
                 let _ = put.execute(params![
                     src,
                     e.path,
@@ -222,6 +301,7 @@ impl Cache {
                     w,
                     h,
                     *hash as i64,
+                    pack(fine),
                     HOW,
                     now
                 ]);
@@ -278,6 +358,19 @@ impl Cache {
             );
         }
     }
+}
+
+/// A finer hash as the cache keeps it: 32 bytes, little-endian.
+fn pack(d: &[u64; 4]) -> Vec<u8> {
+    d.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn unpack(b: &[u8]) -> Option<[u64; 4]> {
+    let (words, []) = b.as_chunks::<8>() else {
+        return None;
+    };
+    let [a, b, c, d] = words else { return None };
+    Some([a, b, c, d].map(|w| u64::from_le_bytes(*w)))
 }
 
 fn chrono_secs() -> i64 {
@@ -369,8 +462,9 @@ pub fn find_similar(
     find_with(devs, hidden, closeness, &cache_file(), stop, emit)
 }
 
-/// `find_similar`, keeping its hashes in `cache`.
-fn find_with(
+/// `find_similar`, keeping its hashes in `cache` (tests and `examples/similar_bench.rs` use their
+/// own).
+pub fn find_with(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
     closeness: u32,
@@ -446,9 +540,9 @@ fn find_with(
         report.read += 1;
         report.unread += h.is_none() as u32;
         hashes[i] = h;
-        if let Some((hash, w, h)) = h {
+        if let Some(seen) = h {
             let (at, e) = &todo[i];
-            to_keep.push((srcs[*at].clone(), e.clone(), hash, w, h));
+            to_keep.push((srcs[*at].clone(), e.clone(), seen));
         }
     }
     if stop.load(Ordering::Relaxed) {
@@ -464,7 +558,7 @@ fn find_with(
         c.trim();
     }
     for ((at, e), h) in todo.into_iter().zip(hashes) {
-        if let Some((hash, w, h)) = h {
+        if let Some((hash, detail, w, h)) = h {
             report.pictures.push(Picture {
                 at,
                 path: e.path,
@@ -474,6 +568,7 @@ fn find_with(
                 w,
                 h,
                 hash,
+                detail,
             });
         }
     }
@@ -671,5 +766,61 @@ mod tests {
         let r = find_with(&devs, false, DEFAULT_CLOSENESS, &cache, &stop, |_| {});
         assert_eq!((r.files, r.unread, r.pictures.len()), (1, 1, 0));
         assert!(r.groups.is_empty());
+    }
+
+    #[test]
+    fn transparent_pictures_are_seen_on_white() {
+        // Two icons, a disc and a bar, on a transparent background whose colour is black.
+        let icon = |disc: bool| {
+            image::RgbaImage::from_fn(256, 256, |x, y| {
+                let (dx, dy) = (x as f64 - 128.0, y as f64 - 128.0);
+                let on = if disc {
+                    dx * dx + dy * dy < 60.0 * 60.0
+                } else {
+                    dy.abs() < 25.0 && dx.abs() < 110.0
+                };
+                image::Rgba(if on { [0, 0, 0, 255] } else { [0, 0, 0, 0] })
+            })
+        };
+        let hash = |img| phash(&gray(&DynamicImage::ImageRgba8(img)));
+        let (disc, bar) = (hash(icon(true)), hash(icon(false)));
+        assert!(
+            distance(disc, bar) > MAX_CLOSENESS,
+            "{}",
+            distance(disc, bar)
+        );
+        // Without the alpha, both would be black all over.
+        let flat =
+            |img: image::RgbaImage| phash(&gray(&DynamicImage::ImageRgba8(img).to_rgb8().into()));
+        assert_eq!(flat(icon(true)), flat(icon(false)));
+    }
+
+    #[test]
+    fn a_cache_from_before_the_finer_hash_is_started_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("similar.sqlite");
+        let old = Connection::open(&file).unwrap();
+        old.execute_batch(
+            "CREATE TABLE pictures (
+                 src TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
+                 mtime INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL,
+                 phash INTEGER NOT NULL, how TEXT NOT NULL, used INTEGER NOT NULL,
+                 PRIMARY KEY (src, path));
+             INSERT INTO pictures VALUES ('pc', '/a.jpg', 9000, 1, 10, 10, 5, 'phash-2', 1);",
+        )
+        .unwrap();
+        drop(old);
+        let mut c = Cache::open(&file).unwrap();
+        let e = Entry {
+            path: "/a.jpg".into(),
+            name: "a.jpg".into(),
+            size: 9000,
+            mtime: 1,
+            ..Default::default()
+        };
+        assert_eq!(c.get("pc", &e), None);
+        let seen = (5, [1, 2, 3, u64::MAX], 10, 10);
+        c.put(&[("pc".into(), e.clone(), seen)], &[]);
+        assert_eq!(c.get("pc", &e), Some(seen));
     }
 }

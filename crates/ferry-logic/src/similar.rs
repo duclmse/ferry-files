@@ -12,7 +12,26 @@ pub const SIDE: usize = 32;
 /// keeps the hash a plain 64 bits. Brightness and contrast changes, recompression and resizing
 /// change few bits; another picture changes about half.
 pub fn phash(gray: &[u8; SIDE * SIDE]) -> u64 {
-    const K: usize = 8;
+    bits::<8>(gray)[0]
+}
+
+/// A finer hash than `phash`: the 16×16 lowest frequencies, 256 bits, the same way. Pictures of
+/// one layout (pages of text, an app's screens) have the same few lowest frequencies, so `phash`
+/// takes them for copies; the finer ones tell them apart, and a copy resized or recompressed
+/// still keeps them, as they're well below the 32×32 copy's limit.
+pub fn detail(gray: &[u8; SIDE * SIDE]) -> [u64; 4] {
+    let b = bits::<16>(gray);
+    [b[0], b[1], b[2], b[3]]
+}
+
+/// How many bits two `detail` hashes differ in.
+pub fn detail_distance(a: &[u64; 4], b: &[u64; 4]) -> u32 {
+    a.iter().zip(b).map(|(x, y)| (x ^ y).count_ones()).sum()
+}
+
+/// The K×K lowest frequencies of the picture's 2-D DCT as bits, row by row (frequency v·K + u
+/// in bit v·K + u): 1 for those above the median of all but the DC.
+fn bits<const K: usize>(gray: &[u8; SIDE * SIDE]) -> Vec<u64> {
     let n = SIDE as f64;
     // cos((2x + 1)·u·π / 2N), with the DCT-II's scale for each u.
     let mut cos = [[0f64; SIDE]; K];
@@ -34,7 +53,7 @@ pub fn phash(gray: &[u8; SIDE * SIDE]) -> u64 {
             *o = px.iter().zip(&cos[u]).map(|(&p, c)| p as f64 * c).sum();
         }
     }
-    let mut f = [0f64; K * K];
+    let mut f = vec![0f64; K * K];
     for v in 0..K {
         for u in 0..K {
             f[v * K + u] = (0..SIDE).map(|y| rows[y][u] * cos[v][y]).sum();
@@ -43,12 +62,13 @@ pub fn phash(gray: &[u8; SIDE * SIDE]) -> u64 {
     let mut ac = f[1..].to_vec();
     ac.sort_by(f64::total_cmp);
     let median = ac[ac.len() / 2];
-    f.iter()
-        .enumerate()
-        // Above it by more than rounding: a flat picture's frequencies are all 0 give or take
-        // that, which would otherwise make its bits up from noise.
-        .filter(|(_, &c)| c - median > 1e-6)
-        .fold(0, |h, (i, _)| h | 1 << i)
+    let mut out = vec![0u64; (K * K).div_ceil(64)];
+    // Above it by more than rounding: a flat picture's frequencies are all 0 give or take
+    // that, which would otherwise make its bits up from noise.
+    for (i, _) in f.iter().enumerate().filter(|(_, &c)| c - median > 1e-6) {
+        out[i / 64] |= 1 << (i % 64);
+    }
+    out
 }
 
 /// How many bits two hashes differ in.
@@ -119,6 +139,17 @@ impl BkTree {
 /// `hashes`: each of two or more, its pictures in the order given, the groups in the order of
 /// their first picture.
 pub fn groups(hashes: &[u64], t: u32) -> Vec<Vec<usize>> {
+    groups_where(hashes, t, |_, _| true)
+}
+
+/// `groups`, of the pairs within `t` that are `alike` too (their `detail` hashes close, say).
+/// A group with two pictures further apart or not alike is split (`cluster`), so each part is
+/// one picture and those within `t` of it and alike.
+pub fn groups_where(
+    hashes: &[u64],
+    t: u32,
+    alike: impl Fn(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
     let mut tree = BkTree::new();
     for (i, &h) in hashes.iter().enumerate() {
         tree.add(h, i);
@@ -128,12 +159,12 @@ pub fn groups(hashes: &[u64], t: u32) -> Vec<Vec<usize>> {
         pairs.extend(
             tree.near(h, t)
                 .into_iter()
-                .filter(|&(j, _)| j > i)
+                .filter(|&(j, _)| j > i && alike(i, j))
                 .map(|(j, _)| (i, j)),
         );
     }
     cluster(hashes.len(), &pairs, |a, b| {
-        distance(hashes[a], hashes[b]) > 2 * t
+        distance(hashes[a], hashes[b]) > t || !alike(a, b)
     })
 }
 
@@ -284,6 +315,45 @@ mod tests {
         assert!((16..=48).contains(&d), "{d}");
     }
 
+    /// A page of "text": rows of dark words of random lengths on white, the same layout for
+    /// every seed but other words.
+    fn page(seed: u64) -> [u8; SIDE * SIDE] {
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut p = [250u8; SIDE * SIDE];
+        for y in (3..SIDE - 3).step_by(3) {
+            let mut x = 3;
+            while x < SIDE - 3 {
+                let word = 1 + (random(&mut s) % 5) as usize;
+                for i in x..(x + word).min(SIDE - 3) {
+                    p[y * SIDE + i] = 60;
+                }
+                x += word + 1 + (random(&mut s) % 2) as usize;
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn pages_of_one_layout_differ_in_their_detail() {
+        let (a, b) = (page(1), page(2));
+        let (pa, pb) = (phash(&a), phash(&b));
+        let (da, db) = (detail(&a), detail(&b));
+        let near = distance(pa, pb);
+        let fine = detail_distance(&da, &db);
+        // The finer hash tells them apart by far more than `regroup`'s limit of 4 per bit.
+        assert!(fine > 4 * near.max(4), "pHash {near}, detail {fine}");
+        // And a copy a little brighter keeps nearly all of its detail.
+        let brighter = map(&a, |v| v.saturating_sub(20));
+        assert!(detail_distance(&da, &detail(&brighter)) <= 8);
+        // A flat picture's detail is its DC bit alone, as its hash is.
+        assert_eq!(detail(&[128; SIDE * SIDE]), [1, 0, 0, 0]);
+        assert!(groups_where(&[pa, pb], 64, |i, j| detail_distance(
+            &[da, db][i],
+            &[da, db][j]
+        ) <= 16)
+        .is_empty());
+    }
+
     #[test]
     fn the_tree_finds_what_comparing_every_hash_finds() {
         let mut seed = 0x9e37_79b9_7f4a_7c15;
@@ -320,7 +390,7 @@ mod tests {
         let other = !0u64;
         assert_eq!(groups(&[a, other, b], 4), vec![vec![0, 2]]);
         assert!(groups(&[a, other], 4).is_empty());
-        // 0 ~ 1 ~ 2 ~ 3 ~ 4, each 3 bits from the next: 0 and 4 are 12 apart, more than twice 4.
+        // 0 ~ 1 ~ 2 ~ 3 ~ 4, each 3 bits from the next: 0 and 4 are 12 apart, more than 3.
         let chain: Vec<u64> = (0..5).map(|i| (1u64 << (3 * i)) - 1).collect();
         let g = groups(&chain, 3);
         assert!(g.len() >= 2, "{g:?}");
