@@ -132,6 +132,8 @@ pub struct DupesView {
     /// Index into LIKENESS.
     likeness: usize,
     pictures: Option<Pictures>,
+    /// Which picture groups the AI model added to (`ai_found`), by group.
+    by_ai: Vec<bool>,
     /// Each picture's size in pixels, by (folder index, path).
     pixels: HashMap<(usize, String), (u32, u32)>,
     /// When the last search started, for how long it took.
@@ -203,6 +205,7 @@ impl DupesView {
             closeness: 1,
             likeness: if similar::have_model() { 2 } else { 0 },
             pictures: None,
+            by_ai: vec![],
             pixels: HashMap::new(),
             started: None,
             took: None,
@@ -349,6 +352,7 @@ impl DupesView {
             let groups = groups_of(p, self.closeness, self.likeness);
             let complete = self.found.as_ref().is_none_or(|d| d.complete);
             self.found = Some(picture_groups(p, &groups, complete));
+            self.by_ai = ai_found(p, &groups, CLOSENESS[self.closeness].1);
             let kept: HashSet<(usize, String)> = self
                 .found
                 .iter()
@@ -499,6 +503,7 @@ impl DupesView {
             .map(|x| ((p.index[x.at], x.path.clone()), (x.w, x.h)))
             .collect();
         self.found = Some(picture_groups(&p, groups, complete));
+        self.by_ai = ai_found(&p, groups, CLOSENESS[self.closeness].1);
         self.pictures = Some(p);
         self.rows_again();
     }
@@ -749,8 +754,13 @@ impl DupesView {
                     .text_xs()
                     .text_color(t.muted)
                     .child(format!(
-                        "{} pictures alike; {} could be freed",
+                        "{} pictures alike{}; {} could be freed",
                         g.len(),
+                        if self.by_ai.get(gi).copied().unwrap_or(false) {
+                            ", with crops or edits the AI found"
+                        } else {
+                            ""
+                        },
                         crate::folder::human_size(freed)
                     )),
             )
@@ -1314,6 +1324,20 @@ fn chip(
 }
 
 /// `groups` of `p`'s pictures as the panel lists them, their folders mapped to all the panel's.
+/// Whether each group has a picture the AI model added: one that's no copy of any other in its
+/// group by their hashes (`similar::is_copy`).
+fn ai_found(p: &Pictures, groups: &[Vec<usize>], closeness: u32) -> Vec<bool> {
+    groups
+        .iter()
+        .map(|g| {
+            g.iter().any(|&a| {
+                !g.iter()
+                    .any(|&b| a != b && similar::is_copy(&p.all, closeness, a, b))
+            })
+        })
+        .collect()
+}
+
 fn picture_groups(p: &Pictures, groups: &[Vec<usize>], complete: bool) -> Dupes {
     Dupes {
         groups: groups
@@ -1424,6 +1448,31 @@ mod tests {
             // Even Looser leaves e out: its detail is 128 bits from a's.
             v.set_closeness(3, cx);
             assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+        });
+    }
+
+    #[gpui::test]
+    fn the_ai_pairs_regroup_without_searching(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            v.likeness = 0;
+            if let Some(p) = &mut v.pictures {
+                // d is far from a by its hashes; the AI sees them 0.95 alike.
+                p.looks = vec![(0, 3, 0.95)];
+            }
+            v.set_closeness(1, cx);
+            assert_eq!(v.by_ai, vec![false]);
+            v.set_likeness(2, cx);
+            assert!(v.stop.is_none(), "nothing was searched");
+            assert_eq!(
+                paths(v),
+                vec![vec!["/p/b.jpg", "/p/d.jpg", "/p/a.jpg", "/p/c.png"]]
+            );
+            assert_eq!(v.by_ai, vec![true]);
+            // Close asks for 0.97: d is left out again.
+            v.set_likeness(1, cx);
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+            assert_eq!(v.by_ai, vec![false]);
         });
     }
 

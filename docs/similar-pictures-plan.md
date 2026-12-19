@@ -340,10 +340,11 @@ Where it differs from the plan above, the built version wins.
   default should be checked on one (burst shots especially), with the bench:
   `FERRY_AI_MODEL=… cargo run --release -p ferry-core --features ai --example
   similar_bench -- --dir DIR --ai 1 --show 50`.
-- **Not done yet:** the per-group reason ("Resized copy" against "Looks the same
-  (AI)"). `similar::is_copy` gives it. Also not done: a prompt in the finder to
-  download the model; instead, the chips' tooltip and the search's note send
-  the user to Settings > Media.
+- **Each group's reason:** a group with a picture that's no copy of any other
+  in it by their hashes (`similar::is_copy`) says "with crops or edits the AI
+  found" (`ai_found` in `dupes.rs`).
+- **No download prompt in the finder:** the AI chips' tooltip and the search's
+  note send the user to Settings > Media instead.
 - **The model file:** `dirs::data_local_dir()/ferry-files/models/`, or
   `FERRY_AI_MODEL` (tests, the bench). Settings > Media downloads it (with
   progress and Stop), shows its size, and removes it after asking. A damaged
@@ -440,9 +441,9 @@ second apart" when the user wants only true copies.
 4. _Done (above), but on a folder of projects, not of photos; a photo
    library is still to try._ **Measure** on a real photo folder; tune T and the decode path. **Ship
    stage 1.**
-5. **ferry-core `ai` feature:** candle, the model download and check,
+5. _Done._ **ferry-core `ai` feature:** candle, the model download and check,
    preprocessing, embedding, f16 cache, blocked neighbours.
-6. **Combine** with stage 1: the reason shown per group, the mirror and rotation
+6. _Done (As built, stage 2)._ **Combine** with stage 1: the reason shown per group, the mirror and rotation
    options, Settings > Media.
 7. **Tune** the threshold on the private pair set; measure CPU and Metal times.
    **Ship stage 2.**
