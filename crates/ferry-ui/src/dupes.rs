@@ -39,13 +39,17 @@ const CLOSENESS: [(&str, u32); 4] = [
 
 /// How alike the AI model must see two pictures that aren't copies by their hashes: label and
 /// likeness (cosine of their DINOv2 vectors, `similar::regroup_with`). Off, or without the model
-/// downloaded, the hashes alone group them.
-const LIKENESS: [(&str, Option<f32>); 4] = [
+/// downloaded, the hashes alone group them. Same photo takes the pairs from its likeness that
+/// are one photo (`similar::confirm_same`).
+const LIKENESS: [(&str, Option<f32>); 5] = [
     ("Off", None),
     ("Close", Some(0.97)),
     ("Alike", Some(similar::DEFAULT_LIKENESS)),
     ("Loose", Some(0.90)),
+    ("Same photo", Some(similar::SAME_FROM)),
 ];
+/// The index of Same photo in LIKENESS.
+const SAME_PHOTO: usize = 4;
 
 /// What the panel looks for.
 #[derive(Clone, Copy, PartialEq)]
@@ -65,6 +69,9 @@ struct Pictures {
     index: Vec<usize>,
     /// The pairs the AI model saw alike, from `similar::MIN_LIKENESS`.
     looks: Vec<similar::Look>,
+    /// The AI's pairs checked for one photo (`similar::confirm_same`), smaller index first, and
+    /// whether they are.
+    checked: HashMap<(usize, usize), bool>,
     /// Pictures listed, read or not.
     files: u32,
     unread: u32,
@@ -153,7 +160,24 @@ impl EventEmitter<DupesEvent> for DupesView {}
 /// The groups of a search's pictures at closeness `c` and likeness `l` (indexes into CLOSENESS
 /// and LIKENESS).
 fn groups_of(p: &Pictures, c: usize, l: usize) -> Vec<Vec<usize>> {
-    similar::regroup_with(&p.pc, &p.all, CLOSENESS[c].1, &p.looks, LIKENESS[l].1)
+    let bits = CLOSENESS[c].1;
+    if l == SAME_PHOTO {
+        let same: Vec<(usize, usize)> =
+            similar::ai_pairs(&p.all, bits, &p.looks, similar::SAME_FROM)
+                .into_iter()
+                .filter(|k| p.checked.get(k) == Some(&true))
+                .collect();
+        return similar::regroup_pairs(&p.pc, &p.all, bits, &same);
+    }
+    similar::regroup_with(&p.pc, &p.all, bits, &p.looks, LIKENESS[l].1)
+}
+
+/// The AI's pairs Same photo would join at closeness `c` that aren't checked yet.
+fn unchecked(p: &Pictures, c: usize) -> Vec<(usize, usize)> {
+    similar::ai_pairs(&p.all, CLOSENESS[c].1, &p.looks, similar::SAME_FROM)
+        .into_iter()
+        .filter(|k| !p.checked.contains_key(k))
+        .collect()
 }
 
 /// The copy to keep in a group: one on the computer, else the oldest. Similar pictures come
@@ -347,7 +371,14 @@ impl DupesView {
         self.regroup(cx);
     }
 
+    /// The groups again, at the closeness and likeness picked; at Same photo, then checks the
+    /// pairs it hasn't yet.
     fn regroup(&mut self, cx: &mut Context<Self>) {
+        self.regroup_only(cx);
+        self.confirm(cx);
+    }
+
+    fn regroup_only(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = &self.pictures {
             let groups = groups_of(p, self.closeness, self.likeness);
             let complete = self.found.as_ref().is_none_or(|d| d.complete);
@@ -363,6 +394,83 @@ impl DupesView {
             self.rows_again();
         }
         cx.notify();
+    }
+
+    /// At Same photo, checks the AI's pairs not checked yet for one photo, off the UI thread, and
+    /// groups again with those that are. Stopped, it keeps what it found; Same photo picked
+    /// again goes on.
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        if self.likeness != SAME_PHOTO || self.stop.is_some() {
+            return;
+        }
+        let Some(p) = &self.pictures else { return };
+        let todo = unchecked(p, self.closeness);
+        if todo.is_empty() {
+            return;
+        }
+        let mut devs = vec![];
+        for &i in &p.index {
+            match self.st.source(Some(&self.folders[i].0)) {
+                Ok(d) => devs.push((d, self.folders[i].1.clone())),
+                Err(e) => {
+                    self.note = Some((e, true));
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        let all = p.all.clone();
+        let asked = self.asked;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.stop = Some(stop.clone());
+        if let Ok(mut p) = self.progress.lock() {
+            *p = "Checking for the same photo…".into();
+        }
+        let progress = self.progress.clone();
+        cx.spawn(async move |this, cx| {
+            let pairs = todo.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    similar::confirm_same(&devs, &all, &pairs, &stop, |text| {
+                        if let Ok(mut p) = progress.lock() {
+                            *p = text;
+                        }
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.stop = None;
+                match done {
+                    Ok((same, whole)) => {
+                        let same: HashSet<(usize, usize)> = same.into_iter().collect();
+                        if let Some(p) = &mut this.pictures {
+                            for k in todo {
+                                let yes = same.contains(&k);
+                                if whole || yes {
+                                    p.checked.insert(k, yes);
+                                }
+                            }
+                        }
+                        if whole {
+                            // The closeness may have changed meanwhile: its pairs too.
+                            this.regroup(cx);
+                        } else {
+                            this.regroup_only(cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.note = Some((e, true));
+                        this.regroup_only(cx);
+                    }
+                }
+            });
+        })
+        .detach();
+        self.tick(cx);
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -385,6 +493,8 @@ impl DupesView {
                 }
             }
         }
+        // A check for the same photo may still run.
+        self.stop(cx);
         self.asked += 1;
         let asked = self.asked;
         let stop = Arc::new(AtomicBool::new(false));
@@ -475,6 +585,7 @@ impl DupesView {
                     pc,
                     index,
                     looks: done.looks,
+                    checked: HashMap::new(),
                     files: done.files,
                     unread: done.unread,
                     read: done.read,
@@ -488,6 +599,7 @@ impl DupesView {
                     this.note = Some((e, true));
                 }
                 this.take_pictures(p, &groups, done.complete);
+                this.confirm(cx);
                 cx.notify();
             });
         })
@@ -961,6 +1073,12 @@ impl DupesView {
                             .children(LIKENESS.iter().enumerate().map(|(i, (label, l))| {
                                 let tip = match l {
                                     None => "Group by the pictures' hashes alone".to_string(),
+                                    Some(_) if i == SAME_PHOTO && similar::have_model() => {
+                                        "Also pictures that are one photo: a crop, mirror, \
+                                         colour change or smaller copy, checked pixel for pixel. \
+                                         A small crop or a caption over it isn't caught"
+                                            .to_string()
+                                    }
                                     Some(l) if similar::have_model() => format!(
                                         "Also pictures the AI model sees {:.0}% alike: crops, \
                                          colour changes, retouches",
@@ -1174,7 +1292,7 @@ impl Render for DupesView {
                     .child(match (self.found.is_none() && !searching, self.look) {
                         (true, Look::Same) => "Pick the folders and the smallest size, then Find.",
                         (true, Look::Pictures) => {
-                            "Pick the folders and how close pictures must be, then Find. Mirrored or cropped copies aren't found yet."
+                            "Pick the folders and how close pictures must be, then Find. With the AI model, crops, mirrors and edits are found too."
                         }
                         _ => "",
                     })
@@ -1412,6 +1530,7 @@ mod tests {
                 pc,
                 index: vec![0],
                 looks: vec![],
+                checked: HashMap::new(),
                 files: 5,
                 unread: 0,
                 read: 5,
@@ -1473,6 +1592,32 @@ mod tests {
             v.set_likeness(1, cx);
             assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
             assert_eq!(v.by_ai, vec![false]);
+        });
+    }
+
+    #[gpui::test]
+    fn same_photo_joins_the_pairs_checked_to_be_one(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            if let Some(p) = &mut v.pictures {
+                // d is far from a by its hashes; the AI sees them 0.95 alike, but they aren't
+                // one photo.
+                p.looks = vec![(0, 3, 0.95)];
+                p.checked.insert((0, 3), false);
+            }
+            v.set_likeness(SAME_PHOTO, cx);
+            assert!(v.stop.is_none(), "nothing left to check");
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+            if let Some(p) = &mut v.pictures {
+                p.checked.insert((0, 3), true);
+            }
+            v.set_closeness(1, cx);
+            assert!(v.stop.is_none());
+            assert_eq!(
+                paths(v),
+                vec![vec!["/p/b.jpg", "/p/d.jpg", "/p/a.jpg", "/p/c.png"]]
+            );
+            assert_eq!(v.by_ai, vec![true]);
         });
     }
 

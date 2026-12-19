@@ -217,3 +217,7 @@ lopdf = { version = "0.47.0", default-features = false }
 tempfile = "3"
 # The fsd service test reads back the settings it writes for fsd.
 toml = "0.8"
+
+[[example]]
+name = "similar_pair"
+required-features = ["ai"]

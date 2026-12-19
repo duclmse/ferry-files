@@ -12,7 +12,7 @@ use candle_nn::{layer_norm, linear, LayerNorm, Linear, VarBuilder};
 
 /// The side of the square a picture is given at: 16×16 patches of 14.
 pub const SIDE: usize = 224;
-const PATCH: usize = 14;
+pub const PATCH: usize = 14;
 /// The model's own (config.json's `layer_norm_eps`).
 const EPS: f64 = 1e-6;
 /// Every DINOv2 size has heads of 64.
@@ -134,6 +134,18 @@ impl Dino {
     /// The CLS vectors of a batch of pictures, (n, 3, side, side) normalised as `pixels` makes
     /// them: (n, dim).
     pub fn embed(&self, xs: &Tensor) -> Result<Tensor> {
+        self.tokens(xs)?.narrow(1, 0, 1)?.squeeze(1)
+    }
+
+    /// The patches' vectors of a batch of pictures, row by row: (n, (side/14)², dim).
+    pub fn patch_vectors(&self, xs: &Tensor) -> Result<Tensor> {
+        let t = self.tokens(xs)?;
+        let n = t.dim(1)? - 1;
+        t.narrow(1, 1, n)
+    }
+
+    /// Every token after the last layer and its norm: CLS, then the patches.
+    fn tokens(&self, xs: &Tensor) -> Result<Tensor> {
         let (b, _, h, w) = xs.dims4()?;
         if h != self.side || w != self.side {
             candle_core::bail!("pictures of {w}×{h}, not {0}×{0}", self.side);
@@ -144,7 +156,7 @@ impl Dino {
         for l in &self.layers {
             x = l.forward(&x)?;
         }
-        self.norm.forward(&x)?.narrow(1, 0, 1)?.squeeze(1)
+        self.norm.forward(&x)
     }
 }
 

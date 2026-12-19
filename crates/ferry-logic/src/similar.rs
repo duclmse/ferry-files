@@ -2,6 +2,8 @@
 //! pixels, the pairs of hashes within a distance of each other (a BK-tree), and the groups those
 //! pairs make. Decoding and shrinking the pictures is ferry-core's (`ferry_core::similar`).
 
+pub mod align;
+
 /// Side of the gray square a hash is made from.
 pub const SIDE: usize = 32;
 

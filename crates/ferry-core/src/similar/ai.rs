@@ -183,6 +183,22 @@ impl Embedder {
         Ok(out.into_iter().map(unit).collect())
     }
 
+    /// The patch vectors of pictures made with `whole`: GRID² of DIM numbers each, row by row,
+    /// each of length 1.
+    pub fn patches(&self, inputs: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let run = || -> candle_core::Result<Vec<Vec<f32>>> {
+            let xs =
+                Tensor::from_vec(inputs.concat(), (inputs.len(), 3, SIDE, SIDE), &self.device)?;
+            let t = self.model.patch_vectors(&xs)?;
+            let t = t.broadcast_div(&t.sqr()?.sum_keepdim(2)?.sqrt()?.clamp(1e-6, f32::MAX)?)?;
+            t.flatten_from(1)?.to_vec2::<f32>()
+        };
+        run().map_err(|e| format!("The AI model failed: {e}."))
+    }
+
     /// `pairs`, on the model's device.
     pub fn pairs(&self, vectors: &[f32], min: f32) -> Result<Vec<Look>, String> {
         pairs(&self.device, vectors, min).map_err(|e| format!("Comparing pictures failed: {e}."))
@@ -207,19 +223,43 @@ pub fn input(img: &DynamicImage) -> Vec<f32> {
         ((w as f64 * s).round() as u32).max(side),
         ((h as f64 * s).round() as u32).max(side),
     );
-    let small = thumbs::resized(img, nw, nh);
-    let rgb = if small.color().has_alpha() {
-        let mut rgb = image::RgbImage::new(nw, nh);
-        for (o, p) in rgb.pixels_mut().zip(small.to_rgba8().pixels()) {
-            let a = p[3] as u32;
-            o.0 = [0, 1, 2].map(|c| ((p[c] as u32 * a + 255 * (255 - a)) / 255) as u8);
-        }
-        rgb
-    } else {
-        small.to_rgb8()
-    };
+    let rgb = on_white(&thumbs::resized(img, nw, nh));
     let crop = image::imageops::crop_imm(&rgb, (nw - side) / 2, (nh - side) / 2, side, side);
     dino::pixels(crop.to_image().as_raw(), SIDE)
+}
+
+/// Patches across and down in `whole`'s input.
+pub const GRID: usize = SIDE / dino::PATCH;
+
+/// Where patch `k` of `Embedder::patches` is, as fractions of its picture's width and height.
+pub fn point(k: usize) -> [f32; 2] {
+    let g = GRID as f32;
+    [((k % GRID) as f32 + 0.5) / g, ((k / GRID) as f32 + 0.5) / g]
+}
+
+/// The whole picture as the model takes it for its patches: stretched to SIDE×SIDE, so every
+/// part of it has patches, on white where it's transparent.
+pub fn whole(img: &DynamicImage) -> Vec<f32> {
+    let side = SIDE as u32;
+    let small = thumbs::resized(img, side, side);
+    let small = if small.width() != side || small.height() != side {
+        small.resize_exact(side, side, image::imageops::FilterType::Triangle)
+    } else {
+        small
+    };
+    dino::pixels(on_white(&small).as_raw(), SIDE)
+}
+
+fn on_white(img: &DynamicImage) -> image::RgbImage {
+    if !img.color().has_alpha() {
+        return img.to_rgb8();
+    }
+    let mut rgb = image::RgbImage::new(img.width(), img.height());
+    for (o, p) in rgb.pixels_mut().zip(img.to_rgba8().pixels()) {
+        let a = p[3] as u32;
+        o.0 = [0, 1, 2].map(|c| ((p[c] as u32 * a + 255 * (255 - a)) / 255) as u8);
+    }
+    rgb
 }
 
 /// A vector as the cache keeps it: half floats, little-endian (768 bytes).

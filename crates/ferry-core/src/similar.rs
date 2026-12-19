@@ -17,6 +17,8 @@ pub use ferry_logic::similar::{
 pub mod ai;
 #[cfg(feature = "ai")]
 pub mod dino;
+#[cfg(feature = "ai")]
+pub mod same;
 
 /// Stand-ins for a build without the AI model: no model loads, so the rest is never reached.
 #[cfg(not(feature = "ai"))]
@@ -123,6 +125,31 @@ pub fn have_model() -> bool {
     ai::have_model()
 }
 
+/// The likeness from which the AI's pairs are checked for one photo (`confirm_same`): the
+/// check, not the likeness, tells a crop from another shot, so it can start lower than grouping
+/// by likeness alone may.
+pub const SAME_FROM: f32 = 0.90;
+
+/// Which of `pairs` (indexes into `pictures`, found under `devs`) are one photo: a crop, mirror,
+/// colour change or smaller copy of the other, lined up on the AI model's patches and compared
+/// pixel for pixel (`same::confirm`). Each smaller index first. Says how far it is through
+/// `emit`; when stopped, returns the pairs found so far and false.
+pub fn confirm_same(
+    devs: &[(Arc<Device>, String)],
+    pictures: &[Picture],
+    pairs: &[(usize, usize)],
+    stop: &AtomicBool,
+    emit: impl Fn(String),
+) -> Result<(Vec<(usize, usize)>, bool), String> {
+    #[cfg(feature = "ai")]
+    return same::confirm(devs, pictures, pairs, stop, emit);
+    #[cfg(not(feature = "ai"))]
+    {
+        let _ = (devs, pictures, pairs, stop, emit);
+        Err("This copy of Ferry was built without the AI model.".into())
+    }
+}
+
 /// A picture looked at; `at` is the index of the folder it was found under.
 #[derive(Clone, Debug, Default)]
 pub struct Picture {
@@ -188,30 +215,48 @@ pub fn regroup_with(
     looks: &[Look],
     likeness: Option<f32>,
 ) -> Vec<Vec<usize>> {
+    let extra = likeness.map_or_else(Vec::new, |l| ai_pairs(pictures, closeness, looks, l));
+    regroup_pairs(pc, pictures, closeness, &extra)
+}
+
+/// The pairs of `looks` the AI model sees `likeness` alike or more that aren't copies by their
+/// hashes, without those of a picture alike to more than CROWD others: what `regroup_with` joins,
+/// and what `ai::confirm` checks. Each pair smaller index first.
+pub fn ai_pairs(
+    pictures: &[Picture],
+    closeness: u32,
+    looks: &[Look],
+    likeness: f32,
+) -> Vec<(usize, usize)> {
+    let near: Vec<(usize, usize)> = looks
+        .iter()
+        .filter(|l| l.2 >= likeness)
+        .map(|&(a, b, _)| ((a as usize).min(b as usize), (a as usize).max(b as usize)))
+        .filter(|&(a, b)| !is_copy(pictures, closeness, a, b))
+        .collect();
+    let mut count = vec![0usize; pictures.len()];
+    for &(a, b) in &near {
+        count[a] += 1;
+        count[b] += 1;
+    }
+    near.into_iter()
+        .filter(|&(a, b)| count[a] <= CROWD && count[b] <= CROWD)
+        .collect()
+}
+
+/// `regroup`, joining `extra` pairs (smaller index first) to the hashes'.
+pub fn regroup_pairs(
+    pc: &[bool],
+    pictures: &[Picture],
+    closeness: u32,
+    extra: &[(usize, usize)],
+) -> Vec<Vec<usize>> {
     let hashes: Vec<u64> = pictures.iter().map(|p| p.hash).collect();
     let fine = closeness * DETAIL_PER_BIT;
     let alike =
         |a: usize, b: usize| detail_distance(&pictures[a].detail, &pictures[b].detail) <= fine;
     let mut pairs = pairs_where(&hashes, closeness, alike);
-    let seen: HashSet<(usize, usize)> = match likeness {
-        Some(l) => {
-            let near: Vec<(usize, usize)> = looks
-                .iter()
-                .filter(|l2| l2.2 >= l)
-                .map(|&(a, b, _)| (a as usize, b as usize))
-                .filter(|&(a, b)| !is_copy(pictures, closeness, a, b))
-                .collect();
-            let mut count = vec![0usize; pictures.len()];
-            for &(a, b) in &near {
-                count[a] += 1;
-                count[b] += 1;
-            }
-            near.into_iter()
-                .filter(|&(a, b)| count[a] <= CROWD && count[b] <= CROWD)
-                .collect()
-        }
-        None => HashSet::new(),
-    };
+    let seen: HashSet<(usize, usize)> = extra.iter().copied().collect();
     pairs.extend(seen.iter().copied());
     pairs.sort_unstable();
     pairs.dedup();
@@ -271,7 +316,12 @@ pub fn gray(img: &DynamicImage) -> [u8; SIDE * SIDE] {
 
 /// The picture in `data`, a file named `name`: decoded (a JPEG at down to 1/8 of its size, which
 /// is plenty for 32×32) and upright, with its whole size, upright too.
-fn decode(name: &str, data: &[u8], native: Option<&Path>) -> Option<(DynamicImage, u32, u32)> {
+fn decode(
+    name: &str,
+    data: &[u8],
+    native: Option<&Path>,
+    at: u16,
+) -> Option<(DynamicImage, u32, u32)> {
     let e = ext(name);
     if HEIF.contains(&e.as_str()) {
         let photo = match native {
@@ -285,7 +335,11 @@ fn decode(name: &str, data: &[u8], native: Option<&Path>) -> Option<(DynamicImag
     }
     let o = thumbs::orientation(data);
     let small = matches!(e.as_str(), "jpg" | "jpeg")
-        .then(|| std::panic::catch_unwind(|| jpeg_small(data)).ok().flatten())
+        .then(|| {
+            std::panic::catch_unwind(|| jpeg_small(data, at))
+                .ok()
+                .flatten()
+        })
         .flatten();
     let (img, w, h) = match small {
         Some(x) => x,
@@ -301,13 +355,13 @@ fn decode(name: &str, data: &[u8], native: Option<&Path>) -> Option<(DynamicImag
 
 /// A JPEG decoded at the smallest of 1/8, 1/4, 1/2 or whole that is still 256 pixels across, and
 /// its whole size. None for what jpeg-decoder can't read, which the image crate then tries.
-fn jpeg_small(data: &[u8]) -> Option<(DynamicImage, u32, u32)> {
+fn jpeg_small(data: &[u8], at: u16) -> Option<(DynamicImage, u32, u32)> {
     use jpeg_decoder::{Decoder, PixelFormat};
     let mut d = Decoder::new(data);
     d.read_info().ok()?;
     let whole = d.info()?;
     let (w, h) = (whole.width as u32, whole.height as u32);
-    d.scale(256, 256).ok()?;
+    d.scale(at, at).ok()?;
     let px = d.decode().ok()?;
     let info = d.info()?;
     let (sw, sh) = (info.width as u32, info.height as u32);
@@ -360,8 +414,27 @@ fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
         Some(_) if HEIF.contains(&ext(&e.name).as_str()) => Vec::new(),
         _ => dev.read(&e.path).ok()?.0,
     };
-    let (img, w, h) = decode(&e.name, &data, native.as_deref())?;
+    let (img, w, h) = decode(&e.name, &data, native.as_deref(), 256)?;
     Some(hashes(&img, w, h, ai))
+}
+
+/// The picture of `p` (found under `dev`) decoded and upright, `short` pixels or more on its
+/// short side where the file has them (a JPEG's is decoded at the smallest scale that does):
+/// for `ai::confirm`, which lines pictures up finer than a hash does.
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
+fn picture(dev: &Device, p: &Picture, short: u16) -> Option<DynamicImage> {
+    if p.size > MAX_SOURCE {
+        return None;
+    }
+    let native = (dev.kind() == "pc").then(|| crate::platform::native(&p.path));
+    let data = match &native {
+        Some(_) if HEIF.contains(&ext(&p.name).as_str()) => Vec::new(),
+        _ => dev.read(&p.path).ok()?.0,
+    };
+    // `scale` makes the long side at least this; the short one is what's wanted.
+    let (w, h) = (p.w.max(1), p.h.max(1));
+    let at = (short as u32 * w.max(h) / w.min(h)).min(u16::MAX as u32) as u16;
+    decode(&p.name, &data, native.as_deref(), at).map(|d| d.0)
 }
 
 /// Hashes already made, in SQLite beside the thumbnails: safe to delete.
@@ -1105,6 +1178,29 @@ mod tests {
         let pc = [true];
         let by_hash = regroup(&pc, &r.pictures, DEFAULT_CLOSENESS);
         assert!(by_hash.iter().all(|g| g.len() < 5), "{by_hash:?}");
+
+        // Stage 3: which of the AI's pairs are one photo. The stamp hides too much of the
+        // original; the crop shows little of it, so to the crop it's one photo.
+        let pairs = ai_pairs(&r.pictures, DEFAULT_CLOSENESS, &r.looks, 0.90);
+        let (same, all) = same::confirm(&devs, &r.pictures, &pairs, &stop, |_| {}).unwrap();
+        assert!(all);
+        let mut same: Vec<String> = same
+            .iter()
+            .map(|&(a, b)| {
+                let mut p = [name(a as u32), name(b as u32)];
+                p.sort();
+                p.join(" ")
+            })
+            .collect();
+        same.sort();
+        for want in ["crop.jpg original.jpg", "mirrored.jpg original.jpg"] {
+            assert!(same.iter().any(|s| s == want), "{want}: {same:?}");
+        }
+        assert!(
+            same.iter()
+                .all(|s| s != "original.jpg stamped.jpg" && !s.contains("other")),
+            "{same:?}"
+        );
 
         // Again: every vector from the cache.
         let again = find_with(&devs, false, DEFAULT_CLOSENESS, true, &cache, &stop, |_| {});

@@ -403,19 +403,79 @@ If base is offered:
 
 ---
 
-## Stage 3 (optional): confirming a match by its points
+## Stage 3: confirming a match is one photo
 
-This is only needed if stage 2 groups "two photos of the same thing, taken a
-second apart" when the user wants only true copies.
+Stage 2 also groups two photos of one thing taken a moment apart, or two
+renders of one product, when the user wants only copies.
 
-- For each pair stage 2 found, find keypoints in both pictures, match them, and
-  fit a transform with RANSAC. Many matches that agree on one transform means
-  the same photo (cropped, scaled or mirrored). Few means a different photo.
+- For each pair stage 2 found, match points in both pictures and fit one
+  transform. Many matches that agree on one transform mean the same photo
+  (cropped, scaled or mirrored); few mean a different photo.
 - **Options:** rust-cv's `akaze` and `cv` crates, or `imageproc`'s corners with
-  BRIEF descriptors. _To check:_ how mature and fast they are. If none is good
-  enough, match DINOv2's own patch tokens between the two pictures instead, with
-  no new dependency.
-- In the UI it's a third closeness setting: **Exact copies only**.
+  BRIEF descriptors; or DINOv2's own patch tokens, with no new dependency.
+- In the UI it's another choice beside the AI ones: **Same photo**.
+
+### As built (stage 3)
+
+Where it differs from the plan above, the built version wins.
+
+- **Points: DINOv2's patches,** with no new dependency. The whole picture is
+  stretched to 224×224 (`ai::whole`), which gives 16×16 patch vectors of 384
+  numbers (`Embedder::patches`). Patches that are each other's best match, with a
+  cosine of 0.5 or more, are paired (`align::mutual_matches`).
+- **Fit:** an axis-aligned scale and shift, mirrored or not, from every two
+  matches, scored by how many matches it puts within one patch, then refined by
+  least squares (`align::fits`, in ferry-logic). The patches remember where in
+  the picture they are, so "nothing moved" often scores well even for a crop.
+  So the four best distinct fits are each tried, and the pixels decide.
+- **The pixels decide, not the hashes.** The pHash and detail hash of the two
+  lined-up parts were 30–46 detail bits apart even on clean crops, so they were
+  dropped. Instead:
+  1. The fit must keep the pictures' shape (the two stretches, in pixels, within
+     10% of each other) and show at least a tenth of each.
+  2. Both parts lose 8% on each side (`INSET`), as the fit is only good to a
+     patch.
+  3. The part of the second is moved and stretched until it best matches the
+     first (`align::register`: coordinate descent on its middle, width and
+     height). This is done first on 32×32 grays, from five starting scales, and
+     then on 64×64. Each grid point is the mean of 3×3 samples. The pictures are
+     grays 512 px on the long side, read at a 640 px short side.
+  4. The verdict is the correlation of the 64×64 parts after each point loses
+     the mean of the 5×5 around it, so edges and texture count, not colour or
+     light. One photo is 0.98 or more (`same::SAME`).
+- **Measured** (`examples/similar_pair.rs`, three city photos and real pairs):
+
+  | Pair | Likeness |
+  | --- | --- |
+  | crops to 80% and 60%, corner crop 70% | 0.994–0.998 |
+  | mirrored, mirrored crop 75% | 0.997–1.000 |
+  | saturation +40%, brighter | 0.998–1.000 |
+  | half size at JPEG 40; crop 85% at JPEG 50 | 0.997–1.000 |
+  | crop 90% squashed 5% | 0.998–0.999 |
+  | crop 40% | 0.45–0.94 (missed) |
+  | a caption stamped across a fifth of it | 0.69–0.80 (missed) |
+  | a game's raw and processed textures | 0.999 (an edit: joined) |
+  | a product photo in another colour | 0.980 (borderline) |
+  | one app's screen in two languages | 0.94–0.97 |
+  | a table in wood and in metal, rendered alike | 0.89 |
+  | other product renders, other slides | 0.39–0.85 |
+  | two shots of one street | 0.18 |
+
+  Leaving out the points that differ most (a trimmed correlation) would catch
+  the stamp, but lifted the table to 0.95 and the screens to 0.99, so it isn't
+  used.
+- **Speed:** 20–140 ms a pair on an M-series Mac in release, most of it the
+  registration. Each picture is read and given to the model once, 32 at a time,
+  and let go after its last pair (`same::confirm`).
+- **In the panel:** the AI chips gain **Same photo**. It takes the AI's pairs from
+  0.90 (`SAME_FROM`), after the crowd rule (`similar::ai_pairs`), checks them with
+  progress and Stop, and groups by the hashes plus the pairs that are one photo.
+  Results are kept per pair for the search, so another closeness checks only
+  new pairs, and Same photo picked again after Stop goes on.
+- **Tests:** a mirrored crop with made-up patch vectors is one photo, and the
+  same patches over another picture aren't (`same.rs`). With the model
+  (`the_ai_model_…`, ignored), the crop and the mirror are confirmed, and the
+  stamped copy and the striped picture are not.
 
 ---
 
@@ -447,7 +507,7 @@ second apart" when the user wants only true copies.
    options, Settings > Media.
 7. **Tune** the threshold on the private pair set; measure CPU and Metal times.
    **Ship stage 2.**
-8. Stage 3, then fsd, if wanted.
+8. _Done (As built, stage 3)._ Stage 3. Then fsd, if wanted.
 
 Checks for each step: `cargo fmt` in the root and in ferry-ui; clippy clean for
 ferry-core with and without `ai`; ferry-ui with default and
