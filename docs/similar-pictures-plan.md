@@ -27,18 +27,17 @@ Everything runs on this computer. No picture leaves it.
    `preview::thumbs::{orientation, upright}`, and `heif_still` for HEIF with
    libav.
 2. Make it gray and shrink it to 32×32 with `fast_image_resize`, as the
-   thumbnails are shrunk. A transparent picture is put on white first: an
-   icon's transparent pixels are black, mostly, and without the white every
-   icon hashed alike.
+   thumbnails are shrunk. A transparent picture is put on white first: an icon's
+   transparent pixels are black, mostly, and without the white every icon hashed
+   alike.
 3. **pHash**: take a 2-D DCT of the 32×32. Keep the top-left 8×8 low
    frequencies, leaving out the first (DC) one. Each bit is 1 when its
    coefficient is above the median. That gives 64 bits. pHash stands up to
    brightness, contrast and compression changes better than dHash, at about the
    same cost.
-4. A finer hash, `detail`, the same way from the 16×16 lowest frequencies:
-   256 bits. Measured on 2,849 real pictures (below), pHash alone takes pages of
-   one document and screens of one app for copies; the finer bits tell them
-   apart.
+4. A finer hash, `detail`, the same way from the 16×16 lowest frequencies: 256
+   bits. Measured on 2,849 real pictures (below), pHash alone takes pages of one
+   document and screens of one app for copies; the finer bits tell them apart.
 5. Two pictures are similar when their hashes differ in at most **T** bits
    (Hamming distance) and their finer hashes in at most **4T** of 256. The
    default T is 4; the closeness choices are 2, 4, 8 and 12.
@@ -87,12 +86,12 @@ other modules do.
 
 - **Computer:** decode on every core, up to 8 threads. `image` 0.25 (zune-jpeg)
   can't decode a JPEG at reduced size, so JPEGs go through `jpeg-decoder`
-  (`Decoder::scale`), at the smallest of 1/8, 1/4, 1/2 or whole that's still
-  256 px across; what it can't read (CMYK, 16-bit gray) goes to `image`.
-  Measured on generated 12 MP JPEGs, one thread: a full decode and the 1/8
-  decode take about the same 42 ms, but the 32×32 shrink starts from 504×378
-  instead of 4032×3024 and a thread holds 0.6 MB instead of 36 MB. With 8
-  threads it went from 11.8 to 7.1 ms a picture.
+  (`Decoder::scale`), at the smallest of 1/8, 1/4, 1/2 or whole that's still 256
+  px across; what it can't read (CMYK, 16-bit gray) goes to `image`. Measured on
+  generated 12 MP JPEGs, one thread: a full decode and the 1/8 decode take about
+  the same 42 ms, but the 32×32 shrink starts from 504×378 instead of 4032×3024
+  and a thread holds 0.6 MB instead of 36 MB. With 8 threads it went from 11.8
+  to 7.1 ms a picture.
 - **Phones and servers:** read one file at a time, as `dupes` does. Reading the
   whole file is the main cost, so there are two speed-ups:
   - The thumbnail cache (`thumbs::cached`): if a thumbnail of the file exists
@@ -113,8 +112,8 @@ other modules do.
   `pictures(src TEXT, path TEXT, size INT, mtime INT, w INT, h INT, phash INT, detail BLOB, how TEXT, used INT, PRIMARY KEY(src, path))`
   (stage 2 adds `emb BLOB, model TEXT`). `how` names how the hashes were made
   (`phash-3`): a row of another is read again. A table without `detail` is
-  dropped and made again.
-  `src` is the same key as the thumbnails' ("pc" or the device's name).
+  dropped and made again. `src` is the same key as the thumbnails' ("pc" or the
+  device's name).
 - A row counts only when its size and mtime still match. Otherwise the picture
   is hashed again.
 - Rows for files that have gone are dropped when a search over their folder
@@ -126,14 +125,14 @@ other modules do.
 
 - A segmented switch at the top: **Same content** | **Similar pictures**.
 - In Similar pictures mode:
-  - **Closeness** chips, Strict (2), Close (4), Loose (8) and Looser (12), set T;
-    each one's tooltip gives its bits. Changing it regroups from the hashes
+  - **Closeness** chips, Strict (2), Close (4), Loose (8) and Looser (12), set
+    T; each one's tooltip gives its bits. Changing it regroups from the hashes
     already found, with nothing read again, and unticks pictures no longer in a
     group.
   - Each group is a row of thumbnail tiles, each with its check box, name,
     dimensions, size, its folder when there are several, and a button that shows
-    it in its folder. Thumbnails come from the pane's cache (4 made at a time,
-    a phone's only when its thumbnails are on) and are freed with the panel.
+    it in its folder. Thumbnails come from the pane's cache (4 made at a time, a
+    phone's only when its thumbnails are on) and are freed with the panel.
   - The keeper (the first) has a "Keep" badge while it's unticked.
   - "Keep one in each group", "Delete…" and the confirmation work as now.
     Deletes go through the existing `delete_now` path: the Trash on the
@@ -146,8 +145,8 @@ other modules do.
 
 - **ferry-logic:**
   - `phash` of a known 32×32 gives a known hash.
-  - Brightness +10% changes at most 4 bits; an inverted picture changes
-    nearly all of them (56 or more).
+  - Brightness +10% changes at most 4 bits; an inverted picture changes nearly
+    all of them (56 or more).
   - BK-tree lookups match a brute-force check on 10,000 random hashes.
   - The group split stops a chain from merging.
   - Pages of text with one layout are far apart in their finer hash.
@@ -165,36 +164,35 @@ other modules do.
 
 - **ferry-ui:** switching mode, moving the slider regroups without a search,
   "Keep one" ticks the right ones.
-- **Timing:** `cargo run --release -p ferry-core --example similar_bench`
-  makes 300 12 MP JPEGs in a scratch folder (one in ten a half-size copy) and
-  searches them twice; `--dir PATH` reads a real folder instead, `--show N`
-  lists the groups with each picture's two distances.
+- **Timing:** `cargo run --release -p ferry-core --example similar_bench` makes
+  300 12 MP JPEGs in a scratch folder (one in ten a half-size copy) and searches
+  them twice; `--dir PATH` reads a real folder instead, `--show N` lists the
+  groups with each picture's two distances.
 
 ### Measured (stage 1)
 
 On an M-series Mac with 6 performance and 2 efficiency cores:
 
-- 300 generated 12 MP JPEGs: 2.1 s cold (7.1 ms a picture), 0.01 s warm, the
-  30 copies found and nothing else. 10,000 photos would take about 70 s cold.
+- 300 generated 12 MP JPEGs: 2.1 s cold (7.1 ms a picture), 0.01 s warm, the 30
+  copies found and nothing else. 10,000 photos would take about 70 s cold.
 - A folder of projects, 2,849 pictures (PNG mostly, icons, screenshots, scans,
   photos): 30 s cold, 27 s warm. Without fsd the walk is the time, not the
   hashing.
 
 What the distances were there (pHash of 64, then finer of 256):
 
-| Pictures                              | pHash | finer   |
-| ------------------------------------- | ----- | ------- |
-| one copy resized or in another format | 0–2   | 0–2     |
-| an icon shrunk to 96–180 px           | 0–2   | 4–14    |
-| other screens of one app              | 0–6   | 8–28    |
-| other pages of one document           | 2–8   | 30–60   |
-| unrelated                             | ~32   | ~128    |
+| Pictures                              | pHash | finer |
+| ------------------------------------- | ----- | ----- |
+| one copy resized or in another format | 0–2   | 0–2   |
+| an icon shrunk to 96–180 px           | 0–2   | 4–14  |
+| other screens of one app              | 0–6   | 8–28  |
+| other pages of one document           | 2–8   | 30–60 |
+| unrelated                             | ~32   | ~128  |
 
-With pHash alone at T = 8 there were 265 groups, the biggest 57 pages of
-text; at T = 4 still a group of 33 pages. With the finer hash and T = 4 there
-are 196 groups, the biggest the 17 sizes of one app icon, and no document or
-screenshot groups. Loose (8) brings some screens of one app back, Looser (12)
-the pages.
+With pHash alone at T = 8 there were 265 groups, the biggest 57 pages of text;
+at T = 4 still a group of 33 pages. With the finer hash and T = 4 there are 196
+groups, the biggest the 17 sizes of one app icon, and no document or screenshot
+groups. Loose (8) brings some screens of one app back, Looser (12) the pages.
 
 ---
 
@@ -297,51 +295,51 @@ they are, or with a documented conversion.
 
 Where it differs from the plan above, the built version wins.
 
-- **Model:** `facebook/dinov2-small` at revision `ed25f3a3`, Apache-2.0; 88,249,960
-  bytes, SHA-256 pinned in `similar/ai.rs`. Its safetensors use transformers'
-  tensor names, so `similar/dino.rs` is our own forward pass on `candle-core` and
-  `candle-nn` (no `candle-transformers`). It differs from candle-transformers'
-  `dinov2` in two ways: eps 1e-6 and the exact (erf) GELU. With those two set
-  as candle's are, the outputs matched candle's on the same weights (largest
-  difference 0). The 37×37 position table is resized to 16×16 once, at load,
-  bicubic as PyTorch does it.
+- **Model:** `facebook/dinov2-small` at revision `ed25f3a3`, Apache-2.0;
+  88,249,960 bytes, SHA-256 pinned in `similar/ai.rs`. Its safetensors use
+  transformers' tensor names, so `similar/dino.rs` is our own forward pass on
+  `candle-core` and `candle-nn` (no `candle-transformers`). It differs from
+  candle-transformers' `dinov2` in two ways: eps 1e-6 and the exact (erf) GELU.
+  With those two set as candle's are, the outputs matched candle's on the same
+  weights (largest difference 0). The 37×37 position table is resized to 16×16
+  once, at load, bicubic as PyTorch does it.
 - **Input:** short side to 256 (Lanczos3, `thumbs::resized`), centre crop 224,
-  alpha over white, ImageNet mean/std. The output is the CLS token after the last
-  norm, L2-normalised.
+  alpha over white, ImageNet mean/std. The output is the CLS token after the
+  last norm, L2-normalised.
 - **Mirrors: no flip embedding.** DINOv2 already sees a mirrored photo 0.96
-  alike, so step 3's option was dropped. Rotations without an EXIF tag are
-  still left out: a 90° turn is 0.39.
+  alike, so step 3's option was dropped. Rotations without an EXIF tag are still
+  left out: a 90° turn is 0.39.
 - **Measured on real city photos** (likeness to the original): crop 80% 0.94,
   crop 60% 0.91, corner crop 70% 0.81, mirrored 0.96, +40% saturation 0.999,
   text stamped 0.995, 320 px copy 0.99. Other photos of the same city:
   0.14–0.31.
 - **Speed** (M-series Mac, batches of 16): Metal 25 ms a picture, CPU 62 ms; the
-  model loads in about 60 ms. 2,849 pictures took 113 s cold (decoding
-  included) and 27 s with the cache.
+  model loads in about 60 ms. 2,849 pictures took 113 s cold (decoding included)
+  and 27 s with the cache.
 - **Pairs:** blocked matmul (tiles of 2,048, upper triangle), kept from 0.80
   (`Likeness::min`) in `Similar::looks`, so the AI chips regroup without the
   model. They're kept in memory, never in the cache.
-- **Crowds.** On screenshots, diagrams and document pages, the model sees what
-  a picture shows, not its text:
+- **Crowds.** On screenshots, diagrams and document pages, the model sees what a
+  picture shows, not its text:
   - two pages of one document are 0.98–0.998 alike;
   - any two dialog windows are about 0.95.
 
   Without a guard, a folder of 2,849 such pictures made a group of 282 at 0.90.
-  So an AI pair counts only when neither picture has more than `CROWD` (4)
-  pairs at that likeness that aren't copies by their hashes. A copy or an edit
-  stands out from a picture's other neighbours; a page among its book's
-  doesn't. With the guard there, the biggest group was 17, made by the hashes.
+  So an AI pair counts only when neither picture has more than `CROWD` (4) pairs
+  at that likeness that aren't copies by their hashes. A copy or an edit stands
+  out from a picture's other neighbours; a page among its book's doesn't. With
+  the guard there, the biggest group was 17, made by the hashes.
+
 - **Default likeness 0.94** (`Likeness::alike`), with chips Off / Close 0.97 /
   Alike 0.94 / Loose 0.90 beside the closeness ones. At 0.90–0.92 that folder
-  still grouped diagrams that look alike (0.92). At 0.94 and above, what was left
-  was mostly real edits: a game's raw and processed textures, a product photo
-  in another colour (0.957), app screenshots in two languages.
+  still grouped diagrams that look alike (0.92). At 0.94 and above, what was
+  left was mostly real edits: a game's raw and processed textures, a product
+  photo in another colour (0.957), app screenshots in two languages.
 - **Not yet measured on a photo library:** there was none on the test Mac. The
   default should be checked on one (burst shots especially), with the bench:
-  `FERRY_AI_MODEL=… cargo run --release -p ferry-core --features ai --example
-  similar_bench -- --dir DIR --ai 1 --show 50`.
-- **Each group's reason:** a group with a picture that's no copy of any other
-  in it by their hashes (`similar::is_copy`) says "with crops or edits the AI
+  `FERRY_AI_MODEL=… cargo run --release -p ferry-core --features ai --example similar_bench -- --dir DIR --ai 1 --show 50`.
+- **Each group's reason:** a group with a picture that's no copy of any other in
+  it by their hashes (`similar::is_copy`) says "with crops or edits the AI
   found" (`ai_found` in `dupes.rs`).
 - **No download prompt in the finder:** the AI chips' tooltip and the search's
   note send the user to Settings > Media instead.
@@ -364,8 +362,8 @@ Where it differs from the plan above, the built version wins.
 and giant aren't worth it here. The figures below come from the DINOv2 paper and
 the model cards; none of them has been measured on our machines.
 
-| Model                  | Parameters | Numbers per picture | Weights (fp32) | Cost against small |
-| ---------------------- | ---------- | ------------------- | -------------- | ------------------ |
+| Model                   | Parameters | Numbers per picture | Weights (fp32) | Cost against small |
+| ----------------------- | ---------- | ------------------- | -------------- | ------------------ |
 | ViT-S/14 `dinov2-small` | 21M        | 384                 | ~88 MB         | 1×                 |
 | ViT-B/14 `dinov2-base`  | 86M        | 768                 | ~350 MB        | ~4×                |
 | ViT-L/14 `dinov2-large` | 300M       | 1024                | ~1.2 GB        | ~13×               |
@@ -375,16 +373,16 @@ the model cards; none of them has been measured on our machines.
   alike) are what this mode is for, and small finds them well: the pictures are
   nearly the same, so the model only has to see past edits. Base adds little
   there, for 4× the time and the download.
-- **Similar scenes** (other shots of one place or thing, another angle, a
-  moment later) are where base is better: it ranks "the same scene" above "the
-  same kind of scene" more reliably.
+- **Similar scenes** (other shots of one place or thing, another angle, a moment
+  later) are where base is better: it ranks "the same scene" above "the same
+  kind of scene" more reliably.
 - Offer base when the user wants similar shots grouped and not only copies, and
   when there's a GPU (Metal through candle): on the CPU alone, 4× small's time
   makes the first scan of a big library take hours. The embeddings are cached,
   so only the first scan pays.
-- Large and giant cost 13–50× the time and gigabytes of download for a gain
-  in duplicate matching that's hard to see. They suit a server's photo search,
-  not a file manager's.
+- Large and giant cost 13–50× the time and gigabytes of download for a gain in
+  duplicate matching that's hard to see. They suit a server's photo search, not
+  a file manager's.
 
 #### As built: base offered
 
@@ -413,17 +411,29 @@ the model cards; none of them has been measured on our machines.
 - **Speed** (M-series Mac, Metal, 1600×1200 JPEGs, decoding included): small
   26.9 ms a picture, base 60.8 ms, so 2.3× rather than 4×.
 - **To do on real photos:** whether base groups other shots of one scene better,
-  and its own levels. Measure with `similar_bench --dir PATH --ai base --looks
-  A:B` against `--ai small`.
+  and its own levels. Measure with
+  `similar_bench --dir PATH --ai base --looks A:B` against `--ai small`.
 - `facebook/dinov2-with-registers-*` give cleaner features for the same cost.
-  _To check:_ whether `dino.rs` loads them.
+  Checked (small's header and config, not run): `dino.rs` doesn't load them as
+  it is. The tensor names are the same, plus `embeddings.register_tokens`
+  (1×4×dim), so two changes would be needed:
+  - the 4 register tokens go in after the CLS once the positions are added (they
+    get no position), and the patches start after them (`patch_vectors`);
+  - the config asks for `interpolate_antialias` and `interpolate_offset` 0.0,
+    where plain DINOv2's resize of the position table has no antialiasing
+    (`positions_for`). Shrinking 37×37 to 16×16 with antialiasing is another
+    filter, so it'd need checking against transformers' output, which needs
+    PyTorch (not on this Mac).
+
+  Worth it only if real photos show base or small falling short; until then it
+  stays out.
 
 ---
 
 ## Stage 3: confirming a match is one photo
 
-Stage 2 also groups two photos of one thing taken a moment apart, or two
-renders of one product, when the user wants only copies.
+Stage 2 also groups two photos of one thing taken a moment apart, or two renders
+of one product, when the user wants only copies.
 
 - For each pair stage 2 found, match points in both pictures and fit one
   transform. Many matches that agree on one transform mean the same photo
@@ -438,13 +448,13 @@ Where it differs from the plan above, the built version wins.
 
 - **Points: DINOv2's patches,** with no new dependency. The whole picture is
   stretched to 224×224 (`ai::whole`), which gives 16×16 patch vectors of 384
-  numbers (`Embedder::patches`). Patches that are each other's best match, with a
-  cosine of 0.5 or more, are paired (`align::mutual_matches`).
+  numbers (`Embedder::patches`). Patches that are each other's best match, with
+  a cosine of 0.5 or more, are paired (`align::mutual_matches`).
 - **Fit:** an axis-aligned scale and shift, mirrored or not, from every two
   matches, scored by how many matches it puts within one patch, then refined by
   least squares (`align::fits`, in ferry-logic). The patches remember where in
-  the picture they are, so "nothing moved" often scores well even for a crop.
-  So the four best distinct fits are each tried, and the pixels decide.
+  the picture they are, so "nothing moved" often scores well even for a crop. So
+  the four best distinct fits are each tried, and the pixels decide.
 - **The pixels decide, not the hashes.** The pHash and detail hash of the two
   lined-up parts were 30–46 detail bits apart even on clean crops, so they were
   dropped. Instead:
@@ -462,33 +472,35 @@ Where it differs from the plan above, the built version wins.
      light. One photo is 0.98 or more (`same::SAME`).
 - **Measured** (`examples/similar_pair.rs`, three city photos and real pairs):
 
-  | Pair | Likeness |
-  | --- | --- |
-  | crops to 80% and 60%, corner crop 70% | 0.994–0.998 |
-  | mirrored, mirrored crop 75% | 0.997–1.000 |
-  | saturation +40%, brighter | 0.998–1.000 |
-  | half size at JPEG 40; crop 85% at JPEG 50 | 0.997–1.000 |
-  | crop 90% squashed 5% | 0.998–0.999 |
-  | crop 40% | 0.45–0.94 (missed) |
-  | a caption stamped across a fifth of it | 0.69–0.80 (missed) |
-  | a game's raw and processed textures | 0.999 (an edit: joined) |
-  | a product photo in another colour | 0.980 (borderline) |
-  | one app's screen in two languages | 0.94–0.97 |
-  | a table in wood and in metal, rendered alike | 0.89 |
-  | other product renders, other slides | 0.39–0.85 |
-  | two shots of one street | 0.18 |
+  | Pair                                         | Likeness                |
+  | -------------------------------------------- | ----------------------- |
+  | crops to 80% and 60%, corner crop 70%        | 0.994–0.998             |
+  | mirrored, mirrored crop 75%                  | 0.997–1.000             |
+  | saturation +40%, brighter                    | 0.998–1.000             |
+  | half size at JPEG 40; crop 85% at JPEG 50    | 0.997–1.000             |
+  | crop 90% squashed 5%                         | 0.998–0.999             |
+  | crop 40%                                     | 0.45–0.94 (missed)      |
+  | a caption stamped across a fifth of it       | 0.69–0.80 (missed)      |
+  | a game's raw and processed textures          | 0.999 (an edit: joined) |
+  | a product photo in another colour            | 0.980 (borderline)      |
+  | one app's screen in two languages            | 0.94–0.97               |
+  | a table in wood and in metal, rendered alike | 0.89                    |
+  | other product renders, other slides          | 0.39–0.85               |
+  | two shots of one street                      | 0.18                    |
 
   Leaving out the points that differ most (a trimmed correlation) would catch
   the stamp, but lifted the table to 0.95 and the screens to 0.99, so it isn't
   used.
+
 - **Speed:** 20–140 ms a pair on an M-series Mac in release, most of it the
   registration. Each picture is read and given to the model once, 32 at a time,
   and let go after its last pair (`same::confirm`).
-- **In the panel:** the AI chips gain **Same photo**. It takes the AI's pairs from
-  0.90 (`Likeness::same_from`), after the crowd rule (`similar::ai_pairs`), checks them with
-  progress and Stop, and groups by the hashes plus the pairs that are one photo.
-  Results are kept per pair for the search, so another closeness checks only
-  new pairs, and Same photo picked again after Stop goes on.
+- **In the panel:** the AI chips gain **Same photo**. It takes the AI's pairs
+  from 0.90 (`Likeness::same_from`), after the crowd rule (`similar::ai_pairs`),
+  checks them with progress and Stop, and groups by the hashes plus the pairs
+  that are one photo. Results are kept per pair for the search, so another
+  closeness checks only new pairs, and Same photo picked again after Stop goes
+  on.
 - **Tests:** a mirrored crop with made-up patch vectors is one photo, and the
   same patches over another picture aren't (`same.rs`). With the model
   (`the_ai_model_…`, ignored), the crop and the mirror are confirmed, and the
@@ -498,8 +510,8 @@ Where it differs from the plan above, the built version wins.
 
 ## fsd: thumbnails now, hashes later
 
-A server's pictures are what this is for: today Ferry reads each whole photo over
-the network to hash it (or its own cached thumbnail, when it has one).
+A server's pictures are what this is for: today Ferry reads each whole photo
+over the network to hash it (or its own cached thumbnail, when it has one).
 
 ### Step A: thumbnails over gRPC (done)
 
@@ -510,9 +522,9 @@ the network to hash it (or its own cached thumbnail, when it has one).
   answers UNIMPLEMENTED.
 - `/fs/thumb` now turns pictures upright too: it used to send a photo taken on
   its side lying down, since the thumbnail is encoded again without the EXIF.
-- Ferry hashes a server's picture from that thumbnail, as it already does from its
-  own cached ones; the pane's thumbnails of a server's files use it too. RAW and
-  HEIF, which fsd doesn't decode, are still read.
+- Ferry hashes a server's picture from that thumbnail, as it already does from
+  its own cached ones; the pane's thumbnails of a server's files use it too. RAW
+  and HEIF, which fsd doesn't decode, are still read.
 
 ### Step B: fsd computes the hashes, keeping none in memory (done)
 
@@ -520,49 +532,51 @@ the network to hash it (or its own cached thumbnail, when it has one).
   indexing: no background CPU on a NAS, and nothing added to the memory store or
   its entries. Its memory grows by the pictures being decoded at the time, no
   more.
-- **Kept on disk, not in memory.** Ferry keeps every hash in its SQLite cache, keyed
-  by server, path, size and modified time, so a second search asks fsd only for
-  pictures that are new or changed. fsd keeps the hashes it made too, for a second
-  client or one whose cache was cleared: `data_dir/picture_hashes.sqlite`
-  (`api/files/hash_store.rs`), one row per path with its inode, size, modified time
-  (nanoseconds) and `HOW`, used only while size, time and `HOW` match. SQLite's page
-  cache is held at 2 MB, and a row is read when its picture is asked for, so fsd's
-  memory doesn't grow with the rows. It's a cache: a file SQLite can't read, or of an
-  older layout, is started again, and without it pictures are hashed as before;
+- **Kept on disk, not in memory.** Ferry keeps every hash in its SQLite cache,
+  keyed by server, path, size and modified time, so a second search asks fsd
+  only for pictures that are new or changed. fsd keeps the hashes it made too,
+  for a second client or one whose cache was cleared:
+  `data_dir/picture_hashes.sqlite` (`api/files/hash_store.rs`), one row per path
+  with its inode, size, modified time (nanoseconds) and `HOW`, used only while
+  size, time and `HOW` match. SQLite's page cache is held at 2 MB, and a row is
+  read when its picture is asked for, so fsd's memory doesn't grow with the
+  rows. It's a cache: a file SQLite can't read, or of an older layout, is
+  started again, and without it pictures are hashed as before;
   `[api] keep_picture_hashes = false` turns it off.
-  - A picture modified within 2 s before it was looked at isn't kept, in fsd or in
-    Ferry's cache: it may change again within its modified time's resolution (two
-    seconds on FAT) with the same size, unseen (git's "racy" files).
+  - A picture modified within 2 s before it was looked at isn't kept, in fsd or
+    in Ferry's cache: it may change again within its modified time's resolution
+    (two seconds on FAT) with the same size, unseen (git's "racy" files).
   - A task started with the gRPC server follows the index's `Notice::Applied`
     folders, gathers them for 30 s, then looks at the rows of their own files: a
-    file gone whose inode turns up in one of those folders with the same size and
-    time was renamed, and its row takes the new path; other rows of files gone or
-    changed are removed.
-  - A picture asked for under a path with no row is looked up by its inode, size and
-    time too, so a rename fsd didn't see keeps its hash. Windows gives no inode here:
-    there a renamed picture is hashed again.
-  - Every row is looked at, a block of 500 at a time, when a call comes a week or
-    more after the last time, for what the follower missed (folders fsd doesn't
-    watch, changes while it was stopped, notices it fell behind on).
-- **The call.** gRPC `PictureHashes(PictureHashesRequest{paths}) returns
-  (stream PictureHash)`: one request of at most 1024 paths, answered as each is
-  hashed, in any order. A stream both ways was planned; a list per request does the
-  same with a simpler server, as Ferry knows every path before it asks. Each answer
-  has the path, its size and modified time (for Ferry's cache key), the upright
-  width and height, the pHash, the four detail words and the hash's version
-  (`phash-3`); a picture fsd can't read or decode comes back with a reason
-  instead, and the rest go on. At most `DECODING` pictures are decoded at once, as
-  for thumbnails; a client that drops the stream stops the work. Rights are
-  `ReadFile`'s, `api.downloads` included. fsd's side is
-  `api/files/hashing.rs` (the decode, in `spawn_blocking`) and
-  `picture_hashes_call` in `grpc_files.rs`.
+    file gone whose inode turns up in one of those folders with the same size
+    and time was renamed, and its row takes the new path; other rows of files
+    gone or changed are removed.
+  - A picture asked for under a path with no row is looked up by its inode, size
+    and time too, so a rename fsd didn't see keeps its hash. Windows gives no
+    inode here: there a renamed picture is hashed again.
+  - Every row is looked at, a block of 500 at a time, when a call comes a week
+    or more after the last time, for what the follower missed (folders fsd
+    doesn't watch, changes while it was stopped, notices it fell behind on).
+- **The call.** gRPC
+  `PictureHashes(PictureHashesRequest{paths}) returns (stream PictureHash)`: one
+  request of at most 1024 paths, answered as each is hashed, in any order. A
+  stream both ways was planned; a list per request does the same with a simpler
+  server, as Ferry knows every path before it asks. Each answer has the path,
+  its size and modified time (for Ferry's cache key), the upright width and
+  height, the pHash, the four detail words and the hash's version (`phash-3`); a
+  picture fsd can't read or decode comes back with a reason instead, and the
+  rest go on. At most `DECODING` pictures are decoded at once, as for
+  thumbnails; a client that drops the stream stops the work. Rights are
+  `ReadFile`'s, `api.downloads` included. fsd's side is `api/files/hashing.rs`
+  (the decode, in `spawn_blocking`) and `picture_hashes_call` in
+  `grpc_files.rs`.
 - **Ferry's side.** `Transport::picture_hashes` (only `FsdGrpc` answers; an
   older fsd's UNIMPLEMENTED is remembered). `similar::hashed_there` asks each
-  server for its pictures the cache lacks, 256 at a time, and keeps an answer only
-  if its version is this build's `HOW` and its size and modified time are the
-  listed ones. The rest (refused, changed, HEIF, or all of them when the AI model
-  looks, as it needs the pixels) are read as before: the cached thumbnail, fsd's
-  thumbnail, then the file.
+  server for its pictures the cache lacks, 256 at a time, and keeps an answer
+  only if its version is this build's `HOW` and its size and modified time are
+  the listed ones. The rest (refused, changed, HEIF, or all of them when the AI
+  model looks, as it needs the pixels) are read as before: the cached thumbnail,
+  fsd's thumbnail, then the file.
 - **IPC stays as it is.** Ferry reads the computer's own files as fast as fsd
   would, so a local fsd adds nothing; no `PROTOCOL_VERSION` bump is needed.
 - **The same hash on both sides.** A hash fsd makes must match one Ferry makes,
@@ -582,43 +596,46 @@ the network to hash it (or its own cached thumbnail, when it has one).
   ferry-core then depends on fs-protocol always (the `fsd` feature adds its IPC
   client), and HOW moves with the code, so a change on one side shows as a new
   version and nothing is mixed.
+
 - **Not done by fsd:** HEIF (no ffmpeg there) and the AI's embeddings (no
   candle). Those are still read as today; "Same photo" reads the two pictures it
   confirms.
-- **Tests:** `pictures_are_hashed_as_ferry_hashes_them` (fs-daemon): fsd's
-  hash equals `fs_protocol::pictures`', a non-picture and a missing file are
-  answered with reasons, more than 1024 paths are refused.
+- **Tests:** `pictures_are_hashed_as_ferry_hashes_them` (fs-daemon): fsd's hash
+  equals `fs_protocol::pictures`', a non-picture and a missing file are answered
+  with reasons, more than 1024 paths are refused.
   `a_servers_pictures_are_hashed_where_they_are` (ferry-core, a fake server):
   copies found from the server's hashes without reading, a changed or refused
   picture read instead, and a second search asks only for what the cache lacks.
   `hashes_pictures_on_a_live_fsd` (ignored, with `FERRY_FSD_GRPC`): Ferry's gRPC
-  client against a scratch fsd gets the same hash, the listed size and modified time,
-  reasons for the rest, and stops when told.
+  client against a scratch fsd gets the same hash, the listed size and modified
+  time, reasons for the rest, and stops when told.
 
 ---
 
 ## Order of work
 
 1. _Done._ **ferry-logic `similar.rs`:** pHash, BK-tree, groups, with tests.
-2. _Done._ **ferry-core `similar.rs`:** listing (fsd index or walk), decoding, the
-   thumbnail-cache shortcut, the SQLite cache, `find_similar` with progress and
-   stop. Tests on generated pictures in a scratch folder.
+2. _Done._ **ferry-core `similar.rs`:** listing (fsd index or walk), decoding,
+   the thumbnail-cache shortcut, the SQLite cache, `find_similar` with progress
+   and stop. Tests on generated pictures in a scratch folder.
 3. _Done._ **ferry-ui `dupes.rs`:** mode switch, slider, thumbnail rows, the
    resolution-first keeper, status line, tests.
-4. _Done (above), but on a folder of projects, not of photos; a photo
-   library is still to try._ **Measure** on a real photo folder; tune T and the decode path. **Ship
-   stage 1.**
+4. _Done (above), but on a folder of projects, not of photos; a photo library is
+   still to try._ **Measure** on a real photo folder; tune T and the decode
+   path. **Ship stage 1.**
 5. _Done._ **ferry-core `ai` feature:** candle, the model download and check,
    preprocessing, embedding, f16 cache, blocked neighbours.
-6. _Done (As built, stage 2)._ **Combine** with stage 1: the reason shown per group, the mirror and rotation
-   options, Settings > Media.
-7. _Times measured (As built, stage 2); the tuning on a photo library isn't
-   done on this computer._ The thresholds stay as measured on the generated
-   pairs and the project folder: `DEFAULT_CLOSENESS` 4, `Likeness::alike` 0.94,
-   `SAME` 0.98. **Ship stage 2.**
+6. _Done (As built, stage 2)._ **Combine** with stage 1: the reason shown per
+   group, the mirror and rotation options, Settings > Media.
+7. _Times measured (As built, stage 2); the tuning on a photo library isn't done
+   on this computer._ The thresholds stay as measured on the generated pairs and
+   the project folder: `DEFAULT_CLOSENESS` 4, `Likeness::alike` 0.94, `SAME`
+   0.98. **Ship stage 2.**
 8. _Done (As built, stage 3)._ Stage 3.
-9. _Done._ fsd, step A: gRPC thumbnails, used for a server's thumbnails and hashes.
-10. _Done._ fsd, step B: fsd computes the hashes on demand, keeping none in memory.
+9. _Done._ fsd, step A: gRPC thumbnails, used for a server's thumbnails and
+   hashes.
+10. _Done._ fsd, step B: fsd computes the hashes on demand, keeping none in
+    memory.
 
 Checks for each step: `cargo fmt` in the root and in ferry-ui; clippy clean for
 ferry-core with and without `ai`; ferry-ui with default and
@@ -646,19 +663,20 @@ above.
 - **False matches** in burst shots and screenshots of the same app. The finer
   hash keeps screens and pages apart at the default; the looser choices let them
   in on purpose. Nothing is deleted without being ticked and confirmed.
-- **RAW files** (done): they are seen through their biggest embedded JPEG preview
-  (`fs_protocol::pictures::raw`, shared with fsd). For the TIFF kinds (DNG, CR2, NEF, ARW, ORF, RW2, PEF, SRW
-  and others) it walks the directories. For Fuji's RAF it reads the header. Only
-  the directories and the preview are read: a block at a time, from a phone or a
-  server too.
-  - The hashes, the AI and "Same photo" all use that preview. Thumbnails use it as
-    well, whatever the RAW's size.
-  - Canon's CR3 is ISO media boxes: its JPEG is the track whose first sample is one
-    (the first track, full size), and the orientation is in `CMT1`, the TIFF in
-    Canon's `uuid` box. Its smaller PRVW preview isn't used.
+- **RAW files** (done): they are seen through their biggest embedded JPEG
+  preview (`fs_protocol::pictures::raw`, shared with fsd). For the TIFF kinds
+  (DNG, CR2, NEF, ARW, ORF, RW2, PEF, SRW and others) it walks the directories.
+  For Fuji's RAF it reads the header. Only the directories and the preview are
+  read: a block at a time, from a phone or a server too.
+  - The hashes, the AI and "Same photo" all use that preview. Thumbnails use it
+    as well, whatever the RAW's size.
+  - Canon's CR3 is ISO media boxes: its JPEG is the track whose first sample is
+    one (the first track, full size), and the orientation is in `CMT1`, the TIFF
+    in Canon's `uuid` box. Its smaller PRVW preview isn't used.
   - Not read: RAWs whose only JPEG is a small thumbnail (under 4 KB).
-  - The preview pane shows a RAW as its preview, turned upright, at full size too
-    (`thumbs::fitted`, `thumbs::original`). It names the size the RAW records.
-    Turning and cropping aren't offered, because they would write a JPEG over the RAW.
+  - The preview pane shows a RAW as its preview, turned upright, at full size
+    too (`thumbs::fitted`, `thumbs::original`). It names the size the RAW
+    records. Turning and cropping aren't offered, because they would write a
+    JPEG over the RAW.
 - **Videos:** not part of this. A later "similar videos" could hash a few frames
   with libav.
