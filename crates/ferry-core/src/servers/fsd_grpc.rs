@@ -1048,4 +1048,61 @@ mod tests {
         fsd.delete(&moved, false).unwrap();
         assert!(fsd.stat(&moved).unwrap().is_none());
     }
+
+    /// The same live fsd hashes pictures for Find similar pictures as Ferry hashes them, with
+    /// the size and modified time its listing gives (Ferry's cache key), and answers what it
+    /// can't hash with a reason. FERRY_FSD_GRPC, FERRY_FSD_TOKEN and FERRY_FSD_DIR as above;
+    /// what's made in the folder is removed again.
+    #[test]
+    #[ignore]
+    fn hashes_pictures_on_a_live_fsd() {
+        use fs_protocol::pictures;
+        let at = std::env::var("FERRY_FSD_GRPC").unwrap();
+        let token = std::env::var("FERRY_FSD_TOKEN").unwrap_or_default();
+        let dir = std::env::var("FERRY_FSD_DIR").unwrap();
+        let fsd = FsdGrpc::open(&at, &Login::Token(token), true).unwrap();
+        let img = image::RgbImage::from_fn(300, 150, |x, y| {
+            image::Rgb([(x % 256) as u8, (y * 2 % 256) as u8, ((x + y) % 256) as u8])
+        });
+        let mut png = vec![];
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let picture = format!("{dir}/ferry-grpc-hash.png");
+        let text = format!("{dir}/ferry-grpc-hash.txt");
+        let gone = format!("{dir}/ferry-grpc-gone.jpg");
+        fsd.replace(&picture, &png, false).unwrap();
+        fsd.replace(&text, b"not a picture", false).unwrap();
+        let listed = fsd.stat(&picture).unwrap().unwrap();
+
+        let asked = [picture.clone(), text.clone(), gone.clone()];
+        let mut got = std::collections::HashMap::new();
+        assert!(fsd.picture_hashes(&asked, &mut |h| {
+            got.insert(h.path.clone(), h);
+            true
+        }));
+        let _ = fsd.delete(&picture, false);
+        let _ = fsd.delete(&text, false);
+        assert_eq!(got.len(), 3, "{:?}", got.keys().collect::<Vec<_>>());
+
+        let h = &got[&picture];
+        assert_eq!((h.size, h.mtime), (listed.size, listed.mtime));
+        let theirs = h.hashed.as_ref().expect("the PNG wasn't hashed");
+        let (decoded, w, ht) = pictures::decode("png", &png, 256).unwrap();
+        let ours = pictures::hashed(&decoded, w, ht);
+        assert_eq!(
+            (theirs.phash, theirs.detail, theirs.width, theirs.height),
+            (ours.phash, ours.detail, 300, 150)
+        );
+        assert!(got[&text].hashed.is_none());
+        assert!(got[&gone].hashed.is_none());
+
+        // Told to stop after the first answer, it stops.
+        let mut n = 0;
+        fsd.picture_hashes(&asked, &mut |_| {
+            n += 1;
+            false
+        });
+        assert_eq!(n, 1);
+    }
 }

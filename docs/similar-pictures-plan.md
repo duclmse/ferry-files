@@ -555,7 +555,9 @@ the network to hash it (or its own cached thumbnail, when it has one).
   `a_servers_pictures_are_hashed_where_they_are` (ferry-core, a fake server):
   copies found from the server's hashes without reading, a changed or refused
   picture read instead, and a second search asks only for what the cache lacks.
-  Ferry's gRPC client against a live fsd isn't tested automatically.
+  `hashes_pictures_on_a_live_fsd` (ignored, with `FERRY_FSD_GRPC`): Ferry's gRPC
+  client against a scratch fsd gets the same hash, the listed size and modified time,
+  reasons for the rest, and stops when told.
 
 ---
 
