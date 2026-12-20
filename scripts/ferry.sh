@@ -164,10 +164,20 @@ EOF
 }
 
 # --cuda: a Mac has no NVIDIA GPU, and its build runs the model on Metal already.
+# cudarc (under candle) has bindings up to CUDA 13.4 (0.19.10) and stops on a newer toolkit; a
+# newer 13.x takes 13.4's, as it loads CUDA's 13 libraries when the app starts. As ferry.ps1.
 cuda_only_off_mac() {
-  [ "$os" != Darwin ] && return 0
-  echo "--cuda is for NVIDIA GPUs on Linux and Windows; on a Mac the model runs on Metal already" >&2
-  exit 2
+  if [ "$os" = Darwin ]; then
+    echo "--cuda is for NVIDIA GPUs on Linux and Windows; on a Mac the model runs on Metal already" >&2
+    exit 2
+  fi
+  local v
+  v=$(nvcc --version 2>/dev/null | sed -n 's/.*release \([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -n 1)
+  set -- $v
+  if [ -z "${CUDARC_CUDA_VERSION:-}" ] && [ "${1:-0}" = 13 ] && [ "${2:-0}" -gt 4 ]; then
+    export CUDARC_CUDA_VERSION=13040
+    echo "cuda: CUDA $1.$2 is newer than cudarc's bindings, building with 13.4's (CUDARC_CUDA_VERSION=13040)"
+  fi
 }
 
 # On Git Bash, hands the command over to ferry.ps1; elsewhere it does nothing.

@@ -71,6 +71,8 @@ CUDA toolkit to build, and its libraries and NVIDIA's driver to start, so it's a
 and it can't be built on a Mac (CI doesn't build it). On Windows nvcc also needs MSVC's `cl.exe`:
 `scripts\ferry.ps1 -Cuda` takes a Visual Studio's environment that the CUDA works with (CUDA before
 13.2 only with Visual Studio 2019 or 2022; Visual Studio 2026's C++ library asks for 13.2 or newer).
+cudarc (candle's CUDA bindings) stops on a CUDA newer than it knows (13.4 for 0.19.10); for a newer
+13.x both scripts' `--cuda` set `CUDARC_CUDA_VERSION=13040`, to be raised with cudarc.
 
 `scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
 

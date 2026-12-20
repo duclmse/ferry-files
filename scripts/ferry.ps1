@@ -202,8 +202,22 @@ function Use-CudaToolchain {
     if (-not $release) { throw "cuda: can't tell nvcc's version ($($nvcc.Source) --version)." }
     $cuda = [version]$release.Matches[0].Groups[1].Value
     $takes2026 = $cuda -ge [version]'13.2'
-    $fix = "Install CUDA 13.2 or newer (https://developer.nvidia.com/cuda-downloads), or Visual Studio 2022's " +
-        "Build Tools with Desktop development with C++ (https://aka.ms/vs/17/release/vs_BuildTools.exe)."
+    $fix = if ($takes2026) {
+        "Install Visual Studio (or its Build Tools) with Desktop development with C++ (https://visualstudio.microsoft.com/downloads/)."
+    } else {
+        "Install CUDA 13.2 or newer (https://developer.nvidia.com/cuda-downloads), or Visual Studio 2022's " +
+            "Build Tools with Desktop development with C++ (https://aka.ms/vs/17/release/vs_BuildTools.exe)."
+    }
+    # Put back when the script ends (Restore-Environment), so the shell it ran in is left as it was.
+    if (-not $script:EnvBefore) { $script:EnvBefore = @(Get-ChildItem env:) }
+
+    # cudarc (under candle) has bindings up to CUDA 13.4 (0.19.10) and stops on a newer toolkit;
+    # a newer 13.x takes 13.4's, as it loads CUDA's 13 libraries when the app starts.
+    $cudarcNewest = [version]'13.4'
+    if (-not $env:CUDARC_CUDA_VERSION -and $cuda.Major -eq $cudarcNewest.Major -and $cuda -gt $cudarcNewest) {
+        $env:CUDARC_CUDA_VERSION = '{0}0{1}0' -f $cudarcNewest.Major, $cudarcNewest.Minor
+        Write-Host "cuda: CUDA $cuda is newer than cudarc's bindings, building with $cudarcNewest's (CUDARC_CUDA_VERSION=$env:CUDARC_CUDA_VERSION)"
+    }
 
     if ($env:NVCC_CCBIN) { Write-Host "cuda: CUDA $cuda, host compiler from NVCC_CCBIN ($env:NVCC_CCBIN)"; return }
     if (Get-Command cl.exe -ErrorAction SilentlyContinue) {
@@ -223,6 +237,17 @@ function Use-CudaToolchain {
         $range = if ($takes2026) { '[16.0,)' } else { '[16.0,18.0)' }
         $vs = & $vswhere -latest -products * -version $range -requires $cpp -property installationPath
     }
+    if (-not $vs -and (Test-Path $vswhere)) {
+        # vswhere leaves out an install that isn't complete (being installed or updated, or stopped).
+        # (Nor does one of those list its components.)
+        $all = (& $vswhere -all -products * -version $range -format json) -join "`n" | ConvertFrom-Json
+        $partial = @($all) | Where-Object { -not $_.isComplete } | ForEach-Object { $_.installationPath } |
+            Select-Object -First 1
+        if ($partial) {
+            throw "cuda: Visual Studio at $partial isn't completely installed (being installed or updated, or an " +
+                "update stopped): let the Visual Studio Installer finish, or Repair it there."
+        }
+    }
     if (-not $vs) {
         $newer = if (Test-Path $vswhere) { & $vswhere -latest -products * -requires $cpp -property installationPath }
         if ($newer) {
@@ -231,8 +256,6 @@ function Use-CudaToolchain {
         throw "cuda: nvcc needs MSVC (cl.exe), and no Visual Studio with C++ tools was found. $fix"
     }
     $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    # Put back when the script ends (Restore-Environment), so the shell it ran in is left as it was.
-    if (-not $script:EnvBefore) { $script:EnvBefore = @(Get-ChildItem env:) }
     $env:FERRY_VCVARS = $vcvars
     try { $vars = cmd /c 'call "%FERRY_VCVARS%" >nul 2>nul && set' } finally { Remove-Item env:FERRY_VCVARS }
     if ($LASTEXITCODE -ne 0) { throw "cuda: $vcvars failed (exit code $LASTEXITCODE)." }
@@ -241,6 +264,9 @@ function Use-CudaToolchain {
         if ($line -match '^([^=]+)=(.+)$' -and [Environment]::GetEnvironmentVariable($Matches[1]) -cne $Matches[2]) {
             Set-Item -Path "env:$($Matches[1])" -Value $Matches[2]
         }
+    }
+    if (@(Get-Command cl.exe, link.exe -ErrorAction SilentlyContinue).Count -lt 2) {
+        throw "cuda: Visual Studio at $vs has no cl.exe or link.exe in its C++ tools: Repair it in the Visual Studio Installer."
     }
     Write-Host "cuda: CUDA $cuda, MSVC $env:VCToolsVersion from $vs"
 }
