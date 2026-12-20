@@ -809,6 +809,26 @@ pub fn find_with(
     emit: impl Fn(String),
     so_far: impl Fn(Similar),
 ) -> Similar {
+    find_up_to(
+        devs, hidden, closeness, ai, cache, stop, emit, so_far, MAX_FILES,
+    )
+}
+
+/// `find_with`, looking at `max` pictures at most instead of the panel's 200,000: for
+/// `examples/drive_bench.rs`, which times a whole drive.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn find_up_to(
+    devs: &[(Arc<Device>, String)],
+    hidden: bool,
+    closeness: u32,
+    ai: Option<Model>,
+    cache: &Path,
+    stop: &AtomicBool,
+    emit: impl Fn(String),
+    so_far: impl Fn(Similar),
+    max: usize,
+) -> Similar {
     let mut report = Similar {
         complete: true,
         ..Default::default()
@@ -823,7 +843,7 @@ pub fn find_with(
     // The folders looked at whole, for forgetting the cache's rows of files gone from them.
     let mut whole: Vec<(usize, HashSet<String>)> = Vec::new();
     for (at, (dev, dir)) in devs.iter().enumerate() {
-        let room = MAX_FILES.saturating_sub(todo.len());
+        let room = max.saturating_sub(todo.len());
         let indexed = if dev.kind() == "pc" {
             emit("Asking Ferry Service for the pictures…".into());
             from_index(dir, hidden, room)
