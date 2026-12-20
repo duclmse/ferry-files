@@ -255,8 +255,9 @@ fn from_index(
 }
 
 /// The files with the same content under the folders `devs`. `so_far` gets the groups found
-/// before the end, to show while it goes on (not `complete`): the small files' after their first
-/// comparison, then each size's as its files have been read whole, the biggest first.
+/// before the end, to show while it goes on (not `complete`): the small files' as their starts are
+/// compared (each a group in full), then each size's as its files have been read whole, the
+/// biggest first. The first at once, then at most every `SHOW_EVERY`.
 pub fn find_dupes(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
@@ -314,6 +315,36 @@ pub fn find_dupes(
         .map(|g| one_path_each(devs, g))
         .filter(|g| g.len() > 1)
         .collect();
+    let to_dupes = |mut g: Vec<(usize, Entry)>| -> Vec<Dupe> {
+        g.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
+        g.into_iter()
+            .map(|(at, e)| Dupe {
+                at,
+                path: e.path,
+                name: e.name,
+                size: e.size,
+                mtime: e.mtime,
+            })
+            .collect()
+    };
+    let (files, from_index) = (report.files, report.from_index);
+    let mut found: Vec<Vec<Dupe>> = vec![];
+    // When the groups were last shown, and how many: at most every SHOW_EVERY, the first at once.
+    let mut shown: Option<(std::time::Instant, usize)> = None;
+    let mut show = |found: &mut Vec<Vec<Dupe>>, now: bool| {
+        let due = shown.is_none_or(|(t, n)| n < found.len() && (now || t.elapsed() >= SHOW_EVERY));
+        if found.is_empty() || !due || stop.load(Ordering::Relaxed) {
+            return;
+        }
+        found.sort_by_key(|g| std::cmp::Reverse(g[0].size));
+        shown = Some((std::time::Instant::now(), found.len()));
+        so_far(Dupes {
+            groups: found.clone(),
+            files,
+            complete: false,
+            from_index,
+        });
+    };
     let n: usize = groups.iter().map(Vec::len).sum();
     let mut done = 0;
     let groups = split(
@@ -329,42 +360,22 @@ pub fn find_dupes(
                 ));
             }
         },
-        |_| {},
+        // Files no bigger than their start are compared whole already: shown as they're found,
+        // as reading every start of a phone's or a server's files takes a while.
+        |gs| {
+            found.extend(gs.into_iter().filter(|g| g[0].1.size <= HEAD).map(to_dupes));
+            show(&mut found, false);
+        },
     );
-    let to_dupes = |mut g: Vec<(usize, Entry)>| -> Vec<Dupe> {
-        g.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
-        g.into_iter()
-            .map(|(at, e)| Dupe {
-                at,
-                path: e.path,
-                name: e.name,
-                size: e.size,
-                mtime: e.mtime,
-            })
-            .collect()
-    };
-    let (files, from_index) = (report.files, report.from_index);
-    let show = |found: &mut Vec<Vec<Dupe>>| {
-        found.sort_by_key(|g| std::cmp::Reverse(g[0].size));
-        so_far(Dupes {
-            groups: found.clone(),
-            files,
-            complete: false,
-            from_index,
-        });
-    };
-    // Files no bigger than their start are compared whole already.
-    let (small, mut big): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g[0].1.size <= HEAD);
-    let mut found: Vec<Vec<Dupe>> = small.into_iter().map(to_dupes).collect();
-    if !found.is_empty() && !big.is_empty() && !stop.load(Ordering::Relaxed) {
-        show(&mut found);
+    let mut big: Vec<_> = groups.into_iter().filter(|g| g[0].1.size > HEAD).collect();
+    if !big.is_empty() {
+        show(&mut found, true);
     }
     // The biggest first: the most to free, shown soonest.
     big.sort_by_key(|g| std::cmp::Reverse(g[0].1.size));
     let n: usize = big.iter().map(Vec::len).sum();
     // The rest of each file: their starts are the same already.
     let mut done = 0;
-    let mut shown = std::time::Instant::now();
     split(
         devs,
         big,
@@ -375,14 +386,8 @@ pub fn find_dupes(
             emit(format!("Comparing {n} files whole: {done}…"));
         },
         |gs| {
-            if gs.is_empty() {
-                return;
-            }
             found.extend(gs.into_iter().map(to_dupes));
-            if shown.elapsed() >= SHOW_EVERY && !stop.load(Ordering::Relaxed) {
-                show(&mut found);
-                shown = std::time::Instant::now();
-            }
+            show(&mut found, false);
         },
     );
     if stop.load(Ordering::Relaxed) {
@@ -453,6 +458,39 @@ mod tests {
         );
         assert_eq!(r.groups[0][2].at, 1);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Small files' groups are shown as they're found, before the starts of the others are read.
+    #[test]
+    fn small_files_groups_are_shown_while_the_rest_are_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        // 60 pairs, each of a size of its own.
+        for i in 0..60 {
+            let bytes = vec![i as u8; 100 + i];
+            std::fs::write(dir.path().join(format!("{i}a")), &bytes).unwrap();
+            std::fs::write(dir.path().join(format!("{i}b")), &bytes).unwrap();
+        }
+        let dev = std::sync::Arc::new(crate::device::Device::new(Box::new(crate::local::Local)));
+        let devs = [(dev, crate::platform::app_path(dir.path()))];
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let said = std::sync::Mutex::new(vec![]);
+        let r = super::find_dupes(
+            &devs,
+            false,
+            0,
+            &stop,
+            |m| said.lock().unwrap().push(m),
+            |d| {
+                said.lock()
+                    .unwrap()
+                    .push(format!("shown {}", d.groups.len()))
+            },
+        );
+        assert_eq!(r.groups.len(), 60);
+        let said = said.into_inner().unwrap();
+        let first = said.iter().position(|m| m.starts_with("shown")).unwrap();
+        let fifty = said.iter().position(|m| m.ends_with(" 50…")).unwrap();
+        assert!(first < fifty, "{said:?}");
     }
 
     #[test]
