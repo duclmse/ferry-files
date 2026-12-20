@@ -63,7 +63,7 @@ Everything runs on this computer. No picture leaves it.
 | --------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
 | `phash(gray32: &[u8; 1024]) -> u64`, DCT, median                | `crates/ferry-logic/src/similar.rs` (new) | Pure maths, nothing of the computer: belongs in ferry-logic (builds for wasm too) |
 | `detail(gray32) -> [u64; 4]`, the finer hash                    | same file                                 | same                                                                              |
-| `BkTree`, `groups_where(hashes, t, alike)` (union-find, split)  | same file                                 | same                                                                              |
+| `Near` (was `BkTree`), `groups_where(hashes, t, alike)` (union-find, split) | same file                                 | same                                                                              |
 | Decode → upright → gray 32×32 → hash; reading the device; cache | `crates/ferry-core/src/similar.rs` (new)  | Touches devices, files and decoders                                               |
 | `find_similar(devs, hidden, t, stop, emit) -> Similar`          | same                                      | Same shape as `dupes::find_dupes`                                                 |
 | Mode switch, slider, side-by-side thumbnails, keeper            | `crates/ferry-ui/src/dupes.rs`            | View only                                                                         |
@@ -429,6 +429,35 @@ the model cards; none of them has been measured on our machines.
   stays out.
 
 ---
+
+## As built: grouping fast, and groups shown as they're found
+
+- **The near-hash lookup** was a BK-tree: with 64-bit hashes it looked at most
+  of the tree for each picture, and 210,000 pictures took 63 s to group at
+  closeness 4. `ferry_logic::similar::Near` is a multi-index instead: the hash
+  is cut into blocks (4 to 16, chosen by a cost estimate), each with a sorted
+  table, and two hashes within T bits have some block within T/blocks bits
+  (pigeonhole), so only those are compared. `regroup_pairs` asks it for every
+  picture's pairs on all cores. Measured on random hashes, release build, on
+  the Mac it was written on:
+
+  | Pictures | T=4 | T=8 | T=12 |
+  | -------- | --- | --- | ---- |
+  | 52,500 | 19 ms | 32 ms | 330 ms |
+  | 210,000 | 45 ms | 426 ms | 1.9 s |
+
+  Real photos cluster more than random hashes; not measured on them.
+- **The panel regroups off the UI thread** when there are 2,000 pictures or
+  more (`QUICK` in `dupes.rs`), saying "Grouping…"; only the last closeness
+  picked is shown.
+- **Groups so far** (`find_similar`'s `so_far`): the cached pictures' groups
+  before the rest are read, more every 2 s while reading (longer when grouping
+  takes long: at most a fifth of the time), and the hashes' groups before the AI
+  model compares. The panel keeps the groups shown in their places, the
+  thumbnails and what's chosen, and offers no Delete or Keep one per group
+  until the search ends. Find duplicates does the same (`find_dupes`'
+  `so_far`): files up to 64 KiB once their starts are compared, then each size
+  once read whole, the biggest first; those groups are final as shown.
 
 ## As built: CUDA
 

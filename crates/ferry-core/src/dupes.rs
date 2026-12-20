@@ -71,13 +71,15 @@ fn digest(
 /// Splits each group by the hash of the part of each file `part` names (start, length), keeping
 /// groups of two or more; files that can't be read drop out, and those `part` names no part of
 /// stay together. The computer's files are hashed `AT_ONCE` at a time, the others' one at a time
-/// beside them; `done` hears of each file hashed.
+/// beside them, in the groups' order; `done` hears of each file hashed, and `finished` gets each
+/// group's split as its last file is hashed.
 fn split(
     devs: &[(Arc<Device>, String)],
     groups: Vec<Vec<(usize, Entry)>>,
     part: impl Fn(&Entry) -> Option<(u64, u64)> + Sync,
     stop: &std::sync::atomic::AtomicBool,
     mut done: impl FnMut(),
+    mut finished: impl FnMut(Vec<Vec<(usize, Entry)>>),
 ) -> Vec<Vec<(usize, Entry)>> {
     // Each file's hash, by group and place in it; [0; 32] for those with no part to hash.
     let mut keys: Vec<Vec<Option<Hash>>> = groups
@@ -96,6 +98,10 @@ fn split(
                 }
             }
         }
+    }
+    let mut left = vec![0usize; groups.len()];
+    for &(gi, _, _) in here.iter().chain(&there) {
+        left[gi] += 1;
     }
     let hash = |&(gi, fi, (start, len)): &(usize, usize, (u64, u64))| {
         let (at, e) = &groups[gi][fi];
@@ -128,19 +134,31 @@ fn split(
         for (gi, fi, k) in rx {
             keys[gi][fi] = k;
             done();
-        }
-    });
-    let mut out = vec![];
-    for (g, keys) in groups.into_iter().zip(keys) {
-        let mut by: HashMap<Hash, Vec<(usize, Entry)>> = HashMap::new();
-        for (f, k) in g.into_iter().zip(keys) {
-            if let Some(k) = k {
-                by.entry(k).or_default().push(f);
+            left[gi] -= 1;
+            if left[gi] == 0 {
+                finished(by_hash(groups[gi].iter().cloned(), &keys[gi]));
             }
         }
-        out.extend(by.into_values().filter(|g| g.len() > 1));
+    });
+    groups
+        .into_iter()
+        .zip(keys)
+        .flat_map(|(g, keys)| by_hash(g.into_iter(), &keys))
+        .collect()
+}
+
+/// The files of `g` by their hashes `keys`, in groups of two or more; those not read drop out.
+fn by_hash(
+    g: impl Iterator<Item = (usize, Entry)>,
+    keys: &[Option<Hash>],
+) -> Vec<Vec<(usize, Entry)>> {
+    let mut by: HashMap<Hash, Vec<(usize, Entry)>> = HashMap::new();
+    for (f, k) in g.zip(keys) {
+        if let Some(k) = k {
+            by.entry(*k).or_default().push(f);
+        }
     }
-    out
+    by.into_values().filter(|g| g.len() > 1).collect()
 }
 
 /// `group` with each of the computer's files once: a file reached by two paths (two folders
@@ -236,12 +254,16 @@ fn from_index(
     None
 }
 
+/// The files with the same content under the folders `devs`. `so_far` gets the groups found
+/// before the end, to show while it goes on (not `complete`): the small files' after their first
+/// comparison, then each size's as its files have been read whole, the biggest first.
 pub fn find_dupes(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
     min_size: u64,
     stop: &std::sync::atomic::AtomicBool,
     emit: impl Fn(String),
+    so_far: impl Fn(Dupes),
 ) -> Dupes {
     let mut report = Dupes {
         complete: true,
@@ -307,45 +329,72 @@ pub fn find_dupes(
                 ));
             }
         },
+        |_| {},
     );
-    let n: usize = groups
-        .iter()
-        .filter(|g| g[0].1.size > HEAD)
-        .map(Vec::len)
-        .sum();
+    let to_dupes = |mut g: Vec<(usize, Entry)>| -> Vec<Dupe> {
+        g.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
+        g.into_iter()
+            .map(|(at, e)| Dupe {
+                at,
+                path: e.path,
+                name: e.name,
+                size: e.size,
+                mtime: e.mtime,
+            })
+            .collect()
+    };
+    let (files, from_index) = (report.files, report.from_index);
+    let show = |found: &mut Vec<Vec<Dupe>>| {
+        found.sort_by_key(|g| std::cmp::Reverse(g[0].size));
+        so_far(Dupes {
+            groups: found.clone(),
+            files,
+            complete: false,
+            from_index,
+        });
+    };
+    // Files no bigger than their start are compared whole already.
+    let (small, mut big): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g[0].1.size <= HEAD);
+    let mut found: Vec<Vec<Dupe>> = small.into_iter().map(to_dupes).collect();
+    if !found.is_empty() && !big.is_empty() && !stop.load(Ordering::Relaxed) {
+        show(&mut found);
+    }
+    // The biggest first: the most to free, shown soonest.
+    big.sort_by_key(|g| std::cmp::Reverse(g[0].1.size));
+    let n: usize = big.iter().map(Vec::len).sum();
     // The rest of each file: their starts are the same already.
     let mut done = 0;
-    let mut groups = split(
+    let mut shown = std::time::Instant::now();
+    split(
         devs,
-        groups,
+        big,
         |e| (e.size > HEAD).then(|| (HEAD, e.size - HEAD)),
         stop,
         || {
             done += 1;
             emit(format!("Comparing {n} files whole: {done}…"));
         },
+        |gs| {
+            if gs.is_empty() {
+                return;
+            }
+            found.extend(gs.into_iter().map(to_dupes));
+            if shown.elapsed() >= SHOW_EVERY && !stop.load(Ordering::Relaxed) {
+                show(&mut found);
+                shown = std::time::Instant::now();
+            }
+        },
     );
     if stop.load(Ordering::Relaxed) {
         report.complete = false;
     }
-    groups.sort_by_key(|g| std::cmp::Reverse(g[0].1.size));
-    report.groups = groups
-        .into_iter()
-        .map(|mut g| {
-            g.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
-            g.into_iter()
-                .map(|(at, e)| Dupe {
-                    at,
-                    path: e.path,
-                    name: e.name,
-                    size: e.size,
-                    mtime: e.mtime,
-                })
-                .collect()
-        })
-        .collect();
+    found.sort_by_key(|g| std::cmp::Reverse(g[0].size));
+    report.groups = found;
     report
 }
+
+/// The least time between two of `find_dupes`'s groups so far.
+const SHOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[cfg(test)]
 mod tests {
@@ -371,8 +420,25 @@ mod tests {
         let mac = || std::sync::Arc::new(crate::device::Device::new(Box::new(crate::local::Local)));
         let devs = [(mac(), s(root.join("a"))), (mac(), s(root.join("b")))];
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let r = super::find_dupes(&devs, false, 0, &stop, |_| {});
+        let shown = std::sync::Mutex::new(vec![]);
+        let r = super::find_dupes(
+            &devs,
+            false,
+            0,
+            &stop,
+            |_| {},
+            |d| shown.lock().unwrap().push(d),
+        );
         assert!(r.complete);
+        // The small files' group is shown before the big ones are read whole.
+        let shown = shown.into_inner().unwrap();
+        assert!(!shown[0].complete);
+        let early: Vec<Vec<&str>> = shown[0]
+            .groups
+            .iter()
+            .map(|g| g.iter().map(|d| d.name.as_str()).collect())
+            .collect();
+        assert_eq!(early, vec![vec!["x.txt", "y.txt"]]);
         let names: Vec<Vec<&str>> = r
             .groups
             .iter()
@@ -402,11 +468,11 @@ mod tests {
         let mac = || std::sync::Arc::new(crate::device::Device::new(Box::new(crate::local::Local)));
         let devs = [(mac(), s(root.join("a"))), (mac(), s(root.join("b")))];
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let r = super::find_dupes(&devs, false, 0, &stop, |_| {});
+        let r = super::find_dupes(&devs, false, 0, &stop, |_| {}, |_| {});
         assert!(r.groups.is_empty(), "{:?}", r.groups);
         // A real copy beside it is still found, once.
         std::fs::write(root.join("b/copy.txt"), "the same words").unwrap();
-        let r = super::find_dupes(&devs, false, 0, &stop, |_| {});
+        let r = super::find_dupes(&devs, false, 0, &stop, |_| {}, |_| {});
         let names: Vec<Vec<&str>> = r
             .groups
             .iter()

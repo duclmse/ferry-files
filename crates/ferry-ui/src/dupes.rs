@@ -74,6 +74,7 @@ pub enum Look {
 }
 
 /// A similar pictures search's result, kept for regrouping at another closeness.
+#[derive(Clone)]
 struct Pictures {
     all: Vec<Picture>,
     /// Which folders searched are on the computer, by `Picture::at` (before mapping to all).
@@ -130,6 +131,19 @@ const GROUP_H: f32 = 28. + PICTURE_H + 44. + 12.;
 /// A thumbnail asked for: (folder index, path, size, mtime).
 type ThumbAsk = (usize, String, u64, i64);
 
+/// Groups found before a search ends, handed from it to the panel (`DupesView::tick`).
+enum SoFar {
+    Same(Dupes),
+    /// The pictures, their groups, and the closeness (index into CLOSENESS) they're grouped at.
+    Pictures(Pictures, Vec<Vec<usize>>, usize),
+}
+
+/// Where a search leaves its groups so far: the panel shows the last one left.
+type SoFarSlot = Arc<Mutex<Option<SoFar>>>;
+
+/// Fewer pictures than this are grouped again on the UI thread, at once; more, off it.
+const QUICK: usize = 2000;
+
 pub struct DupesView {
     st: Arc<AppState>,
     folders: Vec<Place>,
@@ -153,7 +167,15 @@ pub struct DupesView {
     closeness: usize,
     /// Index into LIKENESS.
     likeness: usize,
-    pictures: Option<Pictures>,
+    pictures: Option<Arc<Pictures>>,
+    /// The search's groups so far, for `tick` to show.
+    so_far: SoFarSlot,
+    /// Moves on with each regrouping, so only the last one's groups are shown.
+    regrouping: u32,
+    /// Grouping again off the UI thread.
+    grouping: bool,
+    /// See QUICK (tests lower it).
+    quick: usize,
     /// Which picture groups the AI model added to (`ai_found`), by group.
     by_ai: Vec<bool>,
     /// Each picture's size in pixels, by (folder index, path).
@@ -171,6 +193,35 @@ pub struct DupesView {
 }
 
 impl EventEmitter<DupesEvent> for DupesView {}
+
+impl Pictures {
+    /// Drops the pictures `gone` (folder index, path), and the AI's pairs with them; the others'
+    /// indexes move down to match.
+    fn forget(&mut self, gone: &[(usize, String)]) {
+        let gone: HashSet<&(usize, String)> = gone.iter().collect();
+        let mut moved = Vec::with_capacity(self.all.len());
+        let mut kept = 0;
+        for x in &self.all {
+            let out = gone.contains(&(self.index[x.at], x.path.clone()));
+            moved.push((!out).then_some(kept));
+            kept += !out as usize;
+        }
+        let index = &self.index;
+        self.all
+            .retain(|x| !gone.contains(&(index[x.at], x.path.clone())));
+        let to = |i: u32| moved[i as usize].map(|n| n as u32);
+        self.looks = self
+            .looks
+            .iter()
+            .filter_map(|&(a, b, s)| Some((to(a)?, to(b)?, s)))
+            .collect();
+        self.checked = self
+            .checked
+            .iter()
+            .filter_map(|(&(a, b), &yes)| Some(((moved[a]?, moved[b]?), yes)))
+            .collect();
+    }
+}
 
 /// The groups of a search's pictures at closeness `c` and likeness `l` (indexes into CLOSENESS
 /// and LIKENESS).
@@ -253,6 +304,10 @@ impl DupesView {
                 0
             },
             pictures: None,
+            so_far: Default::default(),
+            regrouping: 0,
+            grouping: false,
+            quick: QUICK,
             by_ai: vec![],
             pixels: HashMap::new(),
             started: None,
@@ -402,22 +457,62 @@ impl DupesView {
         self.confirm(cx);
     }
 
+    /// The groups again from the pictures found, many off the UI thread (`QUICK`).
     fn regroup_only(&mut self, cx: &mut Context<Self>) {
-        if let Some(p) = &self.pictures {
-            let groups = groups_of(p, self.closeness, self.likeness);
-            let complete = self.found.as_ref().is_none_or(|d| d.complete);
-            self.found = Some(picture_groups(p, &groups, complete));
-            self.by_ai = ai_found(p, &groups, CLOSENESS[self.closeness].1);
-            let kept: HashSet<(usize, String)> = self
-                .found
-                .iter()
-                .flat_map(|d| d.groups.iter().flatten())
-                .map(|x| (x.at, x.path.clone()))
-                .collect();
-            self.chosen.retain(|k| kept.contains(k));
-            self.rows_again();
+        self.regrouping += 1;
+        self.grouping = false;
+        let Some(p) = self.pictures.clone() else {
+            cx.notify();
+            return;
+        };
+        let (c, l) = (self.closeness, self.likeness);
+        if p.all.len() < self.quick {
+            let groups = groups_of(&p, c, l);
+            self.show_groups(&p, &groups);
+            cx.notify();
+            return;
         }
+        let round = self.regrouping;
+        self.grouping = true;
+        cx.spawn(async move |this, cx| {
+            let q = p.clone();
+            let groups = cx
+                .background_executor()
+                .spawn(async move { groups_of(&q, c, l) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.regrouping != round {
+                    return;
+                }
+                this.grouping = false;
+                if this.pictures.as_ref().is_some_and(|x| Arc::ptr_eq(x, &p)) {
+                    this.show_groups(&p, &groups);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
+    }
+
+    /// `groups` of `p` as the results, keeping what's chosen that's still in one.
+    fn show_groups(&mut self, p: &Pictures, groups: &[Vec<usize>]) {
+        let complete = self.found.as_ref().is_none_or(|d| d.complete);
+        self.found = Some(picture_groups(p, groups, complete));
+        self.by_ai = ai_found(p, groups, CLOSENESS[self.closeness].1);
+        self.keep_chosen_found();
+        self.rows_again();
+    }
+
+    /// Unpicks what's no longer in a group.
+    fn keep_chosen_found(&mut self) {
+        let kept: HashSet<(usize, String)> = self
+            .found
+            .iter()
+            .flat_map(|d| d.groups.iter().flatten())
+            .map(|x| (x.at, x.path.clone()))
+            .collect();
+        self.chosen.retain(|k| kept.contains(k));
     }
 
     /// At Same photo, checks the AI's pairs not checked yet for one photo, off the UI thread, and
@@ -471,7 +566,7 @@ impl DupesView {
                 match done {
                     Ok((same, whole)) => {
                         let same: HashSet<(usize, usize)> = same.into_iter().collect();
-                        if let Some(p) = &mut this.pictures {
+                        if let Some(p) = this.pictures.as_mut().map(Arc::make_mut) {
                             for k in todo {
                                 let yes = same.contains(&k);
                                 if whole || yes {
@@ -534,6 +629,7 @@ impl DupesView {
         let progress = self.progress.clone();
         self.started = Some(std::time::Instant::now());
         self.took = None;
+        self.so_far = Default::default();
         self.pictures = None;
         self.pixels.clear();
         self.let_thumbs_go(cx);
@@ -542,15 +638,37 @@ impl DupesView {
             self.search_pictures(devs, index, asked, stop, cx);
             return;
         }
+        let slot = self.so_far.clone();
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    dupes::find_dupes(&devs, hidden, min, &stop, |text| {
-                        if let Ok(mut p) = progress.lock() {
-                            *p = text;
+                    // Results index the folders searched; map them back to all of them.
+                    let all_folders = |mut d: Dupes| {
+                        for g in &mut d.groups {
+                            for f in g.iter_mut() {
+                                f.at = index[f.at];
+                            }
                         }
-                    })
+                        d
+                    };
+                    let d = dupes::find_dupes(
+                        &devs,
+                        hidden,
+                        min,
+                        &stop,
+                        |text| {
+                            if let Ok(mut p) = progress.lock() {
+                                *p = text;
+                            }
+                        },
+                        |d| {
+                            if let Ok(mut s) = slot.lock() {
+                                *s = Some(SoFar::Same(all_folders(d)));
+                            }
+                        },
+                    );
+                    all_folders(d)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -558,15 +676,10 @@ impl DupesView {
                     return;
                 }
                 this.stop = None;
+                this.so_far = Default::default();
                 this.took = this.started.map(|s| s.elapsed());
-                let mut d = done;
-                // Results index the folders searched; map them back to all of them.
-                for g in &mut d.groups {
-                    for f in g.iter_mut() {
-                        f.at = index[f.at];
-                    }
-                }
-                this.found = Some(d);
+                this.found = Some(done);
+                this.keep_chosen_found();
                 this.rows_again();
                 cx.notify();
             });
@@ -585,18 +698,54 @@ impl DupesView {
     ) {
         let (hidden, closeness) = (self.hidden, CLOSENESS[self.closeness].1);
         let model = chosen_model(cx);
-        let (ai, at) = ((self.likeness != 0).then_some(model), self.likeness);
+        let (ai, c, l) = (
+            (self.likeness != 0).then_some(model),
+            self.closeness,
+            self.likeness,
+        );
         let progress = self.progress.clone();
+        let slot = self.so_far.clone();
         cx.spawn(async move |this, cx| {
             let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
-            let done = cx
+            let (p, groups, complete, problem) = cx
                 .background_executor()
                 .spawn(async move {
-                    similar::find_similar(&devs, hidden, closeness, ai, &stop, |text| {
-                        if let Ok(mut p) = progress.lock() {
-                            *p = text;
-                        }
-                    })
+                    let pictures = |s: &mut similar::Similar| Pictures {
+                        all: std::mem::take(&mut s.pictures),
+                        pc: pc.clone(),
+                        index: index.clone(),
+                        looks: std::mem::take(&mut s.looks),
+                        model: s.ai_looked.unwrap_or(model),
+                        checked: HashMap::new(),
+                        files: s.files,
+                        unread: s.unread,
+                        read: s.read,
+                    };
+                    let mut done = similar::find_similar(
+                        &devs,
+                        hidden,
+                        closeness,
+                        ai,
+                        &stop,
+                        |text| {
+                            if let Ok(mut p) = progress.lock() {
+                                *p = text;
+                            }
+                        },
+                        |mut s| {
+                            let p = pictures(&mut s);
+                            if let Ok(mut slot) = slot.lock() {
+                                *slot = Some(SoFar::Pictures(p, s.groups, c));
+                            }
+                        },
+                    );
+                    let p = pictures(&mut done);
+                    let groups = if done.ai_looked.is_some() {
+                        groups_of(&p, c, l)
+                    } else {
+                        done.groups
+                    };
+                    (p, groups, done.complete, done.ai_problem)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -604,28 +753,19 @@ impl DupesView {
                     return;
                 }
                 this.stop = None;
+                this.so_far = Default::default();
                 this.took = this.started.map(|s| s.elapsed());
-                let p = Pictures {
-                    all: done.pictures,
-                    pc,
-                    index,
-                    looks: done.looks,
-                    model: done.ai_looked.unwrap_or(model),
-                    checked: HashMap::new(),
-                    files: done.files,
-                    unread: done.unread,
-                    read: done.read,
-                };
-                let groups = if done.ai_looked.is_some() {
-                    groups_of(&p, this.closeness, at)
-                } else {
-                    done.groups
-                };
-                if let Some(e) = done.ai_problem {
+                if let Some(e) = problem {
                     this.note = Some((e, true));
                 }
-                this.take_pictures(p, &groups, done.complete);
-                this.confirm(cx);
+                // The closeness or likeness picked while it looked: its groups.
+                let again = (this.closeness, this.likeness) != (c, l);
+                this.take_pictures(p, &groups, complete);
+                if again {
+                    this.regroup(cx);
+                } else {
+                    this.confirm(cx);
+                }
                 cx.notify();
             });
         })
@@ -635,6 +775,8 @@ impl DupesView {
 
     /// A similar pictures search's result, grouped as `groups`.
     fn take_pictures(&mut self, p: Pictures, groups: &[Vec<usize>], complete: bool) {
+        self.regrouping += 1;
+        self.grouping = false;
         self.pixels = p
             .all
             .iter()
@@ -642,8 +784,30 @@ impl DupesView {
             .collect();
         self.found = Some(picture_groups(&p, groups, complete));
         self.by_ai = ai_found(&p, groups, CLOSENESS[self.closeness].1);
-        self.pictures = Some(p);
+        self.pictures = Some(Arc::new(p));
+        self.keep_chosen_found();
         self.rows_again();
+    }
+
+    /// The groups a search found so far, while it goes on. Thumbnails and what's chosen stay;
+    /// picture groups keep the places they had where they can, so the rows don't jump about.
+    fn show_so_far(&mut self, s: SoFar, cx: &mut Context<Self>) {
+        match s {
+            SoFar::Same(d) => {
+                self.found = Some(d);
+                self.keep_chosen_found();
+                self.rows_again();
+            }
+            SoFar::Pictures(p, groups, c) => {
+                let groups = in_place(self.found.as_ref(), &p, groups);
+                self.take_pictures(p, &groups, false);
+                // Another closeness picked since the search started: grouped again at that.
+                if c != self.closeness {
+                    self.regroup_only(cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Shows how far along it is while it looks.
@@ -654,6 +818,10 @@ impl DupesView {
                 .await;
             let more = this
                 .update(cx, |this, cx| {
+                    let s = this.so_far.lock().ok().and_then(|mut s| s.take());
+                    if let (Some(s), Some(_)) = (s, &this.stop) {
+                        this.show_so_far(s, cx);
+                    }
                     cx.notify();
                     this.stop.is_some()
                 })
@@ -730,6 +898,11 @@ impl DupesView {
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {
+        if self.stop.is_some() {
+            self.note = Some(("Wait for the search to finish, then delete.".into(), true));
+            cx.notify();
+            return;
+        }
         if self.all_of_one() {
             self.note = Some(("Keep at least one copy in each group.".into(), true));
             cx.notify();
@@ -829,10 +1002,8 @@ impl DupesView {
                     }
                     d.groups.retain(|g| g.len() > 1);
                 }
-                if let Some(p) = &mut this.pictures {
-                    let index = p.index.clone();
-                    p.all
-                        .retain(|x| !gone.contains(&(index[x.at], x.path.clone())));
+                if let Some(p) = this.pictures.as_mut().map(Arc::make_mut) {
+                    p.forget(&gone);
                 }
                 this.chosen.retain(|x| !gone.contains(x));
                 this.rows_again();
@@ -1156,6 +1327,7 @@ impl DupesView {
 
     fn summary(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let t = theme(cx);
+        let searching = self.stop.is_some();
         let d = self.found.as_ref()?;
         // All but the one each group would keep.
         let extra: u64 = d
@@ -1192,7 +1364,9 @@ impl DupesView {
         if let Some(p) = self.pictures.as_ref().filter(|p| p.unread > 0) {
             words += &format!(" {} couldn't be read.", n(p.unread));
         }
-        if !d.complete {
+        if searching {
+            words += " Found so far: more may come, and groups may still change.";
+        } else if !d.complete {
             words += " The search stopped early, so there may be more.";
         }
         if d.from_index {
@@ -1219,7 +1393,7 @@ impl DupesView {
                 .border_b_1()
                 .border_color(t.line)
                 .child(div().flex_1().text_color(t.muted).child(words))
-                .when(!d.groups.is_empty(), |b| {
+                .when(!d.groups.is_empty() && !searching, |b| {
                     b.child(word_button(
                         "dupes-keep",
                         None,
@@ -1240,7 +1414,7 @@ impl DupesView {
                         }),
                     ))
                 })
-                .when(n > 0, |b| {
+                .when(n > 0 && !searching, |b| {
                     let label = if self.deleting {
                         "Deleting…".to_string()
                     } else {
@@ -1311,8 +1485,9 @@ impl Render for DupesView {
                     )),
             )
             .child(self.bar(cx))
-            .when(searching, |d| {
-                d.child(div().px_3().py_1().text_color(t.muted).child(progress))
+            .when(searching || self.grouping, |d| {
+                let words = if searching { progress } else { "Grouping…".into() };
+                d.child(div().px_3().py_1().text_color(t.muted).child(words))
             })
             .children(self.summary(cx))
             .child(if n == 0 {
@@ -1486,6 +1661,35 @@ fn ai_found(p: &Pictures, groups: &[Vec<usize>], closeness: u32) -> Vec<bool> {
         .collect()
 }
 
+/// `groups` of `p` in the order of the groups shown before (`was`) that hold one of their
+/// pictures, the new ones after those in their own order: a search's groups so far, so the rows
+/// in view stay where they were as more are found.
+fn in_place(was: Option<&Dupes>, p: &Pictures, groups: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let Some(was) = was else { return groups };
+    let place: HashMap<(usize, &str), usize> = was
+        .groups
+        .iter()
+        .enumerate()
+        .flat_map(|(gi, g)| g.iter().map(move |x| ((x.at, x.path.as_str()), gi)))
+        .collect();
+    let mut keyed: Vec<(usize, Vec<usize>)> = groups
+        .into_iter()
+        .map(|g| {
+            let k = g
+                .iter()
+                .filter_map(|&i| {
+                    let x = &p.all[i];
+                    place.get(&(p.index[x.at], x.path.as_str())).copied()
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+            (k, g)
+        })
+        .collect();
+    keyed.sort_by_key(|(k, _)| *k);
+    keyed.into_iter().map(|(_, g)| g).collect()
+}
+
 fn picture_groups(p: &Pictures, groups: &[Vec<usize>], complete: bool) -> Dupes {
     Dupes {
         groups: groups
@@ -1606,7 +1810,7 @@ mod tests {
         let view = panel(cx);
         view.update(cx, |v, cx| {
             v.likeness = 0;
-            if let Some(p) = &mut v.pictures {
+            if let Some(p) = v.pictures.as_mut().map(Arc::make_mut) {
                 // d is far from a by its hashes; the AI sees them 0.95 alike.
                 p.looks = vec![(0, 3, 0.95)];
             }
@@ -1630,7 +1834,7 @@ mod tests {
     fn same_photo_joins_the_pairs_checked_to_be_one(cx: &mut gpui::TestAppContext) {
         let view = panel(cx);
         view.update(cx, |v, cx| {
-            if let Some(p) = &mut v.pictures {
+            if let Some(p) = v.pictures.as_mut().map(Arc::make_mut) {
                 // d is far from a by its hashes; the AI sees them 0.95 alike, but they aren't
                 // one photo.
                 p.looks = vec![(0, 3, 0.95)];
@@ -1639,7 +1843,7 @@ mod tests {
             v.set_likeness(SAME_PHOTO, cx);
             assert!(v.stop.is_none(), "nothing left to check");
             assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
-            if let Some(p) = &mut v.pictures {
+            if let Some(p) = v.pictures.as_mut().map(Arc::make_mut) {
                 p.checked.insert((0, 3), true);
             }
             v.set_closeness(1, cx);
@@ -1650,6 +1854,75 @@ mod tests {
             );
             assert_eq!(v.by_ai, vec![true]);
         });
+    }
+
+    #[gpui::test]
+    fn many_pictures_regroup_off_the_ui_thread(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            v.quick = 0;
+            v.set_closeness(0, cx);
+            // Not yet: it's grouping.
+            assert!(v.grouping);
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+            // Picked again before that's done: only the last one's groups are shown.
+            v.set_closeness(3, cx);
+            v.set_closeness(0, cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, _| {
+            assert!(!v.grouping);
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg"]]);
+        });
+    }
+
+    #[gpui::test]
+    fn groups_so_far_keep_their_places_and_what_is_chosen(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            v.stop = Some(Arc::new(AtomicBool::new(false)));
+            v.chosen.insert((0, "/p/a.jpg".into()));
+            // More found: f and g, a group of their own with more to free, and h, near d.
+            let mut p = (**v.pictures.as_ref().unwrap()).clone();
+            p.all.push(pic("/p/f.jpg", 5000, 9000, 0xF0F0_0000));
+            p.all.push(pic("/p/g.jpg", 5000, 9000, 0xF0F0_0001));
+            p.all.push(pic("/p/h.jpg", 4000, 900, u64::MAX - 1));
+            let groups = similar::regroup(&p.pc, &p.all, CLOSENESS[1].1);
+            assert_eq!(groups.len(), 3);
+            v.show_so_far(SoFar::Pictures(p, groups, 1), cx);
+            // The group shown before stays first; the new ones follow.
+            assert_eq!(paths(v)[0], vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]);
+            assert_eq!(paths(v).len(), 3);
+            assert!(v.chosen.contains(&(0, "/p/a.jpg".to_string())));
+            assert!(!v.found.as_ref().unwrap().complete);
+            // Nothing is deleted while it looks.
+            v.delete(cx);
+            assert!(v.note.as_ref().is_some_and(|n| n.0.starts_with("Wait")));
+        });
+    }
+
+    #[test]
+    fn forgetting_pictures_moves_the_ai_pairs_with_them() {
+        let mut p = Pictures {
+            all: vec![
+                pic("/p/a", 1, 1, 0),
+                pic("/p/b", 1, 1, 0),
+                pic("/p/c", 1, 1, 0),
+            ],
+            pc: vec![true],
+            index: vec![0],
+            looks: vec![(0, 1, 0.9), (1, 2, 0.8), (0, 2, 0.7)],
+            model: Model::Small,
+            checked: HashMap::from([((0, 2), true), ((0, 1), false)]),
+            files: 3,
+            unread: 0,
+            read: 3,
+        };
+        p.forget(&[(0, "/p/b".into())]);
+        let names: Vec<&str> = p.all.iter().map(|x| x.path.as_str()).collect();
+        assert_eq!(names, ["/p/a", "/p/c"]);
+        assert_eq!(p.looks, vec![(0, 1, 0.7)]);
+        assert_eq!(p.checked, HashMap::from([((0, 1), true)]));
     }
 
     #[gpui::test]

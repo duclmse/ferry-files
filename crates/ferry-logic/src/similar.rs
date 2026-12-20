@@ -1,5 +1,5 @@
 //! Similar pictures, the maths of it: the pairs of perceptual hashes within a distance of each
-//! other (a BK-tree), and the groups those pairs make. The hashes themselves are made by
+//! other (`Near`), and the groups those pairs make. The hashes themselves are made by
 //! `fs_protocol::pictures`, which fsd uses too, so a hash fsd makes is the one Ferry makes.
 
 pub mod align;
@@ -14,63 +14,136 @@ pub fn distance(a: u64, b: u64) -> u32 {
     (a ^ b).count_ones()
 }
 
-/// Hashes kept for finding those near one, in fewer comparisons than all of them: each node's
-/// children are filed by their distance from it, so a search within `t` of a hash only goes into
-/// children whose distance is within `t` of its own (the triangle inequality).
-/// A node: its hash, its index in what was added, and its children by distance.
-type Node = (u64, usize, Vec<(u32, usize)>);
-
-#[derive(Default)]
-pub struct BkTree {
-    nodes: Vec<Node>,
+/// Hashes filed so that those within `t` bits of one are found without comparing it to every
+/// other (a multi-index). The 64 bits are cut into `m` blocks: two hashes within `t` bits have a
+/// block within `t / m` bits of each other, for were every block further apart they'd differ in
+/// at least `m × (t / m + 1)`, more than `t`. Each block's values are filed in a table, so a hash
+/// looks only at those near it in some block. A BK-tree did this before, but with 64-bit hashes
+/// most pairs are about 32 bits apart, so its searches went into most of it: 52,500 pictures took
+/// 3 s to group, 210,000 a minute.
+pub struct Near {
+    hashes: Vec<u64>,
+    t: u32,
+    /// How far apart in one block two hashes within `t` may be, at most.
+    r: u32,
+    blocks: Vec<Block>,
 }
 
-impl BkTree {
-    pub fn new() -> Self {
-        Self::default()
+/// One block of bits and the hashes by its value: those with value `v` are
+/// `ids[start[v]..start[v + 1]]`.
+struct Block {
+    shift: u32,
+    bits: u32,
+    start: Vec<u32>,
+    ids: Vec<u32>,
+}
+
+impl Block {
+    fn of(&self, h: u64) -> usize {
+        ((h >> self.shift) & ((1u64 << self.bits) - 1)) as usize
+    }
+}
+
+impl Near {
+    pub fn new(hashes: &[u64], t: u32) -> Self {
+        let m = blocks_for(hashes.len(), t);
+        let mut blocks = Vec::with_capacity(m as usize);
+        let mut shift = 0;
+        for k in 0..m {
+            // The bits shared out as evenly as they go: 64 / m, the first ones a bit more.
+            let bits = 64 / m + u32::from(k < 64 % m);
+            let mut b = Block {
+                shift,
+                bits,
+                start: vec![0; (1 << bits) + 1],
+                ids: vec![0; hashes.len()],
+            };
+            for &h in hashes {
+                let v = b.of(h);
+                b.start[v + 1] += 1;
+            }
+            for v in 1..b.start.len() {
+                b.start[v] += b.start[v - 1];
+            }
+            let mut at = b.start.clone();
+            for (i, &h) in hashes.iter().enumerate() {
+                let v = b.of(h);
+                b.ids[at[v] as usize] = i as u32;
+                at[v] += 1;
+            }
+            blocks.push(b);
+            shift += bits;
+        }
+        Near {
+            hashes: hashes.to_vec(),
+            t,
+            r: t / m,
+            blocks,
+        }
     }
 
-    /// Adds `hash`, known by `id`.
-    pub fn add(&mut self, hash: u64, id: usize) {
-        let new = self.nodes.len();
-        self.nodes.push((hash, id, Vec::new()));
-        if new == 0 {
-            return;
-        }
-        let mut at = 0;
-        loop {
-            let d = distance(self.nodes[at].0, hash);
-            match self.nodes[at].2.iter().find(|(k, _)| *k == d) {
-                Some(&(_, next)) => at = next,
-                None => {
-                    self.nodes[at].2.push((d, new));
-                    return;
+    /// Gives `found` the index and distance of each hash within `t` bits of `hash`, once each.
+    pub fn each(&self, hash: u64, mut found: impl FnMut(usize, u32)) {
+        for (k, b) in self.blocks.iter().enumerate() {
+            within(b.of(hash) as u32, b.bits, self.r, &mut |v| {
+                let v = v as usize;
+                for &j in &b.ids[b.start[v] as usize..b.start[v + 1] as usize] {
+                    let x = hash ^ self.hashes[j as usize];
+                    // Found already in an earlier block it's near in.
+                    if self.blocks[..k]
+                        .iter()
+                        .any(|e| (e.of(x) as u64).count_ones() <= self.r)
+                    {
+                        continue;
+                    }
+                    let d = x.count_ones();
+                    if d <= self.t {
+                        found(j as usize, d);
+                    }
                 }
-            }
+            });
         }
     }
 
-    /// The ids of the hashes within `t` bits of `hash`, with their distances.
-    pub fn near(&self, hash: u64, t: u32) -> Vec<(usize, u32)> {
+    /// The indexes of the hashes within `t` bits of `hash`, with their distances, by index.
+    pub fn near(&self, hash: u64) -> Vec<(usize, u32)> {
         let mut out = Vec::new();
-        if self.nodes.is_empty() {
-            return out;
-        }
-        let mut todo = vec![0];
-        while let Some(at) = todo.pop() {
-            let (h, id, kids) = &self.nodes[at];
-            let d = distance(*h, hash);
-            if d <= t {
-                out.push((*id, d));
-            }
-            todo.extend(
-                kids.iter()
-                    .filter(|(k, _)| k.abs_diff(d) <= t)
-                    .map(|&(_, n)| n),
-            );
-        }
+        self.each(hash, |j, d| out.push((j, d)));
+        out.sort_unstable();
         out
     }
+}
+
+/// How many blocks `Near` cuts `n` hashes into for `t`: the fewest comparisons, as estimated
+/// for hashes spread evenly. Fewer, wider blocks are rarer to share but take more values to try
+/// within reach; 16 bits at most keeps a table at 256 KB.
+fn blocks_for(n: usize, t: u32) -> u32 {
+    let cost = |m: u32| {
+        let bits = 64 / m;
+        let tried: f64 = (0..=(t / m).min(bits)).map(|k| choose(bits, k)).sum();
+        m as f64 * tried * (1.0 + n as f64 / (1u64 << bits) as f64)
+    };
+    (4..=16)
+        .min_by(|&a, &b| cost(a).total_cmp(&cost(b)))
+        .unwrap_or(4)
+}
+
+fn choose(n: u32, k: u32) -> f64 {
+    (0..k).fold(1.0, |c, i| c * (n - i) as f64 / (i + 1) as f64)
+}
+
+/// Gives `f` every value of `bits` bits within `r` bits of `v`, each once.
+fn within(v: u32, bits: u32, r: u32, f: &mut impl FnMut(u32)) {
+    fn go(v: u32, from: u32, bits: u32, left: u32, f: &mut impl FnMut(u32)) {
+        f(v);
+        if left == 0 {
+            return;
+        }
+        for p in from..bits {
+            go(v ^ 1 << p, p + 1, bits, left - 1, f);
+        }
+    }
+    go(v, 0, bits, r, f)
 }
 
 /// The groups of pictures whose hashes are within `t` bits of each other, as indexes into
@@ -100,19 +173,16 @@ pub fn pairs_where(
     t: u32,
     alike: impl Fn(usize, usize) -> bool,
 ) -> Vec<(usize, usize)> {
-    let mut tree = BkTree::new();
-    for (i, &h) in hashes.iter().enumerate() {
-        tree.add(h, i);
-    }
+    let near = Near::new(hashes, t);
     let mut pairs = Vec::new();
     for (i, &h) in hashes.iter().enumerate() {
-        pairs.extend(
-            tree.near(h, t)
-                .into_iter()
-                .filter(|&(j, _)| j > i && alike(i, j))
-                .map(|(j, _)| (i, j)),
-        );
+        near.each(h, |j, _| {
+            if j > i && alike(i, j) {
+                pairs.push((i, j));
+            }
+        });
     }
+    pairs.sort_unstable();
     pairs
 }
 
@@ -204,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tree_finds_what_comparing_every_hash_finds() {
+    fn the_index_finds_what_comparing_every_hash_finds() {
         let mut seed = 0x9e37_79b9_7f4a_7c15;
         // Random hashes, and near copies of some, so there's something within reach.
         let mut hashes: Vec<u64> = (0..8_000).map(|_| random(&mut seed)).collect();
@@ -213,14 +283,10 @@ mod tests {
             let flips = (0..(i % 9)).fold(0u64, |m, _| m | 1 << (random(&mut seed) % 64));
             hashes.push(base ^ flips);
         }
-        let mut tree = BkTree::new();
-        for (i, &h) in hashes.iter().enumerate() {
-            tree.add(h, i);
-        }
-        for t in [0, 4, 8] {
+        for t in [0, 2, 4, 8, 12, 20] {
+            let near = Near::new(&hashes, t);
             for &probe in hashes.iter().step_by(97) {
-                let mut got: Vec<_> = tree.near(probe, t);
-                got.sort_unstable();
+                let got = near.near(probe);
                 let want: Vec<_> = hashes
                     .iter()
                     .enumerate()

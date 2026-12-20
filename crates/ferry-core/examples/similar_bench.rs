@@ -203,7 +203,16 @@ fn main() {
     let mut last = None;
     for run in ["cold", "warm"] {
         let t = Instant::now();
-        let r = find_with(&devs, false, DEFAULT_CLOSENESS, ai, &cache, &stop, |_| {});
+        let r = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            ai,
+            &cache,
+            &stop,
+            |_| {},
+            |_| {},
+        );
         let s = t.elapsed().as_secs_f64();
         println!(
             "{run}: {} pictures, {} read, {} unread, {} groups ({} pictures in them), {:.2} s{}",

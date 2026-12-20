@@ -219,7 +219,7 @@ fn main() {
         (dev.clone(), app_path(&root.join("ferry-copy"))),
     ];
     let t = Instant::now();
-    let r = find_dupes(&dirs, false, 0, &stop, |_| {});
+    let r = find_dupes(&dirs, false, 0, &stop, |_| {}, |_| {});
     let s = secs(t);
     println!(
         "{:<34} {s:>7.2} s  {} files, {} groups",
