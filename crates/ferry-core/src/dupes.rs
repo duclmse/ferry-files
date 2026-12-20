@@ -4,13 +4,13 @@
 //! `emit` gets how far along it is, in words.
 
 use crate::device::{Device, Entry};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 /// A file in a group of duplicates; `at` is the index of the folder it was found under.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Dupe {
     pub at: usize,
     pub path: String,
@@ -19,7 +19,7 @@ pub struct Dupe {
     pub mtime: i64,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Dupes {
     /// Groups of files with the same content, biggest files first.
     pub groups: Vec<Vec<Dupe>>,
@@ -30,6 +30,58 @@ pub struct Dupes {
     /// The files came from fsd's index instead of a walk of the folder: `files` counts only those
     /// that share their size with another, and folders fsd skips weren't looked in.
     pub from_index: bool,
+}
+
+/// A search's result as it's kept (`keep`): its groups' `at` index `folders`, (device key,
+/// folder).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    /// When it was found, in seconds since 1970.
+    pub when: i64,
+    pub folders: Vec<(String, String)>,
+    pub dupes: Dupes,
+}
+
+/// What a search of `folders` for files of `min_size` or more is kept by.
+fn kept_key<'a>(
+    folders: impl IntoIterator<Item = (&'a str, &'a str)>,
+    hidden: bool,
+    min_size: u64,
+) -> String {
+    format!(
+        "same\u{3}{min_size}\u{3}{}",
+        crate::similar::last::key(folders, hidden)
+    )
+}
+
+/// Keeps `k` as the last result of its folders (beside similar pictures', `similar::last`), to
+/// be shown when they're picked again and compared with the next search.
+pub fn keep(file: &std::path::Path, hidden: bool, min_size: u64, k: &Kept) -> Result<(), String> {
+    let key = kept_key(
+        k.folders.iter().map(|(s, d)| (s.as_str(), d.as_str())),
+        hidden,
+        min_size,
+    );
+    let bytes = serde_json::to_vec(k).map_err(|e| e.to_string())?;
+    crate::similar::last::save_raw(file, &key, k.when, &bytes)
+}
+
+/// The result kept for these folders, in any order.
+pub fn kept<'a>(
+    file: &std::path::Path,
+    folders: impl IntoIterator<Item = (&'a str, &'a str)>,
+    hidden: bool,
+    min_size: u64,
+) -> Option<Kept> {
+    let raw = crate::similar::last::load_raw(file, &kept_key(folders, hidden, min_size))?;
+    let k: Kept = serde_json::from_slice(&raw).ok()?;
+    let fits = k
+        .dupes
+        .groups
+        .iter()
+        .flatten()
+        .all(|d| d.at < k.folders.len());
+    fits.then_some(k)
 }
 
 /// Most files looked at in one search.
@@ -403,6 +455,39 @@ const SHOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_result_is_kept_by_its_folders_and_smallest_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("similar.sqlite");
+        let d = |at, path: &str| super::Dupe {
+            at,
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap_or(path).into(),
+            size: 10,
+            mtime: 1,
+        };
+        let k = super::Kept {
+            when: 9,
+            folders: vec![("pc".into(), "/a".into()), ("phone".into(), "/b".into())],
+            dupes: super::Dupes {
+                groups: vec![vec![d(0, "/a/x"), d(1, "/b/x")]],
+                files: 2,
+                complete: true,
+                from_index: false,
+            },
+        };
+        super::keep(&file, false, 1, &k).unwrap();
+        let folders = [("phone", "/b"), ("pc", "/a")];
+        assert_eq!(super::kept(&file, folders, false, 1), Some(k));
+        assert_eq!(super::kept(&file, folders, false, 2), None);
+        assert_eq!(super::kept(&file, folders, true, 1), None);
+        // Pictures' results are another kind: not mistaken for these.
+        assert_eq!(
+            crate::similar::last::load(&file, &crate::similar::last::key(folders, false)),
+            None
+        );
+    }
+
     #[test]
     fn finds_duplicates() {
         let root = std::env::temp_dir().join(format!("ff-dupes-{}", std::process::id()));

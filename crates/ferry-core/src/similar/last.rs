@@ -1,7 +1,8 @@
 //! The last similar pictures search of each set of folders, kept in the cache's database
 //! (`cache_file`) to be shown when those folders are picked again, and for the next search to
 //! say what changed since (`ferry_logic::similar::changes`). A result is a few hundred bytes a
-//! picture before it's compressed, so only the last `KEPT` sets are kept.
+//! picture before it's compressed, so only the last `KEPT` sets are kept. Duplicates keeps its
+//! last results here too (`dupes::keep`), through `save_raw` and `load_raw`.
 
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::{Look, Model, Picture};
 
 /// How many folder sets' results are kept; the least recently searched go first.
-const KEPT: i64 = 16;
+const KEPT: i64 = 32;
 /// The layout of `encode`; a result of another is dropped.
 const LAYOUT: u8 = 1;
 /// No result unpacks to more than this (a few million pictures).
@@ -63,11 +64,16 @@ fn open(file: &Path) -> Result<Connection, String> {
 
 /// Keeps `last` as the result of the folders `key` names, in place of the one before.
 pub fn save(file: &Path, key: &str, last: &Last) -> Result<(), String> {
-    let data = miniz_oxide::deflate::compress_to_vec(&encode(last), 3);
+    save_raw(file, key, last.when, &encode(last))
+}
+
+/// Keeps `bytes`, found at `when`, by `key`, deflated.
+pub fn save_raw(file: &Path, key: &str, when: i64, bytes: &[u8]) -> Result<(), String> {
+    let data = miniz_oxide::deflate::compress_to_vec(bytes, 3);
     let c = open(file)?;
     c.execute(
         "INSERT OR REPLACE INTO results (key, at, data) VALUES (?1, ?2, ?3)",
-        params![key, last.when, data],
+        params![key, when, data],
     )
     .map_err(|e| e.to_string())?;
     c.execute(
@@ -81,11 +87,18 @@ pub fn save(file: &Path, key: &str, last: &Last) -> Result<(), String> {
 
 /// The result kept for the folders `key` names, if there's one this build can read.
 pub fn load(file: &Path, key: &str) -> Option<Last> {
+    decode(&load_raw(file, key)?)
+}
+
+/// What `save_raw` kept by `key`.
+pub fn load_raw(file: &Path, key: &str) -> Option<Vec<u8>> {
     if !file.exists() {
         return None;
     }
-    let data: Vec<u8> = open(file)
-        .ok()?
+    // Read only: looking for a result changes nothing, not even the tables.
+    let c = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    c.busy_timeout(std::time::Duration::from_secs(5)).ok()?;
+    let data: Vec<u8> = c
         .query_row(
             "SELECT data FROM results WHERE key = ?1",
             params![key],
@@ -93,8 +106,7 @@ pub fn load(file: &Path, key: &str) -> Option<Last> {
         )
         .optional()
         .ok()??;
-    let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MOST).ok()?;
-    decode(&raw)
+    miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MOST).ok()
 }
 
 /// Forgets the result kept for `key`.

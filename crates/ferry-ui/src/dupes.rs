@@ -138,6 +138,24 @@ enum SoFar {
     Pictures(Pictures, Vec<Vec<usize>>, usize),
 }
 
+/// What changed since the search before (`DupesView::before`, `same_before`).
+#[derive(Clone)]
+struct Since {
+    changes: similar::Changes,
+    /// The groups before that are no group now.
+    gone: Vec<Vec<Dupe>>,
+}
+
+/// Which groups are listed, once there's a search before to compare with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Listed {
+    All,
+    /// Those new or changed since.
+    Changed,
+    /// The groups before that are no group now (`Since::gone`); none can be chosen.
+    Gone,
+}
+
 /// Where a search leaves its groups so far: the panel shows the last one left.
 type SoFarSlot = Arc<Mutex<Option<SoFar>>>;
 
@@ -191,8 +209,15 @@ pub struct DupesView {
     /// The result kept from these folders' search before this one, and when it was found: the
     /// groups shown are compared with its.
     before: Option<(i64, Arc<Pictures>)>,
-    /// How each group shown stands to `before`'s.
-    changes: Option<similar::Changes>,
+    /// The same for Duplicates: its result kept before this search, by panel folder.
+    same_before: Option<(i64, Arc<Dupes>)>,
+    /// The folders (panel indexes) and smallest size Duplicates' result shown is of, to keep it.
+    same_key: Option<(Vec<usize>, u64)>,
+    /// How each group shown stands to the groups before.
+    changes: Option<Since>,
+    /// Where results are kept (`similar::cache_file`; tests set another).
+    cache: std::path::PathBuf,
+    listed: Listed,
     /// The pictures' thumbnails by (folder index, path), None for one that couldn't be made.
     thumbs: HashMap<(usize, String), Option<Arc<gpui::RenderImage>>>,
     /// Asked for as their rows came into view, not yet started.
@@ -335,7 +360,7 @@ fn changes_of(
     groups: &[Vec<usize>],
     c: usize,
     l: usize,
-) -> similar::Changes {
+) -> Since {
     let named = |p: &Pictures, gs: &[Vec<usize>]| -> Vec<Vec<(usize, String)>> {
         gs.iter()
             .map(|g| {
@@ -346,7 +371,90 @@ fn changes_of(
             .collect()
     };
     let old = groups_of(before, c, l);
-    similar::changes(&named(before, &old), &named(now, groups))
+    let changes = similar::changes(&named(before, &old), &named(now, groups));
+    let gone: Vec<Vec<usize>> = changes.gone.iter().map(|&i| old[i].clone()).collect();
+    Since {
+        gone: picture_groups(before, &gone, true).groups,
+        changes,
+    }
+}
+
+/// How Duplicates' groups `now` stand to those `before`, by folder and path.
+fn same_changes(before: &Dupes, now: &Dupes) -> Since {
+    let named = |d: &Dupes| -> Vec<Vec<(usize, String)>> {
+        d.groups
+            .iter()
+            .map(|g| g.iter().map(|x| (x.at, x.path.clone())).collect())
+            .collect()
+    };
+    let changes = similar::changes(&named(before), &named(now));
+    Since {
+        gone: changes
+            .gone
+            .iter()
+            .map(|&i| before.groups[i].clone())
+            .collect(),
+        changes,
+    }
+}
+
+/// Duplicates' result `d` (by panel folder) as it's kept: its folders `index`, found at `when`.
+fn to_kept(d: &Dupes, index: &[usize], folders: &[Place], when: i64) -> dupes::Kept {
+    let mut d = d.clone();
+    for g in &mut d.groups {
+        for x in g.iter_mut() {
+            x.at = index.iter().position(|&i| i == x.at).unwrap_or(0);
+        }
+    }
+    dupes::Kept {
+        when,
+        folders: index
+            .iter()
+            .map(|&i| (folders[i].0.clone(), folders[i].1.clone()))
+            .collect(),
+        dupes: d,
+    }
+}
+
+/// A kept Duplicates result by the panel's folders.
+fn from_kept(k: dupes::Kept, folders: &[Place]) -> Option<Dupes> {
+    let index = k
+        .folders
+        .iter()
+        .map(|(src, dir)| folders.iter().position(|f| &f.0 == src && &f.1 == dir))
+        .collect::<Option<Vec<usize>>>()?;
+    let mut d = k.dupes;
+    for g in &mut d.groups {
+        for x in g.iter_mut() {
+            x.at = index[x.at];
+        }
+    }
+    Some(d)
+}
+
+/// The pairs `before` checked for one photo, for the same files in `now` (the same size and
+/// modified time), so they aren't checked again.
+fn carry_checked(before: &Pictures, now: &mut Pictures) {
+    if before.checked.is_empty() {
+        return;
+    }
+    let key = |p: &Pictures, x: &Picture| (p.index[x.at], x.path.clone(), x.size, x.mtime);
+    let at: HashMap<_, usize> = now
+        .all
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (key(now, x), i))
+        .collect();
+    let moved: Vec<Option<usize>> = before
+        .all
+        .iter()
+        .map(|x| at.get(&key(before, x)).copied())
+        .collect();
+    for (&(a, b), &yes) in &before.checked {
+        if let (Some(&Some(x)), Some(&Some(y))) = (moved.get(a), moved.get(b)) {
+            now.checked.entry((x.min(y), x.max(y))).or_insert(yes);
+        }
+    }
 }
 
 /// The groups of a search's pictures at closeness `c` and likeness `l` (indexes into CLOSENESS
@@ -441,7 +549,11 @@ impl DupesView {
             saved: None,
             when: None,
             before: None,
+            same_before: None,
+            same_key: None,
             changes: None,
+            listed: Listed::All,
+            cache: similar::cache_file(),
             thumbs: HashMap::new(),
             thumb_queue: vec![],
             thumb_active: 0,
@@ -567,7 +679,38 @@ impl DupesView {
         self.saved = None;
         self.when = None;
         self.before = None;
+        self.same_before = None;
+        self.same_key = None;
         self.changes = None;
+        self.listed = Listed::All;
+    }
+
+    /// When the search compared with was.
+    fn before_when(&self) -> Option<i64> {
+        self.before
+            .as_ref()
+            .map(|b| b.0)
+            .or(self.same_before.as_ref().map(|b| b.0))
+    }
+
+    /// What changed since the search before, and the rows again to match.
+    fn set_since(&mut self, s: Option<Since>) {
+        self.changes = s;
+        self.rows_again();
+    }
+
+    fn set_listed(&mut self, l: Listed, cx: &mut Context<Self>) {
+        self.listed = l;
+        self.rows_again();
+        cx.notify();
+    }
+
+    /// The groups the rows index: the results, or at `Listed::Gone` the groups gone.
+    fn listed_groups(&self) -> Option<&[Vec<Dupe>]> {
+        match (&self.changes, self.listed) {
+            (Some(c), Listed::Gone) => Some(&c.gone),
+            _ => self.found.as_ref().map(|d| d.groups.as_slice()),
+        }
     }
 
     /// The folders picked, as indexes into all the panel's.
@@ -577,11 +720,9 @@ impl DupesView {
             .collect()
     }
 
-    /// Whether a kept result may be shown: pictures are looked for, and nothing newer is shown.
+    /// Whether a kept result may be shown: nothing newer is shown.
     fn may_show_last(&self) -> bool {
-        self.look == Look::Pictures
-            && self.stop.is_none()
-            && (self.found.is_none() || self.saved.is_some())
+        self.stop.is_none() && (self.found.is_none() || self.saved.is_some())
     }
 
     /// Shows the result kept from the last search of the folders picked, if there's one, until
@@ -590,6 +731,11 @@ impl DupesView {
         if !self.may_show_last() {
             return;
         }
+        if self.look == Look::Same {
+            self.show_last_same(cx);
+            return;
+        }
+        let cache = self.cache.clone();
         let key = last_key(&self.picked(), &self.folders, self.hidden);
         let (asked, folders) = (self.asked, self.folders.clone());
         let (c, l) = (self.closeness, self.likeness);
@@ -598,7 +744,7 @@ impl DupesView {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    let last = similar::last::load(&similar::cache_file(), &k)?;
+                    let last = similar::last::load(&cache, &k)?;
                     let when = last.when;
                     let p = from_last(last, &folders)?;
                     let groups = groups_of(&p, c, l);
@@ -637,23 +783,87 @@ impl DupesView {
         .detach();
     }
 
+    /// Duplicates' `show_last`.
+    fn show_last_same(&mut self, cx: &mut Context<Self>) {
+        let cache = self.cache.clone();
+        let (index, min) = (self.picked(), MIN_SIZES[self.min].1);
+        let (asked, folders, hidden) = (self.asked, self.folders.clone(), self.hidden);
+        let want = (index.clone(), min);
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    let k = dupes::kept(
+                        &cache,
+                        index
+                            .iter()
+                            .map(|&i| (folders[i].0.as_str(), folders[i].1.as_str())),
+                        hidden,
+                        min,
+                    )?;
+                    Some((k.when, from_kept(k, &folders)?))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let same = (this.picked(), MIN_SIZES[this.min].1) == want;
+                if this.asked != asked || !this.may_show_last() || !same || this.look != Look::Same
+                {
+                    return;
+                }
+                this.took = None;
+                match got {
+                    Some((when, d)) => {
+                        this.found = Some(d);
+                        this.saved = Some(when);
+                        this.when = Some(when);
+                        this.same_key = Some(want);
+                    }
+                    None if this.saved.is_some() => {
+                        this.forget_last();
+                        this.found = None;
+                    }
+                    None => {}
+                }
+                this.keep_chosen_found();
+                this.rows_again();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Keeps the pictures shown as their folders' last result (`similar::last`), off the UI
     /// thread. Only a whole search's.
     fn save_last(&self, cx: &mut Context<Self>) {
-        let (Some(p), Some(when)) = (self.pictures.clone(), self.when) else {
+        let cache = self.cache.clone();
+        let Some(when) = self.when else { return };
+        let Some(found) = self.found.as_ref().filter(|d| d.complete) else {
             return;
         };
-        if !self.found.as_ref().is_some_and(|d| d.complete) {
+        if self.look == Look::Same {
+            let Some((index, min)) = self.same_key.clone() else {
+                return;
+            };
+            let k = to_kept(found, &index, &self.folders, when);
+            let hidden = self.hidden;
+            cx.background_executor()
+                .spawn(async move {
+                    // Only a cache, as pictures' are.
+                    let _ = dupes::keep(&cache, hidden, min, &k);
+                })
+                .detach();
             return;
         }
+        let Some(p) = self.pictures.clone() else {
+            return;
+        };
         let (folders, hidden) = (self.folders.clone(), self.hidden);
         cx.background_executor()
             .spawn(async move {
                 let key = last_key(&p.index, &folders, hidden);
                 // Only a cache: one that couldn't be kept means the next search compares with
                 // nothing.
-                let _ =
-                    similar::last::save(&similar::cache_file(), &key, &to_last(&p, &folders, when));
+                let _ = similar::last::save(&cache, &key, &to_last(&p, &folders, when));
             })
             .detach();
     }
@@ -699,7 +909,7 @@ impl DupesView {
         if many < self.quick {
             let groups = groups_of(&p, c, l);
             self.show_groups(&p, &groups);
-            self.changes = before.map(|b| changes_of(&b, &p, &groups, c, l));
+            self.set_since(before.map(|b| changes_of(&b, &p, &groups, c, l)));
             cx.notify();
             return;
         }
@@ -722,7 +932,7 @@ impl DupesView {
                 this.grouping = false;
                 if this.pictures.as_ref().is_some_and(|x| Arc::ptr_eq(x, &p)) {
                     this.show_groups(&p, &groups);
-                    this.changes = changes;
+                    this.set_since(changes);
                 }
                 cx.notify();
             });
@@ -877,10 +1087,19 @@ impl DupesView {
             return;
         }
         let slot = self.so_far.clone();
+        let cache = self.cache.clone();
+        self.same_key = Some((index.clone(), min));
+        let folders = self.folders.clone();
         cx.spawn(async move |this, cx| {
-            let done = cx
+            let (done, before, since, when) = cx
                 .background_executor()
                 .spawn(async move {
+                    let searched: Vec<(&str, &str)> = index
+                        .iter()
+                        .map(|&i| (folders[i].0.as_str(), folders[i].1.as_str()))
+                        .collect();
+                    let before = dupes::kept(&cache, searched, hidden, min)
+                        .and_then(|k| Some((k.when, from_kept(k, &folders)?)));
                     // Results index the folders searched; map them back to all of them.
                     let all_folders = |mut d: Dupes| {
                         for g in &mut d.groups {
@@ -906,7 +1125,15 @@ impl DupesView {
                             }
                         },
                     );
-                    all_folders(d)
+                    let d = all_folders(d);
+                    let when = chrono::Utc::now().timestamp();
+                    if d.complete {
+                        // Only a cache: see `save_last`.
+                        let _ =
+                            dupes::keep(&cache, hidden, min, &to_kept(&d, &index, &folders, when));
+                    }
+                    let since = before.as_ref().map(|(_, b)| same_changes(b, &d));
+                    (d, before.map(|(w, b)| (w, Arc::new(b))), since, when)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -917,8 +1144,10 @@ impl DupesView {
                 this.so_far = Default::default();
                 this.took = this.started.map(|s| s.elapsed());
                 this.found = Some(done);
+                this.when = Some(when);
+                this.same_before = before;
                 this.keep_chosen_found();
-                this.rows_again();
+                this.set_since(since);
                 cx.notify();
             });
         })
@@ -945,12 +1174,13 @@ impl DupesView {
         let slot = self.so_far.clone();
         let key = last_key(&index, &self.folders, self.hidden);
         let folders = self.folders.clone();
+        let cache = self.cache.clone();
         cx.spawn(async move |this, cx| {
             let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
             let (p, groups, complete, problem, before, changes, when) = cx
                 .background_executor()
                 .spawn(async move {
-                    let before = similar::last::load(&similar::cache_file(), &key)
+                    let before = similar::last::load(&cache, &key)
                         .and_then(|l| Some((l.when, from_last(l, &folders)?)));
                     let pictures = |s: &mut similar::Similar| Pictures {
                         all: std::mem::take(&mut s.pictures),
@@ -981,7 +1211,10 @@ impl DupesView {
                             }
                         },
                     );
-                    let p = pictures(&mut done);
+                    let mut p = pictures(&mut done);
+                    if let Some((_, b)) = &before {
+                        carry_checked(b, &mut p);
+                    }
                     let groups = if done.ai_looked.is_some() {
                         groups_of(&p, c, l)
                     } else {
@@ -993,11 +1226,7 @@ impl DupesView {
                     let when = chrono::Utc::now().timestamp();
                     if done.complete {
                         // Only a cache: see `save_last`.
-                        let _ = similar::last::save(
-                            &similar::cache_file(),
-                            &key,
-                            &to_last(&p, &folders, when),
-                        );
+                        let _ = similar::last::save(&cache, &key, &to_last(&p, &folders, when));
                     }
                     let before = before.map(|(w, b)| (w, Arc::new(b)));
                     (
@@ -1026,7 +1255,7 @@ impl DupesView {
                 this.take_pictures(p, &groups, complete);
                 this.when = Some(when);
                 this.before = before;
-                this.changes = changes;
+                this.set_since(changes);
                 if again {
                     this.regroup(cx);
                 } else {
@@ -1107,18 +1336,41 @@ impl DupesView {
         cx.notify();
     }
 
+    /// A group's heading's words for how it stands to the search before.
+    fn change_words(&self, gi: usize) -> &'static str {
+        let Some(c) = &self.changes else { return "" };
+        if self.listed == Listed::Gone {
+            return " · no longer a group";
+        }
+        match c.changes.groups.get(gi) {
+            Some(similar::Change::New) => " · new since the last search",
+            Some(similar::Change::Changed) => " · changed since the last search",
+            _ => "",
+        }
+    }
+
     fn rows_again(&mut self) {
         self.rows.clear();
-        if let Some(d) = &self.found {
-            if self.look == Look::Pictures {
-                self.rows.extend((0..d.groups.len()).map(Row::Group));
-                return;
-            }
-            for (gi, g) in d.groups.iter().enumerate() {
-                self.rows.push(Row::Head(gi));
-                self.rows.extend((0..g.len()).map(|fi| Row::File(gi, fi)));
+        let listed = |gi: usize| match (&self.changes, self.listed) {
+            (Some(c), Listed::Changed) => c
+                .changes
+                .groups
+                .get(gi)
+                .is_some_and(|&x| x != similar::Change::Same),
+            _ => true,
+        };
+        let mut rows = vec![];
+        if let Some(gs) = self.listed_groups() {
+            for (gi, g) in gs.iter().enumerate().filter(|(gi, _)| listed(*gi)) {
+                if self.look == Look::Pictures {
+                    rows.push(Row::Group(gi));
+                    continue;
+                }
+                rows.push(Row::Head(gi));
+                rows.extend((0..g.len()).map(|fi| Row::File(gi, fi)));
             }
         }
+        self.rows = rows;
     }
 
     fn keep_one(&mut self, cx: &mut Context<Self>) {
@@ -1137,6 +1389,10 @@ impl DupesView {
     }
 
     fn flip(&mut self, key: (usize, String), cx: &mut Context<Self>) {
+        // The groups gone are only to look at: deleting goes by the groups found now.
+        if self.listed == Listed::Gone {
+            return;
+        }
         if !self.chosen.remove(&key) {
             self.chosen.insert(key);
         }
@@ -1284,7 +1540,10 @@ impl DupesView {
                     this.by_ai.retain(|_| *k.next().unwrap_or(&true));
                     if let Some(c) = &mut this.changes {
                         let mut k = kept.iter();
-                        c.groups.retain(|_| *k.next().unwrap_or(&true));
+                        c.changes.groups.retain(|_| *k.next().unwrap_or(&true));
+                        for g in &mut c.gone {
+                            g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
+                        }
                     }
                     d.groups.retain(|g| g.len() > 1);
                 }
@@ -1294,6 +1553,11 @@ impl DupesView {
                 // Deleted here, they're no change the next search should report.
                 if let Some((_, b)) = &mut this.before {
                     Arc::make_mut(b).forget(&gone);
+                }
+                if let Some((_, b)) = &mut this.same_before {
+                    for g in &mut Arc::make_mut(b).groups {
+                        g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
+                    }
                 }
                 this.save_last(cx);
                 this.chosen.retain(|x| !gone.contains(x));
@@ -1362,11 +1626,7 @@ impl DupesView {
                             ""
                         },
                         crate::folder::human_size(freed),
-                        match self.changes.as_ref().and_then(|c| c.groups.get(gi)) {
-                            Some(similar::Change::New) => " · new since the last search",
-                            Some(similar::Change::Changed) => " · changed since the last search",
-                            _ => "",
-                        }
+                        self.change_words(gi)
                     )),
             )
             .child(
@@ -1542,6 +1802,7 @@ impl DupesView {
                     chip(("dupe-min", i), label, self.min == i, cx).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.min = i;
+                            this.show_last(cx);
                             cx.notify();
                         },
                     ))
@@ -1667,8 +1928,8 @@ impl DupesView {
                 found_at(when)
             );
         }
-        if let (Some((when, _)), Some(c)) = (&self.before, &self.changes) {
-            words += &since(c, *when);
+        if let (Some(when), Some(c)) = (self.before_when(), &self.changes) {
+            words += &since(&c.changes, when);
         }
         if searching {
             words += " Found so far: more may come, and groups may still change.";
@@ -1699,6 +1960,18 @@ impl DupesView {
                 .border_b_1()
                 .border_color(t.line)
                 .child(div().flex_1().text_color(t.muted).child(words))
+                .when_some(self.changes.as_ref().filter(|_| !searching), |b, c| {
+                    let changed = c.changes.groups.len() - c.changes.count(similar::Change::Same);
+                    let options = [
+                        (Listed::All, "All groups".to_string()),
+                        (Listed::Changed, format!("New or changed ({changed})")),
+                        (Listed::Gone, format!("No longer groups ({})", c.gone.len())),
+                    ];
+                    b.children(options.into_iter().map(|(l, label)| {
+                        chip(("dupes-listed", l as usize), &label, self.listed == l, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_listed(l, cx)))
+                    }))
+                })
                 .when(!d.groups.is_empty() && !searching, |b| {
                     b.child(word_button(
                         "dupes-keep",
@@ -1820,7 +2093,8 @@ impl Render for DupesView {
                         let out = range
                             .map(|i| match this.rows[i] {
                                 Row::Group(gi) => {
-                                    let Some(g) = this.found.as_ref().map(|d| d.groups[gi].clone())
+                                    let Some(g) =
+                                        this.listed_groups().and_then(|gs| gs.get(gi)).cloned()
                                     else {
                                         return div().into_any_element();
                                     };
@@ -1830,10 +2104,10 @@ impl Render for DupesView {
                                     this.group_row(i, gi, &g, cx)
                                 }
                                 Row::Head(gi) => {
-                                    let Some(d) = &this.found else {
+                                    let Some(g) = this.listed_groups().and_then(|gs| gs.get(gi))
+                                    else {
                                         return div().into_any_element();
                                     };
-                                    let g = &d.groups[gi];
                                     div()
                                         .id(("dupe-row", i))
                                         .w_full()
@@ -1844,17 +2118,21 @@ impl Render for DupesView {
                                         .text_xs()
                                         .text_color(t.muted)
                                         .child(format!(
-                                            "{} copies, {} each",
+                                            "{} copies, {} each{}",
                                             g.len(),
-                                            crate::folder::human_size(g[0].size)
+                                            crate::folder::human_size(g[0].size),
+                                            this.change_words(gi)
                                         ))
                                         .into_any_element()
                                 }
                                 Row::File(gi, fi) => {
-                                    let Some(d) = &this.found else {
+                                    let Some(f) = this
+                                        .listed_groups()
+                                        .and_then(|gs| gs.get(gi))
+                                        .and_then(|g| g.get(fi))
+                                    else {
                                         return div().into_any_element();
                                     };
-                                    let f = &d.groups[gi][fi];
                                     let key = (f.at, f.path.clone());
                                     let on = this.chosen.contains(&key);
                                     let (src, top, label) = &this.folders[f.at];
@@ -2127,9 +2405,11 @@ mod tests {
             v.before = Some((0, Arc::new(before)));
             v.set_closeness(0, cx);
             // Strict: b and a, as before.
-            let c = v.changes.clone().unwrap();
+            let c = v.changes.clone().unwrap().changes;
             assert_eq!(c.groups, vec![similar::Change::Same]);
             assert_eq!(c.gone, vec![1]);
+            let gone = &v.changes.as_ref().unwrap().gone;
+            assert_eq!(gone[0].len(), 2);
             assert_eq!(
                 since(&c, 1_000_000_000),
                 format!(
@@ -2139,7 +2419,7 @@ mod tests {
             );
             // Close: c joins them.
             v.set_closeness(1, cx);
-            let c = v.changes.clone().unwrap();
+            let c = v.changes.clone().unwrap().changes;
             assert_eq!(c.groups, vec![similar::Change::Changed]);
             assert_eq!(c.count(similar::Change::New), 0);
         });
@@ -2250,6 +2530,186 @@ mod tests {
                 vec![vec!["/p/b.jpg", "/p/d.jpg", "/p/a.jpg", "/p/c.png"]]
             );
             assert_eq!(v.by_ai, vec![true]);
+        });
+    }
+
+    #[gpui::test]
+    fn the_groups_listed_can_be_those_changed_or_gone(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let mut before = (**v.pictures.as_ref().unwrap()).clone();
+            // Before: d and e were a group (now neither is in one); a, b and c are new.
+            before.all = vec![
+                pic("/p/d.jpg", 4000, 900, u64::MAX),
+                pic("/p/e.png", 4000, 900, u64::MAX),
+            ];
+            v.before = Some((1_000_000_000, Arc::new(before)));
+            v.set_closeness(1, cx);
+            assert_eq!(v.rows, vec![Row::Group(0)]);
+            v.set_listed(Listed::Changed, cx);
+            assert_eq!(v.rows, vec![Row::Group(0)], "a new group is listed");
+            v.set_listed(Listed::Gone, cx);
+            assert_eq!(v.rows, vec![Row::Group(0)]);
+            let gone: Vec<&str> = v.listed_groups().unwrap()[0]
+                .iter()
+                .map(|x| x.path.as_str())
+                .collect();
+            assert_eq!(gone, ["/p/d.jpg", "/p/e.png"]);
+            assert_eq!(v.change_words(0), " · no longer a group");
+            // Only to look at.
+            v.flip((0, "/p/d.jpg".into()), cx);
+            assert!(v.chosen.is_empty());
+            // Before had the groups of now: nothing changed is listed.
+            let same = (**v.pictures.as_ref().unwrap()).clone();
+            v.before = Some((1_000_000_000, Arc::new(same)));
+            v.set_closeness(1, cx);
+            v.set_listed(Listed::Changed, cx);
+            assert!(v.rows.is_empty());
+            v.set_listed(Listed::All, cx);
+            assert_eq!(v.rows, vec![Row::Group(0)]);
+        });
+    }
+
+    #[test]
+    fn the_pairs_checked_carry_over_to_files_unchanged() {
+        let p = |all: Vec<Picture>| Pictures {
+            all,
+            pc: vec![true],
+            index: vec![0],
+            looks: vec![],
+            model: Model::Small,
+            checked: HashMap::new(),
+            files: 0,
+            unread: 0,
+            read: 0,
+        };
+        let mut before = p(vec![
+            pic("/p/a.jpg", 10, 1, 0),
+            pic("/p/b.jpg", 10, 1, 0),
+            pic("/p/c.jpg", 10, 1, 0),
+        ]);
+        before.checked = [((0, 1), true), ((0, 2), false), ((1, 2), true)]
+            .into_iter()
+            .collect();
+        // Now in another order, and c changed (another size).
+        let mut now = p(vec![
+            pic("/p/c.jpg", 10, 2, 0),
+            pic("/p/b.jpg", 10, 1, 0),
+            pic("/p/a.jpg", 10, 1, 0),
+        ]);
+        carry_checked(&before, &mut now);
+        assert_eq!(now.checked, [((1, 2), true)].into_iter().collect());
+    }
+
+    #[test]
+    fn duplicates_kept_find_their_folders_and_changes() {
+        let folders: Vec<Place> = vec![
+            ("pc".into(), "/a".into(), "Mac".into()),
+            ("pc".into(), "/b".into(), "Mac".into()),
+        ];
+        let d = |at, path: &str| Dupe {
+            at,
+            path: path.into(),
+            name: basename(path).into(),
+            size: 5,
+            mtime: 0,
+        };
+        let dupes = |groups| Dupes {
+            groups,
+            files: 4,
+            complete: true,
+            from_index: false,
+        };
+        // Only /b searched: kept with it as folder 0.
+        let was = dupes(vec![
+            vec![d(1, "/b/x"), d(1, "/b/y")],
+            vec![d(1, "/b/p"), d(1, "/b/q")],
+        ]);
+        let k = to_kept(&was, &[1], &folders, 3);
+        assert_eq!(k.folders, vec![("pc".to_string(), "/b".to_string())]);
+        assert_eq!(k.dupes.groups[0][0].at, 0);
+        assert_eq!(from_kept(k, &folders), Some(was.clone()));
+        let now = dupes(vec![vec![d(1, "/b/x"), d(1, "/b/y"), d(1, "/b/z")]]);
+        let c = same_changes(&was, &now);
+        assert_eq!(c.changes.groups, vec![similar::Change::Changed]);
+        assert_eq!(c.gone, vec![was.groups[1].clone()]);
+    }
+
+    #[gpui::test]
+    fn the_last_result_of_the_folders_is_shown(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("similar.sqlite");
+        let folders: Vec<Place> = vec![("pc".into(), "/p".into(), "Mac".into())];
+        let k = dupes::Kept {
+            when: 1_000_000_000,
+            folders: vec![("pc".into(), "/p".into())],
+            dupes: Dupes {
+                groups: vec![vec![
+                    Dupe {
+                        at: 0,
+                        path: "/p/x".into(),
+                        name: "x".into(),
+                        size: 5,
+                        mtime: 0,
+                    },
+                    Dupe {
+                        at: 0,
+                        path: "/p/y".into(),
+                        name: "y".into(),
+                        size: 5,
+                        mtime: 0,
+                    },
+                ]],
+                files: 2,
+                complete: true,
+                from_index: false,
+            },
+        };
+        dupes::keep(&cache, false, MIN_SIZES[0].1, &k).unwrap();
+        let p = Pictures {
+            all: vec![pic("/p/a.jpg", 10, 1, 0), pic("/p/b.jpg", 10, 1, 1)],
+            pc: vec![true],
+            index: vec![0],
+            looks: vec![],
+            model: Model::Small,
+            checked: HashMap::new(),
+            files: 2,
+            unread: 0,
+            read: 2,
+        };
+        let key = last_key(&[0], &folders, false);
+        similar::last::save(&cache, &key, &to_last(&p, &folders, 1_000_000_000)).unwrap();
+        let view = cx.new(|cx| {
+            DupesView::new(
+                Arc::new(AppState::default()),
+                folders.clone(),
+                false,
+                Look::Same,
+                cx,
+            )
+        });
+        view.update(cx, |v, cx| {
+            v.cache = cache.clone();
+            v.show_last(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            assert_eq!(v.saved, Some(1_000_000_000));
+            assert_eq!(paths(v), vec![vec!["/p/x", "/p/y"]]);
+            v.set_look(Look::Pictures, cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            assert_eq!(v.saved, Some(1_000_000_000));
+            assert_eq!(paths(v), vec![vec!["/p/a.jpg", "/p/b.jpg"]]);
+            // Not this folder: nothing kept, so nothing shown.
+            v.use_folder[0] = false;
+            v.show_last(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, _| {
+            assert_eq!(v.saved, None);
+            assert!(v.found.is_none());
         });
     }
 

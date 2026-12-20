@@ -492,7 +492,7 @@ the model cards; none of them has been measured on our machines.
 A finished search's result is kept in `similar.sqlite` (`similar::last`, table `results`): the
 pictures with their hashes, the AI's pairs and the pairs checked for one photo, deflated, keyed by
 the folders searched (device and path, in any order) and whether hidden files were looked at. The
-last 16 folder sets are kept. Opening the panel, or picking other folders, shows the result kept
+last 32 results are kept, Duplicates' among them. Opening the panel, or picking other folders, shows the result kept
 for them, marked with when it was found; nothing can be deleted from it, as `Device::remove`
 doesn't check that a file is still the one the search saw, so it asks for a search first.
 
@@ -501,6 +501,19 @@ closeness and likeness (`ferry_logic::similar::changes`, pictures told apart by 
 path): each group is new, changed or the same, and the old groups with no picture in a group now
 are gone. Headings say "new" or "changed since the last search", and the summary counts them. The
 pictures the panel deletes are dropped from both, so they aren't reported as changes.
+
+- **What's listed:** once there is something to compare with, the summary offers "All groups",
+  "New or changed" and "No longer groups". The last lists the old groups, only to look at: none
+  of their pictures can be picked.
+- **Same photo's checks carry over:** a pair the last search checked is not checked again when
+  both pictures are unchanged (same folder, path, size and time), so only the new pairs cost
+  time.
+- **Duplicates** (same files) are kept the same way (`dupes::keep`, `dupes::kept`), by the
+  folders, hidden files and the smallest size, and compared group by group.
+- **At the size of a drive** (`examples/last_bench`, release, M-series Mac, 2,000,000 made-up
+  pictures and 200,000 AI pairs): kept in 4.3 s, off the UI thread, as 134 MB (67 bytes a
+  picture: the hashes don't deflate); loaded in 0.8 s, 0.6 s of it reading and inflating its
+  272 MB. Paths of real drives repeat more than these, so they'd take less.
 
 ## As built: CUDA
 
