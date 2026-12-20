@@ -487,6 +487,21 @@ the model cards; none of them has been measured on our machines.
   `so_far`): files up to 64 KiB once their starts are compared, then each size
   once read whole, the biggest first; those groups are final as shown.
 
+## As built: the last result of each folder set
+
+A finished search's result is kept in `similar.sqlite` (`similar::last`, table `results`): the
+pictures with their hashes, the AI's pairs and the pairs checked for one photo, deflated, keyed by
+the folders searched (device and path, in any order) and whether hidden files were looked at. The
+last 16 folder sets are kept. Opening the panel, or picking other folders, shows the result kept
+for them, marked with when it was found; nothing can be deleted from it, as `Device::remove`
+doesn't check that a file is still the one the search saw, so it asks for a search first.
+
+A new search loads the kept result and compares its groups with the new ones at the same
+closeness and likeness (`ferry_logic::similar::changes`, pictures told apart by folder and
+path): each group is new, changed or the same, and the old groups with no picture in a group now
+are gone. Headings say "new" or "changed since the last search", and the summary counts them. The
+pictures the panel deletes are dropped from both, so they aren't reported as changes.
+
 ## As built: CUDA
 
 - The model ran on the CPU off the Mac: candle 0.11 has Metal and CUDA, no Vulkan or

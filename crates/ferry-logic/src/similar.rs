@@ -3,6 +3,7 @@
 //! `fs_protocol::pictures`, which fsd uses too, so a hash fsd makes is the one Ferry makes.
 
 pub mod align;
+pub mod changes;
 
 /// How many bits two `detail` hashes differ in.
 pub fn detail_distance(a: &[u64; 4], b: &[u64; 4]) -> u32 {

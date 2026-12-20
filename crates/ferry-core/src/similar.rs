@@ -8,6 +8,7 @@
 //! an AI model looks too (`ai`, `docs/similar-pictures-plan.md` stage 2): it finds those, and
 //! pictures with their colours changed or text stamped on them, and its pairs join the hashes'.
 
+pub use ferry_logic::similar::changes::{changes, Change, Changes};
 pub use ferry_logic::similar::{
     cluster, detail_distance, distance, groups, groups_where, pairs_where, Near,
 };
@@ -15,6 +16,7 @@ pub use fs_protocol::pictures::{detail, gray, phash, SIDE};
 
 #[cfg(feature = "ai")]
 pub mod ai;
+pub mod last;
 #[cfg(feature = "ai")]
 pub use fs_protocol::pictures::dino;
 #[cfg(feature = "ai")]
@@ -179,7 +181,7 @@ pub fn confirm_same(
 }
 
 /// A picture looked at; `at` is the index of the folder it was found under.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picture {
     pub at: usize,
     pub path: String,

@@ -2482,6 +2482,7 @@ dependencies = [
  "libloading",
  "lopdf",
  "md5 0.8.1",
+ "miniz_oxide 0.8.9",
  "mlua",
  "nusb",
  "objc2",

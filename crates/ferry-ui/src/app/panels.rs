@@ -237,6 +237,7 @@ impl Ferry {
         let hidden = act.read(cx).hidden();
         let st = self.st.clone();
         let v = cx.new(|cx| DupesView::new(st, folders, hidden, look, cx));
+        v.update(cx, |v, cx| v.show_last(cx));
         let sub = cx.subscribe(&v, |this, _, ev: &DupesEvent, cx| match ev {
             DupesEvent::Close => {
                 this.panel = None;
