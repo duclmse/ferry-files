@@ -92,8 +92,10 @@ pub const MAX_CLOSENESS: u32 = 12;
 /// tenth in up to 14, other screens of one app in 8 to 28, other pages of one document in 30
 /// to 60, unrelated pictures in about 128.
 pub const DETAIL_PER_BIT: u32 = 4;
-/// Rows the cache keeps: past this, the least recently used are dropped down to 80% of it.
-const CACHE_ROWS: i64 = 1_000_000;
+/// Rows the cache keeps: past this, the least recently used are dropped down to 80% of it,
+/// which still holds a drive of 2,000,000 pictures. A row is a few hundred bytes, an AI
+/// model's embedding adds 0.75 KB (small) or 1.5 KB (base).
+const CACHE_ROWS: i64 = 3_000_000;
 /// Bytes read from a file for its size in pixels and its orientation, when the picture itself
 /// comes from its thumbnail: a JPEG's EXIF block is at most 64 KiB.
 const HEAD: u64 = 128 << 10;

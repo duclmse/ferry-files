@@ -46,7 +46,11 @@ impl Block {
 
 impl Near {
     pub fn new(hashes: &[u64], t: u32) -> Self {
-        let m = blocks_for(hashes.len(), t);
+        Self::in_blocks(hashes, t, blocks_for(hashes.len(), t))
+    }
+
+    /// `new` with `m` blocks.
+    fn in_blocks(hashes: &[u64], t: u32, m: u32) -> Self {
         let mut blocks = Vec::with_capacity(m as usize);
         let mut shift = 0;
         for k in 0..m {
@@ -114,16 +118,24 @@ impl Near {
     }
 }
 
-/// How many blocks `Near` cuts `n` hashes into for `t`: the fewest comparisons, as estimated
-/// for hashes spread evenly. Fewer, wider blocks are rarer to share but take more values to try
-/// within reach; 16 bits at most keeps a table at 256 KB.
+/// How many blocks `Near` cuts `n` hashes into for `t`: the least work, as estimated for hashes
+/// spread evenly. Fewer, wider blocks are rarer to share but take more values to try within
+/// reach, and a bigger table to fill: worth it for many hashes (2,000,000 pictures share a
+/// 16-bit block value thirty at a time, 21 bits' about once). 22 bits at most keeps a table at
+/// 16 MB. Trying a value costs about six comparisons (`LOOKUP`), as measured.
 fn blocks_for(n: usize, t: u32) -> u32 {
+    // Measured with drive_bench on random hashes: it picks the fastest of 3, 4 and 5 blocks at
+    // 210,000 and 2,000,000 hashes for closeness 2 to 12, but 4 for 12 at 2,000,000 (3 is 40%
+    // faster there, and both take minutes).
+    const LOOKUP: f64 = 6.0;
+    let n = n.max(1) as f64;
     let cost = |m: u32| {
         let bits = 64 / m;
+        let values = (1u64 << bits) as f64;
         let tried: f64 = (0..=(t / m).min(bits)).map(|k| choose(bits, k)).sum();
-        m as f64 * tried * (1.0 + n as f64 / (1u64 << bits) as f64)
+        n * m as f64 * tried * (LOOKUP + n / values) + m as f64 * values
     };
-    (4..=16)
+    (3..=16)
         .min_by(|&a, &b| cost(a).total_cmp(&cost(b)))
         .unwrap_or(4)
 }
@@ -283,8 +295,13 @@ mod tests {
             let flips = (0..(i % 9)).fold(0u64, |m, _| m | 1 << (random(&mut seed) % 64));
             hashes.push(base ^ flips);
         }
-        for t in [0, 2, 4, 8, 12, 20] {
-            let near = Near::new(&hashes, t);
+        // As chosen, and the widest and narrowest blocks it may choose.
+        let chosen = |t| blocks_for(hashes.len(), t);
+        for (t, m) in [0, 2, 4, 8, 12, 20]
+            .into_iter()
+            .flat_map(|t| [(t, chosen(t)), (t, 3), (t, 16)])
+        {
+            let near = Near::in_blocks(&hashes, t, m);
             for &probe in hashes.iter().step_by(97) {
                 let got = near.near(probe);
                 let want: Vec<_> = hashes
@@ -293,9 +310,18 @@ mod tests {
                     .map(|(i, &h)| (i, distance(h, probe)))
                     .filter(|&(_, d)| d <= t)
                     .collect();
-                assert_eq!(got, want, "t {t}");
+                assert_eq!(got, want, "t {t}, {m} blocks");
             }
         }
+    }
+
+    #[test]
+    fn many_hashes_take_wider_blocks() {
+        // Few: narrow blocks, small tables. Two million at closeness 4: three blocks of 21 or
+        // 22 bits, so a block's value is shared by about one hash, not thirty.
+        assert!(blocks_for(1_000, 4) >= 4);
+        assert_eq!(blocks_for(210_000, 4), 5);
+        assert_eq!(blocks_for(2_000_000, 4), 3);
     }
 
     #[test]

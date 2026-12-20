@@ -6,7 +6,7 @@
 //!   --dir PATH        the drive or folder to look in; it's only read
 //!   --max N           pictures at most (default: all; the app stops at 200,000)
 //!   --runs N          searches one after another (default 2: the first reads every picture, the
-//!                     next only what the cache lacks: past its 1,000,000 pictures, the rest)
+//!                     next only what the cache lacks: past its 3,000,000 pictures, the rest)
 //!   --cache PATH      the hash cache, kept (default: a scratch one, deleted afterwards, so
 //!                     Ferry's isn't touched)
 //!   --ai MODEL        look with the AI model too: small or base

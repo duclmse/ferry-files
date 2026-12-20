@@ -119,7 +119,8 @@ other modules do.
 - Rows for files that have gone are dropped when a search over their folder
   doesn't see them.
 - The size is capped with the same least-recently-used trim as
-  `thumbs::trim_caches` (by row count, say 1,000,000).
+  `thumbs::trim_caches` (by row count: 3,000,000, so that a trim to 80% still
+  holds a drive of 2,000,000 pictures).
 
 ### UI (ferry-ui `dupes.rs`)
 
@@ -435,7 +436,8 @@ the model cards; none of them has been measured on our machines.
 - **The near-hash lookup** was a BK-tree: with 64-bit hashes it looked at most
   of the tree for each picture, and 210,000 pictures took 63 s to group at
   closeness 4. `ferry_logic::similar::Near` is a multi-index instead: the hash
-  is cut into blocks (4 to 16, chosen by a cost estimate), each with a sorted
+  is cut into blocks (3 to 16, chosen by a cost estimate: wider ones for more
+  pictures), each with a sorted
   table, and two hashes within T bits have some block within T/blocks bits
   (pigeonhole), so only those are compared. `regroup_pairs` asks it for every
   picture's pairs on all cores. Measured on random hashes, release build, on
@@ -443,8 +445,13 @@ the model cards; none of them has been measured on our machines.
 
   | Pictures | T=4 | T=8 | T=12 |
   | -------- | --- | --- | ---- |
-  | 52,500 | 19 ms | 32 ms | 330 ms |
-  | 210,000 | 45 ms | 426 ms | 1.9 s |
+  | 52,500 | 19 ms | 38 ms | 330 ms |
+  | 210,000 | 54 ms | 268 ms | 1.7 s |
+  | 2,000,000 | 1.4 s | 9.3 s | about 7 min |
+
+  2,000,000 is past the panel's 200,000 (`MAX_FILES`); `examples/drive_bench.rs`
+  searches a whole drive without it, and groups 2,000,000 made-up hashes. Before
+  blocks wider than 16 bits, 2,000,000 took 10 s at T=4 and 79 s at T=8.
 
   Real photos cluster more than random hashes; not measured on them.
 - **The panel regroups off the UI thread** when there are 2,000 pictures or
