@@ -42,7 +42,9 @@ links to libs\, which take no more disk. When Ferry Service runs the bundle's fe
 fsd changed, it's stopped, given the new one and started again (Windows asks for an administrator).
   -Debug             debug build
   -Cuda              Find similar pictures' AI model on an NVIDIA GPU: needs NVIDIA's CUDA toolkit
-                     to build, and the app then needs its libraries and NVIDIA's driver to start
+                     and Visual Studio's C++ tools to build (taken from the newest Visual Studio this
+                     CUDA works with: before CUDA 13.2, 2019 or 2022), and the app then needs CUDA's
+                     libraries and NVIDIA's driver to start
   -RebuildFsd        rebuild libs\fsd (always a release build, also with -Debug) even if it's up to date
   -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
   -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; http,ai: grpc with picture vectors; none)
@@ -133,7 +135,8 @@ is restarted after a rebuild, another is left as it is. The app asks on the conf
 on a config, index and pipe of its own, so an installed Ferry Service goes on undisturbed. That
 fsd logs here and stops when the app quits; libs\fsd is left as it is.
   -Release       release build of the app
-  -Cuda          Find similar pictures' AI model on an NVIDIA GPU (needs the CUDA toolkit)
+  -Cuda          Find similar pictures' AI model on an NVIDIA GPU (needs the CUDA toolkit and
+                 Visual Studio's C++ tools, as build -Cuda)
   -Web           also open the web page
   -RebuildFsd    build a debug fsd and run the app with it
   -Clean         first delete the debug builds of ferry-core and ferry-ui, which pile up as cargo
@@ -184,6 +187,78 @@ function Read-Options([string[]]$list, [hashtable]$spec) {
         $got[$name] = $list[$i]
     }
     $got
+}
+
+# Before a cuda build: candle compiles its GPU kernels with nvcc, which on Windows needs MSVC's
+# cl.exe on PATH. Unless it's there already (an x64 Native Tools prompt) or NVCC_CCBIN names one,
+# this takes the environment of an installed Visual Studio that this CUDA builds with: CUDA before
+# 13.2 only with Visual Studio 2019 or 2022 (2026's C++ library asks for CUDA 13.2 or newer).
+function Use-CudaToolchain {
+    $nvcc = Get-Command nvcc.exe -ErrorAction SilentlyContinue
+    if (-not $nvcc) {
+        throw "cuda: NVIDIA's CUDA toolkit (nvcc) isn't on PATH. It's at https://developer.nvidia.com/cuda-downloads"
+    }
+    $release = & $nvcc.Source --version | Select-String 'release (\d+\.\d+)' | Select-Object -First 1
+    if (-not $release) { throw "cuda: can't tell nvcc's version ($($nvcc.Source) --version)." }
+    $cuda = [version]$release.Matches[0].Groups[1].Value
+    $takes2026 = $cuda -ge [version]'13.2'
+    $fix = "Install CUDA 13.2 or newer (https://developer.nvidia.com/cuda-downloads), or Visual Studio 2022's " +
+        "Build Tools with Desktop development with C++ (https://aka.ms/vs/17/release/vs_BuildTools.exe)."
+
+    if ($env:NVCC_CCBIN) { Write-Host "cuda: CUDA $cuda, host compiler from NVCC_CCBIN ($env:NVCC_CCBIN)"; return }
+    if (Get-Command cl.exe -ErrorAction SilentlyContinue) {
+        # MSVC 14.50 and up is Visual Studio 2026's.
+        if (-not $takes2026 -and $env:VCToolsVersion -and [version]$env:VCToolsVersion -ge [version]'14.50') {
+            throw "cuda: CUDA $cuda can't build with this prompt's Visual Studio 2026 (MSVC $env:VCToolsVersion). " +
+                "Run from a plain PowerShell to let the script pick Visual Studio 2022, or: $fix"
+        }
+        Write-Host "cuda: CUDA $cuda, cl.exe from PATH"
+        return
+    }
+
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $cpp = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+    $vs = $null
+    if (Test-Path $vswhere) {
+        $range = if ($takes2026) { '[16.0,)' } else { '[16.0,18.0)' }
+        $vs = & $vswhere -latest -products * -version $range -requires $cpp -property installationPath
+    }
+    if (-not $vs) {
+        $newer = if (Test-Path $vswhere) { & $vswhere -latest -products * -requires $cpp -property installationPath }
+        if ($newer) {
+            throw "cuda: CUDA $cuda builds only with Visual Studio 2019 or 2022, and the one here ($newer) is newer. $fix"
+        }
+        throw "cuda: nvcc needs MSVC (cl.exe), and no Visual Studio with C++ tools was found. $fix"
+    }
+    $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+    # Put back when the script ends (Restore-Environment), so the shell it ran in is left as it was.
+    if (-not $script:EnvBefore) { $script:EnvBefore = @(Get-ChildItem env:) }
+    $env:FERRY_VCVARS = $vcvars
+    try { $vars = cmd /c 'call "%FERRY_VCVARS%" >nul 2>nul && set' } finally { Remove-Item env:FERRY_VCVARS }
+    if ($LASTEXITCODE -ne 0) { throw "cuda: $vcvars failed (exit code $LASTEXITCODE)." }
+    # Only what vcvars changed: setting an empty value would delete the variable.
+    foreach ($line in $vars) {
+        if ($line -match '^([^=]+)=(.+)$' -and [Environment]::GetEnvironmentVariable($Matches[1]) -cne $Matches[2]) {
+            Set-Item -Path "env:$($Matches[1])" -Value $Matches[2]
+        }
+    }
+    Write-Host "cuda: CUDA $cuda, MSVC $env:VCToolsVersion from $vs"
+}
+
+# The environment as it was before Use-CudaToolchain took Visual Studio's.
+function Restore-Environment {
+    if (-not $script:EnvBefore) { return }
+    $was = @{}
+    foreach ($v in $script:EnvBefore) { $was[$v.Name] = $v.Value }
+    foreach ($v in @(Get-ChildItem env:)) {
+        if (-not $was.ContainsKey($v.Name)) { Remove-Item -Path "env:$($v.Name)" }
+    }
+    foreach ($name in $was.Keys) {
+        if ($was[$name] -and [Environment]::GetEnvironmentVariable($name) -cne $was[$name]) {
+            Set-Item -Path "env:$name" -Value $was[$name]
+        }
+    }
+    $script:EnvBefore = $null
 }
 
 function Test-Admin {
@@ -338,6 +413,7 @@ function Build-App([string[]]$list) {
     # ipc always (Ferry asks fsd over it), then the ones asked for, without repeats or spaces.
     $fsdFeatures = ((@('ipc') + ($fsdFeatures -split '[,\s]+')) |
         Where-Object { $_ -and $_ -ne 'none' } | Select-Object -Unique) -join ','
+    if ($o.cuda -or (-not $fsd -and ($fsdFeatures -split ',') -contains 'cuda')) { Use-CudaToolchain }
 
     $appDir = Join-Path $root 'crates\ferry-ui'
     $profileName = if ($debugBuild) { 'debug' } else { 'release' }
@@ -968,6 +1044,7 @@ function Run-App([string[]]$list) {
     if ($o.Help) { Write-Host $Usage['run']; return }
     $watch = if ($o.watch) { $o.watch } else { $root }
     $dev = [bool]$o.rebuildfsd
+    if ($o.cuda) { Use-CudaToolchain }
 
     if ($o.clean) { Remove-OwnBuilds }
     Update-Web
@@ -1259,6 +1336,9 @@ try {
         default { Write-Host $Usage['']; throw "ferry.ps1: no command called $command" }
     }
 } catch {
+    Restore-Environment
     Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
+} finally {
+    Restore-Environment
 }

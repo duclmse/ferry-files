@@ -68,7 +68,9 @@ that computer's files; its REST connection (`fsd_remote.rs`) only reads them. Ke
 ways building without warnings. `cuda` (off in both) runs the `ai` feature's model on an NVIDIA
 GPU on Windows and Linux (`scripts/ferry.sh build --cuda`, `run --cuda`); it needs NVIDIA's
 CUDA toolkit to build, and its libraries and NVIDIA's driver to start, so it's a build for those computers only,
-and it can't be built on a Mac (CI doesn't build it).
+and it can't be built on a Mac (CI doesn't build it). On Windows nvcc also needs MSVC's `cl.exe`:
+`scripts\ferry.ps1 -Cuda` takes a Visual Studio's environment that the CUDA works with (CUDA before
+13.2 only with Visual Studio 2019 or 2022; Visual Studio 2026's C++ library asks for 13.2 or newer).
 
 `scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
 
