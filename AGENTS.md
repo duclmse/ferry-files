@@ -17,12 +17,14 @@ cargo test -p ferry-core                      # the backend
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
 FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc -- --ignored reads_and_changes_a_live_fsd hashes_pictures_on_a_live_fsd settings_tries_a_live_fsd_over_grpc   # against a scratch fsd it may change, its picture hashes, and as Settings' Connect tries it
+FERRY_AI_MODEL=/path/dinov2-small.safetensors FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc,ai -- --ignored hashes_pictures_on_a_live_fsd   # and its AI vectors (fsd built with ai, the model in its data folder's models)
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p ferry-core --features ai -- --ignored the_ai_model   # Find similar pictures' AI model, small or base (Settings > Media downloads them)
+FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p fs-daemon --features ai -- --ignored the_ai_model   # and fsd making its vectors for gRPC (feature ai, off by default)
 FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferry-db-mysql -- --ignored   # against a server
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 FERRY_TEST_PG="host=localhost user=postgres" cargo test -p ferry-db-postgres   # makes and drops databases of its own
@@ -133,6 +135,8 @@ bits (`fs_protocol::attrib`) and Find similar pictures' hash (`fs_protocol::pict
 its `pictures` feature: decoding, pHash, EXIF and the RAW preview reader, re-exported
 as `ferry_core::raw`) already do. A hash fsd makes for Ferry (gRPC `PictureHashes`)
 must equal Ferry's own, so both take it from there; a change to it changes its `HOW`.
+The AI model's vectors too (`pictures::ai` and `dino`, fs-protocol's `ai` feature,
+fsd's `ai`): a change to how they're made changes `Model::how`.
 ferry-core depends on fs-protocol always, for that; its `fsd` feature adds the IPC
 client. The fs crates (`crates/fs-*`,
 `crates/ext/fs-ext-sftpd`) follow

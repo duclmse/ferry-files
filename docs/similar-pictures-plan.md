@@ -646,9 +646,8 @@ over the network to hash it (or its own cached thumbnail, when it has one).
   older fsd's UNIMPLEMENTED is remembered). `similar::hashed_there` asks each
   server for its pictures the cache lacks, 256 at a time, and keeps an answer
   only if its version is this build's `HOW` and its size and modified time are
-  the listed ones. The rest (refused, changed, HEIF, or all of them when the AI
-  model looks, as it needs the pixels) are read as before: the cached thumbnail,
-  fsd's thumbnail, then the file.
+  the listed ones. The rest (refused, changed, HEIF, or without the vector the AI model asked
+  for) are read as before: the cached thumbnail, fsd's thumbnail, then the file.
 - **IPC stays as it is.** Ferry reads the computer's own files as fast as fsd
   would, so a local fsd adds nothing; no `PROTOCOL_VERSION` bump is needed.
 - **The same hash on both sides.** A hash fsd makes must match one Ferry makes,
@@ -669,15 +668,43 @@ over the network to hash it (or its own cached thumbnail, when it has one).
   client), and HOW moves with the code, so a change on one side shows as a new
   version and nothing is mixed.
 
-- **Not done by fsd:** HEIF (no ffmpeg there) and the AI's embeddings (no
-  candle). Those are still read as today; "Same photo" reads the two pictures it
-  confirms.
+- **The AI's vectors on the server.** With the AI model, Ferry asks for its
+  vectors too (`PictureHashesRequest.model`: `small` or `base`; an unknown name is
+  `INVALID_ARGUMENT`). fsd built with its `ai` feature (off by default: candle is
+  a long build; `cuda` for an NVIDIA GPU) loads the model from
+  `data_dir/models/dinov2-{small,base}.safetensors`, checked against the same
+  SHA-256 as Ferry's download. fsd downloads nothing: whoever runs it puts the
+  file there, which is what turns this on.
+  - The model and the picture's input are `fs_protocol::pictures::{ai, dino}`,
+    moved from ferry-core, so a vector made there is one Ferry would make.
+    `Model` (names, sizes, `how`) is always in `pictures`; the model itself
+    behind fs-protocol's `ai`.
+  - The picture decoded for the hash is the model's input (`hashing::decoded`).
+    Inputs are gathered into batches of up to 16 (what arrived while the last
+    batch ran) and embedded in `spawn_blocking`, one batch at a time for the
+    whole fsd. A loaded model is shared by calls and let go after 10 minutes
+    unused (`embedding.rs`).
+  - Answers carry `vector` (half floats, little-endian, as Ferry's cache keeps
+    them) and `vector_how` (`dinov2-small-1`), or `vector_error`: no model file
+    (saying where to put it), a model that failed, an fsd built without `ai`.
+    The hash comes back either way.
+  - Vectors are kept beside the hashes (table `vectors`, by path and `how`),
+    only while their file's hash row stands: a new version drops them, a rename
+    carries them along.
+  - Ferry takes an answer only with a vector of the model it asked for, of the
+    right length; else it reads the picture and embeds it itself.
+- **Not done by fsd:** HEIF (no ffmpeg there). Those are still read as today;
+  "Same photo" reads the two pictures it confirms.
 - **Tests:** `pictures_are_hashed_as_ferry_hashes_them` (fs-daemon): fsd's hash
   equals `fs_protocol::pictures`', a non-picture and a missing file are answered
   with reasons, more than 1024 paths are refused.
   `a_servers_pictures_are_hashed_where_they_are` (ferry-core, a fake server):
   copies found from the server's hashes without reading, a changed or refused
   picture read instead, and a second search asks only for what the cache lacks.
+  The same test with the AI model: a vector taken, one missing or of another
+  model read instead. `a_vector_lives_as_long_as_its_pictures_hash`
+  (fs-daemon's store); `a_missing_model_says_where_to_put_it` and
+  `the_ai_model_is_loaded_once_and_embeds` (ignored, with `FERRY_AI_MODEL`).
   `hashes_pictures_on_a_live_fsd` (ignored, with `FERRY_FSD_GRPC`): Ferry's gRPC
   client against a scratch fsd gets the same hash, the listed size and modified
   time, reasons for the rest, and stops when told.

@@ -246,6 +246,7 @@ async fn pictures_are_hashed_as_ferry_hashes_them() {
     let mut stream = c
         .picture_hashes(signed(PictureHashesRequest {
             paths: asked.clone(),
+            model: String::new(),
         }))
         .await
         .unwrap()
@@ -284,6 +285,7 @@ async fn pictures_are_hashed_as_ferry_hashes_them() {
     let mut again = c
         .picture_hashes(signed(PictureHashesRequest {
             paths: vec![path(&photo)],
+            model: String::new(),
         }))
         .await
         .unwrap()
@@ -298,15 +300,40 @@ async fn pictures_are_hashed_as_ferry_hashes_them() {
     let mut changed = c
         .picture_hashes(signed(PictureHashesRequest {
             paths: vec![path(&photo)],
+            model: String::new(),
         }))
         .await
         .unwrap()
         .into_inner();
     assert!(!changed.message().await.unwrap().unwrap().error.is_empty());
 
+    // Asked for the AI model's vectors, which it hasn't (no file in its data folder, or built
+    // without it): the hashes all the same, and why there's no vector.
+    spoil(when);
+    let mut with_model = c
+        .picture_hashes(signed(PictureHashesRequest {
+            paths: vec![path(&photo)],
+            model: "small".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let h = with_model.message().await.unwrap().unwrap();
+    assert_eq!((h.error.as_str(), h.phash), ("", want.phash));
+    assert!(h.vector.is_empty() && !h.vector_error.is_empty(), "{h:?}");
+    let unknown = c
+        .picture_hashes(signed(PictureHashesRequest {
+            paths: vec![path(&photo)],
+            model: "huge".into(),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Code::InvalidArgument);
+
     let too_many = c
         .picture_hashes(signed(PictureHashesRequest {
             paths: vec![path(&photo); 1025],
+            model: String::new(),
         }))
         .await
         .unwrap_err();

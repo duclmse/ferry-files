@@ -49,7 +49,7 @@ const ALIKE: usize = 2;
 
 /// LIKENESS[l]'s level for the model `m`; None for Off.
 fn likeness(l: usize, m: Model) -> Option<f32> {
-    let k = m.likeness();
+    let k = similar::likeness(m);
     [
         None,
         Some(k.close),
@@ -229,7 +229,7 @@ fn groups_of(p: &Pictures, c: usize, l: usize) -> Vec<Vec<usize>> {
     let bits = CLOSENESS[c].1;
     if l == SAME_PHOTO {
         let same: Vec<(usize, usize)> =
-            similar::ai_pairs(&p.all, bits, &p.looks, p.model.likeness().same_from)
+            similar::ai_pairs(&p.all, bits, &p.looks, similar::likeness(p.model).same_from)
                 .into_iter()
                 .filter(|k| p.checked.get(k) == Some(&true))
                 .collect();
@@ -244,7 +244,7 @@ fn unchecked(p: &Pictures, c: usize) -> Vec<(usize, usize)> {
         &p.all,
         CLOSENESS[c].1,
         &p.looks,
-        p.model.likeness().same_from,
+        similar::likeness(p.model).same_from,
     )
     .into_iter()
     .filter(|k| !p.checked.contains_key(k))

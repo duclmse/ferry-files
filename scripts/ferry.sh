@@ -37,7 +37,7 @@ asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build
   --cuda              Find similar pictures' AI model on an NVIDIA GPU (Linux): needs NVIDIA's CUDA
                       toolkit to build, and the app then needs its libraries and NVIDIA's driver to start
   --rebuild-fsd       rebuild libs/fsd (always a release build, also with --debug) even if it's up to date
-  --fsd-features L    fsd's features besides ipc (default http; http,grpc; none)
+  --fsd-features L    fsd's features besides ipc (default http; http,grpc; http,ai: grpc with picture vectors; none)
   --zip               also pack the bundle (.tar.gz on Linux)
 FERRY_FSD=path bundles that fsd instead. On macOS, APPLE_SIGNING_IDENTITY signs (default ad hoc).
 EOF

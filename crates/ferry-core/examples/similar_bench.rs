@@ -234,7 +234,7 @@ fn main() {
                 m.name(),
                 r.embedded,
                 r.looks.len(),
-                m.likeness().min,
+                ferry_core::similar::likeness(m).min,
                 r.ai_problem.as_deref().unwrap_or("no problem")
             );
         }
@@ -311,7 +311,7 @@ fn main() {
                 &r.pictures,
                 DEFAULT_CLOSENESS,
                 &r.looks,
-                Some(m.likeness().alike),
+                Some(ferry_core::similar::likeness(m).alike),
             );
             let score = |a: usize, b: usize| {
                 r.looks

@@ -10,6 +10,8 @@ use tokio::sync::RwLock;
 use crate::config::Config;
 
 pub mod drives;
+#[cfg(feature = "ai")]
+pub mod embedding;
 #[cfg(feature = "grpc")]
 pub mod hash_store;
 #[cfg(feature = "grpc")]

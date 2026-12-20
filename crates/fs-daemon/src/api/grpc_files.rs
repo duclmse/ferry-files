@@ -168,12 +168,19 @@ impl FileSearchService {
                 "downloads are off: to turn them on, set downloads = true under [api] in fsd's config",
             ));
         }
-        let paths = request.into_inner().paths;
+        let asked = request.into_inner();
+        let paths = asked.paths;
         if paths.len() > MOST_HASHED {
             return Err(Status::invalid_argument(format!(
                 "at most {MOST_HASHED} pictures at a time"
             )));
         }
+        let model = match asked.model.as_str() {
+            "" => None,
+            key => Some(fs_protocol::pictures::Model::named(key).ok_or_else(|| {
+                Status::invalid_argument(format!("no AI model is called \"{key}\""))
+            })?),
+        };
         let store = match files::hash_store::kept(&self.config).await {
             Some(data_dir) => tokio::task::spawn_blocking(move || files::hash_store::at(&data_dir))
                 .await
@@ -185,6 +192,7 @@ impl FileSearchService {
             tokio::task::spawn_blocking(move || s.tidy());
         }
         let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let (vectors, no_vectors) = vectors(&self.config, model, store.clone(), tx.clone()).await;
         let stop = self.stop.clone();
         tokio::spawn(async move {
             for asked in paths {
@@ -197,10 +205,22 @@ impl FileSearchService {
                 };
                 let Ok(turn) = turn else { return };
                 let (tx, store) = (tx.clone(), store.clone());
+                let (vectors, no_vectors) = (vectors.clone(), no_vectors.clone());
                 tokio::spawn(async move {
-                    let answer = hashed(asked, store).await;
+                    let want = vectors.as_ref().map(|v| v.model);
+                    let (mut answer, made) = hashed(asked, store, want).await;
                     drop(turn);
-                    let _ = tx.send(Ok(answer)).await;
+                    if answer.error.is_empty() && answer.vector.is_empty() {
+                        answer.vector_error = no_vectors;
+                    }
+                    match (made, vectors) {
+                        (Some(made), Some(v)) => {
+                            let _ = v.to.send((answer, made)).await;
+                        }
+                        _ => {
+                            let _ = tx.send(Ok(answer)).await;
+                        }
+                    }
                 });
             }
         });
@@ -368,8 +388,109 @@ impl FileSearchService {
 /// Paths one `PictureHashes` call takes.
 const MOST_HASHED: usize = 1024;
 
-/// One `PictureHashes` answer: the hashes, or why there are none.
-async fn hashed(asked: String, store: Option<Arc<files::hash_store::HashStore>>) -> PictureHash {
+/// A picture whose vector is still to be made: the model's input, and where to keep the vector.
+/// Only made with feature `ai`.
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
+pub(super) struct ToEmbed {
+    input: Vec<f32>,
+    path: PathBuf,
+    stamp: files::hash_store::Stamp,
+}
+
+/// The model one `PictureHashes` call makes vectors with, and where its pictures go for them.
+#[derive(Clone)]
+struct Vectors {
+    model: fs_protocol::pictures::Model,
+    to: tokio::sync::mpsc::Sender<(PictureHash, ToEmbed)>,
+}
+
+/// With `model`, where a call's pictures go for their vectors, which then go on to `tx`; else,
+/// or when the model can't be had, why the answers have none.
+#[cfg(feature = "ai")]
+async fn vectors(
+    config: &tokio::sync::RwLock<crate::config::Config>,
+    model: Option<fs_protocol::pictures::Model>,
+    store: Option<Arc<files::hash_store::HashStore>>,
+    tx: tokio::sync::mpsc::Sender<Result<PictureHash>>,
+) -> (Option<Vectors>, String) {
+    use files::embedding;
+    let Some(m) = model else {
+        return (None, String::new());
+    };
+    let data_dir = config.read().await.data_dir.clone();
+    let embedder = match embedding::load(&data_dir, m).await {
+        Ok(e) => e,
+        Err(why) => return (None, why),
+    };
+    let (to, mut from) = tokio::sync::mpsc::channel::<(PictureHash, ToEmbed)>(2 * embedding::BATCH);
+    tokio::spawn(async move {
+        // A batch is what has come while the last one ran: the GPU does 16 at once in about the
+        // time of a few, the decoding goes on meanwhile.
+        while let Some(first) = from.recv().await {
+            let mut batch = vec![first];
+            while batch.len() < embedding::BATCH {
+                match from.try_recv() {
+                    Ok(next) => batch.push(next),
+                    Err(_) => break,
+                }
+            }
+            let (embedder, store) = (embedder.clone(), store.clone());
+            let done = tokio::task::spawn_blocking(move || {
+                let inputs: Vec<Vec<f32>> = batch
+                    .iter_mut()
+                    .map(|(_, t)| std::mem::take(&mut t.input))
+                    .collect();
+                match embedding::embed(&embedder, &inputs) {
+                    Ok(out) => {
+                        for ((answer, t), v) in batch.iter_mut().zip(out) {
+                            if let Some(s) = &store {
+                                s.put_vector(&t.path, t.stamp, m.how(), &v);
+                            }
+                            answer.vector = v;
+                            answer.vector_how = m.how().to_string();
+                        }
+                    }
+                    Err(why) => {
+                        tracing::warn!("picture vectors: {why}");
+                        for (answer, _) in &mut batch {
+                            answer.vector_error = why.clone();
+                        }
+                    }
+                }
+                batch
+            })
+            .await;
+            let Ok(done) = done else { return };
+            for (answer, _) in done {
+                if tx.send(Ok(answer)).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    (Some(Vectors { model: m, to }), String::new())
+}
+
+#[cfg(not(feature = "ai"))]
+async fn vectors(
+    _: &tokio::sync::RwLock<crate::config::Config>,
+    model: Option<fs_protocol::pictures::Model>,
+    _: Option<Arc<files::hash_store::HashStore>>,
+    _: tokio::sync::mpsc::Sender<Result<PictureHash>>,
+) -> (Option<Vectors>, String) {
+    let why = model.map_or("", |_| {
+        "this fsd was built without the AI model (feature ai)"
+    });
+    (None, why.to_string())
+}
+
+/// One `PictureHashes` answer: the hashes, or why there are none; with `want`, the model's vector
+/// when it was kept, else what's needed to make it.
+async fn hashed(
+    asked: String,
+    store: Option<Arc<files::hash_store::HashStore>>,
+    want: Option<fs_protocol::pictures::Model>,
+) -> (PictureHash, Option<ToEmbed>) {
     use fs_protocol::pictures::{Hashed, HOW};
     let failed = |path: String, why: String| PictureHash {
         path,
@@ -378,41 +499,75 @@ async fn hashed(asked: String, store: Option<Arc<files::hash_store::HashStore>>)
     };
     let path = match read_path(&asked) {
         Ok(p) => p,
-        Err(s) => return failed(asked, s.message().to_string()),
+        Err(s) => return (failed(asked, s.message().to_string()), None),
     };
     let seen = files::hash_store::now();
     let (meta, stamp) = match tokio::fs::metadata(&path).await {
-        Ok(m) if m.is_dir() => return failed(asked, "a folder, not a picture".into()),
+        Ok(m) if m.is_dir() => return (failed(asked, "a folder, not a picture".into()), None),
         Ok(m) => (files::meta_of(&m), files::hash_store::Stamp::of(&m)),
-        Err(e) => return failed(asked, io_status(e, &path).message().to_string()),
+        Err(e) => {
+            return (
+                failed(asked, io_status(e, &path).message().to_string()),
+                None,
+            )
+        }
     };
     let size = meta.size;
     let mtime = i64::try_from(meta.mtime_secs).unwrap_or(i64::MAX);
     let made = tokio::task::spawn_blocking(move || {
-        if let Some(kept) = store.as_ref().and_then(|s| s.get(&path, stamp, HOW)) {
-            return Ok(kept);
+        let kept = store.as_ref().and_then(|s| s.get(&path, stamp, HOW));
+        let vector = want.and_then(|m| store.as_ref()?.get_vector(&path, stamp, m.how()));
+        if let Some(h) = kept {
+            if want.is_none() || vector.is_some() {
+                return Ok((h, vector, None));
+            }
         }
-        let h: Hashed = files::hashing::hash(&path, size)?;
-        if let Some(s) = &store {
-            s.put(&path, stamp, seen, HOW, &h);
-        }
-        Ok(h)
+        let (img, w, ht) = files::hashing::decoded(&path, size)?;
+        let h: Hashed = match kept {
+            Some(h) => h,
+            None => {
+                let h = fs_protocol::pictures::hashed(&img, w, ht);
+                if let Some(s) = &store {
+                    s.put(&path, stamp, seen, HOW, &h);
+                }
+                h
+            }
+        };
+        #[cfg(feature = "ai")]
+        let input = want.map(|_| ToEmbed {
+            input: files::embedding::input(&img),
+            path,
+            stamp,
+        });
+        #[cfg(not(feature = "ai"))]
+        let input = None;
+        Ok((h, None, input))
     })
     .await;
     match made {
-        Ok(Ok(h)) => PictureHash {
-            path: asked,
-            size,
-            mtime_secs: mtime,
-            width: h.width,
-            height: h.height,
-            phash: h.phash,
-            detail: h.detail.to_vec(),
-            how: HOW.to_string(),
-            error: String::new(),
-        },
-        Ok(Err(why)) => failed(asked, why),
-        Err(e) => failed(asked, e.to_string()),
+        Ok(Ok((h, vector, input))) => {
+            let vector_how = match (&vector, want) {
+                (Some(_), Some(m)) => m.how().to_string(),
+                _ => String::new(),
+            };
+            let answer = PictureHash {
+                path: asked,
+                size,
+                mtime_secs: mtime,
+                width: h.width,
+                height: h.height,
+                phash: h.phash,
+                detail: h.detail.to_vec(),
+                how: HOW.to_string(),
+                error: String::new(),
+                vector: vector.unwrap_or_default(),
+                vector_how,
+                vector_error: String::new(),
+            };
+            (answer, input)
+        }
+        Ok(Err(why)) => (failed(asked, why), None),
+        Err(e) => (failed(asked, e.to_string()), None),
     }
 }
 

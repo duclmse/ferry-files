@@ -130,6 +130,9 @@ pub struct PictureHash {
     /// None when the device couldn't hash it (or made another kind of hash than this build's):
     /// the caller reads it instead.
     pub hashed: Option<fs_protocol::pictures::Hashed>,
+    /// The AI model's vector, when one was asked for and made by this build's way
+    /// (`Model::how`), packed (`fs_protocol::pictures::ai::pack`).
+    pub vector: Option<Vec<u8>>,
 }
 
 /// What each transport implements. Paths passed in are already normalised by `norm`.
@@ -300,9 +303,15 @@ pub trait Transport: Send + Sync {
     }
     /// The pictures at `paths` hashed by the device itself, as `fs_protocol::pictures` hashes
     /// them, so the photos needn't come over the network. Each answer goes to `got` as it comes,
-    /// in any order, until `got` says to stop. False when the device can't (only fsd's gRPC
-    /// server does), or the call failed: those `got` wasn't given are read instead.
-    fn picture_hashes(&self, _paths: &[String], _got: &mut dyn FnMut(PictureHash) -> bool) -> bool {
+    /// in any order, until `got` says to stop. With `model`, the AI model's vectors too, where
+    /// the device has the model. False when the device can't (only fsd's gRPC server does), or
+    /// the call failed: those `got` wasn't given are read instead.
+    fn picture_hashes(
+        &self,
+        _paths: &[String],
+        _model: Option<fs_protocol::pictures::Model>,
+        _got: &mut dyn FnMut(PictureHash) -> bool,
+    ) -> bool {
         false
     }
     /// Names under `dir` (any depth) that the transport's own index has for `text` (a regular
@@ -698,12 +707,13 @@ impl Device {
     pub fn picture_hashes(
         &self,
         paths: &[String],
+        model: Option<fs_protocol::pictures::Model>,
         got: &mut dyn FnMut(PictureHash) -> bool,
     ) -> bool {
         if paths.iter().any(|p| crate::inside::split(p).is_some()) {
             return false;
         }
-        self.t.picture_hashes(paths, got)
+        self.t.picture_hashes(paths, model, got)
     }
 
     /// Part of a file (see `Transport::read_range`). Doesn't wait for the device's other work: a

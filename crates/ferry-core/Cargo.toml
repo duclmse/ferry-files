@@ -29,15 +29,15 @@ archive = ["dep:ferry-ext-archive"]
 # from the app's ffmpeg folder, never linked in), not by an ffmpeg process each
 # (`preview::ffmpeg::libav`). Without the libraries, the ffmpeg program is run as before.
 libav = []
-# Find similar pictures with an AI model too (DINOv2, `similar::dino`), on candle: crops, edits
-# and mirrored copies that the perceptual hash misses. The model is downloaded when asked for,
-# never bundled. On macOS it runs on the GPU with Metal.
-ai = ["dep:candle-core", "dep:candle-nn", "dep:half"]
+# Find similar pictures with an AI model too (DINOv2, `fs_protocol::pictures::dino`, which fsd
+# shares), on candle: crops, edits and mirrored copies that the perceptual hash misses. The
+# model is downloaded when asked for, never bundled. On macOS it runs on the GPU with Metal.
+ai = ["fs-protocol/ai", "dep:candle-core", "dep:candle-nn"]
 # The `ai` model on an NVIDIA GPU too, on Windows and Linux (`similar::dino::device`), else the
 # CPU. Building needs NVIDIA's CUDA toolkit (nvcc), and candle links CUDA's libraries in (the
 # driver's, cuBLAS, cuRAND, NVRTC), so the program starts only where the driver and those
 # libraries are: a build for NVIDIA computers only, off everywhere.
-cuda = ["ai", "candle-core/cuda", "candle-nn/cuda"]
+cuda = ["ai", "fs-protocol/cuda", "candle-core/cuda", "candle-nn/cuda"]
 # What other crates' tests use: `db::testdb`, a sample SQLite database.
 test-support = ["dep:tempfile"]
 
@@ -115,7 +115,6 @@ hmac = "0.13"
 sha2 = "0.11"
 candle-core = { version = "0.11.1", optional = true }
 candle-nn = { version = "0.11.1", optional = true }
-half = { version = "2", optional = true }
 hex = "0.4"
 base64 = "0.23"
 # Run script…: Lua 5.4, built from source with the app (needs a C compiler).

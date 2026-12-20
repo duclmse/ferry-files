@@ -18,9 +18,24 @@ argon2   = { version = "0.5", features = ["std"] }
 image             = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
 jpeg-decoder      = { version = "0.3", default-features = false, optional = true }
 fast_image_resize = { version = "5.5", features = ["image"], optional = true }
+# `ai`: the AI model of Find similar pictures (DINOv2 on candle), for fsd to make a server's
+# pictures' vectors where they are. The same versions as ferry-core's, for the same numbers.
+candle-core = { version = "0.11.1", optional = true }
+candle-nn   = { version = "0.11.1", optional = true }
+half        = { version = "2", optional = true }
+sha2        = { version = "0.11", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The model on the Mac's GPU (`pictures::dino::device`).
+candle-core = { version = "0.11.1", optional = true, features = ["metal"] }
+candle-nn   = { version = "0.11.1", optional = true, features = ["metal"] }
 
 [features]
 pictures = ["dep:image", "dep:jpeg-decoder", "dep:fast_image_resize"]
+ai       = ["pictures", "dep:candle-core", "dep:candle-nn", "dep:half", "dep:sha2"]
+# The model on an NVIDIA GPU: needs CUDA's toolkit to build (ferry-core's `cuda`).
+cuda     = ["ai", "candle-core/cuda", "candle-nn/cuda"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+tempfile   = "3"

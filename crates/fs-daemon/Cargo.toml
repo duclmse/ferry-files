@@ -15,6 +15,11 @@ default = ["http", "grpc", "ipc"]
 http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:rustls", "dep:tokio-rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "dep:image", "dep:portable-pty", "os-login"]
 grpc    = ["dep:rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "tonic/tls-ring", "dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:image", "fs-protocol/pictures", "dep:rusqlite", "dep:tokio-rustls", "dep:tower", "dep:hyper-util", "os-login"]
 ipc     = []
+# gRPC's PictureHashes makes Find similar pictures' AI vectors too (DINOv2 on candle, Metal on
+# macOS), with the model's file in data_dir/models. Off by default: candle is a long build.
+ai      = ["grpc", "fs-protocol/ai"]
+# The model on an NVIDIA GPU: needs CUDA's toolkit to build, and its libraries to start.
+cuda    = ["ai", "fs-protocol/cuda"]
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
 os-login = ["dep:base64", "dep:libloading", "dep:libc"]
 

@@ -45,7 +45,7 @@ fsd changed, it's stopped, given the new one and started again (Windows asks for
                      to build, and the app then needs its libraries and NVIDIA's driver to start
   -RebuildFsd        rebuild libs\fsd (always a release build, also with -Debug) even if it's up to date
   -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
-  -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; none)
+  -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; http,ai: grpc with picture vectors; none)
   -Zip               also zip the bundle
 '@
     'build fs' = @'

@@ -543,6 +543,7 @@ impl Transport for FsdGrpc {
     fn picture_hashes(
         &self,
         paths: &[String],
+        model: Option<fs_protocol::pictures::Model>,
         got: &mut dyn FnMut(crate::device::PictureHash) -> bool,
     ) -> bool {
         use fs_protocol::pictures::{Hashed, HOW};
@@ -554,6 +555,7 @@ impl Transport for FsdGrpc {
             paths.iter().map(|p| (native(p), p)).collect();
         let req = self.req(pb::PictureHashesRequest {
             paths: ours.keys().cloned().collect(),
+            model: model.map_or("", |m| m.key()).to_string(),
         });
         let mut stream = match self.run(self.client().picture_hashes(req)) {
             Ok(r) => r.into_inner(),
@@ -578,11 +580,17 @@ impl Transport for FsdGrpc {
                     width: h.width,
                     height: h.height,
                 });
+            // Without one (`vector_error`: no model there), the picture is read and its vector
+            // made here.
+            let vector = model
+                .filter(|m| h.vector_how == m.how() && h.vector.len() == 2 * m.dim())
+                .map(|_| h.vector);
             let answer = crate::device::PictureHash {
                 path: (*path).clone(),
                 size: h.size,
                 mtime: h.mtime_secs,
                 hashed,
+                vector,
             };
             if !got(answer) {
                 break;
@@ -1077,7 +1085,7 @@ mod tests {
 
         let asked = [picture.clone(), text.clone(), gone.clone()];
         let mut got = std::collections::HashMap::new();
-        assert!(fsd.picture_hashes(&asked, &mut |h| {
+        assert!(fsd.picture_hashes(&asked, None, &mut |h| {
             got.insert(h.path.clone(), h);
             true
         }));
@@ -1097,9 +1105,44 @@ mod tests {
         assert!(got[&text].hashed.is_none());
         assert!(got[&gone].hashed.is_none());
 
+        // With the AI model: the hash all the same, and with FERRY_AI_MODEL (fsd built with `ai`
+        // and that model in its data folder's `models`), the vector Ferry would make.
+        let model_file = std::env::var_os("FERRY_AI_MODEL").map(std::path::PathBuf::from);
+        let m = model_file
+            .as_deref()
+            .map_or(Some(pictures::Model::Small), pictures::Model::of_file)
+            .expect("FERRY_AI_MODEL isn't DINOv2 small or base");
+        fsd.replace(&picture, &png, false).unwrap();
+        let mut with = vec![];
+        assert!(
+            fsd.picture_hashes(std::slice::from_ref(&picture), Some(m), &mut |h| {
+                with.push(h);
+                true
+            })
+        );
+        let _ = fsd.delete(&picture, false);
+        let h = &with[0];
+        assert_eq!(h.hashed.as_ref().map(|x| x.phash), Some(ours.phash));
+        #[cfg(feature = "ai")]
+        if let Some(file) = model_file {
+            use crate::similar::ai;
+            let theirs = h
+                .vector
+                .as_deref()
+                .expect("fsd sent no vector: is its model in place?");
+            let theirs = ai::unpack(theirs, m.dim()).unwrap();
+            let e = ai::Embedder::load_from(&file, m).unwrap();
+            let mine = e.embed(&[ai::input(&decoded)]).unwrap().remove(0);
+            let like: f32 = mine.iter().zip(&theirs).map(|(a, b)| a * b).sum();
+            // Half floats and another GPU or CPU: close, not equal.
+            assert!(like > 0.99, "fsd's vector is unlike Ferry's: {like}");
+        }
+        #[cfg(not(feature = "ai"))]
+        let _ = model_file;
+
         // Told to stop after the first answer, it stops.
         let mut n = 0;
-        fsd.picture_hashes(&asked, &mut |_| {
+        fsd.picture_hashes(&asked, None, &mut |_| {
             n += 1;
             false
         });

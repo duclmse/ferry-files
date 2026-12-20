@@ -1,7 +1,7 @@
 //! A picture's similar-pictures hashes, made from the file where it is so a client doesn't read
 //! the whole photo over the network (gRPC `PictureHashes`). The decoding and hashing are
-//! `fs_protocol::pictures`, Ferry's own, so Ferry keeps these beside the hashes it makes.
-//! Nothing is kept: a picture is hashed each time it is asked for, and Ferry caches the answer.
+//! `fs_protocol::pictures`, Ferry's own, so Ferry keeps these beside the hashes it makes. The
+//! picture decoded here is the AI model's too (`embedding`), as Ferry's is.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -18,6 +18,12 @@ const EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp"];
 
 /// The hashes of the picture at `path`, a file of `size` bytes.
 pub fn hash(path: &Path, size: u64) -> Result<Hashed, String> {
+    let (img, w, h) = decoded(path, size)?;
+    Ok(pictures::hashed(&img, w, h))
+}
+
+/// The picture at `path` decoded small (`AT`) and upright, with its own size, upright.
+pub fn decoded(path: &Path, size: u64) -> Result<(image::DynamicImage, u32, u32), String> {
     let name = path.to_string_lossy();
     let ext = name
         .rsplit_once('.')
@@ -41,7 +47,7 @@ pub fn hash(path: &Path, size: u64) -> Result<Hashed, String> {
     } else {
         return Err("not a kind of picture fsd hashes".into());
     };
-    Ok(pictures::hashed(&img, w, h))
+    Ok((img, w, h))
 }
 
 fn read_at(file: &mut File, at: u64, len: usize) -> Option<Vec<u8>> {

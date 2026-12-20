@@ -3,13 +3,19 @@
 //! kept in Ferry's cache beside the ones Ferry makes, so both must come from this code, bit for
 //! bit; `HOW` names the way, and a change here changes it.
 
+#[cfg(feature = "ai")]
+pub mod ai;
+#[cfg(feature = "ai")]
+pub mod dino;
 pub mod exif;
 pub mod hash;
 pub mod raw;
 
 mod decode;
+mod model;
 
 pub use decode::{
     decode, gray, hashed, jpeg_any, jpeg_small, raw_image, resized, upright, Hashed, HOW,
 };
 pub use hash::{detail, phash, SIDE};
+pub use model::Model;

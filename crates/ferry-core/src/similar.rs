@@ -16,7 +16,7 @@ pub use fs_protocol::pictures::{detail, gray, phash, SIDE};
 #[cfg(feature = "ai")]
 pub mod ai;
 #[cfg(feature = "ai")]
-pub mod dino;
+pub use fs_protocol::pictures::dino;
 #[cfg(feature = "ai")]
 pub mod same;
 
@@ -105,12 +105,7 @@ use fs_protocol::pictures::HOW;
 /// The AI models Find similar pictures can look with (Settings > Media). Both are Meta's DINOv2,
 /// from Hugging Face; base is four times small's size and time, and better at telling another
 /// shot of one scene from a picture of the same kind (`docs/similar-pictures-plan.md`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Model {
-    #[default]
-    Small,
-    Base,
-}
+pub use fs_protocol::pictures::Model;
 
 /// How alike (the cosine of their vectors) a model must see two pictures to group them, by the
 /// panel's choices. Pairs from `min` are kept, so the panel regroups without the model. A cosine
@@ -129,77 +124,19 @@ pub struct Likeness {
     pub same_from: f32,
 }
 
-impl Model {
-    pub const ALL: [Model; 2] = [Model::Small, Model::Base];
-
-    /// As the settings keep it.
-    pub fn key(self) -> &'static str {
-        match self {
-            Model::Small => "small",
-            Model::Base => "base",
-        }
-    }
-
-    /// From `key`: small for anything else.
-    pub fn from_key(key: &str) -> Model {
-        Model::ALL
-            .into_iter()
-            .find(|m| m.key() == key)
-            .unwrap_or_default()
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Model::Small => "DINOv2 small",
-            Model::Base => "DINOv2 base",
-        }
-    }
-
-    /// Its file's size: a file of another is a broken download or another model.
-    pub fn bytes(self) -> u64 {
-        match self {
-            Model::Small => 88_249_960,
-            Model::Base => 346_345_912,
-        }
-    }
-
-    /// The numbers in a picture's vector.
-    pub fn dim(self) -> usize {
-        match self {
-            Model::Small => 384,
-            Model::Base => 768,
-        }
-    }
-
-    /// The model and how a picture is made ready for it: another value makes the cache's
-    /// vectors count for nothing.
-    fn how(self) -> &'static str {
-        match self {
-            Model::Small => "dinov2-small-1",
-            Model::Base => "dinov2-base-1",
-        }
-    }
-
-    /// Both models' for now: on the same made-up pictures (`examples/similar_bench.rs`, the
-    /// test `the_ai_model_groups_crops_and_edits_the_hashes_miss`) base sees unrelated ones
-    /// about as alike as small does (0.003 more at the top) and edits within 0.01 of it. Real
-    /// photos may tell them apart.
-    pub fn likeness(self) -> Likeness {
-        match self {
-            Model::Small | Model::Base => Likeness {
-                min: 0.80,
-                close: 0.97,
-                alike: 0.94,
-                loose: 0.90,
-                same_from: 0.90,
-            },
-        }
-    }
-
-    /// The model whose file `file` is, by its size (`FERRY_AI_MODEL` in tests and examples).
-    pub fn of_file(file: &Path) -> Option<Model> {
-        let len = file.metadata().ok()?.len();
-        Model::ALL.into_iter().find(|m| m.bytes() == len)
+/// Both models' for now: on the same made-up pictures (`examples/similar_bench.rs`, the
+/// test `the_ai_model_groups_crops_and_edits_the_hashes_miss`) base sees unrelated ones
+/// about as alike as small does (0.003 more at the top) and edits within 0.01 of it. Real
+/// photos may tell them apart.
+pub fn likeness(m: Model) -> Likeness {
+    match m {
+        Model::Small | Model::Base => Likeness {
+            min: 0.80,
+            close: 0.97,
+            alike: 0.94,
+            loose: 0.90,
+            same_from: 0.90,
+        },
     }
 }
 
@@ -441,12 +378,22 @@ fn decode(
 /// What reading a picture gives: its hash, finer hash, width and height.
 type Seen = (u64, [u64; 4], u32, u32);
 
-/// What reading a picture gives: its hashes and size, and the AI model's input when asked for.
-type Read = (Seen, Option<Vec<f32>>);
+/// What reading a picture gives: its hashes and size, and for the AI model, when asked for, its
+/// input or the vector a server made.
+type Read = (Seen, Option<Ai>);
+
+#[derive(Debug, PartialEq)]
+enum Ai {
+    Input(Vec<f32>),
+    Vector(Vec<f32>),
+}
 
 fn hashes(img: &DynamicImage, w: u32, h: u32, ai: bool) -> Read {
     let x = fs_protocol::pictures::hashed(img, w, h);
-    ((x.phash, x.detail, w, h), ai.then(|| ai::input(img)))
+    (
+        (x.phash, x.detail, w, h),
+        ai.then(|| Ai::Input(ai::input(img))),
+    )
 }
 
 fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
@@ -966,7 +913,7 @@ pub fn find_up_to(
         &todo,
         &here,
         &there,
-        ai,
+        looking,
         stop,
         |done, i, h| {
             if done % 25 == 0 || done == n {
@@ -981,11 +928,14 @@ pub fn find_up_to(
                 shown = std::time::Instant::now();
             }
         },
-        |i, input| {
-            batch.push((i, input));
-            if batch.len() >= ai::BATCH && !stop.load(Ordering::Relaxed) {
-                run(&mut batch, &mut vectors);
+        |i, x| match x {
+            Ai::Input(input) => {
+                batch.push((i, input));
+                if batch.len() >= ai::BATCH && !stop.load(Ordering::Relaxed) {
+                    run(&mut batch, &mut vectors);
+                }
             }
+            Ai::Vector(v) => vectors[i] = Some(v),
         },
     );
     if !stop.load(Ordering::Relaxed) {
@@ -1037,7 +987,7 @@ pub fn find_up_to(
         emit("Grouping…".into());
         partial(report.pictures.clone(), report.read, report.unread);
         emit("Comparing pictures…".into());
-        match m.pairs(&flat, which.likeness().min) {
+        match m.pairs(&flat, likeness(*which).min) {
             Ok(pairs) => {
                 report.looks = pairs
                     .into_iter()
@@ -1048,16 +998,16 @@ pub fn find_up_to(
             Err(e) => report.ai_problem = Some(e),
         }
     }
-    let likeness = report.ai_looked.map(|m| m.likeness().alike);
+    let alike = report.ai_looked.map(|m| likeness(m).alike);
     emit("Grouping…".into());
-    report.groups = regroup_with(&pc, &report.pictures, closeness, &report.looks, likeness);
+    report.groups = regroup_with(&pc, &report.pictures, closeness, &report.looks, alike);
     report
 }
 
 /// Hashes the pictures `here` (the computer's, on every core) and `there` (other devices', one
 /// at a time beside them), as (index into `todo`, hash): None for one that couldn't be read.
-/// `done` hears how many are done after each, and that one's index and hash; `input` gets each one's input for the AI model,
-/// when `ai`, on this thread.
+/// `done` hears how many are done after each, and that one's index and hash; `input` gets, with
+/// the AI model `ai`, each one's input for it or the vector its server made, on this thread.
 #[allow(clippy::too_many_arguments)]
 fn read_all(
     devs: &[(Arc<Device>, String)],
@@ -1065,14 +1015,14 @@ fn read_all(
     todo: &[(usize, Entry)],
     here: &[usize],
     there: &[usize],
-    ai: bool,
+    ai: Option<Model>,
     stop: &AtomicBool,
     mut done: impl FnMut(usize, usize, Option<Seen>),
-    mut input: impl FnMut(usize, Vec<f32>),
+    mut input: impl FnMut(usize, Ai),
 ) -> Vec<(usize, Option<Seen>)> {
     let hash = |i: usize| {
         let (at, e) = &todo[i];
-        (i, hash_of(&devs[*at].0, &srcs[*at], e, ai))
+        (i, hash_of(&devs[*at].0, &srcs[*at], e, ai.is_some()))
     };
     // Decoding is the work: a core each, but not so many that big photos fill the memory.
     let threads = std::thread::available_parallelism()
@@ -1095,12 +1045,7 @@ fn read_all(
         if !there.is_empty() {
             let (tx, hash) = (tx.clone(), &hash);
             s.spawn(move || {
-                // The AI model needs the pixels, which only reading gives.
-                let rest = if ai {
-                    there.to_vec()
-                } else {
-                    hashed_there(devs, todo, there, stop, |r| tx.send(r).is_ok())
-                };
+                let rest = hashed_there(devs, todo, there, ai, stop, |r| tx.send(r).is_ok());
                 for &i in &rest {
                     if stop.load(Ordering::Relaxed) || tx.send(hash(i)).is_err() {
                         break;
@@ -1127,12 +1072,14 @@ fn read_all(
 const ASKED: usize = 256;
 
 /// The pictures `there` (on other devices) that their devices hash themselves, given to `send`
-/// as the answers come; what's left, to be read, is returned: those of a device that can't, those
-/// it couldn't hash, those changed since they were listed, and HEIF, which fsd doesn't decode.
+/// as the answers come, with the AI model `ai`'s vectors; what's left, to be read, is returned:
+/// those of a device that can't, those it couldn't hash (or, with `ai`, give a vector of: fsd
+/// without the model), those changed since they were listed, and HEIF, which fsd doesn't decode.
 fn hashed_there(
     devs: &[(Arc<Device>, String)],
     todo: &[(usize, Entry)],
     there: &[usize],
+    ai: Option<Model>,
     stop: &AtomicBool,
     mut send: impl FnMut((usize, Option<Read>)) -> bool,
 ) -> Vec<usize> {
@@ -1162,15 +1109,22 @@ fn hashed_there(
                 .map(|&i| (todo[i].1.path.as_str(), i))
                 .collect();
             let mut going = true;
-            let asked = dev.picture_hashes(&paths, &mut |h| {
+            let asked = dev.picture_hashes(&paths, ai, &mut |h| {
                 let Some(&i) = left.get(h.path.as_str()) else {
                     return true;
                 };
                 let e = &todo[i].1;
+                let vector = match ai {
+                    Some(m) => match h.vector.as_deref().and_then(|v| ai::unpack(v, m.dim())) {
+                        Some(v) => Some(Ai::Vector(v)),
+                        None => return true,
+                    },
+                    None => None,
+                };
                 if let Some(x) = h.hashed.filter(|_| (h.size, h.mtime) == (e.size, e.mtime)) {
                     left.remove(h.path.as_str());
                     let seen = (x.phash, x.detail, x.width, x.height);
-                    going = send((i, Some((seen, None))));
+                    going = send((i, Some((seen, vector))));
                 }
                 going && !stop.load(Ordering::Relaxed)
             });
@@ -1357,6 +1311,7 @@ mod tests {
             fn picture_hashes(
                 &self,
                 paths: &[String],
+                model: Option<Model>,
                 got: &mut dyn FnMut(PictureHash) -> bool,
             ) -> bool {
                 self.0.lock().unwrap().extend(paths.iter().cloned());
@@ -1373,11 +1328,18 @@ mod tests {
                         Some("c.jpg") => (8, Some(copy)),
                         _ => (7, None),
                     };
+                    // a.jpg's vector, b.jpg's one of the wrong model.
+                    let vector = model.and_then(|m| match p.rsplit('/').next() {
+                        Some("a.jpg") => Some(vec![0x3c; 2 * m.dim()]),
+                        Some("b.jpg") => Some(vec![0x3c; 2 * m.dim() - 2]),
+                        _ => None,
+                    });
                     got(PictureHash {
                         path: p.clone(),
                         size: 2 << 20,
                         mtime,
                         hashed,
+                        vector,
                     });
                 }
                 true
@@ -1430,6 +1392,38 @@ mod tests {
         let mut now = asked.lock().unwrap().clone();
         now.sort();
         assert_eq!(now, ["/photos/c.jpg", "/photos/d.jpg"]);
+
+        // With the AI model, a picture is taken from the server only with its vector: one
+        // without (or not this model's) is read and its vector made here.
+        #[cfg(feature = "ai")]
+        {
+            let todo: Vec<(usize, Entry)> = devs[0]
+                .0
+                .listdir("/photos")
+                .unwrap()
+                .into_iter()
+                .map(|e| (0, e))
+                .collect();
+            let mut sent = Vec::new();
+            let mut rest = hashed_there(
+                &devs,
+                &todo,
+                &[0, 1, 2, 3],
+                Some(Model::Small),
+                &stop,
+                |r| {
+                    sent.push(r);
+                    true
+                },
+            );
+            rest.sort();
+            assert_eq!(rest, [1, 2, 3]);
+            assert_eq!(sent.len(), 1);
+            let (i, Some((seen, Some(Ai::Vector(v))))) = &sent[0] else {
+                panic!("no vector: {:?}", sent[0]);
+            };
+            assert_eq!((*i, seen.2, v.len()), (0, 4000, Model::Small.dim()));
+        }
     }
 
     /// A photo-like picture made here: a gradient with a disc, a bar and a ring, `seed` moving
@@ -1727,7 +1721,7 @@ mod tests {
             &r.pictures,
             DEFAULT_CLOSENESS,
             &r.looks,
-            model.likeness().same_from,
+            likeness(model).same_from,
         );
         let (same, all) = same::confirm(&devs, &r.pictures, &pairs, model, &stop, |_| {}).unwrap();
         assert!(all);

@@ -6,35 +6,16 @@
 //! The model is downloaded when the user asks for it, from Hugging Face at a fixed revision,
 //! and checked against its SHA-256 each time it's loaded.
 
-use super::dino::{self, Dino, SIDE};
+pub use fs_protocol::pictures::ai::{input, pack, point, unit, unpack, whole, BATCH, GRID};
+
 use super::{Look, Model};
-use crate::preview::thumbs;
 use candle_core::{Device, Tensor};
-use image::DynamicImage;
+use fs_protocol::pictures::ai::{self as shared, LoadError};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Where each model is downloaded from, `facebook/dinov2-*` (Apache-2.0) at the revision checked,
-/// and its SHA-256.
-fn source(m: Model) -> (&'static str, &'static str) {
-    match m {
-        Model::Small => (
-            "https://huggingface.co/facebook/dinov2-small/resolve/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors",
-            "ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1",
-        ),
-        Model::Base => (
-            "https://huggingface.co/facebook/dinov2-base/resolve/f9e44c814b77203eaa57a6bdbbd535f21ede1415/model.safetensors",
-            "d73036b56966966d07975d696bde331762f37297e2f095de8cea0040c3aa0841",
-        ),
-    }
-}
-/// Pictures given to the model at once.
-pub const BATCH: usize = 16;
-/// The short side a picture is shrunk to before its middle SIDE×SIDE is taken, as the model's
-/// own preprocessing does.
-const SHORT: u32 = 256;
 /// Pictures compared at once when looking for pairs: a TILE×TILE block of likenesses.
 const TILE: usize = 2048;
 /// From this many pictures `pairs` compares only those that share a band of their SimHashes
@@ -87,7 +68,7 @@ pub fn download(
     progress: impl Fn(u64, u64),
 ) -> Result<PathBuf, String> {
     let to = model_file(m);
-    let (url, sha) = source(m);
+    let (url, sha) = m.source();
     download_to(&to, url, sha, m.bytes(), stop, progress)?;
     Ok(to)
 }
@@ -137,7 +118,7 @@ fn download_to(
     };
     drop(file);
     let result = result.and_then(|()| {
-        if hex::encode(hash.finalize()) == sha {
+        if shared::hex(&hash.finalize()) == sha {
             std::fs::rename(&part, to).map_err(|e| failed(&e))
         } else {
             Err(
@@ -152,31 +133,15 @@ fn download_to(
     result
 }
 
-/// The model file's bytes, if they're the ones expected. A file that isn't is deleted, as it
-/// would only be found wrong again.
-fn verified(file: &Path, sha: &str) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(file).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            "The AI model isn't downloaded. Download it in Settings > Media.".to_string()
-        }
-        _ => format!("Couldn't read the AI model: {e}."),
-    })?;
-    if hex::encode(Sha256::digest(&bytes)) != sha {
-        let _ = std::fs::remove_file(file);
-        return Err(
-            "The AI model's file was damaged, so it was deleted. Download it again in Settings > Media."
-                .into(),
-        );
-    }
-    Ok(bytes)
-}
+/// The model, loaded, on the GPU when there is one (`fs_protocol::pictures::ai::Embedder`, with
+/// Ferry's words for what went wrong).
+pub struct Embedder(shared::Embedder);
 
-/// The model, loaded, on the GPU when there is one.
-pub struct Embedder {
-    model: Dino,
-    device: Device,
-    /// The numbers in its vectors.
-    pub dim: usize,
+impl std::ops::Deref for Embedder {
+    type Target = shared::Embedder;
+    fn deref(&self) -> &shared::Embedder {
+        &self.0
+    }
 }
 
 impl Embedder {
@@ -185,137 +150,41 @@ impl Embedder {
     }
 
     pub fn load_from(file: &Path, m: Model) -> Result<Self, String> {
-        let bytes = verified(file, source(m).1)?;
-        let device = dino::device();
-        let model = Dino::load(bytes, SIDE, &device)
-            .map_err(|e| format!("Couldn't load the AI model: {e}."))?;
-        if model.dim != m.dim() {
-            return Err(format!("The AI model's file isn't {}'s.", m.name()));
-        }
-        Ok(Self {
-            dim: model.dim,
-            model,
-            device,
-        })
-    }
-
-    /// Whether it runs on the GPU.
-    pub fn on_gpu(&self) -> bool {
-        !self.device.is_cpu()
+        shared::Embedder::load_from(file, m)
+            .map(Self)
+            .map_err(|e| match e {
+                LoadError::Missing => {
+                    "The AI model isn't downloaded. Download it in Settings > Media.".to_string()
+                }
+                LoadError::Damaged => "The AI model's file was damaged, so it was deleted. \
+                    Download it again in Settings > Media."
+                    .into(),
+                LoadError::Unreadable(e) => format!("Couldn't read the AI model: {e}."),
+                LoadError::Failed(e) => format!("Couldn't load the AI model: {e}."),
+                LoadError::Other => format!("The AI model's file isn't {}'s.", m.name()),
+            })
     }
 
     /// The vectors of pictures made with `input`, each of length 1.
     pub fn embed(&self, inputs: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
-        if inputs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let run = || -> candle_core::Result<Vec<Vec<f32>>> {
-            let xs =
-                Tensor::from_vec(inputs.concat(), (inputs.len(), 3, SIDE, SIDE), &self.device)?;
-            self.model.embed(&xs)?.to_vec2::<f32>()
-        };
-        let out = run().map_err(|e| format!("The AI model failed: {e}."))?;
-        Ok(out.into_iter().map(unit).collect())
+        self.0
+            .embed(inputs)
+            .map_err(|e| format!("The AI model failed: {e}."))
     }
 
     /// The patch vectors of pictures made with `whole`: GRID² of `dim` numbers each, row by row,
     /// each of length 1.
     pub fn patches(&self, inputs: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
-        if inputs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let run = || -> candle_core::Result<Vec<Vec<f32>>> {
-            let xs =
-                Tensor::from_vec(inputs.concat(), (inputs.len(), 3, SIDE, SIDE), &self.device)?;
-            let t = self.model.patch_vectors(&xs)?;
-            let t = t.broadcast_div(&t.sqr()?.sum_keepdim(2)?.sqrt()?.clamp(1e-6, f32::MAX)?)?;
-            t.flatten_from(1)?.to_vec2::<f32>()
-        };
-        run().map_err(|e| format!("The AI model failed: {e}."))
+        self.0
+            .patches(inputs)
+            .map_err(|e| format!("The AI model failed: {e}."))
     }
 
     /// `pairs`, on the model's device.
     pub fn pairs(&self, vectors: &[f32], min: f32) -> Result<Vec<Look>, String> {
-        pairs(&self.device, vectors, self.dim, min)
+        pairs(self.device(), vectors, self.dim, min)
             .map_err(|e| format!("Comparing pictures failed: {e}."))
     }
-}
-
-fn unit(mut v: Vec<f32>) -> Vec<f32> {
-    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if n > 0.0 {
-        v.iter_mut().for_each(|x| *x /= n);
-    }
-    v
-}
-
-/// A picture as the model takes it: its short side shrunk (or grown) to SHORT, the middle
-/// SIDE×SIDE of that, on white where it's transparent, normalised (`dino::pixels`).
-pub fn input(img: &DynamicImage) -> Vec<f32> {
-    let (w, h) = (img.width().max(1), img.height().max(1));
-    let s = SHORT as f64 / w.min(h) as f64;
-    let side = SIDE as u32;
-    let (nw, nh) = (
-        ((w as f64 * s).round() as u32).max(side),
-        ((h as f64 * s).round() as u32).max(side),
-    );
-    let rgb = on_white(&thumbs::resized(img, nw, nh));
-    let crop = image::imageops::crop_imm(&rgb, (nw - side) / 2, (nh - side) / 2, side, side);
-    dino::pixels(crop.to_image().as_raw(), SIDE)
-}
-
-/// Patches across and down in `whole`'s input.
-pub const GRID: usize = SIDE / dino::PATCH;
-
-/// Where patch `k` of `Embedder::patches` is, as fractions of its picture's width and height.
-pub fn point(k: usize) -> [f32; 2] {
-    let g = GRID as f32;
-    [((k % GRID) as f32 + 0.5) / g, ((k / GRID) as f32 + 0.5) / g]
-}
-
-/// The whole picture as the model takes it for its patches: stretched to SIDE×SIDE, so every
-/// part of it has patches, on white where it's transparent.
-pub fn whole(img: &DynamicImage) -> Vec<f32> {
-    let side = SIDE as u32;
-    let small = thumbs::resized(img, side, side);
-    let small = if small.width() != side || small.height() != side {
-        small.resize_exact(side, side, image::imageops::FilterType::Triangle)
-    } else {
-        small
-    };
-    dino::pixels(on_white(&small).as_raw(), SIDE)
-}
-
-fn on_white(img: &DynamicImage) -> image::RgbImage {
-    if !img.color().has_alpha() {
-        return img.to_rgb8();
-    }
-    let mut rgb = image::RgbImage::new(img.width(), img.height());
-    for (o, p) in rgb.pixels_mut().zip(img.to_rgba8().pixels()) {
-        let a = p[3] as u32;
-        o.0 = [0, 1, 2].map(|c| ((p[c] as u32 * a + 255 * (255 - a)) / 255) as u8);
-    }
-    rgb
-}
-
-/// A vector as the cache keeps it: half floats, little-endian (two bytes a number).
-pub fn pack(v: &[f32]) -> Vec<u8> {
-    v.iter()
-        .flat_map(|&x| half::f16::from_f32(x).to_le_bytes())
-        .collect()
-}
-
-/// A vector `pack` made of `dim` numbers; None for one of another model.
-pub fn unpack(b: &[u8], dim: usize) -> Option<Vec<f32>> {
-    let (halves, []) = b.as_chunks::<2>() else {
-        return None;
-    };
-    (halves.len() == dim).then(|| {
-        halves
-            .iter()
-            .map(|h| half::f16::from_le_bytes(*h).to_f32())
-            .collect()
-    })
 }
 
 /// Every pair of `vectors` (`dim` numbers each, of length 1, one after another) whose likeness
@@ -658,57 +527,5 @@ mod tests {
                 "{min}"
             );
         }
-    }
-
-    #[test]
-    fn vectors_keep_their_likeness_in_half_floats() {
-        let v = vectors(2, 3);
-        let (a, b) = (&v[..DIM], &v[DIM..]);
-        let (a2, b2) = (
-            unpack(&pack(a), DIM).unwrap(),
-            unpack(&pack(b), DIM).unwrap(),
-        );
-        let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f32>();
-        assert_eq!(pack(a).len(), 768);
-        assert!((dot(a, b) - dot(&a2, &b2)).abs() < 1e-3);
-        assert!((dot(a, a) - dot(&a2, &a2)).abs() < 1e-3);
-        assert_eq!(unpack(&[0u8; 10], DIM), None);
-        // Another model's.
-        assert_eq!(unpack(&pack(a), 768), None);
-    }
-
-    #[test]
-    fn a_picture_becomes_its_middle_square_normalised() {
-        // 600×300, left third red, the rest blue: shrunk to 512×256, the middle 224 is all
-        // blue but for the red left of x = 171 - 144 = 27 or so.
-        let img = image::RgbImage::from_fn(600, 300, |x, _| {
-            image::Rgb(if x < 200 { [255, 0, 0] } else { [0, 0, 255] })
-        });
-        let px = input(&DynamicImage::ImageRgb8(img));
-        assert_eq!(px.len(), 3 * SIDE * SIDE);
-        let red = |x: usize, y: usize| px[y * SIDE + x];
-        let blue = |x: usize, y: usize| px[2 * SIDE * SIDE + y * SIDE + x];
-        assert!(red(5, 100) > 2.0 && blue(5, 100) < -1.5);
-        assert!(red(200, 100) < -1.5 && blue(200, 100) > 2.0);
-        // Transparent is white.
-        let clear = image::RgbaImage::from_pixel(300, 300, image::Rgba([0, 0, 0, 0]));
-        let px = input(&DynamicImage::ImageRgba8(clear));
-        assert!(px.iter().all(|&v| v > 1.5), "{:?}", &px[..3]);
-    }
-
-    #[test]
-    fn a_damaged_model_is_deleted_not_used() {
-        let dir = tempfile::tempdir().unwrap();
-        let f = dir.path().join("m.safetensors");
-        std::fs::write(&f, b"not the model").unwrap();
-        let sha = source(Model::Small).1;
-        let e = verified(&f, sha).unwrap_err();
-        assert!(e.contains("damaged"), "{e}");
-        assert!(!f.exists());
-        let e = verified(&f, sha).unwrap_err();
-        assert!(e.contains("isn't downloaded"), "{e}");
-        std::fs::write(&f, b"x").unwrap();
-        let x = hex::encode(Sha256::digest(b"x"));
-        assert_eq!(verified(&f, &x).unwrap(), b"x");
     }
 }

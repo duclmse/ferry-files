@@ -113,14 +113,19 @@ daemon's `fs.lock` or mutex ensures.
   (`#[cfg(target_os = "windows")]`).
 - `rusqlite` (bundled SQLite, the workspace's) - gRPC only: the picture hashes
   fsd made for clients, in `data_dir/picture_hashes.sqlite`
-  (`api/files/hash_store.rs`). A cache on disk with a 2 MB page cache; never
-  load its rows into memory.
+  (`api/files/hash_store.rs`), and the AI model's vectors beside them. A cache
+  on disk with a 2 MB page cache; never load its rows into memory.
+- `candle` (through `fs-protocol/ai`) - feature `ai`, off by default: DINOv2
+  vectors for gRPC's PictureHashes (`api/files/embedding.rs`), the model file
+  put in `data_dir/models` by hand. `cuda` adds NVIDIA GPUs (not built on a
+  Mac).
 - `tonic` / `prost` - gRPC. Uses a bundled `protoc`; stubs regenerate during
   `cargo build` via `build.rs`.
 - fs-daemon's APIs are cargo features, all on by default: `http` (axum, also the
   archive routes and `/fs/*`), `grpc` (tonic, protoc) and `ipc`. Code for one
   goes behind `#[cfg(feature = "...")]`; the indexer, stores and
-  `ArchiveRegistry` must build with none. CI lints each alone and none.
+  `ArchiveRegistry` must build with none. CI lints each alone and none. `ai`
+  (gRPC plus the AI model) and `cuda` are off by default.
 
 ## Gotchas
 

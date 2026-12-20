@@ -5,6 +5,9 @@
 //! modified time (to the nanosecond) and the hash's version are the same. `api.keep_picture_hashes`
 //! turns it off.
 //!
+//! With them, the AI model's vectors of the pictures (`vectors`, one row a model), which live
+//! as long as their picture's hash row: a vector is of the version of the file its hash is.
+//!
 //! It's a cache: when it can't be opened or written, pictures are hashed as if it weren't there,
 //! and a file SQLite can't read is started again.
 
@@ -113,6 +116,7 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     if layout != LAYOUT {
         db.execute_batch(&format!(
             "DROP TABLE IF EXISTS hashes;
+             DROP TABLE IF EXISTS vectors;
              CREATE TABLE hashes (
                  path TEXT PRIMARY KEY,
                  ino INTEGER NOT NULL,
@@ -128,6 +132,15 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
              PRAGMA user_version = {LAYOUT};"
         ))?;
     }
+    // Added to layout 2 without changing it, which would drop every hash kept.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS vectors (
+             path TEXT NOT NULL,
+             how TEXT NOT NULL,
+             v BLOB NOT NULL,
+             UNIQUE (path, how)
+         );",
+    )?;
     // Reading a row proves the file is a database, which opening alone doesn't.
     db.query_row("SELECT count(*) FROM hashes", [], |_| Ok(()))?;
     Ok(db)
@@ -215,11 +228,18 @@ impl HashStore {
             .ok()
             .flatten()?;
         drop(db);
+        self.keep(key, stamp, how, &h);
+        if let Ok(db) = self.db.lock() {
+            let _ = db.execute(
+                "INSERT OR REPLACE INTO vectors (path, how, v)
+                 SELECT ?1, how, v FROM vectors WHERE path = ?2",
+                [key, was.as_str()],
+            );
+        }
         // A hard link keeps both paths; a renamed file's old one is gone.
         if std::fs::symlink_metadata(&was).is_err() {
             self.forget(&[was.as_str()]);
         }
-        self.keep(key, stamp, how, &h);
         Some(h)
     }
 
@@ -239,6 +259,8 @@ impl HashStore {
     fn keep(&self, key: &str, stamp: Stamp, how: &str, h: &Hashed) {
         let Ok(db) = self.db.lock() else { return };
         let d = h.detail.map(|w| w as i64);
+        // Another version's hash: its vectors were of the old one.
+        let _ = db.execute("DELETE FROM vectors WHERE path = ?1", [key]);
         if let Err(e) = db.execute(
             "INSERT OR REPLACE INTO hashes VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
@@ -265,6 +287,7 @@ impl HashStore {
         let done = db.transaction().and_then(|t| {
             for p in paths {
                 t.execute("DELETE FROM hashes WHERE path = ?1", [p])?;
+                t.execute("DELETE FROM vectors WHERE path = ?1", [p])?;
             }
             t.commit()
         });
@@ -274,6 +297,38 @@ impl HashStore {
                 tracing::debug!("picture hashes: removing rows: {e}");
                 0
             }
+        }
+    }
+
+    /// The AI model's vector kept for `path` (packed), made by `how` from the version of the
+    /// file whose hash is kept: this one when `stamp` is the hash's.
+    pub fn get_vector(&self, path: &Path, stamp: Stamp, how: &str) -> Option<Vec<u8>> {
+        let key = path.to_str()?;
+        let db = self.db.lock().ok()?;
+        db.query_row(
+            "SELECT v.v FROM vectors v JOIN hashes h ON h.path = v.path
+             WHERE v.path = ?1 AND v.how = ?2 AND h.size = ?3 AND h.mtime = ?4",
+            params![key, how, stamp.size as i64, stamp.mtime],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or_else(|e| {
+            tracing::debug!("picture hashes: reading {key}'s vector: {e}");
+            None
+        })
+    }
+
+    /// Keeps `v`, the vector `how` made of this version of `path`, while its hash is kept: none
+    /// is kept without it (a file too recently modified, `put`).
+    pub fn put_vector(&self, path: &Path, stamp: Stamp, how: &str, v: &[u8]) {
+        let Some(key) = path.to_str() else { return };
+        let Ok(db) = self.db.lock() else { return };
+        if let Err(e) = db.execute(
+            "INSERT OR REPLACE INTO vectors (path, how, v)
+             SELECT path, ?2, ?3 FROM hashes WHERE path = ?1 AND size = ?4 AND mtime = ?5",
+            params![key, how, v, stamp.size as i64, stamp.mtime],
+        ) {
+            tracing::debug!("picture hashes: keeping {key}'s vector: {e}");
         }
     }
 
@@ -419,6 +474,13 @@ impl HashStore {
                     let moved = self.db.lock().ok().and_then(|db| {
                         db.execute("DELETE FROM hashes WHERE path = ?1", [key])
                             .ok()?;
+                        db.execute("DELETE FROM vectors WHERE path = ?1", [key])
+                            .ok()?;
+                        db.execute(
+                            "UPDATE vectors SET path = ?1 WHERE path = ?2",
+                            [key, was.as_str()],
+                        )
+                        .ok()?;
                         db.execute(
                             "UPDATE hashes SET path = ?1 WHERE path = ?2",
                             [key, was.as_str()],
@@ -670,6 +732,7 @@ mod tests {
         for p in [&a, &b, &c, &d] {
             let s = file(p, p.to_str().unwrap().as_bytes());
             store.put(p, s, LATER, "phash-3", &sample());
+            store.put_vector(p, s, "dinov2-small-1", &[9]);
         }
         let renamed = photos.join("renamed.jpg");
         std::fs::rename(&a, &renamed).unwrap();
@@ -692,7 +755,43 @@ mod tests {
         if cfg!(unix) {
             let s = Stamp::of(&std::fs::metadata(&renamed).unwrap());
             assert!(store.get(&renamed, s, "phash-3").is_some());
+            assert_eq!(
+                store.get_vector(&renamed, s, "dinov2-small-1"),
+                Some(vec![9])
+            );
         }
+        let db = store.db.lock().unwrap();
+        let n: i64 = db
+            .query_row("SELECT count(*) FROM vectors", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, want.len() as i64, "a vector for each hash left");
+    }
+
+    /// A picture's vectors, one a model, last while its hash does: not kept without it, given
+    /// back for its version only, gone with a newer version's hash.
+    #[test]
+    fn a_vector_lives_as_long_as_its_pictures_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = at(dir.path()).unwrap();
+        let p = dir.path().join("a.jpg");
+        let s = stamp(10, 7);
+        store.put_vector(&p, s, "small", &[1]);
+        assert_eq!(store.get_vector(&p, s, "small"), None, "no hash, no vector");
+        store.put(&p, s, LATER, "phash-3", &sample());
+        store.put_vector(&p, s, "small", &[1]);
+        store.put_vector(&p, s, "base", &[2, 2]);
+        store.put_vector(&p, stamp(11, 7), "small", &[3]);
+        assert_eq!(store.get_vector(&p, s, "small"), Some(vec![1]));
+        assert_eq!(store.get_vector(&p, s, "base"), Some(vec![2, 2]));
+        assert_eq!(store.get_vector(&p, stamp(10, 8), "small"), None);
+        assert_eq!(store.get_vector(&p, s, "large"), None);
+        let s2 = stamp(12, 9);
+        store.put(&p, s2, LATER, "phash-3", &sample());
+        assert_eq!(store.get_vector(&p, s2, "small"), None);
+        store.put_vector(&p, s2, "small", &[4]);
+        assert_eq!(store.get_vector(&p, s2, "small"), Some(vec![4]));
+        store.forget(&[p.to_str().unwrap()]);
+        assert_eq!(store.get_vector(&p, s2, "small"), None);
     }
 
     #[tokio::test]
@@ -718,10 +817,13 @@ mod tests {
         let a = dir.path().join("a.jpg");
         let s = file(&a, b"picture");
         store.put(&a, s, LATER, "phash-3", &sample());
+        store.put_vector(&a, s, "dinov2-small-1", &[1, 2]);
         let b = dir.path().join("b.jpg");
         std::fs::rename(&a, &b).unwrap();
         let s = Stamp::of(&std::fs::metadata(&b).unwrap());
         assert_eq!(store.get(&b, s, "phash-3").unwrap().phash, sample().phash);
+        assert_eq!(store.get_vector(&b, s, "dinov2-small-1"), Some(vec![1, 2]));
+        assert_eq!(store.get_vector(&a, s, "dinov2-small-1"), None);
         let left: Vec<String> = store.rows("", None).into_iter().map(|(p, _)| p).collect();
         assert_eq!(left, [b.to_str().unwrap()]);
     }
