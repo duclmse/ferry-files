@@ -693,8 +693,14 @@ is `ALREADY_EXISTS` unless `replace` is set; a missing one `NOT_FOUND`.
 `api.downloads` included, and decode a few pictures at a time. `PictureHashes`
 decodes a picture only when a client asks, never while indexing, and keeps what
 it made in `data_dir/picture_hashes.sqlite`, used again while the file's size
-and modified time are the same. It's a cache, safe to delete while fsd is
-stopped; rows of files that are gone are removed about once a week.
+and modified time (to the nanosecond) are the same; a picture modified in the
+2 seconds before it was looked at isn't kept, as it may change again unseen.
+Rows of files deleted or changed in watched folders are removed about 30 seconds
+after fsd sees the change; on Linux and macOS a renamed picture keeps its hash,
+found by its inode, size and modified time. Every row is looked at once a week,
+for changes made where fsd doesn't watch. It's a cache, safe to delete while
+fsd is stopped. `keep_picture_hashes = false` under `[api]` turns it off: each
+picture is decoded every time it's asked for, and the file is left as it is.
 
 Ferry reaches another computer's fsd this way when its connection (Settings >
 Connections, type Ferry) has "Through its gRPC API" ticked: its files are

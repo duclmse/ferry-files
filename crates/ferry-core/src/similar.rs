@@ -559,6 +559,10 @@ fn unpack(b: &[u8]) -> Option<[u64; 4]> {
     Some([a, b, c, d].map(|w| u64::from_le_bytes(*w)))
 }
 
+/// Seconds a file's modified time must be older than the search for its hash to be kept: two,
+/// the resolution of FAT's.
+const SETTLED: i64 = 2;
+
 fn chrono_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -668,6 +672,9 @@ pub fn find_with(
         ..Default::default()
     };
     let mut cache = Cache::open(cache);
+    // Before any file is looked at: one modified within `SETTLED` of this may change again within
+    // its modified time's resolution, unseen, so its hash isn't kept.
+    let started = chrono_secs();
     // Every picture: (folder index, entry), each file once.
     let mut todo: Vec<(usize, Entry)> = Vec::new();
     let mut seen_files = HashSet::new();
@@ -788,7 +795,9 @@ pub fn find_with(
             let (at, e) = &todo[i];
             let packed = vectors[i].as_deref().map(ai::pack);
             report.embedded += packed.is_some() as u32;
-            to_keep.push((srcs[*at].clone(), e.clone(), seen, packed));
+            if e.mtime <= started - SETTLED {
+                to_keep.push((srcs[*at].clone(), e.clone(), seen, packed));
+            }
         }
     }
     if stop.load(Ordering::Relaxed) {
@@ -1260,7 +1269,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("pictures");
         std::fs::create_dir_all(root.join("sub")).unwrap();
-        let w = |name: &str, data: &[u8]| std::fs::write(root.join(name), data).unwrap();
+        // Settled: a picture modified just before a search isn't kept (`SETTLED`).
+        let w = |name: &str, data: &[u8]| {
+            std::fs::write(root.join(name), data).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(root.join(name))
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+                .unwrap();
+        };
         let orig = picture(1200, 900, 1);
         w("original.jpg", &jpeg(&orig, 92));
         let half = image::imageops::resize(&orig, 600, 450, image::imageops::FilterType::Triangle);
@@ -1345,21 +1363,31 @@ mod tests {
         // A file that changed is read again; one gone is dropped from the cache.
         std::fs::remove_file(root.join("worse.jpg")).unwrap();
         w("other.jpg", &jpeg(&picture(1200, 900, 6), 80));
-        let third = find_with(
-            &devs,
-            false,
-            DEFAULT_CLOSENESS,
-            false,
-            &cache,
-            &stop,
-            |_| {},
-        );
+        let search = || {
+            find_with(
+                &devs,
+                false,
+                DEFAULT_CLOSENESS,
+                false,
+                &cache,
+                &stop,
+                |_| {},
+            )
+        };
+        let third = search();
         assert_eq!((third.files, third.read), (6, 1));
-        let c = Cache::open(&cache).unwrap();
-        let rows: i64 =
+        let rows = || -> i64 {
+            let c = Cache::open(&cache).unwrap();
             c.0.query_row("SELECT COUNT(*) FROM pictures", [], |r| r.get(0))
-                .unwrap();
-        assert_eq!(rows, 6);
+                .unwrap()
+        };
+        assert_eq!(rows(), 6);
+
+        // One modified just now may change again within the same second, unseen: read each time
+        // until it has settled.
+        std::fs::write(root.join("other.jpg"), jpeg(&picture(1200, 900, 7), 85)).unwrap();
+        assert_eq!(search().read, 1);
+        assert_eq!(search().read, 1);
     }
 
     /// With the model: `FERRY_AI_MODEL=/path/to/dinov2-small.safetensors cargo test -p

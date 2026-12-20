@@ -507,13 +507,26 @@ the network to hash it (or its own cached thumbnail, when it has one).
   by server, path, size and modified time, so a second search asks fsd only for
   pictures that are new or changed. fsd keeps the hashes it made too, for a second
   client or one whose cache was cleared: `data_dir/picture_hashes.sqlite`
-  (`api/files/hash_store.rs`), one row per path with its size, modified time and
-  `HOW`, used only while all three match. SQLite's page cache is held at 2 MB, and a
-  row is read when its picture is asked for, so fsd's memory doesn't grow with the
-  rows. It's a cache: a file SQLite can't read is started again, and without it
-  pictures are hashed as before. Rows of files that are gone are removed a block
-  of 500 at a time, when a call comes a week or more after the last tidy. A
-  renamed picture is hashed again under its new path.
+  (`api/files/hash_store.rs`), one row per path with its inode, size, modified time
+  (nanoseconds) and `HOW`, used only while size, time and `HOW` match. SQLite's page
+  cache is held at 2 MB, and a row is read when its picture is asked for, so fsd's
+  memory doesn't grow with the rows. It's a cache: a file SQLite can't read, or of an
+  older layout, is started again, and without it pictures are hashed as before;
+  `[api] keep_picture_hashes = false` turns it off.
+  - A picture modified within 2 s before it was looked at isn't kept, in fsd or in
+    Ferry's cache: it may change again within its modified time's resolution (two
+    seconds on FAT) with the same size, unseen (git's "racy" files).
+  - A task started with the gRPC server follows the index's `Notice::Applied`
+    folders, gathers them for 30 s, then looks at the rows of their own files: a
+    file gone whose inode turns up in one of those folders with the same size and
+    time was renamed, and its row takes the new path; other rows of files gone or
+    changed are removed.
+  - A picture asked for under a path with no row is looked up by its inode, size and
+    time too, so a rename fsd didn't see keeps its hash. Windows gives no inode here:
+    there a renamed picture is hashed again.
+  - Every row is looked at, a block of 500 at a time, when a call comes a week or
+    more after the last time, for what the follower missed (folders fsd doesn't
+    watch, changes while it was stopped, notices it fell behind on).
 - **The call.** gRPC `PictureHashes(PictureHashesRequest{paths}) returns
   (stream PictureHash)`: one request of at most 1024 paths, answered as each is
   hashed, in any order. A stream both ways was planned; a list per request does the

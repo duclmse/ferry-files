@@ -231,6 +231,13 @@ async fn pictures_are_hashed_as_ferry_hashes_them() {
     let photo = s.root.join("work/p.png");
     std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
     std::fs::write(&photo, &png).unwrap();
+    // Settled: a picture modified just before it's hashed isn't kept, as it may change unseen.
+    std::fs::File::options()
+        .write(true)
+        .open(&photo)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
     let text = s.root.join("work/a.txt");
     std::fs::write(&text, b"not a picture").unwrap();
     let gone = s.root.join("work/gone.jpg");

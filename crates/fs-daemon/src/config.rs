@@ -380,6 +380,12 @@ pub struct ApiConfig {
     #[serde(default = "default_true")]
     pub downloads: bool,
 
+    /// Whether the picture hashes made for gRPC `PictureHashes` are kept in
+    /// `data_dir/picture_hashes.sqlite`, so a picture is decoded once per version. Off, each
+    /// one asked for is decoded again and the file is left as it is (it can be deleted).
+    #[serde(default = "default_true")]
+    pub keep_picture_hashes: bool,
+
     /// A user name of fsd's own, which REST and gRPC take with the password whose hash is
     /// `http_password_hash` (HTTP Basic, or gRPC's `authorization` metadata), from anywhere as
     /// the token is. It may do what the token does. Both set, or neither.
@@ -472,6 +478,7 @@ impl Default for ApiConfig {
             terminal: false,
             pam_service: default_pam_service(),
             downloads: true,
+            keep_picture_hashes: true,
             http_user: None,
             http_password_hash: None,
         }

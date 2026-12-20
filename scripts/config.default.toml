@@ -110,6 +110,12 @@ rest_cors_origins = []
 # system service). Changes only in this file, while fsd is stopped.
 # terminal = false
 
+# The picture hashes fsd makes for Ferry's Find similar pictures (gRPC), kept
+# in data_dir/picture_hashes.sqlite so a picture is decoded once per version.
+# Off, each is decoded every time it's asked for; the file stays and can be
+# deleted.
+# keep_picture_hashes = true
+
 # gRPC (with reflection).
 grpc_port = 7701
 grpc_bind = "127.0.0.1"

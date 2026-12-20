@@ -323,6 +323,12 @@ impl Server for Grpc {
             ..self.0.clone()
         };
         let interceptor = crate::api::auth::grpc_interceptor(std::sync::Arc::clone(&svc.config));
+        // Only gRPC makes picture hashes, so only its server keeps their rows up to date.
+        tokio::spawn(crate::api::files::hash_store::follow(
+            svc.metrics.subscribe(),
+            std::sync::Arc::clone(&svc.config),
+            stop.clone(),
+        ));
         let incoming = tonic::transport::server::TcpIncoming::from(listener);
         Ok(tokio::spawn(async move {
             if let Err(e) = builder

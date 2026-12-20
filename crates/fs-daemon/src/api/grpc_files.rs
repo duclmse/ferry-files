@@ -174,11 +174,13 @@ impl FileSearchService {
                 "at most {MOST_HASHED} pictures at a time"
             )));
         }
-        let data_dir = self.config.read().await.data_dir.clone();
-        let store = tokio::task::spawn_blocking(move || files::hash_store::at(&data_dir))
-            .await
-            .ok()
-            .flatten();
+        let store = match files::hash_store::kept(&self.config).await {
+            Some(data_dir) => tokio::task::spawn_blocking(move || files::hash_store::at(&data_dir))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
         if let Some(s) = store.clone().filter(|s| s.tidy_due()) {
             tokio::task::spawn_blocking(move || s.tidy());
         }
@@ -363,7 +365,6 @@ impl FileSearchService {
     }
 }
 
-/// A path to read: a bare drive ("G:") is its root.
 /// Paths one `PictureHashes` call takes.
 const MOST_HASHED: usize = 1024;
 
@@ -379,21 +380,21 @@ async fn hashed(asked: String, store: Option<Arc<files::hash_store::HashStore>>)
         Ok(p) => p,
         Err(s) => return failed(asked, s.message().to_string()),
     };
-    let meta = match tokio::fs::metadata(&path).await {
+    let seen = files::hash_store::now();
+    let (meta, stamp) = match tokio::fs::metadata(&path).await {
         Ok(m) if m.is_dir() => return failed(asked, "a folder, not a picture".into()),
-        Ok(m) => files::meta_of(&m),
+        Ok(m) => (files::meta_of(&m), files::hash_store::Stamp::of(&m)),
         Err(e) => return failed(asked, io_status(e, &path).message().to_string()),
     };
     let size = meta.size;
     let mtime = i64::try_from(meta.mtime_secs).unwrap_or(i64::MAX);
     let made = tokio::task::spawn_blocking(move || {
-        let stamp = files::hash_store::Stamp { size, mtime };
         if let Some(kept) = store.as_ref().and_then(|s| s.get(&path, stamp, HOW)) {
             return Ok(kept);
         }
         let h: Hashed = files::hashing::hash(&path, size)?;
         if let Some(s) = &store {
-            s.put(&path, stamp, HOW, &h);
+            s.put(&path, stamp, seen, HOW, &h);
         }
         Ok(h)
     })
@@ -415,6 +416,7 @@ async fn hashed(asked: String, store: Option<Arc<files::hash_store::HashStore>>)
     }
 }
 
+/// A path to read: a bare drive ("G:") is its root.
 fn read_path(raw: &str) -> Result<PathBuf> {
     files::validate_path(&files::drive_root(raw)).map_err(Status::invalid_argument)
 }
