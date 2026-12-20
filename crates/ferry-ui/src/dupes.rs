@@ -218,6 +218,8 @@ pub struct DupesView {
     /// Where results are kept (`similar::cache_file`; tests set another).
     cache: std::path::PathBuf,
     listed: Listed,
+    /// The file previewed beside the groups (folder index, path), and its preview.
+    peek: Option<((usize, String), gpui::Entity<crate::preview::Preview>)>,
     /// The pictures' thumbnails by (folder index, path), None for one that couldn't be made.
     thumbs: HashMap<(usize, String), Option<Arc<gpui::RenderImage>>>,
     /// Asked for as their rows came into view, not yet started.
@@ -554,6 +556,7 @@ impl DupesView {
             changes: None,
             listed: Listed::All,
             cache: similar::cache_file(),
+            peek: None,
             thumbs: HashMap::new(),
             thumb_queue: vec![],
             thumb_active: 0,
@@ -1583,6 +1586,146 @@ impl DupesView {
         cx.emit(DupesEvent::Close);
     }
 
+    /// Where the file previewed is among the groups listed: (group, place in it).
+    fn peek_place(&self) -> Option<(usize, usize)> {
+        let (key, _) = self.peek.as_ref()?;
+        self.listed_groups()?
+            .iter()
+            .enumerate()
+            .find_map(|(gi, g)| {
+                g.iter()
+                    .position(|f| f.at == key.0 && f.path == key.1)
+                    .map(|fi| (gi, fi))
+            })
+    }
+
+    /// Previews file `fi` of group `gi` beside the groups; ← and → step through its group.
+    fn peek_at(&mut self, gi: usize, fi: usize, cx: &mut Context<Self>) {
+        let Some(g) = self.listed_groups().and_then(|gs| gs.get(gi)).cloned() else {
+            return;
+        };
+        let Some(f) = g.get(fi) else {
+            return;
+        };
+        let src = &self.folders[f.at].0;
+        let dev = match self.st.source(Some(src)) {
+            Ok(d) => d,
+            Err(e) => {
+                self.note = Some((e, true));
+                cx.notify();
+                return;
+            }
+        };
+        let entry = |f: &Dupe| ferry_core::device::Entry {
+            name: f.name.clone(),
+            path: f.path.clone(),
+            size: f.size,
+            mtime: f.mtime,
+            ..Default::default()
+        };
+        // Read ahead: its neighbours in the group, on the same device.
+        let near: Vec<_> = [fi.checked_sub(1), Some(fi + 1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|j| g.get(j))
+            .filter(|x| self.folders[x.at].0 == *src)
+            .map(entry)
+            .collect();
+        let pv = match &self.peek {
+            Some((_, pv)) => pv.clone(),
+            None => {
+                let pv = cx.new(crate::preview::Preview::new);
+                cx.subscribe(&pv, |this, _, ev: &crate::preview::PreviewEvent, cx| {
+                    use crate::preview::PreviewEvent as Ev;
+                    let Some((gi, fi)) = this.peek_place() else {
+                        return;
+                    };
+                    match ev {
+                        Ev::Step(by) => {
+                            if let Some(to) = fi.checked_add_signed(*by) {
+                                this.peek_at(gi, to, cx)
+                            }
+                        }
+                        Ev::GoTo(place) => {
+                            if let Some(to) = place.checked_sub(1) {
+                                this.peek_at(gi, to, cx)
+                            }
+                        }
+                        _ => {}
+                    }
+                })
+                .detach();
+                pv
+            }
+        };
+        let (key, e, place) = (dev.key(), entry(f), (fi + 1, g.len()));
+        pv.update(cx, |p, cx| {
+            p.show(key, dev, Some(e), cx);
+            p.set_near(near, Some(place), (0, vec![]), cx);
+        });
+        self.peek = Some(((f.at, f.path.clone()), pv));
+        cx.notify();
+    }
+
+    fn close_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek = None;
+        cx.notify();
+    }
+
+    /// The preview beside the groups, with what it shows and its place in its group.
+    fn peek_side(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let ((at, path), pv) = self.peek.as_ref()?;
+        let t = theme(cx);
+        let place = match self.peek_place() {
+            Some((gi, fi)) => {
+                let n = self.listed_groups().map_or(0, |gs| gs[gi].len());
+                format!("{} of {n} in its group", fi + 1)
+            }
+            None => "No longer in a group".into(),
+        };
+        let shown = ferry_core::platform::shown_on(&self.folders[*at].0, path);
+        Some(
+            div()
+                .w(gpui::relative(0.45))
+                .flex_none()
+                .h_full()
+                .flex()
+                .flex_col()
+                .border_l_1()
+                .border_color(t.line)
+                .child(
+                    div()
+                        .h(px(32.))
+                        .px_2()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(t.line)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(SharedString::from(shown)),
+                        )
+                        .child(div().text_xs().text_color(t.muted).child(place))
+                        .child(icon_button(
+                            "dupes-peek-close",
+                            Icon::Close,
+                            "Close the preview",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.close_peek(cx)),
+                        )),
+                )
+                .child(div().flex_1().min_h_0().child(pv.clone()))
+                .into_any_element(),
+        )
+    }
+
     /// A group of similar pictures: a heading, then a tile for each, the keeper first.
     fn group_row(
         &self,
@@ -1735,6 +1878,20 @@ impl DupesView {
                                     )
                                     .child(icon_button(
                                         SharedString::from(format!(
+                                            "dupe-peek-{}-{}",
+                                            f.at, f.path
+                                        )),
+                                        Icon::Eye,
+                                        "Preview (or double-click)",
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.peek_at(gi, fi, cx)
+                                        }),
+                                    ))
+                                    .child(icon_button(
+                                        SharedString::from(format!(
                                             "dupe-show-{}-{}",
                                             f.at, f.path
                                         )),
@@ -1751,7 +1908,13 @@ impl DupesView {
                                         }),
                                     )),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.flip(key.clone(), cx)))
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                this.flip(key.clone(), cx);
+                                // The first click picked it: a double-click previews it instead.
+                                if ev.click_count() >= 2 {
+                                    this.peek_at(gi, fi, cx)
+                                }
+                            }))
                     })),
             )
             .into_any_element()
@@ -2023,6 +2186,7 @@ impl Render for DupesView {
         let searching = self.stop.is_some();
         let progress = self.progress.lock().map(|p| p.clone()).unwrap_or_default();
         let n = self.rows.len();
+        let peek_side = self.peek_side(cx);
         div()
             .size_full()
             .flex()
@@ -2069,7 +2233,20 @@ impl Render for DupesView {
                 d.child(div().px_3().py_1().text_color(t.muted).child(words))
             })
             .children(self.summary(cx))
-            .child(if n == 0 {
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(if n == 0 {
                 div()
                     .p_4()
                     .text_color(t.muted)
@@ -2178,6 +2355,17 @@ impl Render for DupesView {
                                                 .child(crate::folder::date(f.mtime)),
                                         )
                                         .child(icon_button(
+                                            ("dupe-peek", i),
+                                            Icon::Eye,
+                                            "Preview (or double-click)",
+                                            true,
+                                            t,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.peek_at(gi, fi, cx)
+                                            }),
+                                        ))
+                                        .child(icon_button(
                                             ("dupe-show", i),
                                             Icon::Folder,
                                             "Show in its folder",
@@ -2190,9 +2378,16 @@ impl Render for DupesView {
                                                 })
                                             }),
                                         ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.flip(key.clone(), cx)
-                                        }))
+                                        .on_click(cx.listener(
+                                            move |this, ev: &gpui::ClickEvent, _, cx| {
+                                                this.flip(key.clone(), cx);
+                                                // The first click picked it: a double-click
+                                                // previews it instead.
+                                                if ev.click_count() >= 2 {
+                                                    this.peek_at(gi, fi, cx)
+                                                }
+                                            },
+                                        ))
                                         .into_any_element()
                                 }
                             })
@@ -2204,7 +2399,8 @@ impl Render for DupesView {
                 .flex_1()
                 .scrollbars()
                 .into_any_element()
-            })
+            }))
+            .children(peek_side))
     }
 }
 
@@ -2710,6 +2906,33 @@ mod tests {
         view.update(cx, |v, _| {
             assert_eq!(v.saved, None);
             assert!(v.found.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn a_picture_previewed_steps_through_its_group(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        let pv = view.update(cx, |v, cx| {
+            assert_eq!(paths(v), vec![vec!["/p/b.jpg", "/p/a.jpg", "/p/c.png"]]);
+            v.peek_at(0, 0, cx);
+            assert_eq!(v.peek_place(), Some((0, 0)));
+            v.peek.as_ref().unwrap().1.clone()
+        });
+        let step = |by, cx: &mut gpui::TestAppContext| {
+            pv.update(cx, |_, cx| cx.emit(crate::preview::PreviewEvent::Step(by)));
+            view.update(cx, |v, _| v.peek_place())
+        };
+        assert_eq!(step(1, cx), Some((0, 1)));
+        assert_eq!(step(1, cx), Some((0, 2)));
+        // Past the last: it stays.
+        assert_eq!(step(1, cx), Some((0, 2)));
+        assert_eq!(step(-2, cx), Some((0, 0)));
+        assert_eq!(step(-1, cx), Some((0, 0)));
+        view.update(cx, |v, cx| {
+            // Nothing was picked to delete.
+            assert!(v.chosen.is_empty());
+            v.close_peek(cx);
+            assert!(v.peek.is_none());
         });
     }
 
