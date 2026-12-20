@@ -503,11 +503,17 @@ the network to hash it (or its own cached thumbnail, when it has one).
   indexing: no background CPU on a NAS, and nothing added to the memory store or
   its entries. Its memory grows by the pictures being decoded at the time, no
   more.
-- **No store of its own, at first.** Ferry already keeps every hash in its SQLite
-  cache, keyed by server, path, size and modified time, so a second search asks fsd
-  only for pictures that are new or changed. If several clients need them, a later
-  step can add a sidecar file in fsd's data folder (on disk, read a record at a
-  time), still not in memory.
+- **Kept on disk, not in memory.** Ferry keeps every hash in its SQLite cache, keyed
+  by server, path, size and modified time, so a second search asks fsd only for
+  pictures that are new or changed. fsd keeps the hashes it made too, for a second
+  client or one whose cache was cleared: `data_dir/picture_hashes.sqlite`
+  (`api/files/hash_store.rs`), one row per path with its size, modified time and
+  `HOW`, used only while all three match. SQLite's page cache is held at 2 MB, and a
+  row is read when its picture is asked for, so fsd's memory doesn't grow with the
+  rows. It's a cache: a file SQLite can't read is started again, and without it
+  pictures are hashed as before. Rows of files that are gone are removed a block
+  of 500 at a time, when a call comes a week or more after the last tidy. A
+  renamed picture is hashed again under its new path.
 - **The call.** gRPC `PictureHashes(PictureHashesRequest{paths}) returns
   (stream PictureHash)`: one request of at most 1024 paths, answered as each is
   hashed, in any order. A stream both ways was planned; a list per request does the

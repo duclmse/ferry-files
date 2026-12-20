@@ -679,6 +679,8 @@ it; each builds it from that file.
 | `GetConfig`, `ChangeConfig`                                | The config (section 3); both need the token                                                |
 | `ListDrives`, `ListVolumes`, `ListDir`, `Stat`, `ReadFile` | Files, as `/fs/read`, `/fs/drives` and `/fs/volumes` read them; `ReadFile` streams a range |
 | `WriteFile`, `MakeDir`, `MovePath`, `DeletePath`           | Changes, as `/fs/*`'s; they need the token                                                 |
+| `Thumbnail`                                                | A picture made small and turned upright, as `/fs/thumb` makes it                           |
+| `PictureHashes`                                            | Find similar pictures' hashes of up to 1024 pictures, streamed as each is made             |
 
 The file calls check paths as `/fs/*` does: absolute, without `..`, never the
 config file or the extensions folder (`PERMISSION_DENIED`). A limited user
@@ -686,6 +688,13 @@ config file or the extensions folder (`PERMISSION_DENIED`). A limited user
 names the file (and `replace`), every one may carry data; the file appears whole
 when the stream ends, or not at all. A file or folder already at the destination
 is `ALREADY_EXISTS` unless `replace` is set; a missing one `NOT_FOUND`.
+
+`Thumbnail` and `PictureHashes` read files, so they need what `ReadFile` needs,
+`api.downloads` included, and decode a few pictures at a time. `PictureHashes`
+decodes a picture only when a client asks, never while indexing, and keeps what
+it made in `data_dir/picture_hashes.sqlite`, used again while the file's size
+and modified time are the same. It's a cache, safe to delete while fsd is
+stopped; rows of files that are gone are removed about once a week.
 
 Ferry reaches another computer's fsd this way when its connection (Settings >
 Connections, type Ferry) has "Through its gRPC API" ticked: its files are

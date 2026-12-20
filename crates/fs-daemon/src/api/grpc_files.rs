@@ -8,6 +8,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_stream::wrappers::ReceiverStream;
@@ -173,6 +174,14 @@ impl FileSearchService {
                 "at most {MOST_HASHED} pictures at a time"
             )));
         }
+        let data_dir = self.config.read().await.data_dir.clone();
+        let store = tokio::task::spawn_blocking(move || files::hash_store::at(&data_dir))
+            .await
+            .ok()
+            .flatten();
+        if let Some(s) = store.clone().filter(|s| s.tidy_due()) {
+            tokio::task::spawn_blocking(move || s.tidy());
+        }
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let stop = self.stop.clone();
         tokio::spawn(async move {
@@ -185,9 +194,9 @@ impl FileSearchService {
                     () = tx.closed() => return,
                 };
                 let Ok(turn) = turn else { return };
-                let tx = tx.clone();
+                let (tx, store) = (tx.clone(), store.clone());
                 tokio::spawn(async move {
-                    let answer = hashed(asked).await;
+                    let answer = hashed(asked, store).await;
                     drop(turn);
                     let _ = tx.send(Ok(answer)).await;
                 });
@@ -359,7 +368,8 @@ impl FileSearchService {
 const MOST_HASHED: usize = 1024;
 
 /// One `PictureHashes` answer: the hashes, or why there are none.
-async fn hashed(asked: String) -> PictureHash {
+async fn hashed(asked: String, store: Option<Arc<files::hash_store::HashStore>>) -> PictureHash {
+    use fs_protocol::pictures::{Hashed, HOW};
     let failed = |path: String, why: String| PictureHash {
         path,
         error: why,
@@ -375,17 +385,29 @@ async fn hashed(asked: String) -> PictureHash {
         Err(e) => return failed(asked, io_status(e, &path).message().to_string()),
     };
     let size = meta.size;
-    let made = tokio::task::spawn_blocking(move || files::hashing::hash(&path, size)).await;
+    let mtime = i64::try_from(meta.mtime_secs).unwrap_or(i64::MAX);
+    let made = tokio::task::spawn_blocking(move || {
+        let stamp = files::hash_store::Stamp { size, mtime };
+        if let Some(kept) = store.as_ref().and_then(|s| s.get(&path, stamp, HOW)) {
+            return Ok(kept);
+        }
+        let h: Hashed = files::hashing::hash(&path, size)?;
+        if let Some(s) = &store {
+            s.put(&path, stamp, HOW, &h);
+        }
+        Ok(h)
+    })
+    .await;
     match made {
         Ok(Ok(h)) => PictureHash {
             path: asked,
             size,
-            mtime_secs: i64::try_from(meta.mtime_secs).unwrap_or(i64::MAX),
+            mtime_secs: mtime,
             width: h.width,
             height: h.height,
             phash: h.phash,
             detail: h.detail.to_vec(),
-            how: fs_protocol::pictures::HOW.to_string(),
+            how: HOW.to_string(),
             error: String::new(),
         },
         Ok(Err(why)) => failed(asked, why),

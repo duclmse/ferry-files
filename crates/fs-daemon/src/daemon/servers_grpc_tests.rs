@@ -261,6 +261,42 @@ async fn pictures_are_hashed_as_ferry_hashes_them() {
     assert!(!got[&asked[1]].error.is_empty() && got[&asked[1]].phash == 0);
     assert!(!got[&asked[2]].error.is_empty());
 
+    // Kept on disk: the same file again is answered from fsd's store, not decoded. Its bytes
+    // are spoiled here with its size and modified time kept, which only the store can answer.
+    let when = std::fs::metadata(&photo).unwrap().modified().unwrap();
+    let spoil = |when: std::time::SystemTime| {
+        std::fs::write(&photo, vec![0u8; png.len()]).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&photo)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    };
+    spoil(when);
+    let mut again = c
+        .picture_hashes(signed(PictureHashesRequest {
+            paths: vec![path(&photo)],
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let kept = again.message().await.unwrap().unwrap();
+    assert_eq!(
+        (kept.error.as_str(), kept.phash, kept.width),
+        ("", want.phash, 300)
+    );
+    // A changed file is decoded again: these bytes aren't a picture.
+    spoil(when + std::time::Duration::from_secs(10));
+    let mut changed = c
+        .picture_hashes(signed(PictureHashesRequest {
+            paths: vec![path(&photo)],
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!changed.message().await.unwrap().unwrap().error.is_empty());
+
     let too_many = c
         .picture_hashes(signed(PictureHashesRequest {
             paths: vec![path(&photo); 1025],

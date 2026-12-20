@@ -111,6 +111,10 @@ daemon's `fs.lock` or mutex ensures.
 - Extension crates must not depend on each other.
 - `windows-service` - Windows SCM integration. Only compiled on Windows
   (`#[cfg(target_os = "windows")]`).
+- `rusqlite` (bundled SQLite, the workspace's) - gRPC only: the picture hashes
+  fsd made for clients, in `data_dir/picture_hashes.sqlite`
+  (`api/files/hash_store.rs`). A cache on disk with a 2 MB page cache; never
+  load its rows into memory.
 - `tonic` / `prost` - gRPC. Uses a bundled `protoc`; stubs regenerate during
   `cargo build` via `build.rs`.
 - fs-daemon's APIs are cargo features, all on by default: `http` (axum, also the

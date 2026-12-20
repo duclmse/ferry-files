@@ -2769,6 +2769,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
+ "rusqlite",
  "rustls",
  "same-file",
  "sd-notify",
