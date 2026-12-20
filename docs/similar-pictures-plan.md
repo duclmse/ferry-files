@@ -319,7 +319,7 @@ Where it differs from the plan above, the built version wins.
   model loads in about 60 ms. 2,849 pictures took 113 s cold (decoding
   included) and 27 s with the cache.
 - **Pairs:** blocked matmul (tiles of 2,048, upper triangle), kept from 0.80
-  (`MIN_LIKENESS`) in `Similar::looks`, so the AI chips regroup without the
+  (`Likeness::min`) in `Similar::looks`, so the AI chips regroup without the
   model. They're kept in memory, never in the cache.
 - **Crowds.** On screenshots, diagrams and document pages, the model sees what
   a picture shows, not its text:
@@ -331,7 +331,7 @@ Where it differs from the plan above, the built version wins.
   pairs at that likeness that aren't copies by their hashes. A copy or an edit
   stands out from a picture's other neighbours; a page among its book's
   doesn't. With the guard there, the biggest group was 17, made by the hashes.
-- **Default likeness 0.94** (`DEFAULT_LIKENESS`), with chips Off / Close 0.97 /
+- **Default likeness 0.94** (`Likeness::alike`), with chips Off / Close 0.97 /
   Alike 0.94 / Loose 0.90 beside the closeness ones. At 0.90–0.92 that folder
   still grouped diagrams that look alike (0.92). At 0.94 and above, what was left
   was mostly real edits: a game's raw and processed textures, a product photo
@@ -386,20 +386,37 @@ the model cards; none of them has been measured on our machines.
   in duplicate matching that's hard to see. They suit a server's photo search,
   not a file manager's.
 
-If base is offered:
+#### As built: base offered
 
-- The cache's `model` column names the model; embeddings of two models can't be
-  compared, so another model means embedding again.
-- Each model has its own thresholds: a cosine of 0.9 doesn't mean the same for
-  small and base. The slider's range is per model, set from the pair set.
-- 768 numbers per picture: 1.5 KB as f16, still fine for a million pictures.
-- It's downloaded only when chosen: "More thorough: also finds similar shots,
-  about 4× slower (downloads 350 MB)".
+- **Model:** `facebook/dinov2-base` at revision `f9e44c81`, Apache-2.0;
+  346,345,912 bytes, SHA-256 pinned in `similar/ai.rs`. Its config is small's
+  but for 768 numbers and 12 heads, which `dino.rs` reads from the weights, so
+  the same forward pass loads it.
+- **Choosing:** `similar::Model` (small, base). Settings > Media has a row per
+  model: choose it, download it, stop or remove it; the palette offers the same.
+  The choice is the `ai_model` pref ("" is small). Find similar pictures looks
+  with the model chosen; one not downloaded means the hashes alone, as before.
+- **Cache:** `emb_how` names the model (`dinov2-small-1`, `dinov2-base-1`), so a
+  vector of the other model isn't used and the picture is looked at again; its
+  hashes still count. 768 numbers are 1.5 KB a picture as f16.
+- **Levels** (`Model::likeness`: min, Close, Alike, Loose, Same photo) are per
+  model, and for now base's are small's. On the made-up pictures nothing told
+  them apart:
+  - the test's edits, likeness to the original, small / base: crop 0.968 /
+    0.975, mirror 0.982 / 0.987, +20% saturation 0.997 / 0.997, a stamp 0.942 /
+    0.937;
+  - 200 of the bench's pictures (gradients with noise, so all much alike): the
+    pairs that aren't copies sat at the same places, base 0.002–0.004 higher at
+    the top (99th percentile 0.947 / 0.949; at 0.94 or more, 486 / 610 pairs);
+  - Same photo's check (`same.rs`, `MATCH` 0.5) gave the same answers on base's
+    patches.
+- **Speed** (M-series Mac, Metal, 1600×1200 JPEGs, decoding included): small
+  26.9 ms a picture, base 60.8 ms, so 2.3× rather than 4×.
+- **To do on real photos:** whether base groups other shots of one scene better,
+  and its own levels. Measure with `similar_bench --dir PATH --ai base --looks
+  A:B` against `--ai small`.
 - `facebook/dinov2-with-registers-*` give cleaner features for the same cost.
-  _To check:_ whether candle's `dinov2` module loads them.
-- Decide with numbers: an ignored test runs small and base over a few hundred
-  of the user's own pictures, with copies and similar shots marked, and reports
-  what each found and how long it took.
+  _To check:_ whether `dino.rs` loads them.
 
 ---
 
@@ -468,7 +485,7 @@ Where it differs from the plan above, the built version wins.
   registration. Each picture is read and given to the model once, 32 at a time,
   and let go after its last pair (`same::confirm`).
 - **In the panel:** the AI chips gain **Same photo**. It takes the AI's pairs from
-  0.90 (`SAME_FROM`), after the crowd rule (`similar::ai_pairs`), checks them with
+  0.90 (`Likeness::same_from`), after the crowd rule (`similar::ai_pairs`), checks them with
   progress and Stop, and groups by the hashes plus the pairs that are one photo.
   Results are kept per pair for the search, so another closeness checks only
   new pairs, and Same photo picked again after Stop goes on.
@@ -597,7 +614,7 @@ the network to hash it (or its own cached thumbnail, when it has one).
    options, Settings > Media.
 7. _Times measured (As built, stage 2); the tuning on a photo library isn't
    done on this computer._ The thresholds stay as measured on the generated
-   pairs and the project folder: `DEFAULT_CLOSENESS` 4, `DEFAULT_LIKENESS` 0.94,
+   pairs and the project folder: `DEFAULT_CLOSENESS` 4, `Likeness::alike` 0.94,
    `SAME` 0.98. **Ship stage 2.**
 8. _Done (As built, stage 3)._ Stage 3.
 9. _Done._ fsd, step A: gRPC thumbnails, used for a server's thumbnails and hashes.

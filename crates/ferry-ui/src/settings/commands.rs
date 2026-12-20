@@ -230,6 +230,10 @@ pub enum SettingsDo {
     ScriptGuide,
     ShowDrivers,
     FindDrivers,
+    /// Find similar pictures' AI model: use, download or remove it.
+    UseModel(ferry_core::similar::Model),
+    GetModel(ferry_core::similar::Model),
+    RemoveModel(ferry_core::similar::Model),
 }
 
 impl SettingsDo {
@@ -243,7 +247,8 @@ impl SettingsDo {
                 .find(|(_, f)| f.id == id)
                 .map_or(Tab::General, |(t, _)| *t),
             Look(_) | Accent(_) | FontSize(..) | ResetSidebar => Tab::General,
-            HoldSpeed(_) | SubSize(_) | SubColor(_) | SubBox(_) => Tab::Media,
+            HoldSpeed(_) | SubSize(_) | SubColor(_) | SubBox(_) | UseModel(_) | GetModel(_)
+            | RemoveModel(_) => Tab::Media,
             Service(_) | Tidy | FsdFlag(_) | FsdLogs | FsdInfo | FsdAllow | FsdAsk
             | AddIndexFolder | AddLists | ServeFolder | StopServing | OpenWebPage | NewToken
             | RemoveToken | SetAccount | RemoveAccount => Tab::Search,
@@ -370,6 +375,28 @@ pub fn offered(cx: &App, open: Option<&SettingsView>) -> Vec<(&'static str, Stri
     }
     for &(v, label) in crate::player::SUB_BOXES {
         out.push((media, format!("Subtitles: {label}"), D::SubBox(v)));
+    }
+    if ferry_core::similar::AI_BUILT {
+        let used = ferry_core::similar::Model::from_key(&p.ai_model);
+        for m in ferry_core::similar::Model::ALL {
+            let name = m.name();
+            if m != used {
+                out.push((
+                    media,
+                    format!("Find similar pictures: use {name}"),
+                    D::UseModel(m),
+                ));
+            }
+            if ferry_core::similar::have_model(m) {
+                out.push((media, format!("Remove {name}…"), D::RemoveModel(m)));
+            } else {
+                out.push((
+                    media,
+                    format!("Download {name}, for Find similar pictures"),
+                    D::GetModel(m),
+                ));
+            }
+        }
     }
 
     let search = page_name(Tab::Search).1;
@@ -559,6 +586,9 @@ impl SettingsView {
             D::SubSize(v) => self.set(move |p| p.sub_size = v, cx),
             D::SubColor(v) => self.set(move |p| p.sub_color = v.to_string(), cx),
             D::SubBox(v) => self.set(move |p| p.sub_box = v, cx),
+            D::UseModel(m) => self.set(move |p| p.ai_model = m.key().into(), cx),
+            D::GetModel(m) => self.download_model(m, cx),
+            D::RemoveModel(m) => self.ask_remove_model(m, cx),
             D::ResetSidebar => self.set(|p| p.side_order.clear(), cx),
             D::NewConnection => cx.emit(SettingsEvent::EditServer(None, None)),
             D::ShowFolder(w) => self.show_folder(w, cx),
@@ -647,6 +677,10 @@ mod tests {
         assert_eq!(D::ShowDrivers.page(), Tab::Databases);
         assert_eq!(D::ShowFolder("thumbs").page(), Tab::Files);
         assert_eq!(D::Tidy.page(), Tab::Search);
+        assert_eq!(
+            D::UseModel(ferry_core::similar::Model::Base).page(),
+            Tab::Media
+        );
         for t in PAGES {
             assert_eq!(D::Page(t).page(), t);
         }

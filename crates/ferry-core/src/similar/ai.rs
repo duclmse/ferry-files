@@ -1,5 +1,5 @@
 //! Find similar pictures with an AI model too (feature `ai`): each picture's vector from DINOv2
-//! small (`dino`), and the pairs whose vectors point nearly the same way. It finds what the
+//! small or base (`dino`, `super::Model`), and the pairs whose vectors point nearly the same way. It finds what the
 //! hashes can't: a crop, a mirrored copy, a picture with its colours changed or text stamped on
 //! it (`docs/similar-pictures-plan.md`, stage 2).
 //!
@@ -7,7 +7,7 @@
 //! and checked against its SHA-256 each time it's loaded.
 
 use super::dino::{self, Dino, SIDE};
-use super::Look;
+use super::{Look, Model};
 use crate::preview::thumbs;
 use candle_core::{Device, Tensor};
 use image::DynamicImage;
@@ -16,12 +16,20 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `facebook/dinov2-small` (Apache-2.0), at the revision checked.
-const URL: &str = "https://huggingface.co/facebook/dinov2-small/resolve/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors";
-const SHA256: &str = "ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1";
-pub const MODEL_BYTES: u64 = 88_249_960;
-/// The numbers in a picture's vector.
-pub const DIM: usize = 384;
+/// Where each model is downloaded from, `facebook/dinov2-*` (Apache-2.0) at the revision checked,
+/// and its SHA-256.
+fn source(m: Model) -> (&'static str, &'static str) {
+    match m {
+        Model::Small => (
+            "https://huggingface.co/facebook/dinov2-small/resolve/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors",
+            "ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1",
+        ),
+        Model::Base => (
+            "https://huggingface.co/facebook/dinov2-base/resolve/f9e44c814b77203eaa57a6bdbbd535f21ede1415/model.safetensors",
+            "d73036b56966966d07975d696bde331762f37297e2f095de8cea0040c3aa0841",
+        ),
+    }
+}
 /// Pictures given to the model at once.
 pub const BATCH: usize = 16;
 /// The short side a picture is shrunk to before its middle SIDE×SIDE is taken, as the model's
@@ -30,10 +38,10 @@ const SHORT: u32 = 256;
 /// Pictures compared at once when looking for pairs: a TILE×TILE block of likenesses.
 const TILE: usize = 2048;
 
-/// Where the downloaded model is kept: with the app's data, not its cache, so a cache cleanup
-/// doesn't cost another download. `FERRY_AI_MODEL` names another file (tests and
-/// `examples/similar_bench.rs`).
-pub fn model_file() -> PathBuf {
+/// Where a downloaded model is kept: with the app's data, not its cache, so a cache cleanup
+/// doesn't cost another download. `FERRY_AI_MODEL` names another file (tests and examples),
+/// which is the model its size says (`Model::of_file`).
+pub fn model_file(m: Model) -> PathBuf {
     if let Some(f) = std::env::var_os("FERRY_AI_MODEL") {
         return f.into();
     }
@@ -41,19 +49,17 @@ pub fn model_file() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")
         .join("models")
-        .join("dinov2-small.safetensors")
+        .join(format!("dinov2-{}.safetensors", m.key()))
 }
 
 /// Whether the model has been downloaded (it's checked when loaded).
-pub fn have_model() -> bool {
-    model_file()
-        .metadata()
-        .is_ok_and(|m| m.len() == MODEL_BYTES)
+pub fn have_model(m: Model) -> bool {
+    model_file(m).metadata().is_ok_and(|f| f.len() == m.bytes())
 }
 
 /// Deletes the downloaded model.
-pub fn remove_model() -> std::io::Result<()> {
-    match std::fs::remove_file(model_file()) {
+pub fn remove_model(m: Model) -> std::io::Result<()> {
+    match std::fs::remove_file(model_file(m)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -61,9 +67,14 @@ pub fn remove_model() -> std::io::Result<()> {
 
 /// Downloads the model, telling `progress` the bytes so far and in all. It's written beside its
 /// place and moved there only once its SHA-256 is the one expected.
-pub fn download(stop: &AtomicBool, progress: impl Fn(u64, u64)) -> Result<PathBuf, String> {
-    let to = model_file();
-    download_to(&to, URL, SHA256, stop, progress)?;
+pub fn download(
+    m: Model,
+    stop: &AtomicBool,
+    progress: impl Fn(u64, u64),
+) -> Result<PathBuf, String> {
+    let to = model_file(m);
+    let (url, sha) = source(m);
+    download_to(&to, url, sha, m.bytes(), stop, progress)?;
     Ok(to)
 }
 
@@ -71,6 +82,7 @@ fn download_to(
     to: &Path,
     url: &str,
     sha: &str,
+    bytes: u64,
     stop: &AtomicBool,
     progress: impl Fn(u64, u64),
 ) -> Result<(), String> {
@@ -86,7 +98,7 @@ fn download_to(
         .headers()
         .get("content-length")
         .and_then(|v| v.to_str().ok()?.parse().ok())
-        .unwrap_or(MODEL_BYTES);
+        .unwrap_or(bytes);
     let mut body = res.into_body().into_reader();
     let mut file = std::fs::File::create(&part).map_err(|e| failed(&e))?;
     let mut hash = Sha256::new();
@@ -149,19 +161,28 @@ fn verified(file: &Path, sha: &str) -> Result<Vec<u8>, String> {
 pub struct Embedder {
     model: Dino,
     device: Device,
+    /// The numbers in its vectors.
+    pub dim: usize,
 }
 
 impl Embedder {
-    pub fn load() -> Result<Self, String> {
-        Self::load_from(&model_file())
+    pub fn load(m: Model) -> Result<Self, String> {
+        Self::load_from(&model_file(m), m)
     }
 
-    pub fn load_from(file: &Path) -> Result<Self, String> {
-        let bytes = verified(file, SHA256)?;
+    pub fn load_from(file: &Path, m: Model) -> Result<Self, String> {
+        let bytes = verified(file, source(m).1)?;
         let device = dino::device();
         let model = Dino::load(bytes, SIDE, &device)
             .map_err(|e| format!("Couldn't load the AI model: {e}."))?;
-        Ok(Self { model, device })
+        if model.dim != m.dim() {
+            return Err(format!("The AI model's file isn't {}'s.", m.name()));
+        }
+        Ok(Self {
+            dim: model.dim,
+            model,
+            device,
+        })
     }
 
     /// Whether it runs on the GPU.
@@ -183,7 +204,7 @@ impl Embedder {
         Ok(out.into_iter().map(unit).collect())
     }
 
-    /// The patch vectors of pictures made with `whole`: GRID² of DIM numbers each, row by row,
+    /// The patch vectors of pictures made with `whole`: GRID² of `dim` numbers each, row by row,
     /// each of length 1.
     pub fn patches(&self, inputs: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
         if inputs.is_empty() {
@@ -201,7 +222,8 @@ impl Embedder {
 
     /// `pairs`, on the model's device.
     pub fn pairs(&self, vectors: &[f32], min: f32) -> Result<Vec<Look>, String> {
-        pairs(&self.device, vectors, min).map_err(|e| format!("Comparing pictures failed: {e}."))
+        pairs(&self.device, vectors, self.dim, min)
+            .map_err(|e| format!("Comparing pictures failed: {e}."))
     }
 }
 
@@ -262,18 +284,19 @@ fn on_white(img: &DynamicImage) -> image::RgbImage {
     rgb
 }
 
-/// A vector as the cache keeps it: half floats, little-endian (768 bytes).
+/// A vector as the cache keeps it: half floats, little-endian (two bytes a number).
 pub fn pack(v: &[f32]) -> Vec<u8> {
     v.iter()
         .flat_map(|&x| half::f16::from_f32(x).to_le_bytes())
         .collect()
 }
 
-pub fn unpack(b: &[u8]) -> Option<Vec<f32>> {
+/// A vector `pack` made of `dim` numbers; None for one of another model.
+pub fn unpack(b: &[u8], dim: usize) -> Option<Vec<f32>> {
     let (halves, []) = b.as_chunks::<2>() else {
         return None;
     };
-    (halves.len() == DIM).then(|| {
+    (halves.len() == dim).then(|| {
         halves
             .iter()
             .map(|h| half::f16::from_le_bytes(*h).to_f32())
@@ -281,16 +304,21 @@ pub fn unpack(b: &[u8]) -> Option<Vec<f32>> {
     })
 }
 
-/// Every pair of `vectors` (DIM numbers each, of length 1, one after another) whose likeness
+/// Every pair of `vectors` (`dim` numbers each, of length 1, one after another) whose likeness
 /// (cosine) is `min` or more, the lower index first. A TILE×TILE block of likenesses is made at
 /// a time, and only the blocks on or above the diagonal.
-pub fn pairs(device: &Device, vectors: &[f32], min: f32) -> candle_core::Result<Vec<Look>> {
-    let n = vectors.len() / DIM;
+pub fn pairs(
+    device: &Device,
+    vectors: &[f32],
+    dim: usize,
+    min: f32,
+) -> candle_core::Result<Vec<Look>> {
+    let n = vectors.len() / dim;
     let mut out = Vec::new();
     if n < 2 {
         return Ok(out);
     }
-    let all = Tensor::from_slice(&vectors[..n * DIM], (n, DIM), device)?;
+    let all = Tensor::from_slice(&vectors[..n * dim], (n, dim), device)?;
     for i0 in (0..n).step_by(TILE) {
         let a = all.narrow(0, i0, TILE.min(n - i0))?;
         for j0 in (i0..n).step_by(TILE) {
@@ -311,6 +339,8 @@ pub fn pairs(device: &Device, vectors: &[f32], min: f32) -> candle_core::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DIM: usize = 384;
 
     fn vectors(n: usize, seed: u64) -> Vec<f32> {
         let mut x = seed;
@@ -350,7 +380,7 @@ mod tests {
                 }
             }
         }
-        let got: Vec<(u32, u32)> = pairs(&Device::Cpu, &v, 0.9)
+        let got: Vec<(u32, u32)> = pairs(&Device::Cpu, &v, DIM, 0.9)
             .unwrap()
             .into_iter()
             .map(|(i, j, _)| (i, j))
@@ -365,12 +395,17 @@ mod tests {
     fn vectors_keep_their_likeness_in_half_floats() {
         let v = vectors(2, 3);
         let (a, b) = (&v[..DIM], &v[DIM..]);
-        let (a2, b2) = (unpack(&pack(a)).unwrap(), unpack(&pack(b)).unwrap());
+        let (a2, b2) = (
+            unpack(&pack(a), DIM).unwrap(),
+            unpack(&pack(b), DIM).unwrap(),
+        );
         let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f32>();
         assert_eq!(pack(a).len(), 768);
         assert!((dot(a, b) - dot(&a2, &b2)).abs() < 1e-3);
         assert!((dot(a, a) - dot(&a2, &a2)).abs() < 1e-3);
-        assert_eq!(unpack(&[0u8; 10]), None);
+        assert_eq!(unpack(&[0u8; 10], DIM), None);
+        // Another model's.
+        assert_eq!(unpack(&pack(a), 768), None);
     }
 
     #[test]
@@ -397,10 +432,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("m.safetensors");
         std::fs::write(&f, b"not the model").unwrap();
-        let e = verified(&f, SHA256).unwrap_err();
+        let sha = source(Model::Small).1;
+        let e = verified(&f, sha).unwrap_err();
         assert!(e.contains("damaged"), "{e}");
         assert!(!f.exists());
-        let e = verified(&f, SHA256).unwrap_err();
+        let e = verified(&f, sha).unwrap_err();
         assert!(e.contains("isn't downloaded"), "{e}");
         std::fs::write(&f, b"x").unwrap();
         let x = hex::encode(Sha256::digest(b"x"));

@@ -5,8 +5,8 @@
 //! two photos of one thing a moment apart, or two renders of one product, line up too but
 //! differ there.
 
-use super::ai::{self, DIM};
-use super::{picture, Picture};
+use super::ai;
+use super::{picture, Model, Picture};
 use crate::device::Device;
 use ferry_logic::similar::align::{self, Fit, Look, Plane};
 use image::DynamicImage;
@@ -100,7 +100,8 @@ impl Check {
 
 /// Checks `a` against `b`.
 pub fn check(a: &Shot, b: &Shot) -> Check {
-    let pairs = align::mutual_matches(&a.patches, &b.patches, DIM, MATCH);
+    let dim = a.patches.len() / (ai::GRID * ai::GRID);
+    let pairs = align::mutual_matches(&a.patches, &b.patches, dim, MATCH);
     let points: Vec<_> = pairs
         .iter()
         .map(|&(i, j)| (ai::point(i), ai::point(j)))
@@ -165,6 +166,7 @@ pub fn confirm(
     devs: &[(Arc<Device>, String)],
     pictures: &[Picture],
     pairs: &[(usize, usize)],
+    which: Model,
     stop: &AtomicBool,
     emit: impl Fn(String),
 ) -> Result<(Vec<(usize, usize)>, bool), String> {
@@ -179,7 +181,7 @@ pub fn confirm(
         return Ok((Vec::new(), true));
     }
     emit("Loading the AI model…".into());
-    let model = ai::Embedder::load()?;
+    let model = ai::Embedder::load(which)?;
     let mut left: HashMap<usize, usize> = HashMap::new();
     for &(a, b) in &order {
         *left.entry(a).or_default() += 1;
@@ -264,6 +266,8 @@ pub fn confirm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DIM: usize = 384;
 
     fn photo(w: u32, h: u32) -> DynamicImage {
         // Shapes and texture enough to line up on: rings, ripples and a gradient.

@@ -188,6 +188,9 @@ pub struct Prefs {
     /// A video or sound selected plays in the preview at once, rather than waiting for Play.
     #[serde(default)]
     pub preview_plays: bool,
+    /// The AI model Find similar pictures looks with (`similar::Model::key`; "": small).
+    #[serde(default)]
+    pub ai_model: String,
     /// The scripts folder picked in Settings > Scripts (an app path); empty: the app's own.
     #[serde(default)]
     pub script_folder: String,
@@ -320,6 +323,7 @@ impl Default for Prefs {
             hold_speed: two(),
             turn_controls: false,
             preview_plays: false,
+            ai_model: String::new(),
             script_folder: String::new(),
             script_keys: Default::default(),
             sizes: Default::default(),

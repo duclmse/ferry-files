@@ -74,7 +74,9 @@ fn main() {
         args.remove(0);
         edits(&image::open(&args[0]).expect("picture"))
     });
-    let m = ai::Embedder::load().expect("model");
+    let which = ferry_core::similar::Model::of_file(&ai::model_file(Default::default()))
+        .expect("FERRY_AI_MODEL names a DINOv2 small or base");
+    let m = ai::Embedder::load(which).expect("model");
     let pictures: Vec<(String, DynamicImage)> = match made {
         Some(e) => e,
         None => args

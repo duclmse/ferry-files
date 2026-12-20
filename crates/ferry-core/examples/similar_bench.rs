@@ -7,20 +7,21 @@
 //!   --cache PATH the hash cache (default: one in the scratch folder, so Ferry's isn't touched)
 //!   --show N     list the first N groups, with each picture's distance from the first (its
 //!                pHash's, then its finer hash's, out of 256)
-//!   --ai 1       look with the AI model too (feature `ai`; `FERRY_AI_MODEL` names its file,
-//!                else the one Settings downloads), and say how many groups each likeness makes
-//!                (with --show N: the first N groups the AI's pairs made, too)
+//!   --ai MODEL   look with the AI model too, small or base (feature `ai`; `FERRY_AI_MODEL`
+//!                names its file, else the one Settings downloads; 1: the one that file is), and
+//!                say how many groups each likeness makes (with --show N: the first N groups the
+//!                AI's pairs made, too)
 //!   --looks A:B  list the AI model's pairs whose likeness is from A to B (as 0.85:0.92)
 //!
 //! It searches twice: the first run reads every picture (a cold cache), the second only what
 //! changed (nothing). Made pictures are a gradient with noise, so JPEG has work to do; one in ten
 //! is a smaller copy of another, to be grouped.
 use ferry_core::device::Device;
-use ferry_core::similar::{find_with, DEFAULT_CLOSENESS};
+use ferry_core::similar::{ai as model, find_with, Model, DEFAULT_CLOSENESS};
 use image::{Rgb, RgbImage};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 /// A scene of its own for each seed: a two-colour gradient, a few shapes, and noise.
 fn photo(w: u32, h: u32, seed: u32) -> RgbImage {
@@ -111,7 +112,7 @@ fn parts(file: &std::path::Path) {
 fn main() {
     let (mut make, mut side, mut dir, mut cache, mut show) =
         (300usize, (4032u32, 3024u32), None, None, 0usize);
-    let (mut ai, mut looks) = (false, None::<(f32, f32)>);
+    let (mut ai, mut looks) = (None::<Model>, None::<(f32, f32)>);
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().unwrap_or_else(|| panic!("{k} needs a value"));
@@ -124,7 +125,16 @@ fn main() {
             "--dir" => dir = Some(v),
             "--cache" => cache = Some(std::path::PathBuf::from(v)),
             "--show" => show = v.parse().expect("--show takes a number"),
-            "--ai" => ai = v != "0",
+            "--ai" => {
+                ai = match v.as_str() {
+                    "0" => None,
+                    "1" => Some(
+                        Model::of_file(&model::model_file(Model::Small))
+                            .expect("FERRY_AI_MODEL names a DINOv2 small or base"),
+                    ),
+                    k => Some(Model::from_key(k)),
+                }
+            }
             "--looks" => {
                 let (a, b) = v.split_once(':').expect("--looks takes A:B");
                 looks = Some((a.parse().expect("A"), b.parse().expect("B")));
@@ -157,7 +167,14 @@ fn main() {
                     .encode_image(&img)
                     .expect("encode");
                 bytes += out.len();
-                std::fs::write(root.join(format!("p{i:05}.jpg")), &out).expect("write");
+                let file = root.join(format!("p{i:05}.jpg"));
+                std::fs::write(&file, &out).expect("write");
+                // Settled, or the cache doesn't keep it and the warm search reads it again.
+                std::fs::File::options()
+                    .write(true)
+                    .open(&file)
+                    .and_then(|f| f.set_modified(SystemTime::now() - Duration::from_secs(60)))
+                    .expect("its time");
             }
             eprintln!(
                 "made {make} pictures, {} MB, in {:.1} s",
@@ -202,12 +219,13 @@ fn main() {
                 String::new()
             }
         );
-        if ai {
+        if let Some(m) = ai {
             println!(
-                "  AI: {} looked at now, {} pairs from {}, {}",
+                "  AI ({}): {} looked at now, {} pairs from {}, {}",
+                m.name(),
                 r.embedded,
                 r.looks.len(),
-                ferry_core::similar::MIN_LIKENESS,
+                m.likeness().min,
                 r.ai_problem.as_deref().unwrap_or("no problem")
             );
         }
@@ -228,7 +246,7 @@ fn main() {
         }
         for l in [0.80, 0.85, 0.88, 0.90, 0.92, 0.94, 0.96]
             .into_iter()
-            .filter(|_| ai)
+            .filter(|_| ai.is_some())
         {
             let groups = ferry_core::similar::regroup_with(
                 &pc,
@@ -278,13 +296,13 @@ fn main() {
                 println!("  {l:.3}  {}\n         {}", a.path, b.path);
             }
         }
-        if ai && show > 0 {
+        if let (Some(m), true) = (ai, show > 0) {
             let groups = ferry_core::similar::regroup_with(
                 &pc,
                 &r.pictures,
                 DEFAULT_CLOSENESS,
                 &r.looks,
-                Some(ferry_core::similar::DEFAULT_LIKENESS),
+                Some(m.likeness().alike),
             );
             let score = |a: usize, b: usize| {
                 r.looks

@@ -9,10 +9,10 @@ use crate::theme::theme;
 use crate::widgets::{check_box, icon, icon_button, word_button};
 use ferry_core::device::{basename, dirname};
 use ferry_core::dupes::{self, Dupe, Dupes};
-use ferry_core::similar::{self, Picture};
+use ferry_core::similar::{self, Model, Picture};
 use ferry_core::state::AppState;
 use ferry_core::undo::Undo;
-use gpui::{div, prelude::*, px, uniform_list, Context, EventEmitter, SharedString, Window};
+use gpui::{div, prelude::*, px, uniform_list, App, Context, EventEmitter, SharedString, Window};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,19 +37,32 @@ const CLOSENESS: [(&str, u32); 4] = [
     ("Looser", similar::MAX_CLOSENESS),
 ];
 
-/// How alike the AI model must see two pictures that aren't copies by their hashes: label and
-/// likeness (cosine of their DINOv2 vectors, `similar::regroup_with`). Off, or without the model
-/// downloaded, the hashes alone group them. Same photo takes the pairs from its likeness that
-/// are one photo (`similar::confirm_same`).
-const LIKENESS: [(&str, Option<f32>); 5] = [
-    ("Off", None),
-    ("Close", Some(0.97)),
-    ("Alike", Some(similar::DEFAULT_LIKENESS)),
-    ("Loose", Some(0.90)),
-    ("Same photo", Some(similar::SAME_FROM)),
-];
+/// How alike the AI model must see two pictures that aren't copies by their hashes, by label;
+/// `likeness` gives each one's level for a model (cosine of their DINOv2 vectors,
+/// `similar::regroup_with`). Off, or without the model downloaded, the hashes alone group them.
+/// Same photo takes the pairs from its likeness that are one photo (`similar::confirm_same`).
+const LIKENESS: [&str; 5] = ["Off", "Close", "Alike", "Loose", "Same photo"];
 /// The index of Same photo in LIKENESS.
 const SAME_PHOTO: usize = 4;
+/// The index of Alike, the default with the model.
+const ALIKE: usize = 2;
+
+/// LIKENESS[l]'s level for the model `m`; None for Off.
+fn likeness(l: usize, m: Model) -> Option<f32> {
+    let k = m.likeness();
+    [
+        None,
+        Some(k.close),
+        Some(k.alike),
+        Some(k.loose),
+        Some(k.same_from),
+    ][l]
+}
+
+/// The AI model chosen in Settings > Media.
+fn chosen_model(cx: &App) -> Model {
+    Model::from_key(&crate::settings::prefs_ref(cx).ai_model)
+}
 
 /// What the panel looks for.
 #[derive(Clone, Copy, PartialEq)]
@@ -67,8 +80,10 @@ struct Pictures {
     pc: Vec<bool>,
     /// The folders searched, as indexes into all the panel's.
     index: Vec<usize>,
-    /// The pairs the AI model saw alike, from `similar::MIN_LIKENESS`.
+    /// The pairs the AI model saw alike, from its `Likeness::min`.
     looks: Vec<similar::Look>,
+    /// The model they're from: the levels are its.
+    model: Model,
     /// The AI's pairs checked for one photo (`similar::confirm_same`), smaller index first, and
     /// whether they are.
     checked: HashMap<(usize, usize), bool>,
@@ -163,21 +178,26 @@ fn groups_of(p: &Pictures, c: usize, l: usize) -> Vec<Vec<usize>> {
     let bits = CLOSENESS[c].1;
     if l == SAME_PHOTO {
         let same: Vec<(usize, usize)> =
-            similar::ai_pairs(&p.all, bits, &p.looks, similar::SAME_FROM)
+            similar::ai_pairs(&p.all, bits, &p.looks, p.model.likeness().same_from)
                 .into_iter()
                 .filter(|k| p.checked.get(k) == Some(&true))
                 .collect();
         return similar::regroup_pairs(&p.pc, &p.all, bits, &same);
     }
-    similar::regroup_with(&p.pc, &p.all, bits, &p.looks, LIKENESS[l].1)
+    similar::regroup_with(&p.pc, &p.all, bits, &p.looks, likeness(l, p.model))
 }
 
 /// The AI's pairs Same photo would join at closeness `c` that aren't checked yet.
 fn unchecked(p: &Pictures, c: usize) -> Vec<(usize, usize)> {
-    similar::ai_pairs(&p.all, CLOSENESS[c].1, &p.looks, similar::SAME_FROM)
-        .into_iter()
-        .filter(|k| !p.checked.contains_key(k))
-        .collect()
+    similar::ai_pairs(
+        &p.all,
+        CLOSENESS[c].1,
+        &p.looks,
+        p.model.likeness().same_from,
+    )
+    .into_iter()
+    .filter(|k| !p.checked.contains_key(k))
+    .collect()
 }
 
 /// The copy to keep in a group: one on the computer, else the oldest. Similar pictures come
@@ -227,7 +247,11 @@ impl DupesView {
             deleting: false,
             look,
             closeness: 1,
-            likeness: if similar::have_model() { 2 } else { 0 },
+            likeness: if similar::have_model(chosen_model(cx)) {
+                ALIKE
+            } else {
+                0
+            },
             pictures: None,
             by_ai: vec![],
             pixels: HashMap::new(),
@@ -361,10 +385,10 @@ impl DupesView {
     /// The groups again at likeness `i`, from the pairs the AI model found. A search without
     /// it is needed to have them, when the last one didn't look with it.
     fn set_likeness(&mut self, i: usize, cx: &mut Context<Self>) {
-        let had = LIKENESS[self.likeness].1.is_some();
+        let had = self.likeness != 0;
         self.likeness = i;
         let looked = self.pictures.as_ref().is_some_and(|p| !p.looks.is_empty());
-        if LIKENESS[i].1.is_some() && !had && !looked && self.pictures.is_some() {
+        if i != 0 && !had && !looked && self.pictures.is_some() {
             self.search(cx);
             return;
         }
@@ -419,7 +443,7 @@ impl DupesView {
                 }
             }
         }
-        let all = p.all.clone();
+        let (all, model) = (p.all.clone(), p.model);
         let asked = self.asked;
         let stop = Arc::new(AtomicBool::new(false));
         self.stop = Some(stop.clone());
@@ -432,7 +456,7 @@ impl DupesView {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    similar::confirm_same(&devs, &all, &pairs, &stop, |text| {
+                    similar::confirm_same(&devs, &all, &pairs, model, &stop, |text| {
                         if let Ok(mut p) = progress.lock() {
                             *p = text;
                         }
@@ -560,7 +584,8 @@ impl DupesView {
         cx: &mut Context<Self>,
     ) {
         let (hidden, closeness) = (self.hidden, CLOSENESS[self.closeness].1);
-        let (ai, at) = (LIKENESS[self.likeness].1.is_some(), self.likeness);
+        let model = chosen_model(cx);
+        let (ai, at) = ((self.likeness != 0).then_some(model), self.likeness);
         let progress = self.progress.clone();
         cx.spawn(async move |this, cx| {
             let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
@@ -585,12 +610,13 @@ impl DupesView {
                     pc,
                     index,
                     looks: done.looks,
+                    model: done.ai_looked.unwrap_or(model),
                     checked: HashMap::new(),
                     files: done.files,
                     unread: done.unread,
                     read: done.read,
                 };
-                let groups = if done.ai_looked {
+                let groups = if done.ai_looked.is_some() {
                     groups_of(&p, this.closeness, at)
                 } else {
                     done.groups
@@ -1007,6 +1033,8 @@ impl DupesView {
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let searching = self.stop.is_some();
+        let chosen = chosen_model(cx);
+        let have = similar::AI_BUILT && similar::have_model(chosen);
         div()
             .flex()
             .flex_row()
@@ -1070,18 +1098,20 @@ impl DupesView {
                     }))
                     .when(similar::AI_BUILT, |d| {
                         d.child(div().ml_2().text_color(t.muted).child("AI:"))
-                            .children(LIKENESS.iter().enumerate().map(|(i, (label, l))| {
-                                let tip = match l {
+                            .children(LIKENESS.iter().enumerate().map(|(i, &label)| {
+                                let model = self.pictures.as_ref().map_or(chosen, |p| p.model);
+                                let tip = match likeness(i, model) {
                                     None => "Group by the pictures' hashes alone".to_string(),
-                                    Some(_) if i == SAME_PHOTO && similar::have_model() => {
+                                    Some(_) if i == SAME_PHOTO && have => {
                                         "Also pictures that are one photo: a crop, mirror, \
                                          colour change or smaller copy, checked pixel for pixel. \
                                          A small crop or a caption over it isn't caught"
                                             .to_string()
                                     }
-                                    Some(l) if similar::have_model() => format!(
-                                        "Also pictures the AI model sees {:.0}% alike: crops, \
-                                         colour changes, retouches",
+                                    Some(l) if have => format!(
+                                        "Also pictures {} sees {:.0}% alike: crops, colour \
+                                         changes, retouches",
+                                        model.name(),
                                         l * 100.0
                                     ),
                                     Some(_) => "Needs the AI model: download it in Settings > \
@@ -1530,6 +1560,7 @@ mod tests {
                 pc,
                 index: vec![0],
                 looks: vec![],
+                model: Model::Small,
                 checked: HashMap::new(),
                 files: 5,
                 unread: 0,

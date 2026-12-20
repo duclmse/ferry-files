@@ -26,21 +26,22 @@ pub mod ai {
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
 
+    use super::Model;
+
     const NOT_BUILT: &str = "This copy of Ferry was built without the AI model.";
     pub const BATCH: usize = 16;
-    pub const MODEL_BYTES: u64 = 88_249_960;
-    pub fn model_file() -> PathBuf {
+    pub fn model_file(_: Model) -> PathBuf {
         PathBuf::new()
     }
-    pub fn remove_model() -> std::io::Result<()> {
+    pub fn remove_model(_: Model) -> std::io::Result<()> {
         Ok(())
     }
-    pub fn download(_: &AtomicBool, _: impl Fn(u64, u64)) -> Result<PathBuf, String> {
+    pub fn download(_: Model, _: &AtomicBool, _: impl Fn(u64, u64)) -> Result<PathBuf, String> {
         Err(NOT_BUILT.into())
     }
     pub struct Embedder;
     impl Embedder {
-        pub fn load() -> Result<Self, String> {
+        pub fn load(_: Model) -> Result<Self, String> {
             Err(NOT_BUILT.into())
         }
         pub fn embed(&self, _: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
@@ -50,7 +51,7 @@ pub mod ai {
             Ok(Vec::new())
         }
     }
-    pub fn have_model() -> bool {
+    pub fn have_model(_: Model) -> bool {
         false
     }
     pub fn input(_: &image::DynamicImage) -> Vec<f32> {
@@ -59,7 +60,7 @@ pub mod ai {
     pub fn pack(_: &[f32]) -> Vec<u8> {
         Vec::new()
     }
-    pub fn unpack(_: &[u8]) -> Option<Vec<f32>> {
+    pub fn unpack(_: &[u8], _: usize) -> Option<Vec<f32>> {
         None
     }
 }
@@ -98,15 +99,107 @@ const CACHE_ROWS: i64 = 1_000_000;
 const HEAD: u64 = 128 << 10;
 /// How the hash is made: another value makes the cache's rows count for nothing.
 use fs_protocol::pictures::HOW;
-/// The AI model and how a picture is made ready for it: another value makes the cache's vectors
-/// count for nothing.
-const AI_HOW: &str = "dinov2-small-1";
-/// How alike (the cosine of their vectors) the AI model must see two pictures to group them:
-/// the least the panel offers, its default and its most. Pairs from the least are kept, so the
-/// panel's setting regroups without the model.
-pub const MIN_LIKENESS: f32 = 0.80;
-pub const DEFAULT_LIKENESS: f32 = 0.94;
-pub const MAX_LIKENESS: f32 = 0.98;
+
+/// The AI models Find similar pictures can look with (Settings > Media). Both are Meta's DINOv2,
+/// from Hugging Face; base is four times small's size and time, and better at telling another
+/// shot of one scene from a picture of the same kind (`docs/similar-pictures-plan.md`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Model {
+    #[default]
+    Small,
+    Base,
+}
+
+/// How alike (the cosine of their vectors) a model must see two pictures to group them, by the
+/// panel's choices. Pairs from `min` are kept, so the panel regroups without the model. A cosine
+/// means another thing for each model: these are set from the same pictures seen by both
+/// (`examples/similar_bench.rs`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Likeness {
+    pub min: f32,
+    pub close: f32,
+    /// The default.
+    pub alike: f32,
+    pub loose: f32,
+    /// From where its pairs are checked for one photo (`confirm_same`): the check, not the
+    /// likeness, tells a crop from another shot, so it can start lower than grouping by
+    /// likeness alone may.
+    pub same_from: f32,
+}
+
+impl Model {
+    pub const ALL: [Model; 2] = [Model::Small, Model::Base];
+
+    /// As the settings keep it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Model::Small => "small",
+            Model::Base => "base",
+        }
+    }
+
+    /// From `key`: small for anything else.
+    pub fn from_key(key: &str) -> Model {
+        Model::ALL
+            .into_iter()
+            .find(|m| m.key() == key)
+            .unwrap_or_default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Model::Small => "DINOv2 small",
+            Model::Base => "DINOv2 base",
+        }
+    }
+
+    /// Its file's size: a file of another is a broken download or another model.
+    pub fn bytes(self) -> u64 {
+        match self {
+            Model::Small => 88_249_960,
+            Model::Base => 346_345_912,
+        }
+    }
+
+    /// The numbers in a picture's vector.
+    pub fn dim(self) -> usize {
+        match self {
+            Model::Small => 384,
+            Model::Base => 768,
+        }
+    }
+
+    /// The model and how a picture is made ready for it: another value makes the cache's
+    /// vectors count for nothing.
+    fn how(self) -> &'static str {
+        match self {
+            Model::Small => "dinov2-small-1",
+            Model::Base => "dinov2-base-1",
+        }
+    }
+
+    /// Both models' for now: on the same made-up pictures (`examples/similar_bench.rs`, the
+    /// test `the_ai_model_groups_crops_and_edits_the_hashes_miss`) base sees unrelated ones
+    /// about as alike as small does (0.003 more at the top) and edits within 0.01 of it. Real
+    /// photos may tell them apart.
+    pub fn likeness(self) -> Likeness {
+        match self {
+            Model::Small | Model::Base => Likeness {
+                min: 0.80,
+                close: 0.97,
+                alike: 0.94,
+                loose: 0.90,
+                same_from: 0.90,
+            },
+        }
+    }
+
+    /// The model whose file `file` is, by its size (`FERRY_AI_MODEL` in tests and examples).
+    pub fn of_file(file: &Path) -> Option<Model> {
+        let len = file.metadata().ok()?.len();
+        Model::ALL.into_iter().find(|m| m.bytes() == len)
+    }
+}
 
 /// The most pictures the AI model may see alike to one picture (that aren't copies of it by
 /// their hashes) for its pairs to count. The model sees what a picture shows, not its text:
@@ -120,15 +213,10 @@ pub type Look = (u32, u32, f32);
 /// Whether this build can look with the AI model (the `ai` feature).
 pub const AI_BUILT: bool = cfg!(feature = "ai");
 
-/// Whether the AI model is downloaded.
-pub fn have_model() -> bool {
-    ai::have_model()
+/// Whether the AI model `m` is downloaded.
+pub fn have_model(m: Model) -> bool {
+    ai::have_model(m)
 }
-
-/// The likeness from which the AI's pairs are checked for one photo (`confirm_same`): the
-/// check, not the likeness, tells a crop from another shot, so it can start lower than grouping
-/// by likeness alone may.
-pub const SAME_FROM: f32 = 0.90;
 
 /// Which of `pairs` (indexes into `pictures`, found under `devs`) are one photo: a crop, mirror,
 /// colour change or smaller copy of the other, lined up on the AI model's patches and compared
@@ -138,14 +226,15 @@ pub fn confirm_same(
     devs: &[(Arc<Device>, String)],
     pictures: &[Picture],
     pairs: &[(usize, usize)],
+    model: Model,
     stop: &AtomicBool,
     emit: impl Fn(String),
 ) -> Result<(Vec<(usize, usize)>, bool), String> {
     #[cfg(feature = "ai")]
-    return same::confirm(devs, pictures, pairs, stop, emit);
+    return same::confirm(devs, pictures, pairs, model, stop, emit);
     #[cfg(not(feature = "ai"))]
     {
-        let _ = (devs, pictures, pairs, stop, emit);
+        let _ = (devs, pictures, pairs, model, stop, emit);
         Err("This copy of Ferry was built without the AI model.".into())
     }
 }
@@ -180,10 +269,10 @@ pub struct Similar {
     pub read: u32,
     /// False when stopped, or the limits cut the search short.
     pub complete: bool,
-    /// The pairs the AI model sees alike, from MIN_LIKENESS, when it looked.
+    /// The pairs the AI model sees alike, from its `Likeness::min`, when it looked.
     pub looks: Vec<Look>,
-    /// Whether the AI model looked at every picture read.
-    pub ai_looked: bool,
+    /// The AI model, when it looked at every picture read.
+    pub ai_looked: Option<Model>,
     /// Pictures the AI model looked at now; the others' vectors came from the cache.
     pub embedded: u32,
     /// Why the AI model didn't look, when asked to.
@@ -441,12 +530,12 @@ impl Cache {
 
     /// The hash kept for this file as it is now, and the AI model's vector for it (packed,
     /// `ai::pack`) when there is one.
-    fn get(&self, src: &str, e: &Entry) -> Option<(Seen, Option<Vec<u8>>)> {
+    fn get(&self, src: &str, e: &Entry, ai: Option<Model>) -> Option<(Seen, Option<Vec<u8>>)> {
         self.0
             .query_row(
                 "SELECT phash, detail, w, h, CASE WHEN emb_how = ?6 THEN emb END FROM pictures
                  WHERE src = ?1 AND path = ?2 AND size = ?3 AND mtime = ?4 AND how = ?5",
-                params![src, e.path, e.size as i64, e.mtime, HOW, AI_HOW],
+                params![src, e.path, e.size as i64, e.mtime, HOW, ai.map(Model::how)],
                 |r| {
                     Ok((
                         r.get::<_, i64>(0)? as u64,
@@ -465,7 +554,12 @@ impl Cache {
 
     /// Keeps these hashes (and vectors, packed), and marks those `used` (by src and path) as
     /// used now, in one write.
-    fn put(&mut self, made: &[(String, Entry, Seen, Option<Vec<u8>>)], used: &[(String, String)]) {
+    fn put(
+        &mut self,
+        made: &[(String, Entry, Seen, Option<Vec<u8>>)],
+        ai: Option<Model>,
+        used: &[(String, String)],
+    ) {
         let now = chrono_secs();
         let Ok(tx) = self.0.transaction() else { return };
         {
@@ -489,7 +583,7 @@ impl Cache {
                     HOW,
                     now,
                     emb,
-                    emb.as_ref().map(|_| AI_HOW)
+                    emb.as_ref().and(ai).map(Model::how)
                 ]);
             }
             let Ok(mut touch) =
@@ -643,13 +737,13 @@ fn walk(
     (out, true)
 }
 
-/// Similar pictures under the folders `devs`, looking with the AI model too when `ai` (and it's
+/// Similar pictures under the folders `devs`, looking with the AI model `ai` too (when it's
 /// downloaded): see the module's comment.
 pub fn find_similar(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
     closeness: u32,
-    ai: bool,
+    ai: Option<Model>,
     stop: &AtomicBool,
     emit: impl Fn(String),
 ) -> Similar {
@@ -662,7 +756,7 @@ pub fn find_with(
     devs: &[(Arc<Device>, String)],
     hidden: bool,
     closeness: u32,
-    ai: bool,
+    ai: Option<Model>,
     cache: &Path,
     stop: &AtomicBool,
     emit: impl Fn(String),
@@ -710,25 +804,28 @@ pub fn find_with(
     report.files = todo.len() as u32;
     let srcs: Vec<String> = devs.iter().map(|(d, _)| d.key()).collect();
 
-    let model = if ai && !todo.is_empty() && !stop.load(Ordering::Relaxed) {
-        emit("Loading the AI model…".into());
-        ai::Embedder::load()
-            .map_err(|e| report.ai_problem = Some(e))
-            .ok()
-    } else {
-        None
+    let model = match ai {
+        Some(m) if !todo.is_empty() && !stop.load(Ordering::Relaxed) => {
+            emit("Loading the AI model…".into());
+            ai::Embedder::load(m)
+                .map_err(|e| report.ai_problem = Some(e))
+                .ok()
+                .map(|e| (m, e))
+        }
+        _ => None,
     };
-    let ai = model.is_some();
+    let looking = model.as_ref().map(|(m, _)| *m);
+    let ai = looking.is_some();
 
     // The cache's hashes and vectors first; what's left is read.
     let cached: Vec<Option<(Seen, Option<Vec<u8>>)>> = todo
         .iter()
-        .map(|(at, e)| cache.as_ref().and_then(|c| c.get(&srcs[*at], e)))
+        .map(|(at, e)| cache.as_ref().and_then(|c| c.get(&srcs[*at], e, looking)))
         .collect();
     let mut hashes: Vec<Option<Seen>> = cached.iter().map(|c| c.as_ref().map(|c| c.0)).collect();
     let mut vectors: Vec<Option<Vec<f32>>> = cached
         .iter()
-        .map(|c| ai.then(|| ai::unpack(c.as_ref()?.1.as_deref()?)).flatten())
+        .map(|c| ai::unpack(c.as_ref()?.1.as_deref()?, looking?.dim()))
         .collect();
     drop(cached);
     let wanted = |i: usize| hashes[i].is_none() || ai && vectors[i].is_none();
@@ -747,7 +844,7 @@ pub fn find_with(
     let mut batch: Vec<(usize, Vec<f32>)> = Vec::new();
     let mut problem = None;
     let mut run = |batch: &mut Vec<(usize, Vec<f32>)>, vectors: &mut Vec<Option<Vec<f32>>>| {
-        let (Some(m), None) = (&model, &problem) else {
+        let (Some((_, m)), None) = (&model, &problem) else {
             batch.clear();
             return;
         };
@@ -804,7 +901,7 @@ pub fn find_with(
         report.complete = false;
     }
     if let Some(c) = cache.as_mut() {
-        c.put(&to_keep, &used);
+        c.put(&to_keep, looking, &used);
         if !stop.load(Ordering::Relaxed) {
             for (at, seen) in &whole {
                 c.forget_gone(&srcs[*at], &devs[*at].1, seen);
@@ -834,21 +931,23 @@ pub fn find_with(
             });
         }
     }
-    if let (Some(m), None, false) = (&model, &report.ai_problem, stop.load(Ordering::Relaxed)) {
+    if let (Some((which, m)), None, false) =
+        (&model, &report.ai_problem, stop.load(Ordering::Relaxed))
+    {
         emit("Comparing pictures…".into());
-        match m.pairs(&flat, MIN_LIKENESS) {
+        match m.pairs(&flat, which.likeness().min) {
             Ok(pairs) => {
                 report.looks = pairs
                     .into_iter()
                     .map(|(a, b, s)| (whose[a as usize], whose[b as usize], s))
                     .collect();
-                report.ai_looked = whose.len() == report.pictures.len();
+                report.ai_looked = (whose.len() == report.pictures.len()).then_some(*which);
             }
             Err(e) => report.ai_problem = Some(e),
         }
     }
     let pc: Vec<bool> = devs.iter().map(|(d, _)| d.kind() == "pc").collect();
-    let likeness = report.ai_looked.then_some(DEFAULT_LIKENESS);
+    let likeness = report.ai_looked.map(|m| m.likeness().alike);
     report.groups = regroup_with(&pc, &report.pictures, closeness, &report.looks, likeness);
     report
 }
@@ -1188,15 +1287,7 @@ mod tests {
         let server = Arc::new(Device::new(Box::new(Hashes(asked.clone()))));
         let devs = [(server, "/photos".to_string())];
         let stop = AtomicBool::new(false);
-        let r = find_with(
-            &devs,
-            false,
-            DEFAULT_CLOSENESS,
-            false,
-            &cache,
-            &stop,
-            |_| {},
-        );
+        let r = find_with(&devs, false, DEFAULT_CLOSENESS, None, &cache, &stop, |_| {});
         assert_eq!((r.files, r.read, r.unread), (4, 4, 2));
         let names: Vec<Vec<&str>> = r
             .groups
@@ -1214,15 +1305,7 @@ mod tests {
         // Again: the two it hashed come from the cache; the two read (and unreadable) are asked
         // for again, as they might be readable now.
         asked.lock().unwrap().clear();
-        let again = find_with(
-            &devs,
-            false,
-            DEFAULT_CLOSENESS,
-            false,
-            &cache,
-            &stop,
-            |_| {},
-        );
+        let again = find_with(&devs, false, DEFAULT_CLOSENESS, None, &cache, &stop, |_| {});
         assert_eq!(again.groups.len(), 1);
         let mut now = asked.lock().unwrap().clone();
         now.sort();
@@ -1307,15 +1390,7 @@ mod tests {
         )];
         let cache = dir.path().join("similar.sqlite");
         let stop = AtomicBool::new(false);
-        let r = find_with(
-            &devs,
-            false,
-            DEFAULT_CLOSENESS,
-            false,
-            &cache,
-            &stop,
-            |_| {},
-        );
+        let r = find_with(&devs, false, DEFAULT_CLOSENESS, None, &cache, &stop, |_| {});
         assert!(r.complete);
         assert_eq!((r.files, r.read, r.unread), (7, 7, 0));
         let names = |r: &Similar| -> Vec<Vec<String>> {
@@ -1345,15 +1420,7 @@ mod tests {
         assert_eq!((first.w, first.h), (1200, 900));
 
         // Again: every hash from the cache, the same groups.
-        let again = find_with(
-            &devs,
-            false,
-            DEFAULT_CLOSENESS,
-            false,
-            &cache,
-            &stop,
-            |_| {},
-        );
+        let again = find_with(&devs, false, DEFAULT_CLOSENESS, None, &cache, &stop, |_| {});
         assert_eq!(again.read, 0);
         assert_eq!(names(&again), got);
         // A strict closeness leaves only the closest together.
@@ -1363,17 +1430,7 @@ mod tests {
         // A file that changed is read again; one gone is dropped from the cache.
         std::fs::remove_file(root.join("worse.jpg")).unwrap();
         w("other.jpg", &jpeg(&picture(1200, 900, 6), 80));
-        let search = || {
-            find_with(
-                &devs,
-                false,
-                DEFAULT_CLOSENESS,
-                false,
-                &cache,
-                &stop,
-                |_| {},
-            )
-        };
+        let search = || find_with(&devs, false, DEFAULT_CLOSENESS, None, &cache, &stop, |_| {});
         let third = search();
         assert_eq!((third.files, third.read), (6, 1));
         let rows = || -> i64 {
@@ -1390,8 +1447,8 @@ mod tests {
         assert_eq!(search().read, 1);
     }
 
-    /// With the model: `FERRY_AI_MODEL=/path/to/dinov2-small.safetensors cargo test -p
-    /// ferry-core --features ai the_ai_model -- --ignored`.
+    /// With a model: `FERRY_AI_MODEL=/path/to/dinov2-small.safetensors cargo test -p
+    /// ferry-core --features ai the_ai_model -- --ignored` (or dinov2-base's).
     #[cfg(feature = "ai")]
     #[test]
     #[ignore]
@@ -1400,11 +1457,19 @@ mod tests {
             std::env::var_os("FERRY_AI_MODEL").is_some(),
             "FERRY_AI_MODEL names the model's file"
         );
+        let model = Model::of_file(&ai::model_file(Model::Small)).expect("a DINOv2 small or base");
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("pictures");
         std::fs::create_dir_all(&root).unwrap();
+        // Settled, so the second search takes them from the cache (`SETTLED`).
         let w = |name: &str, img: &RgbImage| {
             std::fs::write(root.join(name), jpeg(img, 90)).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(root.join(name))
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+                .unwrap();
         };
         let orig = picture(1200, 900, 1);
         w("original.jpg", &orig);
@@ -1447,9 +1512,17 @@ mod tests {
         )];
         let cache = dir.path().join("similar.sqlite");
         let stop = AtomicBool::new(false);
-        let r = find_with(&devs, false, DEFAULT_CLOSENESS, true, &cache, &stop, |_| {});
+        let r = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            Some(model),
+            &cache,
+            &stop,
+            |_| {},
+        );
         assert_eq!(r.ai_problem, None);
-        assert!(r.ai_looked);
+        assert_eq!(r.ai_looked, Some(model));
         assert_eq!(r.embedded, 6);
         let name = |i: u32| r.pictures[i as usize].name.as_str();
         let looks: Vec<String> = r
@@ -1467,15 +1540,13 @@ mod tests {
             })
             .collect();
         got.sort();
+        // The stamp hides enough that each model sees it about as alike as the default (0.94
+        // to small, 0.937 to base): it may join or not.
+        got.iter_mut()
+            .for_each(|g| g.retain(|&n| n != "stamped.jpg"));
         assert_eq!(
             got,
-            [[
-                "crop.jpg",
-                "mirrored.jpg",
-                "original.jpg",
-                "stamped.jpg",
-                "vivid.jpg"
-            ]],
+            [["crop.jpg", "mirrored.jpg", "original.jpg", "vivid.jpg"]],
             "{looks:#?}"
         );
         // The hashes alone don't see the crop or the mirror.
@@ -1485,8 +1556,13 @@ mod tests {
 
         // Stage 3: which of the AI's pairs are one photo. The stamp hides too much of the
         // original; the crop shows little of it, so to the crop it's one photo.
-        let pairs = ai_pairs(&r.pictures, DEFAULT_CLOSENESS, &r.looks, 0.90);
-        let (same, all) = same::confirm(&devs, &r.pictures, &pairs, &stop, |_| {}).unwrap();
+        let pairs = ai_pairs(
+            &r.pictures,
+            DEFAULT_CLOSENESS,
+            &r.looks,
+            model.likeness().same_from,
+        );
+        let (same, all) = same::confirm(&devs, &r.pictures, &pairs, model, &stop, |_| {}).unwrap();
         assert!(all);
         let mut same: Vec<String> = same
             .iter()
@@ -1507,7 +1583,15 @@ mod tests {
         );
 
         // Again: every vector from the cache.
-        let again = find_with(&devs, false, DEFAULT_CLOSENESS, true, &cache, &stop, |_| {});
+        let again = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            Some(model),
+            &cache,
+            &stop,
+            |_| {},
+        );
         assert_eq!((again.read, again.embedded), (0, 0));
         assert_eq!(again.groups.len(), 1);
     }
@@ -1522,15 +1606,7 @@ mod tests {
         )];
         let stop = AtomicBool::new(false);
         let cache = dir.path().join("c.sqlite");
-        let r = find_with(
-            &devs,
-            false,
-            DEFAULT_CLOSENESS,
-            false,
-            &cache,
-            &stop,
-            |_| {},
-        );
+        let r = find_with(&devs, false, DEFAULT_CLOSENESS, None, &cache, &stop, |_| {});
         assert_eq!((r.files, r.unread, r.pictures.len()), (1, 1, 0));
         assert!(r.groups.is_empty());
     }
@@ -1585,12 +1661,20 @@ mod tests {
             mtime: 1,
             ..Default::default()
         };
-        assert_eq!(c.get("pc", &e), None);
+        let small = Some(Model::Small);
+        assert_eq!(c.get("pc", &e, small), None);
         let seen = (5, [1, 2, 3, u64::MAX], 10, 10);
-        c.put(&[("pc".into(), e.clone(), seen, None)], &[]);
-        assert_eq!(c.get("pc", &e), Some((seen, None)));
-        c.put(&[("pc".into(), e.clone(), seen, Some(vec![7; 4]))], &[]);
-        assert_eq!(c.get("pc", &e), Some((seen, Some(vec![7; 4]))));
+        c.put(&[("pc".into(), e.clone(), seen, None)], small, &[]);
+        assert_eq!(c.get("pc", &e, small), Some((seen, None)));
+        c.put(
+            &[("pc".into(), e.clone(), seen, Some(vec![7; 4]))],
+            small,
+            &[],
+        );
+        assert_eq!(c.get("pc", &e, small), Some((seen, Some(vec![7; 4]))));
+        // Another model's vector isn't this one's; the hashes still count.
+        assert_eq!(c.get("pc", &e, Some(Model::Base)), Some((seen, None)));
+        assert_eq!(c.get("pc", &e, None), Some((seen, None)));
     }
 
     #[test]
