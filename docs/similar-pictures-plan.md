@@ -319,7 +319,12 @@ Where it differs from the plan above, the built version wins.
   and 27 s with the cache.
 - **Pairs:** blocked matmul (tiles of 2,048, upper triangle), kept from 0.80
   (`Likeness::min`) in `Similar::looks`, so the AI chips regroup without the
-  model. They're kept in memory, never in the cache.
+  model. They're kept in memory, never in the cache. A block's likenesses stay
+  on the GPU: only each row's best comes back, then the rows with a pair (at 2,000,000
+  pictures every likeness would be 7.6 TB). On the Mac's GPU, 40,000 random vectors
+  took 0.73 s (0.91 s copying every likeness back: its memory is shared, so the
+  products are most of it); every pair is still compared, so 2,000,000 would take
+  about half an hour there, on top of about 14 hours to embed them at 25 ms each.
 - **Crowds.** On screenshots, diagrams and document pages, the model sees what a
   picture shows, not its text:
   - two pages of one document are 0.98–0.998 alike;

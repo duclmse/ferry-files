@@ -313,22 +313,67 @@ pub fn pairs(
     dim: usize,
     min: f32,
 ) -> candle_core::Result<Vec<Look>> {
+    pairs_in(device, vectors, dim, min, TILE)
+}
+
+/// `pairs`, `tile` pictures at a time. A block's likenesses stay where they're made (on the GPU):
+/// only each row's best comes back, and then the rows with a pair in them. Pairs are few, so most
+/// blocks send back `tile` numbers, not `tile`²; 2,000,000 pictures sent back 7.6 TB before.
+fn pairs_in(
+    device: &Device,
+    vectors: &[f32],
+    dim: usize,
+    min: f32,
+    tile: usize,
+) -> candle_core::Result<Vec<Look>> {
     let n = vectors.len() / dim;
     let mut out = Vec::new();
     if n < 2 {
         return Ok(out);
     }
     let all = Tensor::from_slice(&vectors[..n * dim], (n, dim), device)?;
-    for i0 in (0..n).step_by(TILE) {
-        let a = all.narrow(0, i0, TILE.min(n - i0))?;
-        for j0 in (i0..n).step_by(TILE) {
-            let cols = TILE.min(n - j0);
+    // 1 above the diagonal, 0 on and below it: a block on the diagonal times this keeps only
+    // pairs of two pictures, each once, so each picture's likeness to itself doesn't bring every
+    // row back. Only when `min` is above 0, or a 0 would pass for a pair.
+    let side = tile.min(n);
+    let upper = (min > 0.0)
+        .then(|| {
+            let m: Vec<f32> = (0..side * side)
+                .map(|k| f32::from(k % side > k / side))
+                .collect();
+            Tensor::from_vec(m, (side, side), device)
+        })
+        .transpose()?;
+    for i0 in (0..n).step_by(tile) {
+        let rows = tile.min(n - i0);
+        let a = all.narrow(0, i0, rows)?;
+        for j0 in (i0..n).step_by(tile) {
+            let cols = tile.min(n - j0);
             let b = all.narrow(0, j0, cols)?.t()?.contiguous()?;
-            let s: Vec<f32> = a.matmul(&b)?.flatten_all()?.to_vec1()?;
-            for (k, &v) in s.iter().enumerate() {
-                let (i, j) = (i0 + k / cols, j0 + k % cols);
-                if v >= min && j > i {
-                    out.push((i as u32, j as u32, v));
+            let mut s = a.matmul(&b)?;
+            if let (true, Some(u)) = (i0 == j0, &upper) {
+                s = s.mul(&u.narrow(0, 0, rows)?.narrow(1, 0, cols)?)?;
+            }
+            let best: Vec<f32> = s.max(1)?.to_vec1()?;
+            let hit: Vec<u32> = (0..rows as u32)
+                .filter(|&r| best[r as usize] >= min)
+                .collect();
+            if hit.is_empty() {
+                continue;
+            }
+            let picked = if hit.len() == rows {
+                s
+            } else {
+                s.index_select(&Tensor::from_slice(&hit, hit.len(), device)?, 0)?
+            };
+            let v: Vec<f32> = picked.flatten_all()?.to_vec1()?;
+            for (k, &r) in hit.iter().enumerate() {
+                let i = i0 + r as usize;
+                for (c, &l) in v[k * cols..(k + 1) * cols].iter().enumerate() {
+                    let j = j0 + c;
+                    if l >= min && j > i {
+                        out.push((i as u32, j as u32, l));
+                    }
                 }
             }
         }
@@ -366,29 +411,74 @@ mod tests {
         out
     }
 
-    #[test]
-    fn pairs_in_blocks_are_those_found_one_by_one() {
-        let n = TILE + 300;
-        let v = vectors(n, 7);
+    /// The pairs of `v` at `min` or more, comparing each two.
+    fn one_by_one(v: &[f32], min: f32) -> Vec<(u32, u32)> {
+        let n = v.len() / DIM;
         let dot =
             |i: usize, j: usize| -> f32 { (0..DIM).map(|k| v[i * DIM + k] * v[j * DIM + k]).sum() };
         let mut want = Vec::new();
         for i in 0..n {
             for j in i + 1..n {
-                if dot(i, j) >= 0.9 {
+                if dot(i, j) >= min {
                     want.push((i as u32, j as u32));
                 }
             }
         }
-        let got: Vec<(u32, u32)> = pairs(&Device::Cpu, &v, DIM, 0.9)
+        want
+    }
+
+    fn found(device: &Device, v: &[f32], min: f32, tile: usize) -> Vec<(u32, u32)> {
+        let mut got: Vec<(u32, u32)> = pairs_in(device, v, DIM, min, tile)
             .unwrap()
             .into_iter()
             .map(|(i, j, _)| (i, j))
             .collect();
-        let mut got_sorted = got.clone();
-        got_sorted.sort_unstable();
-        assert_eq!(got_sorted, want);
+        got.sort_unstable();
+        got
+    }
+
+    #[test]
+    fn pairs_in_blocks_are_those_found_one_by_one() {
+        let n = TILE + 300;
+        let v = vectors(n, 7);
+        let want = one_by_one(&v, 0.9);
+        assert_eq!(found(&Device::Cpu, &v, 0.9, TILE), want);
         assert!(want.len() >= n / 3 - 1, "{}", want.len());
+    }
+
+    /// Small blocks, so pairs fall in blocks on the diagonal, off it, in only some rows, in every
+    /// row and in none; and with a `min` of 0 or less, where the diagonal isn't masked.
+    #[test]
+    fn small_blocks_find_the_same_pairs() {
+        let n = 200;
+        let mut v = vectors(n, 11);
+        // A copy of picture 3 at the end, so a pair crosses blocks far off the diagonal.
+        let three = v[3 * DIM..4 * DIM].to_vec();
+        v.extend(three);
+        for min in [0.9, 0.0, -1.0] {
+            let want = one_by_one(&v, min);
+            assert!(want.contains(&(3, n as u32)));
+            for tile in [1, 7, 64, n + 1, 4 * n] {
+                assert_eq!(found(&Device::Cpu, &v, min, tile), want, "{min} {tile}");
+            }
+        }
+    }
+
+    /// The same on the Mac's GPU, when there is one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pairs_on_the_gpu_are_those_on_the_cpu() {
+        let Ok(gpu) = Device::new_metal(0) else {
+            return;
+        };
+        let v = vectors(TILE + 300, 5);
+        for min in [0.9, 0.0] {
+            assert_eq!(
+                found(&gpu, &v, min, 512),
+                found(&Device::Cpu, &v, min, 512),
+                "{min}"
+            );
+        }
     }
 
     #[test]
