@@ -77,6 +77,9 @@ and it can't be built on a Mac (CI doesn't build it).
   another; `--rebuild-fsd` forces a build.
 - It has `ipc` and `http` (fsd's HTTP server). `--fsd-features LIST` names the
   others instead of `http`: `http,grpc` adds gRPC, `none` leaves `ipc` alone.
+  Off a Mac with CUDA's toolkit (`nvcc` on the PATH), it has `cuda` too (gRPC's
+  picture vectors on an NVIDIA GPU), as do `run`'s and `build fs`'s fsd;
+  `FERRY_FSD_CUDA=0` leaves it out, `=1` asks for it.
 - `fsd --version` names the commit it was built from, "-dirty" when fsd's crates
   had changes (`build/version.rs`, which `fs` and `fs-ext-sftpd` use too;
   `BUILD_COMMIT` sets it).

@@ -37,9 +37,11 @@ asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build
   --cuda              Find similar pictures' AI model on an NVIDIA GPU (Linux): needs NVIDIA's CUDA
                       toolkit to build, and the app then needs its libraries and NVIDIA's driver to start
   --rebuild-fsd       rebuild libs/fsd (always a release build, also with --debug) even if it's up to date
-  --fsd-features L    fsd's features besides ipc (default http; http,grpc; http,ai: grpc with picture vectors; none)
+  --fsd-features L    fsd's features besides ipc (default http, and cuda where it builds; http,grpc;
+                      http,ai: grpc with picture vectors; none)
   --zip               also pack the bundle (.tar.gz on Linux)
-FERRY_FSD=path bundles that fsd instead. On macOS, APPLE_SIGNING_IDENTITY signs (default ad hoc).
+fsd gets cuda (gRPC's picture vectors on an NVIDIA GPU) off a Mac when nvcc is on the PATH;
+FERRY_FSD_CUDA=0 leaves it out, =1 asks for it. FERRY_FSD=path bundles that fsd instead. On macOS, APPLE_SIGNING_IDENTITY signs (default ad hoc).
 EOF
 }
 
@@ -170,6 +172,13 @@ cuda_only_off_mac() {
   exit 2
 }
 
+# fsd gets `cuda` (its AI vectors for gRPC on an NVIDIA GPU) wherever it can be built: off a Mac,
+# with CUDA's toolkit (nvcc) on the PATH. FERRY_FSD_CUDA=0 leaves it out, =1 asks for it anyway.
+fsd_cuda() {
+  case "${FERRY_FSD_CUDA:-}" in 0) return 1 ;; 1) return 0 ;; esac
+  [ "$os" != Darwin ] && command -v nvcc > /dev/null 2>&1
+}
+
 # On Git Bash, hands the command over to ferry.ps1; elsewhere it does nothing.
 on_windows() {
   [ -n "$ext" ] || return 0
@@ -284,6 +293,7 @@ app_dir="$root/crates/ferry-ui"
 profile=release
 rebuild_fsd=0
 fsd_features="http"
+! fsd_cuda || fsd_features="http,cuda"
 fsd_features_given=0
 zip=0
 app_features=()
@@ -605,6 +615,7 @@ fi
 
 packages=(-p fs-daemon -p fs-cli)
 for crate in $(addons ext); do packages+=(-p "$crate"); done
+! fsd_cuda || packages+=(--features fs-daemon/cuda)
 echo "==> Building fsd, fs and fsd's extensions (release)"
 status=0
 cargo build --release "${packages[@]}" || status=$?
@@ -1287,7 +1298,9 @@ done
 [ "$clean" = 0 ] || clean_own_builds
 web_fresh
 # What a debug build looks for in libs/ (a release build looks in its bundle: ferry.sh build).
-[ "$rebuild_fsd" = 1 ] || build_fsd ipc,http
+if [ "$rebuild_fsd" != 1 ]; then
+  if fsd_cuda; then build_fsd ipc,http,cuda; else build_fsd ipc,http; fi
+fi
 has "$libs/pdfium" || cmd_libs pdfium
 if [ "$os" = Darwin ]; then
   compgen -G "$libs/ffmpeg/lib/libavformat.*.dylib" > /dev/null || cmd_libs ffmpeg ||

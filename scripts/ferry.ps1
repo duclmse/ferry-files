@@ -45,8 +45,11 @@ fsd changed, it's stopped, given the new one and started again (Windows asks for
                      to build, and the app then needs its libraries and NVIDIA's driver to start
   -RebuildFsd        rebuild libs\fsd (always a release build, also with -Debug) even if it's up to date
   -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
-  -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; http,ai: grpc with picture vectors; none)
+  -FsdFeatures LIST  fsd's features besides ipc (default http, and cuda where it builds; http,grpc;
+                     http,ai: grpc with picture vectors; none)
   -Zip               also zip the bundle
+fsd gets cuda (gRPC's picture vectors on an NVIDIA GPU) when nvcc is on the PATH;
+FERRY_FSD_CUDA=0 leaves it out, =1 asks for it.
 '@
     'build fs' = @'
 usage: scripts\ferry.ps1 build fs [-NoRestart] [-NoBundle | -Zip]
@@ -232,6 +235,14 @@ function Copy-Extension([string]$name, [string]$program, [string]$toml, [string]
 
 # fsd in libs\fsd with these features (ipc first): built when missing, older than its crates or
 # built with others, or when $rebuild is set. Sets $script:FsdBuilt when it built.
+# fsd gets `cuda` (its AI vectors for gRPC on an NVIDIA GPU) wherever it can be built: with CUDA's
+# toolkit (nvcc) on the PATH. FERRY_FSD_CUDA=0 leaves it out, =1 asks for it anyway.
+function Test-FsdCuda {
+    if ($env:FERRY_FSD_CUDA -eq '0') { return $false }
+    if ($env:FERRY_FSD_CUDA -eq '1') { return $true }
+    return [bool](Get-Command nvcc -ErrorAction SilentlyContinue)
+}
+
 function Build-Fsd([string]$features, [bool]$rebuild = $false) {
     $built = Join-Path $libs 'fsd\bin\fsd.exe'
     $script:FsdBuilt = $false
@@ -334,7 +345,7 @@ function Build-App([string[]]$list) {
     if ($o.Rest) { throw "build: unexpected $($o.Rest -join ' ')" }
     $debugBuild = $o.debug -or $o.debugbuild
     $fsd = if ($o.fsd) { $o.fsd } else { $env:FERRY_FSD }
-    $fsdFeatures = if ($o.ContainsKey('fsdfeatures')) { $o.fsdfeatures } else { 'http' }
+    $fsdFeatures = if ($o.ContainsKey('fsdfeatures')) { $o.fsdfeatures } elseif (Test-FsdCuda) { 'http,cuda' } else { 'http' }
     # ipc always (Ferry asks fsd over it), then the ones asked for, without repeats or spaces.
     $fsdFeatures = ((@('ipc') + ($fsdFeatures -split '[,\s]+')) |
         Where-Object { $_ -and $_ -ne 'none' } | Select-Object -Unique) -join ','
@@ -474,6 +485,7 @@ function Build-FsRelease([bool]$noRestart) {
 
         $packages = @('-p', 'fs-daemon', '-p', 'fs-cli')
         foreach ($crate in Get-Addons 'ext') { $packages += '-p', $crate }
+        if (Test-FsdCuda) { $packages += '--features', 'fs-daemon/cuda' }
         Write-Host "==> Building fsd, fs and fsd's extensions (release)"
         try {
             Invoke-Checked 'Building fs' { cargo build --release @packages }
@@ -971,7 +983,7 @@ function Run-App([string[]]$list) {
 
     if ($o.clean) { Remove-OwnBuilds }
     Update-Web
-    $fsd = if ($dev) { Join-Path $root 'target\debug\fsd.exe' } else { Build-Fsd 'ipc,http' }
+    $fsd = if ($dev) { Join-Path $root 'target\debug\fsd.exe' } else { Build-Fsd $(if (Test-FsdCuda) { 'ipc,http,cuda' } else { 'ipc,http' }) }
     $fetch = @('pdfium', 'ffmpeg') | Where-Object { -not (Test-Filled (Join-Path $libs $_)) }
     if ($fetch) { Invoke-Libs $fetch }
 
