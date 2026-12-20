@@ -108,6 +108,17 @@ pub fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(DevError::Msg(msg.into()))
 }
 
+/// A picture made small where it is (`Transport::thumbnail`).
+#[derive(Clone, Debug)]
+pub struct SmallPicture {
+    /// Encoded: a JPEG, or a PNG when `png`.
+    pub bytes: Vec<u8>,
+    pub png: bool,
+    /// The picture's own size, upright.
+    pub width: u32,
+    pub height: u32,
+}
+
 /// What each transport implements. Paths passed in are already normalised by `norm`.
 pub trait Transport: Send + Sync {
     fn kind(&self) -> &'static str;
@@ -267,6 +278,13 @@ pub trait Transport: Send + Sync {
         None
     }
     fn refresh(&self) {}
+    /// The picture at `path` (a JPEG, PNG, GIF, WebP or BMP) made small and upright by the
+    /// device itself, its longest side at most `side`, so the whole file needn't come over the
+    /// network. None when the device can't (only fsd's gRPC server does), or not for this file:
+    /// the caller reads the file instead.
+    fn thumbnail(&self, _path: &str, _side: u32) -> Option<SmallPicture> {
+        None
+    }
     /// Names under `dir` (any depth) that the transport's own index has for `text` (a regular
     /// expression with `regex`; in the same case with `case`): up to `max`, and whether that's
     /// all of them. With `typed`, `text` is a search in the index's own syntax (`ext:pdf`),
@@ -645,6 +663,15 @@ impl Device {
         }
         let _g = self.read_lock();
         self.t.read(&path)
+    }
+
+    /// The picture made small where it is (see `Transport::thumbnail`); None inside an archive.
+    pub fn thumbnail(&self, path: &str, side: u32) -> Option<SmallPicture> {
+        let path = norm(path).ok()?;
+        if crate::inside::split(&path).is_some() {
+            return None;
+        }
+        self.t.thumbnail(&path, side)
     }
 
     /// Part of a file (see `Transport::read_range`). Doesn't wait for the device's other work: a

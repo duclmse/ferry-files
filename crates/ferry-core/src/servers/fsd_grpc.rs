@@ -83,6 +83,8 @@ pub struct FsdGrpc {
     windows: bool,
     /// It answered that it can't fetch files from another fsd (`FetchFile`): older.
     no_fetch: AtomicBool,
+    /// It answered that it makes no thumbnails (`Thumbnail`): older.
+    no_thumbnails: AtomicBool,
 }
 
 impl Drop for FsdGrpc {
@@ -164,6 +166,7 @@ impl FsdGrpc {
             drives: Mutex::new(vec![]),
             windows: false,
             no_fetch: AtomicBool::new(false),
+            no_thumbnails: AtomicBool::new(false),
         };
         let places = fsd.find_places()?;
         fsd.windows = places.iter().any(|(_, p)| is_drive(p));
@@ -503,6 +506,35 @@ impl Transport for FsdGrpc {
         })?;
         let version = version.unwrap_or_else(|| format!("{}:0", data.len()));
         Ok((data, version))
+    }
+
+    fn thumbnail(&self, path: &str, side: u32) -> Option<crate::device::SmallPicture> {
+        if self.no_thumbnails.load(Ordering::Relaxed) {
+            return None;
+        }
+        let req = self.req(pb::ThumbnailRequest {
+            path: native(path),
+            size: side,
+        });
+        match self.run(self.client().thumbnail(req)) {
+            Ok(r) => {
+                let t = r.into_inner();
+                Some(crate::device::SmallPicture {
+                    png: t.mime == "image/png",
+                    bytes: t.data,
+                    width: t.width,
+                    height: t.height,
+                })
+            }
+            Err(s) => {
+                if s.code() == Code::Unimplemented {
+                    self.no_thumbnails.store(true, Ordering::Relaxed);
+                }
+                // Not a picture fsd decodes, or not readable: the file is read instead, which
+                // says why if that fails too.
+                None
+            }
+        }
     }
 
     fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {

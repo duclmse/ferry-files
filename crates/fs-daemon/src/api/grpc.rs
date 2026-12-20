@@ -321,6 +321,13 @@ impl FileSearch for FileSearchService {
         self.fetch_file_call(request).await
     }
 
+    async fn thumbnail(
+        &self,
+        request: Request<proto::ThumbnailRequest>,
+    ) -> Result<Response<proto::SmallPicture>, Status> {
+        self.thumbnail_call(request).await
+    }
+
     async fn make_dir(
         &self,
         request: Request<proto::PathRequest>,

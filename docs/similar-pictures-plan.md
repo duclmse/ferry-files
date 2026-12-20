@@ -479,14 +479,64 @@ Where it differs from the plan above, the built version wins.
 
 ---
 
-## Later: fsd computes them
+## fsd: thumbnails now, hashes later
 
-- fsd could keep the pHash, and later the embeddings, of the pictures it
-  indexes, as a sidecar beside the index. A NAS's fsd would then answer "similar
-  to this" for its own pictures, without Ferry reading them over the network.
-- That needs a gRPC call (`SimilarPictures`) and a new `ipc_protocol` request,
-  which means a `PROTOCOL_VERSION` bump with Ferry building in the same change,
-  as `crates/CLAUDE.md` says. Leave it until stages 1 and 2 have settled.
+A server's pictures are what this is for: today Ferry reads each whole photo over
+the network to hash it (or its own cached thumbnail, when it has one).
+
+### Step A: thumbnails over gRPC (being built)
+
+- gRPC `Thumbnail(path, size)` gives a picture made small (JPEG, or PNG with
+  transparency) and turned upright by its EXIF, with the picture's own upright
+  size. It is fsd's `/fs/thumb` code, moved to `api/files/thumbnail.rs` for both
+  APIs. Its rights are `ReadFile`'s, `api.downloads` included. An older fsd
+  answers UNIMPLEMENTED.
+- `/fs/thumb` now turns pictures upright too: it used to send a photo taken on
+  its side lying down, since the thumbnail is encoded again without the EXIF.
+- Ferry hashes a server's picture from that thumbnail, as it already does from its
+  own cached ones; the pane's thumbnails of a server's files use it too. RAW and
+  HEIF, which fsd doesn't decode, are still read.
+
+### Step B: fsd computes the hashes, keeping none in memory
+
+- **On demand only.** fsd hashes a picture when a client asks, never while
+  indexing: no background CPU on a NAS, and nothing added to the memory store or
+  its entries. Its memory grows by the pictures being decoded at the time, no
+  more.
+- **No store of its own, at first.** Ferry already keeps every hash in its SQLite
+  cache, keyed by server, path, size and modified time, so a second search asks fsd
+  only for pictures that are new or changed. If several clients need them, a later
+  step can add a sidecar file in fsd's data folder (on disk, read a record at a
+  time), still not in memory.
+- **The call.** gRPC `PictureHashes(stream of paths) returns (stream of hashes)`:
+  for each path, its size and modified time (for Ferry's cache key), the upright
+  width and height, the pHash, the four detail words and the hash's version
+  (`phash-3`). A picture fsd can't read or decode comes back with a reason
+  instead. Ferry sends paths in batches, reports progress as answers arrive and
+  stops by cancelling the stream. At most `DECODING` pictures are decoded at once,
+  as for thumbnails. Rights are `ReadFile`'s.
+- **IPC stays as it is.** Ferry reads the computer's own files as fast as fsd
+  would, so a local fsd adds nothing; no `PROTOCOL_VERSION` bump is needed.
+- **The same hash on both sides.** A hash fsd makes must match one Ferry makes,
+  or the cache and the groups mix two kinds. What both need goes in fs-protocol,
+  behind a `pictures` feature (taking `image` and `jpeg-decoder`):
+  - `phash` and `detail` from `ferry_logic::similar` (pure; the BK-tree and
+    grouping stay in ferry-logic);
+  - `gray` (the 32×32 resize) and the decode step, a JPEG scaled down in the
+    decoder (`jpeg_small`) as ferry-core does now;
+  - the RAW preview reader (`ferry_logic::raw`, pure), so fsd hashes RAWs from
+    their JPEG as Ferry does. ferry-core re-exports it as `ferry_core::raw`.
+
+  ferry-core then depends on fs-protocol always (the `fsd` feature adds its IPC
+  client), and HOW moves with the code, so a change on one side shows as a new
+  version and nothing is mixed.
+- **Not done by fsd:** HEIF (no ffmpeg there) and the AI's embeddings (no
+  candle). Those are still read as today; "Same photo" reads the two pictures it
+  confirms.
+- **Tests:** the same picture hashed by fsd's call and by ferry-core gives the
+  same bits; a picture that can't be decoded is answered with its reason and
+  doesn't stop the rest; Ferry's search on a gRPC server asks only for what its
+  cache lacks.
 
 ---
 
@@ -509,7 +559,9 @@ Where it differs from the plan above, the built version wins.
    done on this computer._ The thresholds stay as measured on the generated
    pairs and the project folder: `DEFAULT_CLOSENESS` 4, `DEFAULT_LIKENESS` 0.94,
    `SAME` 0.98. **Ship stage 2.**
-8. _Done (As built, stage 3)._ Stage 3. Then fsd, if wanted.
+8. _Done (As built, stage 3)._ Stage 3.
+9. fsd, step A: gRPC thumbnails, used for a server's thumbnails and hashes.
+10. fsd, step B: fsd computes the hashes on demand, keeping none in memory.
 
 Checks for each step: `cargo fmt` in the root and in ferry-ui; clippy clean for
 ferry-core with and without `ai`; ferry-ui with default and

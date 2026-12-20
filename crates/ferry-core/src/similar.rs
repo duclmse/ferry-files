@@ -427,6 +427,14 @@ fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
                 return Some(hashes(&img, w, h, ai));
             }
         }
+        // Made small where it is (fsd's gRPC server), so the photo doesn't cross the network.
+        if EXTS.contains(&ext(&e.name).as_str()) {
+            if let Some(t) = dev.thumbnail(&e.path, thumbs::SIZE) {
+                if let Ok(img) = image::load_from_memory(&t.bytes) {
+                    return Some(hashes(&img, t.width, t.height, ai));
+                }
+            }
+        }
     }
     let native = (dev.kind() == "pc").then(|| crate::platform::native(&e.path));
     let data = match &native {
@@ -987,6 +995,83 @@ mod tests {
         );
         let (img, ..) = raw(&dev, &path, size, 400).unwrap();
         assert_eq!((img.width(), img.height()), (300, 400));
+    }
+
+    /// A server that makes thumbnails where it is (fsd's gRPC) and whose files can't be read:
+    /// a picture there is hashed from its thumbnail, with the size the server names.
+    #[test]
+    fn a_servers_picture_is_hashed_from_the_thumbnail_it_makes() {
+        use crate::device::{err, Result, SmallPicture, Transport};
+        struct Shrinks(Vec<u8>);
+        impl Transport for Shrinks {
+            fn kind(&self) -> &'static str {
+                "fsd"
+            }
+            fn label(&self) -> String {
+                "nas".into()
+            }
+            fn default_dir(&self) -> String {
+                "/".into()
+            }
+            fn quick_dirs(&self) -> Vec<(String, String)> {
+                vec![]
+            }
+            fn listdir(&self, _: &str) -> Result<Vec<Entry>> {
+                Ok(vec![])
+            }
+            fn stat(&self, _: &str) -> Result<Option<Entry>> {
+                Ok(None)
+            }
+            fn read(&self, _: &str) -> Result<(Vec<u8>, String)> {
+                err("the whole photo was read")
+            }
+            fn read_range(&self, _: &str, _: u64, _: u64) -> Result<Vec<u8>> {
+                err("the photo was read")
+            }
+            fn version(&self, _: &str) -> Result<Option<String>> {
+                Ok(None)
+            }
+            fn replace(&self, _: &str, _: &[u8], _: bool) -> Result<String> {
+                err("read only")
+            }
+            fn delete(&self, _: &str, _: bool) -> Result<()> {
+                err("read only")
+            }
+            fn make_dir(&self, _: &str) -> Result<()> {
+                err("read only")
+            }
+            fn rename(&self, _: &str, _: &str) -> Result<()> {
+                err("read only")
+            }
+            fn thumbnail(&self, path: &str, side: u32) -> Option<SmallPicture> {
+                (path.ends_with(".jpg") && side == thumbs::SIZE).then(|| SmallPicture {
+                    bytes: self.0.clone(),
+                    png: false,
+                    width: 4000,
+                    height: 2000,
+                })
+            }
+        }
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(picture(256, 128, 1))
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let dev = Device::new(Box::new(Shrinks(jpeg.into_inner())));
+        let e = |name: &str| Entry {
+            name: name.into(),
+            path: format!("/photos/{name}"),
+            dir: false,
+            size: 5 << 20,
+            mtime: 1,
+            hidden: false,
+        };
+        let src = format!("test-shrinks-{}", std::process::id());
+        let ((hash, _, w, h), embedding) = hash_of(&dev, &src, &e("a.jpg"), false).unwrap();
+        assert_eq!((w, h, embedding), (4000, 2000, None));
+        let g = gray(&image::DynamicImage::ImageRgb8(picture(256, 128, 1)));
+        assert!(distance(hash, phash(&g)) <= 2, "the thumbnail's hash");
+        // One it can't make small is read, which this server refuses.
+        assert!(hash_of(&dev, &src, &e("b.png"), false).is_none());
     }
 
     /// A photo-like picture made here: a gradient with a disc, a bar and a ring, `seed` moving

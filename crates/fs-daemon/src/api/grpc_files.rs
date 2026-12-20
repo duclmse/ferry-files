@@ -16,7 +16,7 @@ use tonic::{Request, Response, Status, Streaming};
 use super::files;
 use super::grpc::proto::{
     DeleteRequest, Done, Drive, Drives, FileChunk, FileInfo, Listing, MoveRequest, PathRequest,
-    ReadFileRequest, Volume, Volumes, WriteChunk,
+    ReadFileRequest, SmallPicture, ThumbnailRequest, Volume, Volumes, WriteChunk,
 };
 use super::grpc::FileSearchService;
 
@@ -112,6 +112,46 @@ impl FileSearchService {
         self.may_read(&request).await?;
         let path = read_path(&request.into_inner().path)?;
         Ok(Response::new(stat(&path).await?))
+    }
+
+    pub(super) async fn thumbnail_call(
+        &self,
+        request: Request<ThumbnailRequest>,
+    ) -> Result<Response<SmallPicture>> {
+        use files::thumbnail;
+        self.may_read(&request).await?;
+        // A thumbnail hands out the picture, as reading it does.
+        if !self.config.read().await.api.downloads {
+            return Err(Status::permission_denied(
+                "downloads are off: to turn them on, set downloads = true under [api] in fsd's config",
+            ));
+        }
+        let req = request.into_inner();
+        let path = read_path(&req.path)?;
+        let meta = tokio::fs::metadata(&path)
+            .await
+            .map_err(|e| io_status(e, &path))?;
+        if meta.is_dir() {
+            return Err(Status::invalid_argument("a folder has no thumbnail"));
+        }
+        if meta.len() > thumbnail::MOST_FILE {
+            return Err(Status::invalid_argument("too large to make a thumbnail of"));
+        }
+        let size = thumbnail::side(req.size);
+        let _turn = thumbnail::DECODING
+            .acquire()
+            .await
+            .map_err(|_| Status::unavailable("thumbnails stopped"))?;
+        let t = tokio::task::spawn_blocking(move || thumbnail::make(&path, size))
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?
+            .map_err(Status::invalid_argument)?;
+        Ok(Response::new(SmallPicture {
+            data: t.bytes,
+            mime: t.mime.to_string(),
+            width: t.width,
+            height: t.height,
+        }))
     }
 
     pub(super) async fn read_file_call(

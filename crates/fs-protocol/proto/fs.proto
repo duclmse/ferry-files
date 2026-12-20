@@ -45,6 +45,25 @@ service FileSearch {
   // are used for this call only and never kept. An fsd without it answers
   // UNIMPLEMENTED.
   rpc FetchFile (FetchRequest) returns (FileInfo);
+  // A picture made small and turned upright, as REST's /fs/thumb: what it
+  // needs is what ReadFile does. INVALID_ARGUMENT for what isn't a picture fsd
+  // decodes (JPEG, PNG, GIF, WebP, BMP) or is too large; an fsd without it
+  // answers UNIMPLEMENTED.
+  rpc Thumbnail (ThumbnailRequest) returns (SmallPicture);
+}
+
+message ThumbnailRequest {
+  string path = 1;
+  // The longest side, 16 to 1024; 0 for 256.
+  uint32 size = 2;
+}
+message SmallPicture {
+  bytes data = 1;
+  // "image/jpeg", or "image/png" for a picture with transparency.
+  string mime = 2;
+  // The picture's own size, upright.
+  uint32 width = 3;
+  uint32 height = 4;
 }
 
 message ListDrivesRequest {}

@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 /// tile's is 112), so this is sharp up to about 2× (1.8× for the biggest). It's also the size
 /// Windows keeps thumbnails at (thumbcache_256.db): asked for more, it reads or makes its
 /// bigger ones, which is slower.
-const SIZE: u32 = 256;
+pub(crate) const SIZE: u32 = 256;
 /// Files bigger than this aren't read for a thumbnail.
 pub const MAX_SOURCE: u64 = 60 * 1024 * 1024;
 /// Files bigger than this aren't read to be shown in the preview: one is read whole into
@@ -790,6 +790,12 @@ pub fn make(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Resul
         None
     } else if ferry_logic::raw::is_raw(path) {
         raw_picture(dev, path, size).map(encode).transpose()?
+    } else if let Some(t) = IMAGE_EXTS
+        .contains(&ext(path).as_str())
+        .then(|| dev.thumbnail(path, SIZE))
+        .flatten()
+    {
+        Some((t.bytes, if t.png { "image/png" } else { "image/jpeg" }))
     } else if let Some(img) = embedded(dev, path, size) {
         Some(encode(img)?)
     } else {

@@ -3,7 +3,7 @@
 use super::*;
 use crate::api::grpc::proto::{
     file_search_client::FileSearchClient, DeleteRequest, FetchRequest, MoveRequest, PathRequest,
-    ReadFileRequest, WriteChunk,
+    ReadFileRequest, ThumbnailRequest, WriteChunk,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -162,6 +162,52 @@ async fn read(c: &mut FileSearchClient<Channel>, p: &Path, offset: u64, length: 
         out.extend(chunk.data);
     }
     out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thumbnail_comes_small_and_upright() {
+    let s = serve(false).await;
+    let mut c = client(&s, false).await.unwrap();
+    // A 400×200 JPEG whose EXIF says it's turned a quarter (orientation 6).
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(400, 200, image::Rgb([10, 120, 200]))
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let tiff = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    let mut app1 = vec![0xFF, 0xE1];
+    app1.extend(((2 + 6 + tiff.len()) as u16).to_be_bytes());
+    app1.extend(b"Exif\0\0");
+    app1.extend(tiff);
+    let photo = s.root.join("work/photo.jpg");
+    std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    std::fs::write(&photo, [&jpeg[..2], &app1, &jpeg[2..]].concat()).unwrap();
+
+    let t = c
+        .thumbnail(signed(ThumbnailRequest {
+            path: path(&photo),
+            size: 100,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        (t.mime.as_str(), t.width, t.height),
+        ("image/jpeg", 200, 400)
+    );
+    let back = image::load_from_memory(&t.data).unwrap();
+    assert_eq!((back.width(), back.height()), (50, 100));
+
+    let text = s.root.join("work/a.txt");
+    std::fs::write(&text, b"not a picture").unwrap();
+    let refused = c
+        .thumbnail(signed(ThumbnailRequest {
+            path: path(&text),
+            size: 0,
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
 }
 
 #[tokio::test(flavor = "multi_thread")]

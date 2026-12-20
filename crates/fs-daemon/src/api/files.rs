@@ -11,6 +11,7 @@ use crate::config::Config;
 
 pub mod drives;
 pub mod no_replace;
+pub mod thumbnail;
 pub mod trash;
 
 /// `raw`, or the root of the drive it names: fsd's page calls a drive "G:", which Windows takes

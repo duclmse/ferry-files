@@ -13,7 +13,7 @@ path = "src/main.rs"
 [features]
 default = ["http", "grpc", "ipc"]
 http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:rustls", "dep:tokio-rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "dep:image", "dep:portable-pty", "os-login"]
-grpc    = ["dep:rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "tonic/tls-ring", "dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:tokio-rustls", "dep:tower", "dep:hyper-util", "os-login"]
+grpc    = ["dep:rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "tonic/tls-ring", "dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:image", "dep:tokio-rustls", "dep:tower", "dep:hyper-util", "os-login"]
 ipc     = []
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
 os-login = ["dep:base64", "dep:libloading", "dep:libc"]
