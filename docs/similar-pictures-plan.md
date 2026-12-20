@@ -323,8 +323,24 @@ Where it differs from the plan above, the built version wins.
   on the GPU: only each row's best comes back, then the rows with a pair (at 2,000,000
   pictures every likeness would be 7.6 TB). On the Mac's GPU, 40,000 random vectors
   took 0.73 s (0.91 s copying every likeness back: its memory is shared, so the
-  products are most of it); every pair is still compared, so 2,000,000 would take
-  about half an hour there, on top of about 14 hours to embed them at 25 ms each.
+  products are most of it).
+- **From 20,000 pictures, pairs by SimHash bands** (`ai::by_bands`): each vector's
+  side of many random planes through 0, cut into bands of about log₂ n bits; only
+  vectors with a band the same are compared, on the CPU. Enough bands that 99% of
+  the pairs 0.90 alike (the loosest the panel groups by) share one: 2,000,000
+  vectors take 100 bands of 20 bits. On random vectors, on the Mac's GPU:
+
+  | Vectors | Bands | Every pair | Found at 0.90 / 0.94 / 0.97 |
+  | ------- | ----- | ---------- | --------------------------- |
+  | 55,000 | 0.27 s | 0.69 s | 98.8% / 100% / 100% |
+  | 220,000 | 1.4 s (CPU 1.7 s) | 10.9 s | 99.1% / 99.99% / 100% |
+  | 2,200,000 | 29 s | about 30 min | 99.0% / 100% / 100% |
+
+  SimHash searched with `Near` instead (16 of 64 bits, for 99% at 0.90) was no
+  faster than every pair: 9.3 s at 220,000, 6 min at 1,100,000. Not measured on
+  the model's own vectors, which lean one way (unrelated pictures are 0.14–0.31
+  alike, not 0): their bands' buckets are fuller than random vectors', so slower.
+  Embedding 2,000,000 pictures is still about 14 hours at 25 ms each.
 - **Crowds.** On screenshots, diagrams and document pages, the model sees what a
   picture shows, not its text:
   - two pages of one document are 0.98–0.998 alike;

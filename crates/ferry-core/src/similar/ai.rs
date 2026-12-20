@@ -37,6 +37,20 @@ pub const BATCH: usize = 16;
 const SHORT: u32 = 256;
 /// Pictures compared at once when looking for pairs: a TILE×TILE block of likenesses.
 const TILE: usize = 2048;
+/// From this many pictures `pairs` compares only those that share a band of their SimHashes
+/// (`by_bands`), not every two: every two of 20,000 take about a second on the CPU. Measured on
+/// random vectors, on the Mac's GPU: 220,000 in 1.4 s (every two: 10.9 s), 2,200,000 in 29 s
+/// (about half an hour), 99% of the pairs 0.90 alike found, all of those 0.97.
+const BANDS_FROM: usize = 20_000;
+/// The loosest likeness the panel groups by (`Likeness::loose`, `same_from`): `by_bands` finds
+/// RECALL of the pairs this alike, more of those more alike, fewer of those less (only the
+/// slack below it, from `min`, keeps them).
+const LOOSEST: f64 = 0.90;
+const RECALL: f64 = 0.99;
+/// Pictures given SimHashes at once.
+const SIMHASH_ROWS: usize = 65_536;
+/// SimHash bits made at once: as many bands as fit.
+const PLANES_AT_ONCE: usize = 512;
 
 /// Where a downloaded model is kept: with the app's data, not its cache, so a cache cleanup
 /// doesn't cost another download. `FERRY_AI_MODEL` names another file (tests and examples),
@@ -313,7 +327,114 @@ pub fn pairs(
     dim: usize,
     min: f32,
 ) -> candle_core::Result<Vec<Look>> {
-    pairs_in(device, vectors, dim, min, TILE)
+    if vectors.len() / dim >= BANDS_FROM {
+        by_bands(device, vectors, dim, min)
+    } else {
+        pairs_in(device, vectors, dim, min, TILE)
+    }
+}
+
+/// How `by_bands` cuts the SimHash of `n` vectors: `(bits a band, bands)`. A band of about
+/// log₂ n bits is shared by chance by about one other vector, and two vectors `a` apart (in
+/// angle) share each bit with odds 1 − a / π, so a band with odds (1 − a / π)^bits: enough
+/// bands that a pair LOOSEST alike shares one with odds RECALL. 50,000 vectors take 45 bands
+/// of 15 bits, 2,000,000 100 of 20.
+fn bands_for(n: usize) -> (usize, usize) {
+    let bits = (n.max(2) as f64).log2().floor().clamp(8.0, 24.0) as usize;
+    let same = (1.0 - LOOSEST.acos() / std::f64::consts::PI).powi(bits as i32);
+    let bands = ((1.0 - RECALL).ln() / (1.0 - same).ln()).ceil() as usize;
+    (bits, bands.max(1))
+}
+
+/// `count` × `dim` numbers from a normal distribution (Box–Muller), from a fixed seed: the
+/// normals of random planes through 0, every direction as likely.
+fn normals(count: usize, dim: usize, seed: u64) -> Vec<f32> {
+    let mut x = seed | 1;
+    let mut uniform = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        ((x >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+    };
+    (0..count * dim)
+        .map(|_| {
+            let (u, v) = (uniform(), uniform());
+            ((-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()) as f32
+        })
+        .collect()
+}
+
+/// `pairs` for many vectors, by locality-sensitive hashing. Each vector's SimHash says which
+/// side of each of many random planes through 0 it points to: close vectors are on the same
+/// side of most. The bits are cut into bands (`bands_for`), and only vectors whose band is the
+/// same, bit for bit, are compared, each pair on the CPU. Most pairs share no band, so 2,000,000
+/// vectors are compared about 10⁸ times, not 2 × 10¹². The planes come from a fixed seed, so a
+/// search finds the same pairs each time.
+fn by_bands(
+    device: &Device,
+    vectors: &[f32],
+    dim: usize,
+    min: f32,
+) -> candle_core::Result<Vec<Look>> {
+    use rayon::prelude::*;
+    let n = vectors.len() / dim;
+    let (bits, bands) = bands_for(n);
+    let at_once = (PLANES_AT_ONCE / bits).max(1);
+    let v = |i: usize| &vectors[i * dim..(i + 1) * dim];
+    let mut out: Vec<Look> = Vec::new();
+    for first in (0..bands).step_by(at_once) {
+        let these = at_once.min(bands - first);
+        let planes = Tensor::from_vec(
+            normals(these * bits, dim, 0x2545_f491_4f6c_dd1d ^ first as u64),
+            (these * bits, dim),
+            device,
+        )?
+        .t()?
+        .contiguous()?;
+        // keys[b][i]: vector i's bits in band `first + b`.
+        let mut keys = vec![Vec::with_capacity(n); these];
+        for i0 in (0..n).step_by(SIMHASH_ROWS) {
+            let rows = SIMHASH_ROWS.min(n - i0);
+            let a = Tensor::from_slice(&vectors[i0 * dim..(i0 + rows) * dim], (rows, dim), device)?;
+            let sides: Vec<f32> = a.matmul(&planes)?.flatten_all()?.to_vec1()?;
+            for row in sides.chunks(these * bits) {
+                for (b, band) in row.chunks(bits).enumerate() {
+                    keys[b].push(
+                        band.iter()
+                            .enumerate()
+                            .fold(0u32, |h, (k, &s)| h | u32::from(s >= 0.0) << k),
+                    );
+                }
+            }
+        }
+        let found: Vec<Look> = keys
+            .into_par_iter()
+            .flat_map_iter(|key| {
+                let mut order: Vec<u32> = (0..n as u32).collect();
+                order.sort_unstable_by_key(|&i| key[i as usize]);
+                let mut mine = Vec::new();
+                for bucket in order.chunk_by(|&a, &b| key[a as usize] == key[b as usize]) {
+                    for (x, &a) in bucket.iter().enumerate() {
+                        for &b in &bucket[x + 1..] {
+                            let l: f32 = v(a as usize)
+                                .iter()
+                                .zip(v(b as usize))
+                                .map(|(p, q)| p * q)
+                                .sum();
+                            if l >= min {
+                                mine.push((a.min(b), a.max(b), l));
+                            }
+                        }
+                    }
+                }
+                mine
+            })
+            .collect();
+        out.extend(found);
+    }
+    out.sort_unstable_by_key(|&(i, j, _)| (i, j));
+    out.dedup_by_key(|p| (p.0, p.1));
+    Ok(out)
 }
 
 /// `pairs`, `tile` pictures at a time. A block's likenesses stay where they're made (on the GPU):
@@ -462,6 +583,64 @@ mod tests {
                 assert_eq!(found(&Device::Cpu, &v, min, tile), want, "{min} {tile}");
             }
         }
+    }
+
+    /// Random vectors, and after each of the first `pairs` a vector exactly `likeness[k % len]`
+    /// alike to it: `(vectors, the pairs and their likeness)`.
+    fn with_pairs(n: usize, pairs: usize, likeness: &[f32]) -> (Vec<f32>, Vec<(u32, u32, f32)>) {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 2000) as f32 / 1000.0 - 1.0
+        };
+        let mut v = Vec::new();
+        let mut want = Vec::new();
+        for k in 0..n {
+            let u = unit((0..DIM).map(|_| next()).collect());
+            v.extend(&u);
+            if k < pairs {
+                let c = likeness[k % likeness.len()];
+                // Another random direction, less its part along `u`: square to it.
+                let z: Vec<f32> = (0..DIM).map(|_| next()).collect();
+                let along: f32 = z.iter().zip(&u).map(|(a, b)| a * b).sum();
+                let z = unit(z.iter().zip(&u).map(|(a, b)| a - along * b).collect());
+                let s = (1.0 - c * c).sqrt();
+                let w: Vec<f32> = u.iter().zip(&z).map(|(a, b)| c * a + s * b).collect();
+                let at = v.len() / DIM;
+                want.push(((at - 1) as u32, at as u32, c));
+                v.extend(w);
+            }
+        }
+        (v, want)
+    }
+
+    /// Only pairs at `min` or more, each once with its likeness; and nearly all those the panel
+    /// groups by (RECALL at LOOSEST, more above).
+    #[test]
+    fn bands_find_the_pairs_the_panel_groups_by() {
+        let (v, made) = with_pairs(4000, 1200, &[0.90, 0.92, 0.94, 0.97, 0.99]);
+        let got = by_bands(&Device::Cpu, &v, DIM, 0.85).unwrap();
+        for w in got.windows(2) {
+            assert!((w[0].0, w[0].1) < (w[1].0, w[1].1), "in order, each once");
+        }
+        for &(i, j, l) in &got {
+            let (i, j) = (i as usize, j as usize);
+            let dot: f32 = (0..DIM).map(|k| v[i * DIM + k] * v[j * DIM + k]).sum();
+            assert!(i < j && (l - dot).abs() < 1e-4 && l >= 0.85, "{i} {j} {l}");
+        }
+        let found = |from: f32| {
+            let of: Vec<_> = made.iter().filter(|p| p.2 >= from).collect();
+            let hit = of
+                .iter()
+                .filter(|p| got.iter().any(|g| (g.0, g.1) == (p.0, p.1)))
+                .count();
+            hit as f64 / of.len() as f64
+        };
+        assert!(found(0.90) >= 0.98, "{}", found(0.90));
+        assert!(found(0.94) >= 0.995, "{}", found(0.94));
+        assert_eq!(found(0.97), 1.0);
     }
 
     /// The same on the Mac's GPU, when there is one.
