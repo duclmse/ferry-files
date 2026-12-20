@@ -16,7 +16,8 @@ use tonic::{Request, Response, Status, Streaming};
 use super::files;
 use super::grpc::proto::{
     DeleteRequest, Done, Drive, Drives, FileChunk, FileInfo, Listing, MoveRequest, PathRequest,
-    ReadFileRequest, SmallPicture, ThumbnailRequest, Volume, Volumes, WriteChunk,
+    PictureHash, PictureHashesRequest, ReadFileRequest, SmallPicture, ThumbnailRequest, Volume,
+    Volumes, WriteChunk,
 };
 use super::grpc::FileSearchService;
 
@@ -152,6 +153,47 @@ impl FileSearchService {
             width: t.width,
             height: t.height,
         }))
+    }
+
+    pub(super) async fn picture_hashes_call(
+        &self,
+        request: Request<PictureHashesRequest>,
+    ) -> Result<Response<ReceiverStream<Result<PictureHash>>>> {
+        use files::thumbnail::DECODING;
+        self.may_read(&request).await?;
+        // A picture's hash says something of what it shows: given only where reading is.
+        if !self.config.read().await.api.downloads {
+            return Err(Status::permission_denied(
+                "downloads are off: to turn them on, set downloads = true under [api] in fsd's config",
+            ));
+        }
+        let paths = request.into_inner().paths;
+        if paths.len() > MOST_HASHED {
+            return Err(Status::invalid_argument(format!(
+                "at most {MOST_HASHED} pictures at a time"
+            )));
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let stop = self.stop.clone();
+        tokio::spawn(async move {
+            for asked in paths {
+                // Each waits its turn with the thumbnails' decoding, so a search can't take
+                // more of the computer than a grid of thumbnails does.
+                let turn = tokio::select! {
+                    t = DECODING.acquire() => t,
+                    () = stop.cancelled() => return,
+                    () = tx.closed() => return,
+                };
+                let Ok(turn) = turn else { return };
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let answer = hashed(asked).await;
+                    drop(turn);
+                    let _ = tx.send(Ok(answer)).await;
+                });
+            }
+        });
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     pub(super) async fn read_file_call(
@@ -313,6 +355,44 @@ impl FileSearchService {
 }
 
 /// A path to read: a bare drive ("G:") is its root.
+/// Paths one `PictureHashes` call takes.
+const MOST_HASHED: usize = 1024;
+
+/// One `PictureHashes` answer: the hashes, or why there are none.
+async fn hashed(asked: String) -> PictureHash {
+    let failed = |path: String, why: String| PictureHash {
+        path,
+        error: why,
+        ..PictureHash::default()
+    };
+    let path = match read_path(&asked) {
+        Ok(p) => p,
+        Err(s) => return failed(asked, s.message().to_string()),
+    };
+    let meta = match tokio::fs::metadata(&path).await {
+        Ok(m) if m.is_dir() => return failed(asked, "a folder, not a picture".into()),
+        Ok(m) => files::meta_of(&m),
+        Err(e) => return failed(asked, io_status(e, &path).message().to_string()),
+    };
+    let size = meta.size;
+    let made = tokio::task::spawn_blocking(move || files::hashing::hash(&path, size)).await;
+    match made {
+        Ok(Ok(h)) => PictureHash {
+            path: asked,
+            size,
+            mtime_secs: i64::try_from(meta.mtime_secs).unwrap_or(i64::MAX),
+            width: h.width,
+            height: h.height,
+            phash: h.phash,
+            detail: h.detail.to_vec(),
+            how: fs_protocol::pictures::HOW.to_string(),
+            error: String::new(),
+        },
+        Ok(Err(why)) => failed(asked, why),
+        Err(e) => failed(asked, e.to_string()),
+    }
+}
+
 fn read_path(raw: &str) -> Result<PathBuf> {
     files::validate_path(&files::drive_root(raw)).map_err(Status::invalid_argument)
 }

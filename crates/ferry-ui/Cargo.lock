@@ -2650,6 +2650,9 @@ name = "fs-protocol"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "fast_image_resize",
+ "image",
+ "jpeg-decoder",
  "postcard",
  "serde",
  "tokio",

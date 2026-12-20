@@ -24,7 +24,6 @@ pub mod find;
 pub mod fsd_query;
 #[cfg(feature = "zip")]
 pub mod office;
-pub mod raw;
 pub mod rename;
 pub mod similar;
 pub mod tar;

@@ -9,9 +9,9 @@
 //! pictures with their colours changed or text stamped on them, and its pairs join the hashes'.
 
 pub use ferry_logic::similar::{
-    cluster, detail, detail_distance, distance, groups, groups_where, pairs_where, phash, BkTree,
-    SIDE,
+    cluster, detail_distance, distance, groups, groups_where, pairs_where, BkTree,
 };
+pub use fs_protocol::pictures::{detail, gray, phash, SIDE};
 
 #[cfg(feature = "ai")]
 pub mod ai;
@@ -97,7 +97,7 @@ const CACHE_ROWS: i64 = 1_000_000;
 /// comes from its thumbnail: a JPEG's EXIF block is at most 64 KiB.
 const HEAD: u64 = 128 << 10;
 /// How the hash is made: another value makes the cache's rows count for nothing.
-const HOW: &str = "phash-3";
+use fs_protocol::pictures::HOW;
 /// The AI model and how a picture is made ready for it: another value makes the cache's vectors
 /// count for nothing.
 const AI_HOW: &str = "dinov2-small-1";
@@ -294,7 +294,7 @@ fn ext(name: &str) -> String {
 pub fn is_picture(name: &str) -> bool {
     let e = ext(name);
     EXTS.contains(&e.as_str())
-        || ferry_logic::raw::EXTS.contains(&e.as_str())
+        || crate::raw::EXTS.contains(&e.as_str())
         || HEIF.contains(&e.as_str()) && crate::preview::ffmpeg::available()
 }
 
@@ -302,40 +302,7 @@ pub fn is_picture(name: &str) -> bool {
 /// the rest of the file isn't read.
 fn raw(dev: &Device, path: &str, size: u64, at: u16) -> Option<(DynamicImage, u32, u32)> {
     let (jpeg, o) = thumbs::raw_jpeg(dev, path, size)?;
-    let (img, w, h) = jpeg_any(&jpeg, at)?;
-    let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
-    Some((thumbs::upright(img, o), w, h))
-}
-
-/// A JPEG decoded small (`jpeg_small`), else whole by the image crate, as it's stored.
-fn jpeg_any(data: &[u8], at: u16) -> Option<(DynamicImage, u32, u32)> {
-    if let Some(x) = std::panic::catch_unwind(|| jpeg_small(data, at))
-        .ok()
-        .flatten()
-    {
-        return Some(x);
-    }
-    let img = image::load_from_memory(data).ok()?;
-    let (w, h) = (img.width(), img.height());
-    Some((img, w, h))
-}
-
-/// `img` as SIDE×SIDE gray pixels: stretched to a square, as the hash is made from one, and on
-/// white where it's transparent. Without the white, icons' transparent pixels (black, mostly)
-/// would be all their hashes saw.
-pub fn gray(img: &DynamicImage) -> [u8; SIDE * SIDE] {
-    let small = thumbs::resized(img, SIDE as u32, SIDE as u32);
-    let mut out = [0u8; SIDE * SIDE];
-    if small.color().has_alpha() {
-        let la = small.to_luma_alpha8();
-        for (o, px) in out.iter_mut().zip(la.pixels()) {
-            let [v, a] = px.0;
-            *o = ((v as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8;
-        }
-    } else {
-        out.copy_from_slice(small.to_luma8().as_raw());
-    }
-    out
+    fs_protocol::pictures::raw_image(&jpeg, o, at)
 }
 
 /// The picture in `data`, a file named `name`: decoded (a JPEG at down to 1/8 of its size, which
@@ -357,38 +324,7 @@ fn decode(
         let (w, h) = (img.width(), img.height());
         return Some((img, w, h));
     }
-    let o = thumbs::orientation(data);
-    let (img, w, h) = if matches!(e.as_str(), "jpg" | "jpeg") {
-        jpeg_any(data, at)?
-    } else {
-        let img = image::load_from_memory(data).ok()?;
-        let (w, h) = (img.width(), img.height());
-        (img, w, h)
-    };
-    let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
-    Some((thumbs::upright(img, o), w, h))
-}
-
-/// A JPEG decoded at the smallest of 1/8, 1/4, 1/2 or whole that is still 256 pixels across, and
-/// its whole size. None for what jpeg-decoder can't read, which the image crate then tries.
-fn jpeg_small(data: &[u8], at: u16) -> Option<(DynamicImage, u32, u32)> {
-    use jpeg_decoder::{Decoder, PixelFormat};
-    let mut d = Decoder::new(data);
-    d.read_info().ok()?;
-    let whole = d.info()?;
-    let (w, h) = (whole.width as u32, whole.height as u32);
-    d.scale(at, at).ok()?;
-    let px = d.decode().ok()?;
-    let info = d.info()?;
-    let (sw, sh) = (info.width as u32, info.height as u32);
-    let img = match info.pixel_format {
-        PixelFormat::RGB24 => DynamicImage::ImageRgb8(image::RgbImage::from_raw(sw, sh, px)?),
-        PixelFormat::L8 => DynamicImage::ImageLuma8(image::GrayImage::from_raw(sw, sh, px)?),
-        // Adobe's CMYK JPEGs store it inverted; the hash only needs the gray, so leave those
-        // (and 16-bit gray) to the image crate.
-        PixelFormat::CMYK32 | PixelFormat::L16 => return None,
-    };
-    Some((img, w, h))
+    fs_protocol::pictures::decode(&e, data, at)
 }
 
 /// A picture's hash and upright size in pixels, read from `dev`. Another device's picture is
@@ -402,12 +338,12 @@ type Seen = (u64, [u64; 4], u32, u32);
 type Read = (Seen, Option<Vec<f32>>);
 
 fn hashes(img: &DynamicImage, w: u32, h: u32, ai: bool) -> Read {
-    let g = gray(img);
-    ((phash(&g), detail(&g), w, h), ai.then(|| ai::input(img)))
+    let x = fs_protocol::pictures::hashed(img, w, h);
+    ((x.phash, x.detail, w, h), ai.then(|| ai::input(img)))
 }
 
 fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
-    if ferry_logic::raw::is_raw(&e.name) {
+    if crate::raw::is_raw(&e.name) {
         let (img, w, h) = raw(dev, &e.path, e.size, 256)?;
         return Some(hashes(&img, w, h, ai));
     }
@@ -454,7 +390,7 @@ fn picture(dev: &Device, p: &Picture, short: u16) -> Option<DynamicImage> {
     // `scale` makes the long side at least this; the short one is what's wanted.
     let (w, h) = (p.w.max(1), p.h.max(1));
     let at = (short as u32 * w.max(h) / w.min(h)).min(u16::MAX as u32) as u16;
-    if ferry_logic::raw::is_raw(&p.name) {
+    if crate::raw::is_raw(&p.name) {
         return raw(dev, &p.path, p.size, at).map(|d| d.0);
     }
     if p.size > MAX_SOURCE {
@@ -642,7 +578,7 @@ pub fn cache_file() -> PathBuf {
 fn from_index(dir: &str, hidden: bool, max: usize) -> Option<(Vec<Entry>, bool)> {
     let exts: Vec<&str> = EXTS
         .iter()
-        .chain(ferry_logic::raw::EXTS)
+        .chain(crate::raw::EXTS)
         .chain(if crate::preview::ffmpeg::available() {
             HEIF
         } else {
@@ -949,7 +885,13 @@ fn read_all(
         if !there.is_empty() {
             let (tx, hash) = (tx.clone(), &hash);
             s.spawn(move || {
-                for &i in there {
+                // The AI model needs the pixels, which only reading gives.
+                let rest = if ai {
+                    there.to_vec()
+                } else {
+                    hashed_there(devs, todo, there, stop, |r| tx.send(r).is_ok())
+                };
+                for &i in &rest {
                     if stop.load(Ordering::Relaxed) || tx.send(hash(i)).is_err() {
                         break;
                     }
@@ -969,6 +911,71 @@ fn read_all(
         }
     });
     out
+}
+
+/// Pictures asked for at once from a device that hashes them itself.
+const ASKED: usize = 256;
+
+/// The pictures `there` (on other devices) that their devices hash themselves, given to `send`
+/// as the answers come; what's left, to be read, is returned: those of a device that can't, those
+/// it couldn't hash, those changed since they were listed, and HEIF, which fsd doesn't decode.
+fn hashed_there(
+    devs: &[(Arc<Device>, String)],
+    todo: &[(usize, Entry)],
+    there: &[usize],
+    stop: &AtomicBool,
+    mut send: impl FnMut((usize, Option<Read>)) -> bool,
+) -> Vec<usize> {
+    let mut rest = Vec::new();
+    let mut by_device: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for &i in there {
+        let (at, e) = &todo[i];
+        if HEIF.contains(&ext(&e.name).as_str())
+            || e.size > MAX_SOURCE && !crate::raw::is_raw(&e.name)
+        {
+            rest.push(i);
+        } else {
+            by_device.entry(*at).or_default().push(i);
+        }
+    }
+    for (at, mine) in by_device {
+        let dev = &devs[at].0;
+        let mut chunks = mine.chunks(ASKED);
+        for chunk in chunks.by_ref() {
+            if stop.load(Ordering::Relaxed) {
+                rest.extend(chunk);
+                continue;
+            }
+            let paths: Vec<String> = chunk.iter().map(|&i| todo[i].1.path.clone()).collect();
+            let mut left: std::collections::HashMap<&str, usize> = chunk
+                .iter()
+                .map(|&i| (todo[i].1.path.as_str(), i))
+                .collect();
+            let mut going = true;
+            let asked = dev.picture_hashes(&paths, &mut |h| {
+                let Some(&i) = left.get(h.path.as_str()) else {
+                    return true;
+                };
+                let e = &todo[i].1;
+                if let Some(x) = h.hashed.filter(|_| (h.size, h.mtime) == (e.size, e.mtime)) {
+                    left.remove(h.path.as_str());
+                    let seen = (x.phash, x.detail, x.width, x.height);
+                    going = send((i, Some((seen, None))));
+                }
+                going && !stop.load(Ordering::Relaxed)
+            });
+            rest.extend(left.into_values());
+            if !going {
+                return rest;
+            }
+            if !asked {
+                // It can't: the rest of its pictures are read, without asking again.
+                rest.extend(chunks.flatten());
+                break;
+            }
+        }
+    }
+    rest
 }
 
 #[cfg(test)]
@@ -1072,6 +1079,145 @@ mod tests {
         assert!(distance(hash, phash(&g)) <= 2, "the thumbnail's hash");
         // One it can't make small is read, which this server refuses.
         assert!(hash_of(&dev, &src, &e("b.png"), false).is_none());
+    }
+
+    /// A server that hashes its pictures itself (fsd's gRPC) and whose files can't be read: its
+    /// copies are found from its hashes alone, one changed since it was listed or one it couldn't
+    /// hash is read instead, and a second search asks only for what the cache lacks.
+    #[test]
+    fn a_servers_pictures_are_hashed_where_they_are() {
+        use crate::device::{err, PictureHash, Result, Transport};
+        use fs_protocol::pictures::Hashed;
+        use std::sync::Mutex;
+        /// The paths it was asked to hash.
+        struct Hashes(Arc<Mutex<Vec<String>>>);
+        impl Transport for Hashes {
+            fn kind(&self) -> &'static str {
+                "fsd"
+            }
+            fn label(&self) -> String {
+                format!("hashes-{}", std::process::id())
+            }
+            fn default_dir(&self) -> String {
+                "/".into()
+            }
+            fn quick_dirs(&self) -> Vec<(String, String)> {
+                vec![]
+            }
+            fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
+                if path != "/photos" {
+                    return err("no such folder");
+                }
+                Ok(["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+                    .iter()
+                    .map(|n| Entry {
+                        name: n.to_string(),
+                        path: format!("/photos/{n}"),
+                        dir: false,
+                        size: 2 << 20,
+                        mtime: 7,
+                        hidden: false,
+                    })
+                    .collect())
+            }
+            fn stat(&self, _: &str) -> Result<Option<Entry>> {
+                Ok(None)
+            }
+            fn read(&self, _: &str) -> Result<(Vec<u8>, String)> {
+                err("the whole photo was read")
+            }
+            fn read_range(&self, _: &str, _: u64, _: u64) -> Result<Vec<u8>> {
+                err("the photo was read")
+            }
+            fn version(&self, _: &str) -> Result<Option<String>> {
+                Ok(None)
+            }
+            fn replace(&self, _: &str, _: &[u8], _: bool) -> Result<String> {
+                err("read only")
+            }
+            fn delete(&self, _: &str, _: bool) -> Result<()> {
+                err("read only")
+            }
+            fn make_dir(&self, _: &str) -> Result<()> {
+                err("read only")
+            }
+            fn rename(&self, _: &str, _: &str) -> Result<()> {
+                err("read only")
+            }
+            fn picture_hashes(
+                &self,
+                paths: &[String],
+                got: &mut dyn FnMut(PictureHash) -> bool,
+            ) -> bool {
+                self.0.lock().unwrap().extend(paths.iter().cloned());
+                for p in paths {
+                    let copy = Hashed {
+                        phash: 0x0123_4567_89ab_cdef,
+                        detail: [1, 2, 3, 4],
+                        width: 4000,
+                        height: 3000,
+                    };
+                    let (mtime, hashed) = match p.rsplit('/').next() {
+                        Some("a.jpg" | "b.jpg") => (7, Some(copy)),
+                        // Changed since it was listed.
+                        Some("c.jpg") => (8, Some(copy)),
+                        _ => (7, None),
+                    };
+                    got(PictureHash {
+                        path: p.clone(),
+                        size: 2 << 20,
+                        mtime,
+                        hashed,
+                    });
+                }
+                true
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("similar.sqlite");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let server = Arc::new(Device::new(Box::new(Hashes(asked.clone()))));
+        let devs = [(server, "/photos".to_string())];
+        let stop = AtomicBool::new(false);
+        let r = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            false,
+            &cache,
+            &stop,
+            |_| {},
+        );
+        assert_eq!((r.files, r.read, r.unread), (4, 4, 2));
+        let names: Vec<Vec<&str>> = r
+            .groups
+            .iter()
+            .map(|g| {
+                let mut g: Vec<&str> = g.iter().map(|&i| r.pictures[i].name.as_str()).collect();
+                g.sort();
+                g
+            })
+            .collect();
+        assert_eq!(names, [["a.jpg", "b.jpg"]]);
+        let a = r.pictures.iter().find(|p| p.name == "a.jpg").unwrap();
+        assert_eq!((a.w, a.h), (4000, 3000));
+
+        // Again: the two it hashed come from the cache; the two read (and unreadable) are asked
+        // for again, as they might be readable now.
+        asked.lock().unwrap().clear();
+        let again = find_with(
+            &devs,
+            false,
+            DEFAULT_CLOSENESS,
+            false,
+            &cache,
+            &stop,
+            |_| {},
+        );
+        assert_eq!(again.groups.len(), 1);
+        let mut now = asked.lock().unwrap().clone();
+        now.sort();
+        assert_eq!(now, ["/photos/c.jpg", "/photos/d.jpg"]);
     }
 
     /// A photo-like picture made here: a gradient with a disc, a bar and a ring, `seed` moving

@@ -32,6 +32,17 @@ pub struct Preview {
     pub pixels: Option<(u32, u32)>,
 }
 
+/// The orientation the preview `jpeg` is shown at: its own EXIF's when that turns it, else the
+/// RAW's.
+pub fn turn(p: &Preview, jpeg: &[u8]) -> u8 {
+    let own = super::exif::orientation(jpeg);
+    if own > 1 {
+        own
+    } else {
+        p.orientation.unwrap_or(1)
+    }
+}
+
 /// How a piece of the file is read: `len` bytes from `at`, or fewer at its end; None when it
 /// can't be read.
 pub type ReadAt<'a> = dyn FnMut(u64, usize) -> Option<Vec<u8>> + 'a;

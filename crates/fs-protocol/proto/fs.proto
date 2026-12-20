@@ -50,6 +50,11 @@ service FileSearch {
   // decodes (JPEG, PNG, GIF, WebP, BMP) or is too large; an fsd without it
   // answers UNIMPLEMENTED.
   rpc Thumbnail (ThumbnailRequest) returns (SmallPicture);
+  // Pictures' similar-pictures hashes (fs_protocol::pictures, as Ferry makes
+  // them), made from the files where they are: one answer per path, as each
+  // is done, in any order. Nothing is kept. Rights as ReadFile's; an fsd
+  // without it answers UNIMPLEMENTED.
+  rpc PictureHashes (PictureHashesRequest) returns (stream PictureHash);
 }
 
 message ThumbnailRequest {
@@ -64,6 +69,28 @@ message SmallPicture {
   // The picture's own size, upright.
   uint32 width = 3;
   uint32 height = 4;
+}
+
+message PictureHashesRequest {
+  // At most 1024.
+  repeated string paths = 1;
+}
+message PictureHash {
+  // As it was asked for.
+  string path = 1;
+  // The file's, when it was hashed.
+  uint64 size = 2;
+  int64 mtime_secs = 3;
+  // The picture's own size, upright.
+  uint32 width = 4;
+  uint32 height = 5;
+  fixed64 phash = 6;
+  // Four words.
+  repeated fixed64 detail = 7;
+  // What made them (fs_protocol::pictures::HOW): a client keeps only its own kind.
+  string how = 8;
+  // Why it couldn't be hashed, the rest then unset.
+  string error = 9;
 }
 
 message ListDrivesRequest {}

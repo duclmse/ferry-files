@@ -119,6 +119,19 @@ pub struct SmallPicture {
     pub height: u32,
 }
 
+/// A picture's similar-pictures hashes as the device made them (`Transport::picture_hashes`).
+#[derive(Clone, Debug)]
+pub struct PictureHash {
+    /// As it was asked for.
+    pub path: String,
+    /// The file's when it was hashed, to tell it from a file changed since it was listed.
+    pub size: u64,
+    pub mtime: i64,
+    /// None when the device couldn't hash it (or made another kind of hash than this build's):
+    /// the caller reads it instead.
+    pub hashed: Option<fs_protocol::pictures::Hashed>,
+}
+
 /// What each transport implements. Paths passed in are already normalised by `norm`.
 pub trait Transport: Send + Sync {
     fn kind(&self) -> &'static str;
@@ -284,6 +297,13 @@ pub trait Transport: Send + Sync {
     /// the caller reads the file instead.
     fn thumbnail(&self, _path: &str, _side: u32) -> Option<SmallPicture> {
         None
+    }
+    /// The pictures at `paths` hashed by the device itself, as `fs_protocol::pictures` hashes
+    /// them, so the photos needn't come over the network. Each answer goes to `got` as it comes,
+    /// in any order, until `got` says to stop. False when the device can't (only fsd's gRPC
+    /// server does), or the call failed: those `got` wasn't given are read instead.
+    fn picture_hashes(&self, _paths: &[String], _got: &mut dyn FnMut(PictureHash) -> bool) -> bool {
+        false
     }
     /// Names under `dir` (any depth) that the transport's own index has for `text` (a regular
     /// expression with `regex`; in the same case with `case`): up to `max`, and whether that's
@@ -672,6 +692,18 @@ impl Device {
             return None;
         }
         self.t.thumbnail(&path, side)
+    }
+
+    /// Pictures hashed where they are (see `Transport::picture_hashes`); none inside an archive.
+    pub fn picture_hashes(
+        &self,
+        paths: &[String],
+        got: &mut dyn FnMut(PictureHash) -> bool,
+    ) -> bool {
+        if paths.iter().any(|p| crate::inside::split(p).is_some()) {
+            return false;
+        }
+        self.t.picture_hashes(paths, got)
     }
 
     /// Part of a file (see `Transport::read_range`). Doesn't wait for the device's other work: a

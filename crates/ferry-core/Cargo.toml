@@ -8,7 +8,7 @@ description = "Ferry's backend: devices, servers, previews, books, databases and
 [features]
 # Searches of the computer from the index of fsd (the fs project's search daemon), and folders
 # that list again when fsd sees them change.
-fsd = ["dep:fs-protocol"]
+fsd = []
 # Another computer's fsd over gRPC (`servers::fsd_grpc`): its files read and changed, and its index
 # searched. Its client is built from fsd's own fs.proto with a bundled protoc.
 grpc = [
@@ -138,8 +138,9 @@ idevice = { version = "0.1.68", default-features = false, features = [
 tokio = { version = "1", features = ["rt", "io-util", "net", "time", "sync"] }
 # The Databases view's values, and the protocol extension drivers speak (crates/db in this repo).
 ferry-db-protocol = { path = "../db/ferry-db-protocol" }
-# fsd's IPC protocol and client (feature `fsd`), from the fs crates in this repo.
-fs-protocol = { path = "../fs-protocol", optional = true }
+# fsd's IPC protocol and client (used with feature `fsd`), from the fs crates in this repo, and
+# its `pictures`: the similar pictures hash and the RAW reader, which fsd shares.
+fs-protocol = { path = "../fs-protocol", features = ["pictures"] }
 # fsd's gRPC API (feature `grpc`). TLS goes through tokio-rustls with the rustls suppaftp brings,
 # so a pinned certificate is checked as for FTPS and https (`servers::tls`).
 tonic = { version = "0.14", optional = true, default-features = false, features = [

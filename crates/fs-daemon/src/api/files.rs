@@ -10,6 +10,8 @@ use tokio::sync::RwLock;
 use crate::config::Config;
 
 pub mod drives;
+#[cfg(feature = "grpc")]
+pub mod hashing;
 pub mod no_replace;
 pub mod thumbnail;
 pub mod trash;

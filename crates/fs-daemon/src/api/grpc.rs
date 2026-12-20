@@ -71,6 +71,7 @@ impl FileSearch for FileSearchService {
     type SearchStreamStream = ReceiverStream<Result<SearchResult, Status>>;
     type SubscribeStream = ReceiverStream<Result<NoticeMsg, Status>>;
     type ReadFileStream = ReceiverStream<Result<proto::FileChunk, Status>>;
+    type PictureHashesStream = ReceiverStream<Result<proto::PictureHash, Status>>;
 
     async fn subscribe(
         &self,
@@ -326,6 +327,13 @@ impl FileSearch for FileSearchService {
         request: Request<proto::ThumbnailRequest>,
     ) -> Result<Response<proto::SmallPicture>, Status> {
         self.thumbnail_call(request).await
+    }
+
+    async fn picture_hashes(
+        &self,
+        request: Request<proto::PictureHashesRequest>,
+    ) -> Result<Response<Self::PictureHashesStream>, Status> {
+        self.picture_hashes_call(request).await
     }
 
     async fn make_dir(

@@ -3,7 +3,7 @@
 use super::*;
 use crate::api::grpc::proto::{
     file_search_client::FileSearchClient, DeleteRequest, FetchRequest, MoveRequest, PathRequest,
-    ReadFileRequest, ThumbnailRequest, WriteChunk,
+    PictureHashesRequest, ReadFileRequest, ThumbnailRequest, WriteChunk,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -208,6 +208,66 @@ async fn a_thumbnail_comes_small_and_upright() {
         .await
         .unwrap_err();
     assert_eq!(refused.code(), Code::InvalidArgument);
+}
+
+/// Pictures are hashed where they are, as Ferry hashes them, and one that can't be is answered
+/// with why, the rest still hashed.
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_are_hashed_as_ferry_hashes_them() {
+    let s = serve(false).await;
+    let mut c = client(&s, false).await.unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(300, 150, |x, y| {
+        let disc = (x as i32 - 200).pow(2) + (y as i32 - 60).pow(2) < 900;
+        image::Rgb(if disc {
+            [250, 240, 30]
+        } else {
+            [(x / 2) as u8, (y + 40) as u8, 90]
+        })
+    })
+    .write_to(&mut png, image::ImageFormat::Png)
+    .unwrap();
+    let png = png.into_inner();
+    let photo = s.root.join("work/p.png");
+    std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    std::fs::write(&photo, &png).unwrap();
+    let text = s.root.join("work/a.txt");
+    std::fs::write(&text, b"not a picture").unwrap();
+    let gone = s.root.join("work/gone.jpg");
+
+    let asked = vec![path(&photo), path(&text), path(&gone)];
+    let mut stream = c
+        .picture_hashes(signed(PictureHashesRequest {
+            paths: asked.clone(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let mut got = std::collections::HashMap::new();
+    while let Some(h) = stream.message().await.unwrap() {
+        got.insert(h.path.clone(), h);
+    }
+    assert_eq!(got.len(), 3);
+    let (img, w, h) = fs_protocol::pictures::decode("png", &png, 256).unwrap();
+    let want = fs_protocol::pictures::hashed(&img, w, h);
+    let p = &got[&asked[0]];
+    assert_eq!(p.error, "");
+    assert_eq!(
+        (p.phash, p.detail.as_slice(), p.width, p.height, p.size),
+        (want.phash, &want.detail[..], 300, 150, png.len() as u64)
+    );
+    assert_eq!(p.how, fs_protocol::pictures::HOW);
+    assert!(p.mtime_secs > 0);
+    assert!(!got[&asked[1]].error.is_empty() && got[&asked[1]].phash == 0);
+    assert!(!got[&asked[2]].error.is_empty());
+
+    let too_many = c
+        .picture_hashes(signed(PictureHashesRequest {
+            paths: vec![path(&photo); 1025],
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(too_many.code(), Code::InvalidArgument);
 }
 
 #[tokio::test(flavor = "multi_thread")]

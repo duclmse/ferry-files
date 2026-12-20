@@ -125,8 +125,13 @@ ferry-logic's `zip` feature (on by default).
 Ferry talks to fsd with the `fs-protocol` crate's client
 (`crates/ferry-core/src/fsd.rs`, feature `fsd`), and depends on no other fs
 crate; fsd doesn't depend on ferry-core either. Code both need goes in
-`fs-protocol`, as the `.efu` file lists (`fs_protocol::efu`) and the attribute
-bits (`fs_protocol::attrib`) already do. The fs crates (`crates/fs-*`,
+`fs-protocol`, as the `.efu` file lists (`fs_protocol::efu`), the attribute
+bits (`fs_protocol::attrib`) and Find similar pictures' hash (`fs_protocol::pictures`,
+its `pictures` feature: decoding, pHash, EXIF and the RAW preview reader, re-exported
+as `ferry_core::raw`) already do. A hash fsd makes for Ferry (gRPC `PictureHashes`)
+must equal Ferry's own, so both take it from there; a change to it changes its `HOW`.
+ferry-core depends on fs-protocol always, for that; its `fsd` feature adds the IPC
+client. The fs crates (`crates/fs-*`,
 `crates/ext/fs-ext-sftpd`) follow
 `crates/CLAUDE.md`. `crates/ferry-ui` is outside the workspace (`exclude` in the
 root `Cargo.toml`), with its own `Cargo.lock`: build, test, lint and format it

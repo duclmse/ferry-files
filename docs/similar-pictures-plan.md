@@ -484,7 +484,7 @@ Where it differs from the plan above, the built version wins.
 A server's pictures are what this is for: today Ferry reads each whole photo over
 the network to hash it (or its own cached thumbnail, when it has one).
 
-### Step A: thumbnails over gRPC (being built)
+### Step A: thumbnails over gRPC (done)
 
 - gRPC `Thumbnail(path, size)` gives a picture made small (JPEG, or PNG with
   transparency) and turned upright by its EXIF, with the picture's own upright
@@ -497,7 +497,7 @@ the network to hash it (or its own cached thumbnail, when it has one).
   own cached ones; the pane's thumbnails of a server's files use it too. RAW and
   HEIF, which fsd doesn't decode, are still read.
 
-### Step B: fsd computes the hashes, keeping none in memory
+### Step B: fsd computes the hashes, keeping none in memory (done)
 
 - **On demand only.** fsd hashes a picture when a client asks, never while
   indexing: no background CPU on a NAS, and nothing added to the memory store or
@@ -508,13 +508,25 @@ the network to hash it (or its own cached thumbnail, when it has one).
   only for pictures that are new or changed. If several clients need them, a later
   step can add a sidecar file in fsd's data folder (on disk, read a record at a
   time), still not in memory.
-- **The call.** gRPC `PictureHashes(stream of paths) returns (stream of hashes)`:
-  for each path, its size and modified time (for Ferry's cache key), the upright
+- **The call.** gRPC `PictureHashes(PictureHashesRequest{paths}) returns
+  (stream PictureHash)`: one request of at most 1024 paths, answered as each is
+  hashed, in any order. A stream both ways was planned; a list per request does the
+  same with a simpler server, as Ferry knows every path before it asks. Each answer
+  has the path, its size and modified time (for Ferry's cache key), the upright
   width and height, the pHash, the four detail words and the hash's version
-  (`phash-3`). A picture fsd can't read or decode comes back with a reason
-  instead. Ferry sends paths in batches, reports progress as answers arrive and
-  stops by cancelling the stream. At most `DECODING` pictures are decoded at once,
-  as for thumbnails. Rights are `ReadFile`'s.
+  (`phash-3`); a picture fsd can't read or decode comes back with a reason
+  instead, and the rest go on. At most `DECODING` pictures are decoded at once, as
+  for thumbnails; a client that drops the stream stops the work. Rights are
+  `ReadFile`'s, `api.downloads` included. fsd's side is
+  `api/files/hashing.rs` (the decode, in `spawn_blocking`) and
+  `picture_hashes_call` in `grpc_files.rs`.
+- **Ferry's side.** `Transport::picture_hashes` (only `FsdGrpc` answers; an
+  older fsd's UNIMPLEMENTED is remembered). `similar::hashed_there` asks each
+  server for its pictures the cache lacks, 256 at a time, and keeps an answer only
+  if its version is this build's `HOW` and its size and modified time are the
+  listed ones. The rest (refused, changed, HEIF, or all of them when the AI model
+  looks, as it needs the pixels) are read as before: the cached thumbnail, fsd's
+  thumbnail, then the file.
 - **IPC stays as it is.** Ferry reads the computer's own files as fast as fsd
   would, so a local fsd adds nothing; no `PROTOCOL_VERSION` bump is needed.
 - **The same hash on both sides.** A hash fsd makes must match one Ferry makes,
@@ -527,16 +539,23 @@ the network to hash it (or its own cached thumbnail, when it has one).
   - the RAW preview reader (`ferry_logic::raw`, pure), so fsd hashes RAWs from
     their JPEG as Ferry does. ferry-core re-exports it as `ferry_core::raw`.
 
+  As built: `fs_protocol::pictures` (`hash`, `decode`, `exif`, `raw`), with the
+  EXIF reader moved there from `thumbs.rs` too. ferry-logic keeps the distances,
+  the BK-tree and the grouping.
+
   ferry-core then depends on fs-protocol always (the `fsd` feature adds its IPC
   client), and HOW moves with the code, so a change on one side shows as a new
   version and nothing is mixed.
 - **Not done by fsd:** HEIF (no ffmpeg there) and the AI's embeddings (no
   candle). Those are still read as today; "Same photo" reads the two pictures it
   confirms.
-- **Tests:** the same picture hashed by fsd's call and by ferry-core gives the
-  same bits; a picture that can't be decoded is answered with its reason and
-  doesn't stop the rest; Ferry's search on a gRPC server asks only for what its
-  cache lacks.
+- **Tests:** `pictures_are_hashed_as_ferry_hashes_them` (fs-daemon): fsd's
+  hash equals `fs_protocol::pictures`', a non-picture and a missing file are
+  answered with reasons, more than 1024 paths are refused.
+  `a_servers_pictures_are_hashed_where_they_are` (ferry-core, a fake server):
+  copies found from the server's hashes without reading, a changed or refused
+  picture read instead, and a second search asks only for what the cache lacks.
+  Ferry's gRPC client against a live fsd isn't tested automatically.
 
 ---
 
@@ -560,8 +579,8 @@ the network to hash it (or its own cached thumbnail, when it has one).
    pairs and the project folder: `DEFAULT_CLOSENESS` 4, `DEFAULT_LIKENESS` 0.94,
    `SAME` 0.98. **Ship stage 2.**
 8. _Done (As built, stage 3)._ Stage 3.
-9. fsd, step A: gRPC thumbnails, used for a server's thumbnails and hashes.
-10. fsd, step B: fsd computes the hashes on demand, keeping none in memory.
+9. _Done._ fsd, step A: gRPC thumbnails, used for a server's thumbnails and hashes.
+10. _Done._ fsd, step B: fsd computes the hashes on demand, keeping none in memory.
 
 Checks for each step: `cargo fmt` in the root and in ferry-ui; clippy clean for
 ferry-core with and without `ai`; ferry-ui with default and
@@ -590,7 +609,7 @@ above.
   hash keeps screens and pages apart at the default; the looser choices let them
   in on purpose. Nothing is deleted without being ticked and confirmed.
 - **RAW files** (done): they are seen through their biggest embedded JPEG preview
-  (`ferry_logic::raw`). For the TIFF kinds (DNG, CR2, NEF, ARW, ORF, RW2, PEF, SRW
+  (`fs_protocol::pictures::raw`, shared with fsd). For the TIFF kinds (DNG, CR2, NEF, ARW, ORF, RW2, PEF, SRW
   and others) it walks the directories. For Fuji's RAF it reads the header. Only
   the directories and the preview are read: a block at a time, from a phone or a
   server too.

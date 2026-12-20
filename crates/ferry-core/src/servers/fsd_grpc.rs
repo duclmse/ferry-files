@@ -85,6 +85,8 @@ pub struct FsdGrpc {
     no_fetch: AtomicBool,
     /// It answered that it makes no thumbnails (`Thumbnail`): older.
     no_thumbnails: AtomicBool,
+    /// It answered that it hashes no pictures (`PictureHashes`): older.
+    no_hashes: AtomicBool,
 }
 
 impl Drop for FsdGrpc {
@@ -167,6 +169,7 @@ impl FsdGrpc {
             windows: false,
             no_fetch: AtomicBool::new(false),
             no_thumbnails: AtomicBool::new(false),
+            no_hashes: AtomicBool::new(false),
         };
         let places = fsd.find_places()?;
         fsd.windows = places.iter().any(|(_, p)| is_drive(p));
@@ -535,6 +538,57 @@ impl Transport for FsdGrpc {
                 None
             }
         }
+    }
+
+    fn picture_hashes(
+        &self,
+        paths: &[String],
+        got: &mut dyn FnMut(crate::device::PictureHash) -> bool,
+    ) -> bool {
+        use fs_protocol::pictures::{Hashed, HOW};
+        if self.no_hashes.load(Ordering::Relaxed) {
+            return false;
+        }
+        // Answers name the path as fsd was sent it.
+        let ours: std::collections::HashMap<String, &String> =
+            paths.iter().map(|p| (native(p), p)).collect();
+        let req = self.req(pb::PictureHashesRequest {
+            paths: ours.keys().cloned().collect(),
+        });
+        let mut stream = match self.run(self.client().picture_hashes(req)) {
+            Ok(r) => r.into_inner(),
+            Err(s) => {
+                if s.code() == Code::Unimplemented {
+                    self.no_hashes.store(true, Ordering::Relaxed);
+                }
+                return false;
+            }
+        };
+        // A stream that breaks off leaves the rest unanswered: they're read instead.
+        while let Ok(Some(h)) = self.run(stream.message()) {
+            let Some(path) = ours.get(&h.path) else {
+                continue;
+            };
+            let hashed = (h.error.is_empty() && h.how == HOW)
+                .then(|| <[u64; 4]>::try_from(h.detail.as_slice()).ok())
+                .flatten()
+                .map(|detail| Hashed {
+                    phash: h.phash,
+                    detail,
+                    width: h.width,
+                    height: h.height,
+                });
+            let answer = crate::device::PictureHash {
+                path: (*path).clone(),
+                size: h.size,
+                mtime: h.mtime_secs,
+                hashed,
+            };
+            if !got(answer) {
+                break;
+            }
+        }
+        true
     }
 
     fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {

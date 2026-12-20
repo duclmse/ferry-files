@@ -12,6 +12,15 @@ tokio    = { version = "1", features = ["net", "io-util"] }
 postcard = { version = "1", features = ["alloc"] }
 # The password of fsd's own HTTP user: Ferry hashes it, fsd checks it (`password`).
 argon2   = { version = "0.5", features = ["std"] }
+# `pictures`: decoding and hashing pictures as Ferry's similar pictures search does, for fsd to
+# hash a server's pictures where they are. The same crates and versions as ferry-core's, so a
+# hash is the same bits on both sides.
+image             = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
+jpeg-decoder      = { version = "0.3", default-features = false, optional = true }
+fast_image_resize = { version = "5.5", features = ["image"], optional = true }
+
+[features]
+pictures = ["dep:image", "dep:jpeg-decoder", "dep:fast_image_resize"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
