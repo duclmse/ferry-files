@@ -20,10 +20,8 @@ impl PlayerView {
         let playing = self.since.is_some();
         let dur = self.duration();
         let shown_at = self.drag.map_or(self.at(), |d| d.at).min(dur);
-        let video = self.info.as_ref().is_some_and(|i| i.size.is_some());
         let on_controls = self.on_controls.clone();
-        // What fits along the picture's edge: as it narrows, the volume's bar goes, then the
-        // turn buttons (they're in the right-click menu too).
+        // What fits along the picture's edge: as it narrows, the volume's bar goes.
         let time_w = if vertical {
             32.
         } else {
@@ -54,7 +52,7 @@ impl PlayerView {
                 b.size.width
             })
         });
-        let (volume_bar, turns) = shape::kept_controls(room, fixed, video);
+        let volume_bar = shape::kept_volume_bar(room, fixed);
         let mut items: Vec<gpui::AnyElement> = vec![];
         // In the preview: the folder's media before and after, left of Play.
         if self.inline {
@@ -125,30 +123,6 @@ impl PlayerView {
                         };
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-            );
-        }
-        if turns {
-            items.push(
-                icon_button(
-                    "player-turn-left",
-                    Icon::TurnLeft,
-                    "Turn left",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.turn(-1, cx)),
-                )
-                .into_any_element(),
-            );
-            items.push(
-                icon_button(
-                    "player-turn-right",
-                    Icon::TurnRight,
-                    "Turn right",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.turn(1, cx)),
                 )
                 .into_any_element(),
             );
