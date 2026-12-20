@@ -226,7 +226,7 @@ pub struct StoreConfig {
 }
 
 fn default_snapshot_interval() -> u64 {
-    300
+    600
 }
 
 impl Default for StoreConfig {

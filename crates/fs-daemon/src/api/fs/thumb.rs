@@ -7,13 +7,14 @@
 
 use axum::{
     body::Body,
-    extract::Query,
+    extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 
 use crate::api::files::thumbnail::{make, DECODING, MOST_FILE, SIZE};
+use crate::api::rest::AppState;
 
 use super::common::{bad_request, extract_meta, file_etag, internal, not_found, validate_path};
 
@@ -24,6 +25,7 @@ pub(super) struct ThumbParam {
 }
 
 pub(super) async fn thumb_handler(
+    State(state): State<AppState>,
     Query(params): Query<ThumbParam>,
     headers: HeaderMap,
 ) -> Response {
@@ -46,6 +48,10 @@ pub(super) async fn thumb_handler(
     let fm = extract_meta(&meta);
     if fm.is_dir {
         return bad_request("a folder has no thumbnail").into_response();
+    }
+    // A thumbnail is the picture's content, small: handed out only as the file would be.
+    if !state.config.read().await.api.downloads {
+        return super::common::downloads_off().into_response();
     }
     if fm.size > MOST_FILE {
         return unsupported("too large to make a thumbnail of");

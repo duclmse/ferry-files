@@ -765,6 +765,7 @@ mod tests {
             done(identify(&s, Some(&basic("ann", "pw")), true)).unwrap_err(),
             Denied::BadLogin
         );
+        #[cfg(feature = "http")]
         assert!(s.sign_in().2, "/health says a password is taken");
     }
 

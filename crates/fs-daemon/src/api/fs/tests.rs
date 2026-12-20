@@ -258,10 +258,16 @@ async fn with_downloads_off_a_file_is_described_and_never_handed_out() {
     assert_eq!(resp.status(), StatusCode::OK);
     let folder = pct(&tmp.path().parent().unwrap().to_string_lossy());
     let resp = app
+        .clone()
         .oneshot(get("GET", format!("/fs/read?path={folder}")))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK, "folders are still listed");
+    let resp = app
+        .oneshot(get("GET", format!("/fs/thumb?path={path}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "nor its thumbnail");
 }
 
 #[tokio::test]
