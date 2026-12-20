@@ -34,13 +34,15 @@ usage: scripts\ferry.ps1 COMMAND [OPTIONS]
 COMMAND -Help for options; write them -Name or --name.
 '@
     'build' = @'
-usage: scripts\ferry.ps1 build [app] [-Debug] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
+usage: scripts\ferry.ps1 build [app] [-Debug] [-Cuda] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
 
 Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with fsd (as ferry-fsd.exe),
 PDFium and ffmpeg; what's missing from libs\ is built or fetched first. PDFium and ffmpeg are hard
 links to libs\, which take no more disk. When Ferry Service runs the bundle's ferry-fsd.exe and
 fsd changed, it's stopped, given the new one and started again (Windows asks for an administrator).
   -Debug             debug build
+  -Cuda              Find similar pictures' AI model on an NVIDIA GPU: needs NVIDIA's CUDA toolkit
+                     to build, and the app then needs its libraries and NVIDIA's driver to start
   -RebuildFsd        rebuild libs\fsd (always a release build, also with -Debug) even if it's up to date
   -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
   -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; none)
@@ -118,7 +120,7 @@ Puts the libraries the app loads into libs\ (default: both); up-to-date ones are
 Versions are also in ferry.sh.
 '@
     'run' = @'
-usage: scripts\ferry.ps1 run [app] [-Release] [-Web] [-RebuildFsd] [-Clean] [-Config FILE]
+usage: scripts\ferry.ps1 run [app] [-Release] [-Cuda] [-Web] [-RebuildFsd] [-Clean] [-Config FILE]
            [-Watch DIR] [FOLDER...]
        scripts\ferry.ps1 run web [-Config FILE] [-Watch DIR] [-NoOpen]
 
@@ -131,6 +133,7 @@ is restarted after a rebuild, another is left as it is. The app asks on the conf
 on a config, index and pipe of its own, so an installed Ferry Service goes on undisturbed. That
 fsd logs here and stops when the app quits; libs\fsd is left as it is.
   -Release       release build of the app
+  -Cuda          Find similar pictures' AI model on an NVIDIA GPU (needs the CUDA toolkit)
   -Web           also open the web page
   -RebuildFsd    build a debug fsd and run the app with it
   -Clean         first delete the debug builds of ferry-core and ferry-ui, which pile up as cargo
@@ -326,7 +329,7 @@ function Update-ServiceProgram([string]$from, [string]$dest) {
 }
 
 function Build-App([string[]]$list) {
-    $o = Read-Options $list @{ debug = 'switch'; debugbuild = 'switch'; rebuildfsd = 'switch'; fsd = 'value'; fsdfeatures = 'value'; zip = 'switch' }
+    $o = Read-Options $list @{ debug = 'switch'; debugbuild = 'switch'; cuda = 'switch'; rebuildfsd = 'switch'; fsd = 'value'; fsdfeatures = 'value'; zip = 'switch' }
     if ($o.Help) { Write-Host $Usage['build']; return }
     if ($o.Rest) { throw "build: unexpected $($o.Rest -join ' ')" }
     $debugBuild = $o.debug -or $o.debugbuild
@@ -353,8 +356,9 @@ function Build-App([string[]]$list) {
     Write-Host "Ferry: building ($profileName)..."
     Push-Location $appDir
     try {
-        if ($debugBuild) { Invoke-Checked 'Building Ferry' { cargo build } }
-        else { Invoke-Checked 'Building Ferry' { cargo build --release } }
+        $features = if ($o.cuda) { @('--features', 'cuda') } else { @() }
+        if ($debugBuild) { Invoke-Checked 'Building Ferry' { cargo build @features } }
+        else { Invoke-Checked 'Building Ferry' { cargo build --release @features } }
     } finally { Pop-Location }
 
     $out = Join-Path $appDir "target\$profileName"
@@ -960,7 +964,7 @@ function Remove-OwnBuilds {
 }
 
 function Run-App([string[]]$list) {
-    $o = Read-Options $list @{ release = 'switch'; web = 'switch'; rebuildfsd = 'switch'; clean = 'switch'; config = 'value'; watch = 'value' }
+    $o = Read-Options $list @{ release = 'switch'; cuda = 'switch'; web = 'switch'; rebuildfsd = 'switch'; clean = 'switch'; config = 'value'; watch = 'value' }
     if ($o.Help) { Write-Host $Usage['run']; return }
     $watch = if ($o.watch) { $o.watch } else { $root }
     $dev = [bool]$o.rebuildfsd
@@ -1008,8 +1012,9 @@ function Run-App([string[]]$list) {
         Push-Location (Join-Path $root 'crates\ferry-ui')
         try {
             $folders = @($o.Rest)
-            if ($o.release) { Invoke-Checked 'Ferry' { cargo run --release -- @folders } }
-            else { Invoke-Checked 'Ferry' { cargo run -- @folders } }
+            $features = if ($o.cuda) { @('--features', 'cuda') } else { @() }
+            if ($o.release) { Invoke-Checked 'Ferry' { cargo run --release @features -- @folders } }
+            else { Invoke-Checked 'Ferry' { cargo run @features -- @folders } }
         } finally { Pop-Location }
     } finally {
         $env:FERRY_FSD_IPC = $ipcBefore

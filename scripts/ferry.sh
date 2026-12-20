@@ -26,7 +26,7 @@ usage() { sed -n '2,16p' "$here/ferry.sh" | sed 's/^# \{0,1\}//'; }
 
 usage_build() {
   cat <<'EOF'
-usage: scripts/ferry.sh build [app] [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]
+usage: scripts/ferry.sh build [app] [--debug] [--cuda] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 
 Builds the app into crates/ferry-ui/target/<profile>/bundle, with fsd (as ferry-fsd), PDFium,
 ffmpeg and, on macOS, libmtp; what's missing from libs/ is built or fetched first. On Linux,
@@ -34,6 +34,8 @@ PDFium and ffmpeg are hard links to libs/, which take no more disk (macOS signs 
 Ferry Service runs the bundle's ferry-fsd and fsd changed, it's restarted on the new one (sudo
 asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build.
   --debug             debug build
+  --cuda              Find similar pictures' AI model on an NVIDIA GPU (Linux): needs NVIDIA's CUDA
+                      toolkit to build, and the app then needs its libraries and NVIDIA's driver to start
   --rebuild-fsd       rebuild libs/fsd (always a release build, also with --debug) even if it's up to date
   --fsd-features L    fsd's features besides ipc (default http; http,grpc; none)
   --zip               also pack the bundle (.tar.gz on Linux)
@@ -136,7 +138,7 @@ EOF
 
 usage_run() {
   cat <<'EOF'
-usage: scripts/ferry.sh run [app] [--release] [--web] [--rebuild-fsd] [--clean] [--config FILE]
+usage: scripts/ferry.sh run [app] [--release] [--cuda] [--web] [--rebuild-fsd] [--clean] [--config FILE]
            [--watch DIR] [FOLDER...]
        scripts/ferry.sh run web [--config FILE] [--watch DIR] [--no-open]
 
@@ -149,6 +151,7 @@ is restarted after a rebuild, another is left as it is. The app asks on the conf
 on a config, index and socket of its own, so an installed Ferry Service goes on undisturbed. That
 fsd logs here and stops when the app quits; libs/fsd is left as it is.
   --release       release build of the app
+  --cuda          Find similar pictures' AI model on an NVIDIA GPU (Linux; needs the CUDA toolkit)
   --web           also open the web page
   --rebuild-fsd   build a debug fsd and run the app with it
   --clean         first delete the debug builds of ferry-core and ferry-ui, which pile up as cargo
@@ -158,6 +161,13 @@ fsd logs here and stops when the app quits; libs/fsd is left as it is.
   --watch DIR     what a new target/ferry-run or ferry-dev config watches (default: the repo)
   --no-open       print the page's address only
 EOF
+}
+
+# --cuda: a Mac has no NVIDIA GPU, and its build runs the model on Metal already.
+cuda_only_off_mac() {
+  [ "$os" != Darwin ] && return 0
+  echo "--cuda is for NVIDIA GPUs on Linux and Windows; on a Mac the model runs on Metal already" >&2
+  exit 2
 }
 
 # On Git Bash, hands the command over to ferry.ps1; elsewhere it does nothing.
@@ -276,9 +286,11 @@ rebuild_fsd=0
 fsd_features="http"
 fsd_features_given=0
 zip=0
+app_features=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --debug) profile=debug ;;
+    --cuda) cuda_only_off_mac; app_features=(--features cuda) ;;
     --rebuild-fsd) rebuild_fsd=1 ;;
     --fsd-features)
       [ $# -ge 2 ] || { echo "--fsd-features needs a list, as --fsd-features http,grpc" >&2; exit 2; }
@@ -319,9 +331,9 @@ fi
 
 echo "Ferry: building ($profile)..."
 if [ "$profile" = release ]; then
-  (cd "$app_dir" && cargo build --release)
+  (cd "$app_dir" && cargo build --release ${app_features[@]+"${app_features[@]}"})
 else
-  (cd "$app_dir" && cargo build)
+  (cd "$app_dir" && cargo build ${app_features[@]+"${app_features[@]}"})
 fi
 out="$app_dir/target/$profile"
 bundle="$out/bundle"
@@ -1255,9 +1267,11 @@ rebuild_fsd=0
 config=""
 watch="$root"
 folders=()
+app_features=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) release=1; shift ;;
+    --cuda) cuda_only_off_mac; app_features=(--features cuda); shift ;;
     --web) with_page=1; shift ;;
     --rebuild-fsd) rebuild_fsd=1; shift ;;
     --clean) clean=1; shift ;;
@@ -1328,9 +1342,9 @@ fi
 echo "==> Ferry"
 cd "$root/crates/ferry-ui"
 if [ "$release" = 1 ]; then
-  cargo run --release -- ${folders[@]+"${folders[@]}"}
+  cargo run --release ${app_features[@]+"${app_features[@]}"} -- ${folders[@]+"${folders[@]}"}
 else
-  cargo run -- ${folders[@]+"${folders[@]}"}
+  cargo run ${app_features[@]+"${app_features[@]}"} -- ${folders[@]+"${folders[@]}"}
 fi
 )
 

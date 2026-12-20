@@ -33,6 +33,11 @@ libav = []
 # and mirrored copies that the perceptual hash misses. The model is downloaded when asked for,
 # never bundled. On macOS it runs on the GPU with Metal.
 ai = ["dep:candle-core", "dep:candle-nn", "dep:half"]
+# The `ai` model on an NVIDIA GPU too, on Windows and Linux (`similar::dino::device`), else the
+# CPU. Building needs NVIDIA's CUDA toolkit (nvcc), and candle links CUDA's libraries in (the
+# driver's, cuBLAS, cuRAND, NVRTC), so the program starts only where the driver and those
+# libraries are: a build for NVIDIA computers only, off everywhere.
+cuda = ["ai", "candle-core/cuda", "candle-nn/cuda"]
 # What other crates' tests use: `db::testdb`, a sample SQLite database.
 test-support = ["dep:tempfile"]
 

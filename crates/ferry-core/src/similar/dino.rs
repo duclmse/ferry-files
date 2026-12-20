@@ -228,10 +228,15 @@ pub fn pixels(rgb: &[u8], side: usize) -> Vec<f32> {
     out
 }
 
-/// The device the model runs on: the Mac's GPU with Metal when there is one, else the CPU.
+/// The device the model runs on: the Mac's GPU with Metal, or with the `cuda` feature the first
+/// NVIDIA GPU, else the CPU.
 pub fn device() -> Device {
     #[cfg(target_os = "macos")]
     if let Ok(d) = Device::new_metal(0) {
+        return d;
+    }
+    #[cfg(feature = "cuda")]
+    if let Ok(d) = Device::new_cuda(0) {
         return d;
     }
     Device::Cpu

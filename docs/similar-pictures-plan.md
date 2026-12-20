@@ -430,6 +430,21 @@ the model cards; none of them has been measured on our machines.
 
 ---
 
+## As built: CUDA
+
+- The model ran on the CPU off the Mac: candle 0.11 has Metal and CUDA, no Vulkan or
+  WGPU, so AMD and Intel GPUs on Windows and Linux stay on the CPU.
+- The `cuda` feature (ferry-core, ferry-ui; `ferry.sh build --cuda`, `ferry.ps1 build
+  -Cuda`) adds candle's CUDA backend, and `dino::device` takes the first NVIDIA GPU
+  after Metal. Off by default: candle compiles its kernels with `nvcc`, and links
+  the CUDA libraries (cudarc's `dynamic-linking`), so a build with it needs the
+  CUDA toolkit and starts only where NVIDIA's driver and CUDA's libraries
+  (cuBLAS, cuRAND, NVRTC) are; the bundle doesn't carry them.
+- _Not yet built or run:_ there is no NVIDIA GPU or CUDA toolkit on the Mac it was
+  written on. To check on one: `cargo test -p ferry-core --features cuda` and the
+  ignored AI test with `FERRY_AI_MODEL`, then `similar_bench --ai small` for the
+  time a picture.
+
 ## Stage 3: confirming a match is one photo
 
 Stage 2 also groups two photos of one thing taken a moment apart, or two renders

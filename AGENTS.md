@@ -63,7 +63,10 @@ off in ferry-core), and so is `libav`, ffmpeg's libraries in the app, and `grpc`
 Ferry server reached through fsd's gRPC API (`servers/fsd_grpc.rs`, its client built
 from `crates/fs-protocol/proto/fs.proto` with a bundled protoc), which also changes
 that computer's files; its REST connection (`fsd_remote.rs`) only reads them. Keep both
-ways building without warnings.
+ways building without warnings. `cuda` (off in both) runs the `ai` feature's model on an NVIDIA
+GPU on Windows and Linux (`scripts/ferry.sh build --cuda`, `run --cuda`); it needs NVIDIA's
+CUDA toolkit to build, and its libraries and NVIDIA's driver to start, so it's a build for those computers only,
+and it can't be built on a Mac (CI doesn't build it).
 
 `scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
 
