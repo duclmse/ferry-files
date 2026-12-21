@@ -22,6 +22,17 @@ os="$(uname -s)"
 ext=""
 case "$os" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
 
+# cudarc (candle's CUDA bindings) knows CUDA's versions up to its own release's newest and stops a
+# build with a newer toolkit. A newer 13.x keeps 13's interface, so it gets the newest 13 bindings
+# cudarc has (13.4 in 0.19.10: raise it with cudarc). CUDARC_CUDA_VERSION set by hand stays.
+if [ -z "${CUDARC_CUDA_VERSION:-}" ] && command -v nvcc > /dev/null 2>&1; then
+  cuda_minor="$(nvcc --version 2>/dev/null | sed -nE 's/.*release 13\.([0-9]+).*/\1/p' | head -1)"
+  if [ -n "$cuda_minor" ] && [ "$cuda_minor" -gt 4 ]; then
+    echo "==> CUDA 13.$cuda_minor: built with cudarc's CUDA 13.4 bindings (CUDARC_CUDA_VERSION=13040)"
+    export CUDARC_CUDA_VERSION=13040
+  fi
+fi
+
 usage() { sed -n '2,16p' "$here/ferry.sh" | sed 's/^# \{0,1\}//'; }
 
 usage_build() {
@@ -1109,12 +1120,36 @@ fs_cli() {
   fs=("$root/target/debug/fs$ext" --config "$config")
 }
 
-# A key's value as the running fsd has it, without quotes; empty when no fsd answers.
-value() {
-  "${fs[@]}" config get "$1" 2>/dev/null | head -1 | sed -E 's/  \(default\)$//; s/^"(.*)"$/\1/'
+# A key's value in the config file, else fsd's default (config.rs): for an fsd that is a system
+# service, which shows its config over IPC only to an administrator.
+file_value() {
+  local section="" name="$1" found
+  case "$1" in *.*) section="${1%%.*}" name="${1#*.}" ;; esac
+  found="$(awk -v s="$section" -v n="$name" '
+    /^[ \t]*\[/ { t = $0; gsub(/^[ \t]*\[|\].*$/, "", t); gsub(/^[ \t]+|[ \t]+$/, "", t); here = (t == s); next }
+    (here || s == "") && $0 ~ "^[ \t]*" n "[ \t]*=" {
+      v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]*#.*$/, "", v); gsub(/^["\x27]|["\x27][ \t]*$/, "", v); print v; exit
+    }' "$config")"
+  if [ -n "$found" ]; then echo "$found"; return; fi
+  case "$1" in
+    api.rest_bind) echo 127.0.0.1 ;;
+    api.rest_port) echo 7700 ;;
+    api.rest_enabled) echo true ;;
+  esac
 }
 
-running() { [ -n "$(value data_dir)" ]; }
+# A key's value as the running fsd has it, without quotes; empty when no fsd answers.
+value() {
+  local out
+  if out="$("${fs[@]}" config get "$1" 2>/dev/null)" && [ -n "$out" ]; then
+    echo "$out" | head -1 | sed -E 's/  \(default\)$//; s/^"(.*)"$/\1/'
+  elif running; then
+    file_value "$1"
+  fi
+}
+
+# Whether an fsd answers on the config's socket. `fs info`, as any user may ask a service it.
+running() { "${fs[@]}" info >/dev/null 2>&1; }
 
 # What fs says when the fsd on this config speaks another protocol (an older service, say), which
 # `running` can't tell from none; empty otherwise. A new fsd started beside it would stop at once.
@@ -1325,7 +1360,8 @@ if [ "$rebuild_fsd" = 1 ]; then
   # Stopped before the build, as Windows can't replace a program that runs.
   if running; then restart_built_fsd "$fsd"; fi
   if running; then
-    echo "another fsd runs on this config: stop it, or leave --config out" >&2
+    echo "another fsd runs on $config: stop it, or leave --config out." >&2
+    echo "If that file is another fsd's settings (Ferry Service's, say), delete it, and run writes a new one." >&2
     exit 1
   fi
   echo "fsd: building it into target/debug..."

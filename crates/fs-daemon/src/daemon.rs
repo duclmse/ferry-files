@@ -66,7 +66,9 @@ pub(crate) fn instance_mutex_name(data_dir: &std::path::Path) -> String {
 mod win_guard {
     use super::AppError;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, E_ACCESSDENIED, HANDLE,
+    };
     use windows::Win32::System::Threading::CreateMutexW;
 
     pub struct InstanceGuard(HANDLE);
@@ -89,15 +91,28 @@ mod win_guard {
             .chain(std::iter::once(0))
             .collect();
         unsafe {
-            let handle = CreateMutexW(None, true, PCWSTR(name.as_ptr()))
-                .map_err(|e| AppError::Config(format!("CreateMutexW: {e}")))?;
+            let running = || {
+                AppError::Config(format!(
+                    "fs daemon is already running for {}",
+                    data_dir.display()
+                ))
+            };
+            // Denied: another account's fsd holds it, as Ferry's service (SYSTEM) does for a
+            // user's fsd started on the service's config.
+            let handle = CreateMutexW(None, true, PCWSTR(name.as_ptr())).map_err(|e| {
+                if e.code() == E_ACCESSDENIED {
+                    AppError::Config(format!(
+                        "fs daemon is already running for {}, as another account (a service?)",
+                        data_dir.display()
+                    ))
+                } else {
+                    AppError::Config(format!("CreateMutexW: {e}"))
+                }
+            })?;
             // A valid handle with ERROR_ALREADY_EXISTS means another instance owns the mutex.
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 let _ = CloseHandle(handle);
-                return Err(AppError::Config(format!(
-                    "fs daemon is already running for {}",
-                    data_dir.display()
-                )));
+                return Err(running());
             }
             Ok(InstanceGuard(handle))
         }

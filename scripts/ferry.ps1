@@ -14,6 +14,34 @@ $root = Split-Path -Parent $PSScriptRoot
 $libs = Join-Path $root 'libs'
 $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
 
+# cudarc (candle's CUDA bindings) knows CUDA's versions up to its own release's newest and stops a
+# build with a newer toolkit. A newer 13.x keeps 13's interface, so it gets the newest 13 bindings
+# cudarc has (13.4 in 0.19.10: raise it with cudarc). CUDARC_CUDA_VERSION set by hand stays.
+if (-not $env:CUDARC_CUDA_VERSION -and (Get-Command nvcc -ErrorAction SilentlyContinue)) {
+    $nvcc = (& nvcc --version 2>$null) -join "`n"
+    if ($nvcc -match 'release 13\.(\d+)' -and [int]$Matches[1] -gt 4) {
+        Write-Host "==> CUDA 13.$($Matches[1]): built with cudarc's CUDA 13.4 bindings (CUDARC_CUDA_VERSION=13040)"
+        $env:CUDARC_CUDA_VERSION = '13040'
+    }
+}
+
+# nvcc compiles candle's kernels with Visual Studio's C++ compiler, which a plain prompt doesn't
+# have on its PATH: its environment is taken from the newest Visual Studio with it (vswhere).
+if ((Get-Command nvcc -ErrorAction SilentlyContinue) -and
+    -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $vs = if (Test-Path $vswhere) {
+        & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    }
+    if ($vs) {
+        $arch = if ($arm) { 'arm64' } else { 'x64' }
+        Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+        Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$arch -host_arch=$arch" | Out-Null
+    } else {
+        Write-Warning "CUDA builds need Visual Studio's C++ build tools (cl.exe), and none were found. FERRY_FSD_CUDA=0 builds fsd without CUDA."
+    }
+}
+
 # ── Help ──────────────────────────────────────────────────────────────────────
 
 $Usage = @{
@@ -812,17 +840,40 @@ $listens
     $script:Fs = Join-Path $root "target\debug\fs.exe"
 }
 
+# fsd's defaults for the keys Get-Value may have to read from the file (config.rs).
+$FileDefaults = @{ 'api.rest_bind' = '127.0.0.1'; 'api.rest_port' = '7700'; 'api.rest_enabled' = 'true' }
+
+# A key's value in the config file, else fsd's default: for an fsd that is a system service, which
+# shows its config over IPC only to an elevated administrator.
+function Get-FileValue([string]$key) {
+    $section, $name = if ($key -match '^(\w+)\.(\w+)$') { $Matches[1], $Matches[2] } else { '', $key }
+    $in = $section -eq ''
+    foreach ($line in Get-Content $script:Config) {
+        if ($line -match '^\s*\[([^\]]+)\]') { $in = $Matches[1].Trim() -eq $section; continue }
+        if ($in -and $line -match "^\s*$name\s*=\s*([^#]*)") { return $Matches[1].Trim().Trim('"', "'") }
+    }
+    return $FileDefaults[$key]
+}
+
 # A key's value as the running fsd has it, without quotes; $null when no fsd answers.
 function Get-Value([string]$key) {
     # Windows PowerShell makes errors of a program's stderr, which 'Stop' would throw
     $ErrorActionPreference = 'Continue'
     $out = & $script:Fs --config $script:Config config get $key 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
+    if ($LASTEXITCODE -ne 0 -or -not $out) {
+        if (Test-Running) { return Get-FileValue $key }
+        return $null
+    }
     $line = @($out)[0] -replace '  \(default\)$', ''
     return $line.Trim('"')
 }
 
-function Test-Running { [bool](Get-Value "data_dir") }
+# Whether an fsd answers on the config's pipe. `fs info`, as any user may ask a service it.
+function Test-Running {
+    $ErrorActionPreference = 'Continue'
+    & $script:Fs --config $script:Config info *> $null
+    return $LASTEXITCODE -eq 0
+}
 
 # What fs says when the fsd on this config speaks another protocol (an older service, say), which
 # Test-Running can't tell from none; $null otherwise. A new fsd started beside it would stop at once.
@@ -998,7 +1049,8 @@ function Run-App([string[]]$list) {
         }
         if ($dev) {
             if (Test-Running) { Restart-BuiltFsd $fsd }
-            if (Test-Running) { throw "another fsd runs on this config: stop it, or leave -Config out" }
+            if (Test-Running) { throw ("another fsd runs on $($script:Config): stop it, or leave -Config out. " +
+                "If that file is another fsd's settings (Ferry Service's, say), delete it, and run writes a new one.") }
             Write-Host "fsd: building it into target\debug..."
             Push-Location $root
             try { Invoke-Checked 'Building fsd' { cargo build -p fs-daemon --bin fsd } } finally { Pop-Location }
