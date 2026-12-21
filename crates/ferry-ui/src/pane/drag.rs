@@ -133,14 +133,18 @@ pub fn folder_dragging(cx: &App) -> bool {
 }
 
 /// The dragged items' view, marking whether they are folders, all of them.
-pub(in crate::pane) fn start_drag(d: &Dragged, cx: &mut App) -> Entity<Dragged> {
+pub(in crate::pane) fn start_drag(
+    d: &Dragged,
+    at: Point<Pixels>,
+    cx: &mut App,
+) -> Entity<crate::widgets::NearPointer> {
     let folder = d.all_folders();
     cx.set_global(FolderDrag(folder));
     crate::drag_out::started(d, cx);
     if folder {
         cx.refresh_windows();
     }
-    cx.new(|_| d.clone())
+    crate::widgets::near_pointer(d.clone(), at, cx)
 }
 
 impl Render for Dragged {

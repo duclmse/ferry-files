@@ -799,7 +799,7 @@ impl Render for DbView {
                                                                         d.bg(t.selected)
                                                                     })
                                                                     .map(|d| match field {
-                                                                        Some(f) => d.child(f),
+                                                                        Some(f) => d.h_full().flex().child(crate::text_field::in_row(f)),
                                                                         None => d.child(v.clone()),
                                                                     })
                                                                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev, window, cx| {

@@ -418,6 +418,16 @@ fn write_config(config: &Path) -> Result<(), String> {
         .map_err(|e| format!("Can't write {}: {e}", config.display()))
 }
 
+/// `plain`, as a sentence of its own: with a full stop at its end.
+fn said(e: String) -> String {
+    let p = plain(e);
+    if p.ends_with(['.', '!', '?']) {
+        p
+    } else {
+        format!("{p}.")
+    }
+}
+
 /// The last thing fsd said, without the name of its command in front.
 fn plain(said: String) -> String {
     let last = said.lines().last().unwrap_or_default().trim();
@@ -1269,8 +1279,14 @@ pub fn install() -> Result<FsdStatus, String> {
             config.to_string_lossy().into_owned(),
             "install-service".to_string(),
         ];
-        crate::platform::run_for_service(&exe, &args)
-            .map_err(|e| format!("Couldn't install Ferry Service: {}", plain(e)))?;
+        crate::platform::run_for_service(&exe, &args).map_err(|e| {
+            format!(
+                "Couldn't install Ferry Service: {} It ran {} with the settings in {}.",
+                said(e),
+                exe.display(),
+                config.display()
+            )
+        })?;
         Ok(status())
     }
 }
@@ -1293,8 +1309,15 @@ pub fn uninstall() -> Result<FsdStatus, String> {
                 exe_name()
             )
         })?;
-        crate::platform::run_for_service(&exe, &["uninstall-service".to_string()])
-            .map_err(|e| format!("Couldn't remove Ferry Service: {}", plain(e)))?;
+        crate::platform::run_for_service(&exe, &["uninstall-service".to_string()]).map_err(
+            |e| {
+                format!(
+                    "Couldn't remove Ferry Service: {} It ran {}.",
+                    said(e),
+                    exe.display()
+                )
+            },
+        )?;
         Ok(status())
     }
 }
@@ -1321,7 +1344,11 @@ pub fn restart() -> Result<FsdStatus, String> {
         if e.contains("unrecognized subcommand") {
             "This Ferry Service can't restart itself. Install it again instead.".to_string()
         } else {
-            format!("Couldn't restart Ferry Service: {}", plain(e))
+            format!(
+                "Couldn't restart Ferry Service: {} It ran {}.",
+                said(e),
+                exe.display()
+            )
         }
     })?;
     Ok(status())

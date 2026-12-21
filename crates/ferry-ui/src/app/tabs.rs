@@ -556,8 +556,8 @@ impl Ferry {
                         )
                     })
                     // Dragged along the strip, or to another side.
-                    .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
-                        start_drag(d, cx)
+                    .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, at, _, cx| {
+                        start_drag(d, at, cx)
                     })
                     // The line is on the edge the tab will land at: a border on that side
                     // only, with the padding there cut by as much, so the name stays put.
@@ -878,8 +878,12 @@ pub(super) struct TabDrag(pub bool);
 
 impl gpui::Global for TabDrag {}
 
-fn start_drag(d: &DraggedTab, cx: &mut gpui::App) -> Entity<DraggedTab> {
+fn start_drag(
+    d: &DraggedTab,
+    at: gpui::Point<gpui::Pixels>,
+    cx: &mut gpui::App,
+) -> Entity<crate::widgets::NearPointer> {
     cx.set_global(TabDrag(true));
     cx.refresh_windows();
-    cx.new(|_| d.clone())
+    crate::widgets::near_pointer(d.clone(), at, cx)
 }

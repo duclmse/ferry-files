@@ -45,7 +45,11 @@ impl Browse {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let field = cx.new(|cx| TextField::new(text, chosen, cx));
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(text, chosen, cx);
+            f.set_in_row();
+            f
+        });
         let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(n) => this.edit_done(n.trim().to_string(), cx),
             FieldEvent::Cancel => {
@@ -224,9 +228,9 @@ impl Browse {
                 .items_center()
                 .gap_2()
                 .px_2()
-                .py_0p5()
+                .h(gpui::px(crate::theme::size::row()))
                 .child(icon(i, t.accent))
-                .child(div().flex_1().min_w_0().child(e.field.clone())),
+                .child(crate::text_field::in_row(e.field.clone())),
         )
     }
 

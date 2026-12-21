@@ -72,7 +72,9 @@ impl SettingsView {
                     .id(SharedString::from(format!("side-row-{key}")))
                     .border_t_2()
                     .border_color(gpui::transparent_black())
-                    .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+                    .on_drag(drag, |d: &SectionDrag, at, _, cx| {
+                        crate::widgets::near_pointer(d.clone(), at, cx)
+                    })
                     // Dropped here, it goes before this one.
                     .drag_over::<SectionDrag>(|s, _, _, cx| s.border_color(theme(cx).accent))
                     .on_drop(cx.listener(move |this, d: &SectionDrag, _, cx| {

@@ -114,7 +114,7 @@ impl Pane {
                         .rounded(crate::theme::size::r8())
                         .bg(t.selected)
                         .child(icon(i, t.accent))
-                        .child(f),
+                        .child(crate::text_field::in_row(f)),
                 )
             })
             .child(
@@ -182,7 +182,7 @@ impl Pane {
         // draws a rectangle to select with (`band`); elsewhere by the whole row.
         let hug = self.view == View::List && renaming.is_none();
         let name: gpui::AnyElement = match renaming {
-            Some(f) => div().flex_1().child(f).into_any_element(),
+            Some(f) => crate::text_field::in_row(f).into_any_element(),
             None if hug => {
                 let tail = super::strip::name_parts(&e.name, e.dir)
                     .1
@@ -238,8 +238,8 @@ impl Pane {
                 }))
             })
             .when(hug, |d| {
-                d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                    super::drag::start_drag(d, cx)
+                d.on_drag(self.dragged(i), |d: &Dragged, at, _, cx| {
+                    super::drag::start_drag(d, at, cx)
                 })
                 .drags_out()
             });
@@ -396,8 +396,8 @@ impl Pane {
                 )
             })
             .when(!hug, |d| {
-                d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                    super::drag::start_drag(d, cx)
+                d.on_drag(self.dragged(i), |d: &Dragged, at, _, cx| {
+                    super::drag::start_drag(d, at, cx)
                 })
                 .drags_out()
             })

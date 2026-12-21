@@ -101,11 +101,8 @@ impl Ferry {
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(match renaming {
                 // Pressing in the field places the caret; it doesn't open the folder.
-                Some(f) => div()
-                    .flex_1()
-                    .min_w_0()
+                Some(f) => crate::text_field::in_row(f)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(f)
                     .into_any_element(),
                 None => match badge.take() {
                     Some(b) => badged(div().child(name), b).into_any_element(),

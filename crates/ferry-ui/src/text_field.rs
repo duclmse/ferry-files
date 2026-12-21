@@ -187,6 +187,9 @@ pub struct TextField {
     placeholder: SharedString,
     /// Drawn without its own box, inside one its owner draws (with buttons in it).
     bare: bool,
+    /// In a row (a new folder's name, a rename): as tall as what holds it (`in_row`), with no
+    /// room above and below its text.
+    snug: bool,
     /// The left button went down in the field and is still down: moving selects.
     dragging: bool,
     /// The word a double click selected: dragging on from it goes by words.
@@ -224,6 +227,7 @@ impl TextField {
             saved: None,
             placeholder: SharedString::default(),
             bare: false,
+            snug: false,
             dragging: false,
             word_drag: None,
         }
@@ -242,6 +246,12 @@ impl TextField {
     /// Drawn without its own edge and background, for a box its owner draws around it.
     pub fn set_bare(&mut self) {
         self.bare = true;
+    }
+
+    /// For a row: as tall as what holds it, which `in_row` makes the row's height less a thin
+    /// edge, so the box fits inside the row rather than over its edges.
+    pub fn set_in_row(&mut self) {
+        self.snug = true;
     }
 
     /// Whether it has the keyboard.
@@ -802,8 +812,13 @@ impl Render for TextField {
             .flex()
             .flex_row()
             .overflow_hidden()
-            .px_2()
-            .py_1()
+            .map(|d| {
+                if self.snug {
+                    d.h_full().px_1p5().items_center()
+                } else {
+                    d.px_2().py_1()
+                }
+            })
             .when(!self.bare, |d| {
                 d.bg(t.bg)
                     .border_1()
@@ -813,6 +828,12 @@ impl Render for TextField {
             .child(Line { field: cx.entity() })
             .when(self.masked, |d| d.items_center().child(self.eye(cx)))
     }
+}
+
+/// A field made with `set_in_row` in a row of a fixed height: it takes the room the row's
+/// other parts leave, its whole height but a thin edge above and below.
+pub fn in_row(field: Entity<TextField>) -> gpui::Div {
+    div().flex_1().min_w_0().h_full().py(px(2.)).child(field)
 }
 
 /// The field's text, caret and selection, drawn by hand so the system's text input knows where
@@ -1171,6 +1192,52 @@ pub(crate) fn composing_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A field in a row (a new folder's name) as tall as the row but a thin edge, in a compact
+    /// row and a roomy one, rather than taller than the row.
+    #[gpui::test]
+    fn a_field_in_a_row_fits_inside_it(cx: &mut gpui::TestAppContext) {
+        struct Row(Entity<TextField>, f32);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().text_sm().child(
+                    div()
+                        .debug_selector(|| "row".into())
+                        .h(px(self.1))
+                        .flex()
+                        .items_center()
+                        .child(in_row(self.0.clone()).debug_selector(|| "slot".into())),
+                )
+            }
+        }
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ))
+        });
+        for h in [26., 32.] {
+            let (_, cx) = cx.add_window_view(|_, cx| {
+                let f = cx.new(|cx| {
+                    let mut f = TextField::new("New folder", 0..10, cx);
+                    f.set_in_row();
+                    f
+                });
+                Row(f, h)
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let row = cx.debug_bounds("row").unwrap();
+            let slot = cx.debug_bounds("slot").unwrap();
+            assert_eq!(row.size.height, px(h));
+            assert_eq!(slot.origin.y, row.origin.y);
+            assert_eq!(
+                slot.size.height,
+                px(h),
+                "the slot is the row, with 2 px inside it"
+            );
+        }
+    }
 
     #[gpui::test]
     fn a_password_is_dots_until_its_button_shows_it(cx: &mut gpui::TestAppContext) {

@@ -101,6 +101,7 @@ impl DbView {
         }
         let field = cx.new(|cx| {
             let mut f = TextField::new(&text, chosen, cx);
+            f.set_in_row();
             f.set_hint(match &naming {
                 Naming::NewScript(_) => "Script name, then Enter",
                 Naming::NewFolder(_) => "Folder name, then Enter",
@@ -691,7 +692,7 @@ impl DbView {
             let shown = self.script.as_ref().is_some_and(|s| s.path == e.path);
             let group: SharedString = format!("db-script-row-{id}").into();
             let label: gpui::AnyElement = match renaming {
-                Some(f) => f.into_any_element(),
+                Some(f) => crate::text_field::in_row(f).into_any_element(),
                 None => e.name.clone().into_any_element(),
             };
             let (p1, p2, p3, p4) = (path.clone(), path.clone(), path.clone(), path.clone());

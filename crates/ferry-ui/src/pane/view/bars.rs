@@ -242,8 +242,8 @@ impl Pane {
                             .on_drag(ColResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                     )
                     .id(SharedString::from(format!("col-{key}")))
-                    .on_drag(DraggedCol(key, label), |d: &DraggedCol, _, _, cx| {
-                        cx.new(|_| d.clone())
+                    .on_drag(DraggedCol(key, label), |d: &DraggedCol, at, _, cx| {
+                        crate::widgets::near_pointer(d.clone(), at, cx)
                     })
                     .drag_over::<DraggedCol>(move |s, _, _, cx| {
                         s.border_l_2().border_color(theme(cx).accent)

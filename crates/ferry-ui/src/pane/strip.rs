@@ -556,8 +556,8 @@ impl Pane {
                                         paths: vec![path.clone()],
                                         folders: false,
                                     };
-                                    row.on_drag(d, |d: &Dragged, _, _, cx| {
-                                        super::drag::start_drag(d, cx)
+                                    row.on_drag(d, |d: &Dragged, at, _, cx| {
+                                        super::drag::start_drag(d, at, cx)
                                     })
                                     .drags_out()
                                     .on_mouse_down(
@@ -976,7 +976,9 @@ fn col_drag(
             cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenTab(tab.clone()))),
         )
     })
-    .on_drag(d, |d: &Dragged, _, _, cx| super::drag::start_drag(d, cx))
+    .on_drag(d, |d: &Dragged, at, _, cx| {
+        super::drag::start_drag(d, at, cx)
+    })
     .drags_out()
     .when(dir, |r| {
         r.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))

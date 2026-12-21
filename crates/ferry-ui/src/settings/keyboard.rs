@@ -57,7 +57,11 @@ impl SettingsView {
             return;
         };
         let text = keys::context_of(&prefs(cx), c);
-        let field = cx.new(|cx| TextField::new(&text, 0..text.len(), cx));
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(&text, 0..text.len(), cx);
+            f.set_in_row();
+            f
+        });
         let sub = cx.subscribe(&field, move |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(w) => this.set_context(id, w.trim().to_string(), cx),
             FieldEvent::Cancel => {
@@ -533,7 +537,7 @@ impl SettingsView {
                             .font_family(code.clone())
                             .text_xs();
                         match editing {
-                            Some(field) => cell.child(field).into_any_element(),
+                            Some(field) => cell.flex().child(crate::text_field::in_row(field)).into_any_element(),
                             None => {
                                 let tip: SharedString =
                                     format!("{ctx}\n\nClick to change where its keys work").into();

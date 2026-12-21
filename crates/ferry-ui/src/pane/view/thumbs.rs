@@ -489,7 +489,7 @@ impl Pane {
                     .flex()
                     .items_center()
                     .text_xs()
-                    .child(f),
+                    .child(crate::text_field::in_row(f).h(px(TILE_LINE + 8.))),
                 None => div()
                     .w_full()
                     .px_0p5()
@@ -519,8 +519,8 @@ impl Pane {
                     cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenTab(path.clone()))),
                 )
             })
-            .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                crate::pane::drag::start_drag(d, cx)
+            .on_drag(self.dragged(i), |d: &Dragged, at, _, cx| {
+                crate::pane::drag::start_drag(d, at, cx)
             })
             .drags_out()
             .when(e_dir, |d| {

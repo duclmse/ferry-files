@@ -309,7 +309,7 @@ impl Ferry {
             })
             .on_drag(
                 DraggedSection(key, title),
-                |d: &DraggedSection, _, _, cx| cx.new(|_| d.clone()),
+                |d: &DraggedSection, at, _, cx| crate::widgets::near_pointer(d.clone(), at, cx),
             )
             .drag_over::<DraggedSection>(move |s, _, _, cx| {
                 s.border_t_2().border_color(theme(cx).accent)
@@ -700,8 +700,8 @@ impl Ferry {
             .mx(px(SIDE_MX))
             .child(row.mx(px(0.)))
             .children(bar)
-            .on_drag(DraggedRow(list, i, name), |d: &DraggedRow, _, _, cx| {
-                cx.new(|_| d.clone())
+            .on_drag(DraggedRow(list, i, name), |d: &DraggedRow, at, _, cx| {
+                crate::widgets::near_pointer(d.clone(), at, cx)
             });
         Self::drops_at(
             el,

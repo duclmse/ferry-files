@@ -38,8 +38,9 @@ impl Ferry {
                         .gap_2()
                         .pl(side_pl(1))
                         .pr_2()
+                        .h(px(crate::theme::size::row()))
                         .child(icon(Icon::Columns, t.muted))
-                        .child(div().flex_1().min_w_0().child(f.clone())),
+                        .child(crate::text_field::in_row(f.clone())),
                 );
                 continue;
             }

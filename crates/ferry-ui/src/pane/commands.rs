@@ -203,7 +203,11 @@ impl Pane {
             return;
         }
         let name = "New folder";
-        let field = cx.new(|cx| TextField::new(name, 0..name.len(), cx));
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(name, 0..name.len(), cx);
+            f.set_in_row();
+            f
+        });
         self.start_edit(Edit::NewFolder(field), window, cx);
     }
 
@@ -217,7 +221,11 @@ impl Pane {
             return;
         }
         let name = "notes.txt";
-        let field = cx.new(|cx| TextField::new(name, 0..5, cx));
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(name, 0..5, cx);
+            f.set_in_row();
+            f
+        });
         self.start_edit(Edit::NewFile(field), window, cx);
     }
 
@@ -278,7 +286,11 @@ impl Pane {
             Some(i) if e.dir => e.name.len().max(i),
             Some(i) => i,
         };
-        let field = cx.new(|cx| TextField::new(&e.name, 0..stem, cx));
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(&e.name, 0..stem, cx);
+            f.set_in_row();
+            f
+        });
         self.start_edit(Edit::Rename(e.path.clone(), field), window, cx);
     }
 

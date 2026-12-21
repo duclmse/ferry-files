@@ -195,7 +195,11 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         use crate::text_field::{FieldEvent, TextField};
-        let f = cx.new(|cx| TextField::new(&name, 0..name.len(), cx));
+        let f = cx.new(|cx| {
+            let mut f = TextField::new(&name, 0..name.len(), cx);
+            f.set_in_row();
+            f
+        });
         let old = name.clone();
         let sub = cx.subscribe_in(&f, window, move |this, _, ev: &FieldEvent, window, cx| {
             match ev {

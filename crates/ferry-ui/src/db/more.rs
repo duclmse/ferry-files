@@ -185,7 +185,11 @@ impl DbView {
             .map(|v| v.to_string())
             .unwrap_or_default();
         let now = if now == "NULL" { String::new() } else { now };
-        let f = cx.new(|cx| TextField::new(&now, 0..now.len(), cx));
+        let f = cx.new(|cx| {
+            let mut f = TextField::new(&now, 0..now.len(), cx);
+            f.set_in_row();
+            f
+        });
         let sub = cx.subscribe(&f, move |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(v) => {
                 this.editing = None;

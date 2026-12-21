@@ -1318,13 +1318,13 @@ impl Pane {
                     d.child(icon(if open { Icon::Down } else { Icon::Right }, t.muted))
                 }))
                 .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
-                    Some((_, f)) => d.child(div().flex_1().min_w_0().child(f.clone())),
+                    Some((_, f)) => d.child(crate::text_field::in_row(f.clone())),
                     None => d.child(div().flex_1().min_w_0().truncate().child(e.name.clone())),
                 })
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                 // Dragged as a pane's items are, and a folder takes what's dropped on it.
-                .on_drag(dragged, |d: &Dragged, _, _, cx| {
-                    super::drag::start_drag(d, cx)
+                .on_drag(dragged, |d: &Dragged, at, _, cx| {
+                    super::drag::start_drag(d, at, cx)
                 })
                 .drags_out()
                 .when(e.dir, |d| {
@@ -1451,7 +1451,14 @@ impl Pane {
                         .px_1()
                         .pb_2()
                         // A new file's or folder's name, typed in the top folder.
-                        .children(adding.map(|f| div().pl(px(22.)).pr_2().py_0p5().child(f)))
+                        .children(adding.map(|f| {
+                            div()
+                                .h(px(24.))
+                                .flex()
+                                .pl(px(22.))
+                                .pr_2()
+                                .child(crate::text_field::in_row(f))
+                        }))
                         .children(rows)
                         // Dropped elsewhere in the tree: into its top folder.
                         .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
