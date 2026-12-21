@@ -411,6 +411,8 @@ pub struct Pane {
     typing: Option<(Entity<TextField>, Vec<Subscription>)>,
     /// The list under the path field, and what it's read from.
     path_ui: pathbar::PathUi,
+    /// The subfolders listed from a path bar arrow, to go to one.
+    sub_list: Option<pathbar::SubList>,
     /// About how wide the folder's path may be, set as the pane is drawn.
     bar_room: f32,
     /// The path buttons' width when last drawn (0 before they are).
@@ -715,6 +717,7 @@ impl Pane {
             space_of: String::new(),
             typing: None,
             path_ui: Default::default(),
+            sub_list: None,
             bar_room: 400.,
             crumb_room: Default::default(),
             thumbs: thumbcache::Cache::new(THUMBS_KEPT),

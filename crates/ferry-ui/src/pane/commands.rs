@@ -862,6 +862,7 @@ impl Pane {
             | self.col_menu.take().is_some()
             | self.tree_menu.take().is_some()
             | self.narrow_menu.take().is_some()
+            | self.sub_list.take().is_some()
         {
             cx.notify();
             return;

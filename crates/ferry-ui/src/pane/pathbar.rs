@@ -2,6 +2,8 @@
 //! subfolders of the typed folder listed to choose from.
 
 use super::*;
+use crate::scrollbar::{Scrollbars, WheelOnAxis};
+use gpui::{ElementId, Rgba};
 
 /// How many matching folders the list under the field shows.
 const MAX_SHOWN: usize = 12;
@@ -33,6 +35,16 @@ pub(super) fn searchable(text: &str, pc: bool) -> bool {
         && t != "."
         && t != ".."
 }
+
+/// The subfolders of a folder in the path, listed from the arrow after it to go to one.
+pub(in crate::pane) struct SubList {
+    /// The folder, and its subfolders' names in name order (none while being read).
+    pub(in crate::pane) dir: String,
+    pub(in crate::pane) names: Option<Vec<String>>,
+}
+
+/// The widest a subfolder's name is in the list from a path bar arrow; longer ones end in "…".
+const SUB_LIST_WIDTH: f32 = 200.;
 
 /// What a typed path turned out to be.
 enum Typed {
@@ -483,6 +495,13 @@ impl Pane {
             })
             .collect();
         let n = all.len();
+        // The folder each arrow lists the subfolders of (the one before it), and the name of
+        // the one after it, ticked in the list.
+        let before: Vec<String> = all.iter().map(|(_, p)| p.clone()).collect();
+        let after: Vec<Option<String>> = all
+            .iter()
+            .map(|(name, p)| (name != "…").then(|| p.rsplit('/').next().unwrap_or("").to_string()))
+            .collect();
         div()
             .id("crumbs")
             .relative()
@@ -533,7 +552,9 @@ impl Pane {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .when(i > 0, |d| d.child(icon(Icon::Right, t.disabled)))
+                    .when(i > 0, |d| {
+                        d.child(self.crumb_arrow(i, &before[i - 1], after[i].clone(), cx))
+                    })
                     .child(
                         div()
                             .id(("crumb", i))
@@ -576,6 +597,180 @@ impl Pane {
                             ),
                     )
             }))
+    }
+
+    /// The arrow before the path button `i`: a click lists the subfolders of `dir`, the
+    /// folder before it, to go to one (`next`, the one after it, ticked).
+    fn crumb_arrow(
+        &self,
+        i: usize,
+        dir: &str,
+        next: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = theme(cx);
+        let open = self.sub_list.as_ref().filter(|l| l.dir == dir);
+        let list = open.map(|l| self.sub_list_view(l, next, cx));
+        let dir = dir.to_string();
+        div()
+            .id(("crumb-arrow", i))
+            .debug_selector(move || format!("crumb-arrow-{i}"))
+            .relative()
+            .h(px(crate::theme::size::CTL_XS))
+            .flex()
+            .items_center()
+            .rounded(crate::theme::size::r4())
+            .cursor(gpui::CursorStyle::PointingHand)
+            .when(open.is_some(), |d| d.bg(t.hover_strong))
+            .hover(|s| s.bg(t.hover_strong))
+            .child(icon(
+                if open.is_some() {
+                    Icon::Down
+                } else {
+                    Icon::Right
+                },
+                if open.is_some() { t.text } else { t.disabled },
+            ))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_sub_list(dir.clone(), cx)))
+            .children(list)
+    }
+
+    /// Lists the subfolders of `dir` under its arrow, or closes the list when it's open.
+    pub(in crate::pane) fn toggle_sub_list(&mut self, dir: String, cx: &mut Context<Self>) {
+        if self.sub_list.as_ref().is_some_and(|l| l.dir == dir) {
+            self.sub_list = None;
+            cx.notify();
+            return;
+        }
+        self.sub_list = Some(SubList {
+            dir: dir.clone(),
+            names: None,
+        });
+        let dev = self.dev.clone();
+        cx.spawn(async move |this, cx| {
+            let read = {
+                let dir = dir.clone();
+                cx.background_executor()
+                    .spawn(async move { folder::read_with(&dev, &dir, true) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                let Some(l) = this.sub_list.as_mut().filter(|l| l.dir == dir) else {
+                    return;
+                };
+                // A folder that can't be read has none to offer.
+                let mut names: Vec<String> = read
+                    .map(|es| es.into_iter().filter(|e| e.dir).map(|e| e.name).collect())
+                    .unwrap_or_default();
+                names.sort_by(|a, b| ferry_core::device::name_order(a, b));
+                l.names = Some(names);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The list of a folder's subfolders under its arrow: scrolls when long, each name at most
+    /// `SUB_LIST_WIDTH` wide.
+    fn sub_list_view(
+        &self,
+        l: &SubList,
+        next: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = theme(cx);
+        let row = |id: ElementId, ic: Icon, color: Rgba, name: String| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .h(px(crate::theme::size::CTL_MD))
+                .rounded(crate::theme::size::r8())
+                .text_color(color)
+                .child(icon(ic, t.muted))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(SUB_LIST_WIDTH))
+                        .truncate()
+                        .child(name),
+                )
+        };
+        let rows: Vec<gpui::AnyElement> = match &l.names {
+            None => vec![row(
+                "sub-list-wait".into(),
+                Icon::Blank,
+                t.muted,
+                "Reading…".into(),
+            )
+            .into_any_element()],
+            Some(names) if names.is_empty() => vec![row(
+                "sub-list-none".into(),
+                Icon::Blank,
+                t.muted,
+                "No folders in it".into(),
+            )
+            .into_any_element()],
+            Some(names) => names
+                .iter()
+                .enumerate()
+                .map(|(k, name)| {
+                    let on = next.as_deref() == Some(name.as_str());
+                    let to = join(&l.dir, name);
+                    let src = self.src.clone();
+                    row(("sub-list", k).into(), Icon::Folder, t.text, name.clone())
+                        .debug_selector(move || format!("sub-list-{k}"))
+                        .when(on, |d| d.bg(t.selected))
+                        .hover(|s| s.bg(t.hover_strong))
+                        .tooltip({
+                            let tip = name.clone();
+                            move |_, cx| crate::widgets::Tip::view(tip.clone().into(), cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.sub_list = None;
+                            this.open_place(&src, to.clone(), cx);
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .collect(),
+        };
+        div().absolute().top(gpui::relative(1.)).left_0().child(
+            deferred(
+                gpui::anchored().snap_to_window().child(
+                    div()
+                        .id("sub-list")
+                        .debug_selector(|| "sub-list".into())
+                        .mt_1()
+                        .p_1()
+                        .flex()
+                        .flex_col()
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .wheel_on_axis()
+                        .bg(t.overlay)
+                        .rounded(crate::theme::size::r8())
+                        .shadow(t.floating())
+                        .occlude()
+                        .cursor(gpui::CursorStyle::Arrow)
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.sub_list = None;
+                            cx.notify();
+                        }))
+                        .children(rows)
+                        .scrollbars(),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     /// A Search tab's place in the path bar: what it searched for and where, not the folder

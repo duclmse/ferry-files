@@ -936,3 +936,72 @@ fn a_drive_listed_shows_its_space(cx: &mut gpui::TestAppContext) {
         );
     });
 }
+
+/// The arrow after a folder in the path bar lists its subfolders, in a list that scrolls, with
+/// long names cut short; picking one goes there.
+#[gpui::test]
+fn an_arrow_in_the_path_lists_the_subfolders(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-arrow-{}", std::process::id()));
+    let long = "a folder with a name much too long to fit in the list beside the others".repeat(2);
+    for i in 0..40 {
+        std::fs::create_dir_all(dir.join(format!("sub{i:02}"))).unwrap();
+    }
+    std::fs::create_dir_all(dir.join(&long)).unwrap();
+    std::fs::write(dir.join("a file.txt"), "not a folder").unwrap();
+    let top = ferry_core::platform::app_path(&dir);
+    let path = format!("{top}/sub05");
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(700.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    draw(cx);
+    // The last arrow is the one before "sub05": it lists the folder above.
+    let id = |i: usize| -> &'static str { Box::leak(format!("crumb-arrow-{i}").into_boxed_str()) };
+    let last = (1..64)
+        .take_while(|&i| cx.debug_bounds(id(i)).is_some())
+        .last()
+        .unwrap();
+    let arrow = cx.debug_bounds(id(last)).unwrap();
+    cx.simulate_click(arrow.center(), gpui::Modifiers::none());
+    draw(cx);
+    let names = pane.read_with(cx, |p, _| p.sub_list.as_ref().unwrap().names.clone());
+    let names = names.unwrap();
+    assert_eq!(names.len(), 41, "the folders alone");
+    assert_eq!(names[0], long, "in name order");
+    let list = cx.debug_bounds("sub-list").unwrap();
+    assert!(list.size.height <= gpui::px(360.), "it scrolls: {list:?}");
+    let row = cx.debug_bounds("sub-list-0").unwrap();
+    assert!(
+        row.size.width < gpui::px(260.),
+        "the long name is cut short: {row:?}"
+    );
+    // Picking one goes there, and the list closes.
+    let pick = cx.debug_bounds("sub-list-2").unwrap();
+    cx.simulate_click(pick.center(), gpui::Modifiers::none());
+    draw(cx);
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.path, format!("{top}/sub01"));
+        assert!(p.sub_list.is_none());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
