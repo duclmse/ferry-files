@@ -1,6 +1,7 @@
 //! The sidebar: favourites, the computer's places, disks, devices, servers, workspaces, sync pairs.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 mod devices;
 mod places;
@@ -91,7 +92,8 @@ impl Ferry {
             .bg(t.side)
             .pt_1()
             .pb_2()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .wheel_on_axis();
         // The palette, on the Mac's, the devices' and the servers' headings.
         let search = |id: &'static str, cx: &mut Context<Self>| -> gpui::AnyElement {
             icon_button(

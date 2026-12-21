@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 
 impl BookView {
     pub(super) fn body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -26,6 +27,7 @@ impl BookView {
             .id("book-info")
             .size_full()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .p_4()
             .flex()
             .flex_col()
@@ -318,6 +320,7 @@ impl BookView {
             .w(px(320.))
             .max_h(px(420.))
             .overflow_y_scroll()
+            .wheel_on_axis()
             .children(rows)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.chapter_menu = None;
@@ -644,7 +647,7 @@ impl BookView {
                 div()
                     .id("book-hits")
                     .flex_1()
-                    .overflow_y_scroll()
+                    .overflow_y_scroll().wheel_on_axis()
                     .flex()
                     .flex_col()
                     .children(self.hit_rows(open, cx))

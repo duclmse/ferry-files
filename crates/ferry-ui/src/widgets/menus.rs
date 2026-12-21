@@ -1,6 +1,7 @@
 //! Context menus, their items and submenus, and dropdowns.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 /// A small menu of values under a button, for choosing one of several: the one now chosen is
 /// ticked. It floats at `at` over what's drawn with a lower `priority`; `on_pick` gets the
@@ -43,6 +44,7 @@ pub fn dropdown(
             m.id(id)
                 .max_h(px(420.))
                 .overflow_y_scroll()
+                .wheel_on_axis()
                 .occlude()
                 .on_mouse_down_out(move |_, window, cx| on_close(window, cx)),
         ),

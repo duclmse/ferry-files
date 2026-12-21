@@ -4,7 +4,7 @@
 //! ferry-core's (`dupes`, `similar`).
 
 use crate::icons::Icon;
-use crate::scrollbar::Scrollbars;
+use crate::scrollbar::{Scrollbars, WheelOnAxis};
 use crate::theme::theme;
 use crate::widgets::{check_box, icon, icon_button, word_button};
 use ferry_core::device::{basename, dirname};
@@ -2214,10 +2214,7 @@ impl DupesView {
                     .overflow_x_scroll()
                     // The wheel scrolls the list; a sideways scroll, Shift and the wheel, or the bar
                     // under the tiles scrolls them.
-                    .map(|mut d| {
-                        d.style().restrict_scroll_to_axis = Some(true);
-                        d
-                    })
+                    .wheel_on_axis()
                     .children(g.iter().enumerate().map(|(fi, f)| {
                         let key = (f.at, f.path.clone());
                         let on = self.chosen.contains(&key);

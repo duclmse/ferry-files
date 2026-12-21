@@ -7,6 +7,7 @@
 //! it, named, tested, duplicated or forgotten (with its password).
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 use crate::widgets::check_box;
 use ferry_core::db::{ext, DriverInfo, Ssh};
 use ferry_core::servers::secrets::{self, Place};
@@ -983,6 +984,7 @@ impl Render for ConnectView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .wheel_on_axis()
                     .child(form)
                     .scrollbars(),
             )

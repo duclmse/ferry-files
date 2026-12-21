@@ -341,6 +341,13 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   scrolls itself (the terminal, the hex view) uses `scrollbar::custom` with its
   position in pixels. The bar takes the element's place in the layout, so call
   it last, after every style.
+- **The wheel's axis**: a div that scrolls up and down ends its
+  `.overflow_y_scroll()` with `.wheel_on_axis()`
+  (`use crate::scrollbar::WheelOnAxis`), and `scrollbar::uniform` does it for
+  lists. Else GPUI turns a sideways scroll (a mouse's second wheel, Shift and
+  the wheel) into up and down. A row that scrolls sideways inside a list needs
+  it too, or the wheel moves the row and the list at once. Leave it off only a
+  strip with nothing under it that scrolls (tabs), so the wheel moves it.
 - **A text field** fills its width only in a column: wrap it in
   `div().flex_1().flex().flex_col()` inside a row.
 - **Pictures**: `img(Arc<Image>)` for a file's bytes; `img(Arc<RenderImage>)`

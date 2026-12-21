@@ -1,6 +1,7 @@
 //! The side panels: the chapters, the book's details, and the chapter menu.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 impl EpubPeek {
     /// The chapters, indented as the contents are, the one shown marked.
@@ -10,6 +11,7 @@ impl EpubPeek {
                 .id("epub-chapters")
                 .size_full()
                 .overflow_y_scroll()
+                .wheel_on_axis()
                 .track_scroll(&self.chapters_scroll)
                 .border_r_1()
                 .border_color(t.line)
@@ -70,6 +72,7 @@ impl EpubPeek {
             .id("epub-info")
             .size_full()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .border_r_1()
             .border_color(t.line)
             .px_3()
@@ -120,6 +123,7 @@ impl EpubPeek {
             .max_w(px(420.))
             .max_h(px(420.))
             .overflow_y_scroll()
+            .wheel_on_axis()
             .track_scroll(&self.chapter_menu_scroll)
             .occlude()
             .child(

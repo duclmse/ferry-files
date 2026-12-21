@@ -5,6 +5,7 @@
 use crate::icons::Icon;
 use crate::pane::{Again, Pane, Said};
 use crate::scrollbar::div_with;
+use crate::scrollbar::WheelOnAxis;
 use crate::settings::prefs;
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, word_button};
@@ -518,6 +519,7 @@ impl Render for Notes {
                     .min_h_0()
                     .when(tall.is_some(), |d| d.flex_1())
                     .overflow_y_scroll()
+                    .wheel_on_axis()
                     // Not a column of flex items, which would be squeezed rather than scrolled.
                     .children(live)
                     .children(working)

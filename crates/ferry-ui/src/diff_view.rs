@@ -18,6 +18,7 @@ pub fn bind_keys(cx: &mut App) {
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, icon_toggle};
 use ferry_core::diff::patch::{FilePatch, Patch, Status};
@@ -602,6 +603,7 @@ impl DiffView {
             .border_color(t.line)
             .bg(t.side)
             .overflow_y_scroll()
+            .wheel_on_axis()
             .py_1()
             .children(self.doc.files.iter().enumerate().map(|(f, file)| {
                 let (letter, colour, what) = badge(&file.status, t);

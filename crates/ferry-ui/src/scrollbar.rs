@@ -205,7 +205,7 @@ pub fn uniform(l: UniformList, h: Option<&UniformListScrollHandle>) -> Scrolled 
     let id = Element::id(&l).unwrap_or_else(|| "scrolled".into());
     Scrolled {
         id,
-        body: Some(Body::Uniform(Box::new(l), h.cloned())),
+        body: Some(Body::Uniform(Box::new(l.wheel_on_axis()), h.cloned())),
         across: None,
     }
 }
@@ -241,6 +241,21 @@ pub fn custom(
         across: None,
     }
 }
+
+/// `.wheel_on_axis()`: a wheel or swipe moves what scrolls only along its own axis. GPUI turns a
+/// sideways scroll (a mouse's second wheel, Shift and the wheel, a swipe) into up and down for
+/// what scrolls only up and down, and the reverse: then a list moves when its row scrolls sideways,
+/// and a sideways wheel moves a list it can't move across. A strip that scrolls only sideways and
+/// has nothing that scrolls under it (tabs) may leave it off, so the wheel moves it too.
+/// (GPUI's `restrict_scroll_to_axis` sets the same, on a div with an id only.)
+pub trait WheelOnAxis: gpui::Styled + Sized {
+    fn wheel_on_axis(mut self) -> Self {
+        self.style().restrict_scroll_to_axis = Some(true);
+        self
+    }
+}
+
+impl<T: gpui::Styled> WheelOnAxis for T {}
 
 /// `.scrollbars()`, for a scrolling div or uniform list whose position isn't kept elsewhere.
 pub trait Scrollbars {
@@ -581,4 +596,93 @@ fn drag_to(b: &Shown, source: &Source, pos: Point<Pixels>, grab: Pixels, cx: &mu
         Axis::X => point(max.width * frac, at.y),
     };
     source.set(to, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{uniform, WheelOnAxis};
+    use gpui::{div, prelude::*, px, uniform_list, Context, ScrollHandle, UniformListScrollHandle};
+
+    /// A list and a column that scroll up and down, side by side.
+    struct Both {
+        list: UniformListScrollHandle,
+        column: ScrollHandle,
+    }
+
+    impl Render for Both {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |i: usize| div().h(px(20.)).child(format!("row {i}"));
+            div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .child(
+                    div().w(px(100.)).h_full().child(uniform(
+                        uniform_list("rows", 100, move |r, _, _| r.map(row).collect())
+                            .track_scroll(&self.list)
+                            .size_full(),
+                        Some(&self.list),
+                    )),
+                )
+                .child(super::div_with(
+                    div()
+                        .id("column")
+                        .w(px(100.))
+                        .h_full()
+                        .overflow_y_scroll()
+                        .wheel_on_axis()
+                        .track_scroll(&self.column)
+                        .children((0..100).map(row)),
+                    &self.column,
+                ))
+        }
+    }
+
+    /// A sideways wheel (a mouse's second wheel) moves neither; the wheel moves each.
+    #[gpui::test]
+    fn a_sideways_wheel_moves_no_list_up_or_down(cx: &mut gpui::TestAppContext) {
+        let (list, column) = (UniformListScrollHandle::new(), ScrollHandle::new());
+        let (l, c) = (list.clone(), column.clone());
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ))
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Both { list: l, column: c });
+        cx.simulate_resize(gpui::size(px(200.), px(200.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        };
+        draw(cx);
+        draw(cx);
+        let wheel = |x: f32, y: f32, at: f32, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                source: gpui::ScrollSource::Pointer,
+                position: gpui::point(px(at), px(50.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                modifiers: Default::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+            });
+            draw(cx);
+        };
+        let at = |cx: &mut gpui::VisualTestContext| {
+            let _ = cx;
+            (
+                f32::from(list.0.borrow().base_handle.offset().y),
+                f32::from(column.offset().y),
+            )
+        };
+        wheel(-60., 0., 50., cx);
+        wheel(-60., 0., 150., cx);
+        assert_eq!(at(cx), (0., 0.));
+        wheel(0., -60., 50., cx);
+        wheel(0., -60., 150., cx);
+        let (l, c) = at(cx);
+        assert!(l < -30. && c < -30., "{l} {c}");
+    }
 }

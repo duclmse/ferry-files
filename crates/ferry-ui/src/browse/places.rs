@@ -4,6 +4,7 @@
 use super::{Browse, KNOWN};
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::theme::Theme;
 use crate::widgets::{icon, Tip};
 use ferry_core::device;
@@ -83,7 +84,8 @@ impl Browse {
             .flex()
             .flex_col()
             .gap_0p5()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .wheel_on_axis();
         for (label, path) in &self.places {
             let i = if path == "/" {
                 Icon::Drive

@@ -8,6 +8,7 @@ use crate::books::place;
 use crate::books::Picture;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, toggle_button};
@@ -1003,6 +1004,7 @@ impl Render for EpubPeek {
         // The cover, contents and messages scroll as a page; a chapter is a list of its blocks.
         let page = |d: gpui::Stateful<gpui::Div>| {
             d.overflow_y_scroll()
+                .wheel_on_axis()
                 .track_scroll(&self.scroll)
                 .flex()
                 .flex_col()

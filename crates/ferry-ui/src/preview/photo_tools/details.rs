@@ -1,6 +1,7 @@
 //! The picture's details panel, its histogram, the loupe and the note.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 impl Preview {
     pub(in crate::preview) fn toggle_details(&mut self, cx: &mut Context<Self>) {
@@ -156,6 +157,7 @@ impl Preview {
                 .w(px(PANEL_W))
                 .max_h(px((self.stage.get().1 - 16.).max(120.)))
                 .overflow_y_scroll()
+                .wheel_on_axis()
                 .p_3()
                 .flex()
                 .flex_col()

@@ -4,6 +4,7 @@
 
 use crate::folder::human_size;
 use crate::icons::Icon;
+use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
 use ferry_core::space::{share, Space};
@@ -250,6 +251,7 @@ impl Render for SpaceView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .wheel_on_axis()
                         .px_1()
                         .flex()
                         .flex_col()

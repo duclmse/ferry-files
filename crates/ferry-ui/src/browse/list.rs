@@ -2,6 +2,7 @@
 
 use super::Browse;
 use crate::icons::Icon;
+use crate::scrollbar::WheelOnAxis;
 use crate::split::{self, From, Part};
 use crate::theme::{theme, Theme};
 use crate::widgets::icon;
@@ -276,6 +277,7 @@ impl Browse {
             }),
         )
         .track_scroll(&self.scroll)
+        .wheel_on_axis()
         .size_full()
         .into_any_element()
     }

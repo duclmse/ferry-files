@@ -4,6 +4,7 @@
 use super::*;
 use crate::keys::{self, COMMANDS};
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 
 /// What the Keyboard tab holds: the command whose new key is awaited, and what listens for it.
@@ -421,7 +422,7 @@ impl SettingsView {
                     .flex_1()
                     .min_h_0()
                     .pb_4()
-                    .overflow_y_scroll()
+                    .overflow_y_scroll().wheel_on_axis()
             .when(none, |d| {
                 d.child(
                     div()

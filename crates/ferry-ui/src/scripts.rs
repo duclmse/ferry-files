@@ -5,6 +5,7 @@
 use crate::icons::Icon;
 use crate::script_run::RunOn;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
@@ -305,6 +306,7 @@ impl Render for ScriptsView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .flex()
             .flex_col()
             .gap_2()

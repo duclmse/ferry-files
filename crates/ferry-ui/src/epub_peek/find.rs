@@ -1,6 +1,7 @@
 //! Find in the book: searching every chapter, the marks on the one shown, and the find panel.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 impl EpubPeek {
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,6 +161,7 @@ impl EpubPeek {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .px_1()
             .pb_2()
             .children(hits.into_iter().map(|h| {

@@ -5,6 +5,7 @@
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
@@ -288,6 +289,7 @@ impl Render for WifiView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .wheel_on_axis()
                 .p_4()
                 .max_w(px(640.))
                 .flex()

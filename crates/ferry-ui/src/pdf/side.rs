@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 
 impl PdfView {
     /// A click on a side panel's button: on the one showing, closes the panel; on another, shows
@@ -112,6 +113,7 @@ impl PdfView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .wheel_on_axis()
                     .child(self.info_list(t))
                     .scrollbars(),
             ),
@@ -121,6 +123,7 @@ impl PdfView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .wheel_on_axis()
                     .child(self.search_list(t, cx))
                     .scrollbars(),
             ),
@@ -516,6 +519,7 @@ impl PdfView {
             .max_w(px(420.))
             .max_h(px(420.))
             .overflow_y_scroll()
+            .wheel_on_axis()
             .track_scroll(&self.chapter_menu_scroll)
             .occlude()
             .children(self.outline.iter().enumerate().map(|(k, h)| {

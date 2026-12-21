@@ -3,6 +3,7 @@
 //! changes are allowed (a cell, a new row, deleting one).
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 use crate::split::{self, From, Part};
 use ferry_core::db::{export::Format, Diagram, Edit, Structure};
 
@@ -319,6 +320,7 @@ impl DbView {
             .id("db-structure")
             .size_full()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .p_4()
             .flex()
             .flex_col()
@@ -417,6 +419,7 @@ impl DbView {
             .id("db-diagram")
             .size_full()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .p_4()
             .flex()
             .flex_row()

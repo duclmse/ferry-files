@@ -12,6 +12,7 @@
 use super::{BookView, Mode};
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{menu_box, menu_item, separator};
@@ -1067,6 +1068,7 @@ impl BookView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .wheel_on_axis()
             .py_1()
             .children(
                 rows.into_iter()

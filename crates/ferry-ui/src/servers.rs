@@ -4,6 +4,7 @@
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, word_button};
@@ -602,6 +603,7 @@ impl Render for ServerForm {
             .id("server-form")
             .max_h(px(620.))
             .overflow_y_scroll()
+            .wheel_on_axis()
             .child(
                 div()
                     .flex()

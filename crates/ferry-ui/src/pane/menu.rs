@@ -1,6 +1,7 @@
 //! The context menu.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 impl Pane {
     /// Upload: files picked on the computer are copied into this folder on the device.
@@ -478,7 +479,8 @@ impl Pane {
         let mut sub = menu_box(t)
             .max_h(px(420.))
             .id("script-sub")
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .wheel_on_axis();
         if list.is_empty() {
             sub = sub.child(menu_item(
                 "m-no-scripts",

@@ -1,6 +1,7 @@
 //! The Developer view, in the sidebar's place: the kept database connections and the scripts.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 impl Ferry {
     /// ⌘2, as the activity bar's Developer: shown, or the sidebar hidden when it's what's shown
@@ -44,7 +45,8 @@ impl Ferry {
             .bg(t.side)
             .pt_1()
             .pb_2()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .wheel_on_axis();
 
         // Databases: each kept connection connects on a click; right-clicked, it's changed,
         // copied or forgotten.

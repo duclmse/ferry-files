@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 
 /// The tree's right edge, dragged to make it wider or narrower.
 struct TreeEdge;
@@ -1445,6 +1446,7 @@ impl Pane {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .wheel_on_axis()
                         .px_1()
                         .pb_2()
                         // A new file's or folder's name, typed in the top folder.

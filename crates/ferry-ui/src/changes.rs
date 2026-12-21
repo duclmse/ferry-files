@@ -4,6 +4,7 @@
 
 use crate::folder::ago;
 use crate::icons::Icon;
+use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
 use gpui::{div, prelude::*, px, Context, EventEmitter, Window};
@@ -250,6 +251,7 @@ impl Render for ChangesView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .wheel_on_axis()
                         .px_1()
                         .flex()
                         .flex_col()

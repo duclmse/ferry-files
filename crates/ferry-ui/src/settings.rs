@@ -4,6 +4,7 @@
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::settings::{self, Folder};
@@ -1014,6 +1015,7 @@ impl Render for SettingsView {
                                             .id("settings-body")
                                             .flex_1()
                                             .overflow_y_scroll()
+                                            .wheel_on_axis()
                                             .child(body)
                                             .scrollbars(),
                                     )

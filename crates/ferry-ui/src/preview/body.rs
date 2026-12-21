@@ -1,6 +1,7 @@
 //! What the preview shows under its title, for each kind of file.
 
 use super::*;
+use crate::scrollbar::WheelOnAxis;
 
 impl Preview {
     /// What's shown for the file, with the way back to a ZIP it came from.
@@ -551,6 +552,7 @@ fn font_view(family: &SharedString, t: Theme) -> AnyElement {
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .wheel_on_axis()
         .px_3()
         .py_2()
         .flex()

@@ -3,6 +3,7 @@
 //! a size beside it: typed, or stepped with the arrows beside the number.
 
 use super::{prefs, Prefs, SettingsView};
+use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{size, theme};
 use gpui::{div, prelude::*, px, Context, Entity, Pixels, Point, SharedString, Subscription};
@@ -351,6 +352,7 @@ impl SettingsView {
                         .occlude()
                         .max_h(px(360.))
                         .overflow_y_scroll()
+                        .wheel_on_axis()
                         .children(rows)
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.fonts.menu = None;

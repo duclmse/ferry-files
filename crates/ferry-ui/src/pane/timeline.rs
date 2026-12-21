@@ -7,6 +7,7 @@
 use super::*;
 use crate::diff_view::{DiffDoc, DiffEvent, DiffView};
 use crate::scrollbar::Scrollbars;
+use crate::scrollbar::WheelOnAxis;
 use ferry_core::diff;
 use ferry_core::local_history::{self, Resource};
 
@@ -381,6 +382,7 @@ impl Pane {
                 .id("timeline-rows")
                 .max_h(px(200.))
                 .overflow_y_scroll()
+                .wheel_on_axis()
                 .px_1()
                 .pb_1()
                 .children(rows)
