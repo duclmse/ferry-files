@@ -36,6 +36,9 @@ and finds any file on the computer as you type.
   Explorer) or drag and drop, between any two places: computer, disk, phone or
   server. Copies merge folders, never replace a file, show progress and can be
   cancelled. A file over 4 GB isn't copied to a FAT32 disk.
+- **Drag out** the computer's own files to another app (a browser's upload, File
+  Explorer, Finder) on Windows, macOS and Wayland: they're offered to copy, never
+  to move. A phone's or server's files stay in the window.
 - **Moves are careful**: a move to another disk reads each copy back before
   deleting the original; a move to another device backs the original up first.
 - **Sync** a folder to the other pane: copy what's missing, update what differs,

@@ -3,6 +3,7 @@
 //! folder's `Device`, on a background thread; the window (`app::Ferry`) is told what needs it
 //! (`PaneEvent`): which pane is in use, copies, and changes other panes may show.
 
+use crate::drag_out::DragsOut;
 use crate::file_editor::{FileEditor, FileEvent};
 use crate::folder::{self, Entry, Group, Row, Sort, SortKey};
 use crate::icons::Icon;

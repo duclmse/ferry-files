@@ -36,12 +36,7 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Not into one of the dragged folders, nor into the folder they're already in.
-        if d.src == self.src
-            && d.paths
-                .iter()
-                .any(|p| dir == *p || dir.starts_with(&format!("{p}/")) || dirname(p) == dir)
-        {
+        if d.src == self.src && into_themselves(&d.paths, &dir) {
             return;
         }
         let m = window.modifiers();
@@ -80,6 +75,11 @@ impl Pane {
         if paths.is_empty() {
             return;
         }
+        // Dragged out of Ferry and back: copied as any other files are, but not into the
+        // folder they're in.
+        if crate::drag_out::coming_back() && self.src == "pc" && into_themselves(&paths, &dir) {
+            return;
+        }
         cx.emit(PaneEvent::Drop {
             src: "pc".into(),
             paths,
@@ -87,6 +87,14 @@ impl Pane {
             moving: false,
         });
     }
+}
+
+/// Whether `dir` is one of the folders in `paths`, in one, or the folder they're in: what they
+/// aren't dropped into.
+fn into_themselves(paths: &[String], dir: &str) -> bool {
+    paths
+        .iter()
+        .any(|p| dir == p || dir.starts_with(&format!("{p}/")) || dirname(p) == dir)
 }
 
 /// Items dragged from a pane: what's on the move, and its picture under the pointer.
@@ -128,6 +136,7 @@ pub fn folder_dragging(cx: &App) -> bool {
 pub(in crate::pane) fn start_drag(d: &Dragged, cx: &mut App) -> Entity<Dragged> {
     let folder = d.all_folders();
     cx.set_global(FolderDrag(folder));
+    crate::drag_out::started(d, cx);
     if folder {
         cx.refresh_windows();
     }

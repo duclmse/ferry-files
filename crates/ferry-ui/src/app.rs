@@ -1152,6 +1152,7 @@ impl Render for Ferry {
             // A drag let go anywhere, over its edge or not, keeps the sizes it left.
             .capture_any_mouse_up(|_, window, cx| {
                 cx.set_global(crate::pane::FolderDrag(false));
+                crate::drag_out::ended(cx);
                 if cx.has_active_drag() {
                     window.dispatch_action(Box::new(crate::split::Remember), cx);
                 }
@@ -1168,6 +1169,8 @@ impl Render for Ferry {
             .bg(t.side)
             .text_color(t.text)
             .text_sm()
+            // A pane's items dragged past the window's edge go on to other apps.
+            .child(crate::drag_out::follow())
             .child(self.activity_bar(cx))
             .when(self.sidebar_on, |d| {
                 d.child(

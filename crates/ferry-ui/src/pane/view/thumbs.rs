@@ -522,6 +522,7 @@ impl Pane {
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                 crate::pane::drag::start_drag(d, cx)
             })
+            .drags_out()
             .when(e_dir, |d| {
                 let target = e_path.clone();
                 d.drag_over::<Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))

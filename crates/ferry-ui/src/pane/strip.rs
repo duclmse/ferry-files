@@ -559,6 +559,7 @@ impl Pane {
                                     row.on_drag(d, |d: &Dragged, _, _, cx| {
                                         super::drag::start_drag(d, cx)
                                     })
+                                    .drags_out()
                                     .on_mouse_down(
                                         MouseButton::Right,
                                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -976,6 +977,7 @@ fn col_drag(
         )
     })
     .on_drag(d, |d: &Dragged, _, _, cx| super::drag::start_drag(d, cx))
+    .drags_out()
     .when(dir, |r| {
         r.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
             .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {

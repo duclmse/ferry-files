@@ -1326,6 +1326,7 @@ impl Pane {
                 .on_drag(dragged, |d: &Dragged, _, _, cx| {
                     super::drag::start_drag(d, cx)
                 })
+                .drags_out()
                 .when(e.dir, |d| {
                     let target = e.path.clone();
                     d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))

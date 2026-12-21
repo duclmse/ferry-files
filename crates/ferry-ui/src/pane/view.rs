@@ -241,6 +241,7 @@ impl Pane {
                 d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                     super::drag::start_drag(d, cx)
                 })
+                .drags_out()
             });
         let mark = self.mark_of(e);
         // Under a group's heading (the list or column grouped): set in so each item's icon
@@ -398,6 +399,7 @@ impl Pane {
                 d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                     super::drag::start_drag(d, cx)
                 })
+                .drags_out()
             })
             .when(e_dir, |d| {
                 let target = e_path.clone();

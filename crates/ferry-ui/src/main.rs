@@ -14,6 +14,7 @@ mod browse;
 mod changes;
 mod db;
 mod diff_view;
+mod drag_out;
 mod dupes;
 mod editor;
 mod epub_peek;
