@@ -17,7 +17,14 @@ members = [
 ]
 # The app keeps its own Cargo.lock and target/: GPUI is before 1.0 and pins exact versions
 # (core-foundation, taffy, cocoa), which would hold back the fs crates' and drivers' ones here.
-exclude = ["crates/ferry-ui"]
+exclude = ["crates/ferry-ui", "vendor"]
+
+# candle-core and candle-kernels 0.11.1 with CUDA's libraries loaded when first used (cudarc's
+# `dynamic-loading`, its runtime linked statically) instead of when the program starts, so a
+# `cuda` build starts on a computer without them (vendor/README.md). Only `cuda` builds differ.
+[patch.crates-io]
+candle-core    = { path = "vendor/candle-core" }
+candle-kernels = { path = "vendor/candle-kernels" }
 
 # Used by the fs crates (`{ workspace = true }`).
 [workspace.dependencies]

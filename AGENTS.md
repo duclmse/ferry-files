@@ -67,8 +67,11 @@ from `crates/fs-protocol/proto/fs.proto` with a bundled protoc), which also chan
 that computer's files; its REST connection (`fsd_remote.rs`) only reads them. Keep both
 ways building without warnings. `cuda` (off in both) runs the `ai` feature's model on an NVIDIA
 GPU on Windows and Linux (`scripts/ferry.sh build --cuda`, `run --cuda`); it needs NVIDIA's
-CUDA toolkit to build, and its libraries and NVIDIA's driver to start, so it's a build for those computers only,
-and it can't be built on a Mac (CI doesn't build it).
+CUDA toolkit to build and can't be built on a Mac (CI doesn't build it). A `cuda` build starts
+anywhere: candle comes from `vendor/` (`[patch.crates-io]` in both workspaces, `vendor/README.md`),
+changed to link CUDA's runtime in and load its other libraries when the model first runs, and
+`dino::device` uses the CPU where NVIDIA's driver or one of those libraries is missing. Keep that
+patch when moving to another candle.
 
 `scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
 

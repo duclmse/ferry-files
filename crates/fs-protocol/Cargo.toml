@@ -22,6 +22,9 @@ fast_image_resize = { version = "5.5", features = ["image"], optional = true }
 # pictures' vectors where they are. The same versions as ferry-core's, for the same numbers.
 candle-core = { version = "0.11.1", optional = true }
 candle-nn   = { version = "0.11.1", optional = true }
+# `cuda`: the same cudarc candle-core uses, to look for CUDA's libraries before opening the GPU
+# (`pictures::dino::device`); `dynamic-loading` is what `vendor/candle-core` asks for too.
+cudarc      = { version = "0.19.10", optional = true, default-features = false, features = ["std", "driver", "cublas", "cublaslt", "curand", "nvrtc", "cuda-version-from-build-system", "dynamic-loading"] }
 half        = { version = "2", optional = true }
 sha2        = { version = "0.11", optional = true }
 
@@ -33,8 +36,10 @@ candle-nn   = { version = "0.11.1", optional = true, features = ["metal"] }
 [features]
 pictures = ["dep:image", "dep:jpeg-decoder", "dep:fast_image_resize"]
 ai       = ["pictures", "dep:candle-core", "dep:candle-nn", "dep:half", "dep:sha2"]
-# The model on an NVIDIA GPU: needs CUDA's toolkit to build (ferry-core's `cuda`).
-cuda     = ["ai", "candle-core/cuda", "candle-nn/cuda"]
+# The model on an NVIDIA GPU: needs CUDA's toolkit to build (ferry-core's `cuda`). CUDA's
+# libraries are loaded when the model first runs, so the program starts without them; without
+# them, or without a GPU, the model runs on the CPU.
+cuda     = ["ai", "candle-core/cuda", "candle-nn/cuda", "dep:cudarc"]
 
 [dev-dependencies]
 serde_json = { workspace = true }

@@ -521,12 +521,23 @@ pictures the panel deletes are dropped from both, so they aren't reported as cha
   WGPU, so AMD and Intel GPUs on Windows and Linux stay on the CPU.
 - The `cuda` feature (ferry-core, ferry-ui; `ferry.sh build --cuda`, `ferry.ps1 build
   -Cuda`) adds candle's CUDA backend, and `dino::device` takes the first NVIDIA GPU
-  after Metal. Off by default: candle compiles its kernels with `nvcc`, and links
-  the CUDA libraries (cudarc's `dynamic-linking`), so a build with it needs the
-  CUDA toolkit and starts only where NVIDIA's driver and CUDA's libraries
-  (cuBLAS, cuRAND, NVRTC) are; the bundle doesn't carry them.
+  after Metal. Off by default: candle compiles its kernels with `nvcc`, so a build
+  with it needs the CUDA toolkit.
+- It starts where CUDA isn't. candle-core 0.11 asks cudarc for `dynamic-linking`,
+  which links the driver's library, cuBLAS, cuBLASLt, cuRAND and NVRTC into the
+  program, so it wouldn't start without them. candle-kernels links `libcudart` the
+  same way. `vendor/` has both crates (`[patch.crates-io]` in the root and in
+  ferry-ui), with cudarc's `dynamic-loading` instead, which opens each library when
+  first used, and CUDA's runtime linked statically (`cudart_static`). The bundle
+  carries no CUDA library.
+- A library cudarc can't find panics when first called. `dino::device` asks cudarc
+  for each one first (`is_culib_present`) and takes the CPU if any is missing; then
+  it opens the GPU inside `catch_unwind`, for a library that lacks a function. Without a
+  GPU, `Device::new_cuda` fails and it's the CPU too.
 - _Not yet built or run:_ there is no NVIDIA GPU or CUDA toolkit on the Mac it was
-  written on. To check on one: `cargo test -p ferry-core --features cuda` and the
+  written on, so neither the patched link nor the CPU fallback has run. To check on
+  one: build with `--cuda`, run it where CUDA isn't installed (it should start and
+  find similar pictures on the CPU), then `cargo test -p ferry-core --features cuda` and the
   ignored AI test with `FERRY_AI_MODEL`, then `similar_bench --ai small` for the
   time a picture.
 

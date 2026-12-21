@@ -18,7 +18,7 @@ ipc     = []
 # gRPC's PictureHashes makes Find similar pictures' AI vectors too (DINOv2 on candle, Metal on
 # macOS), with the model's file in data_dir/models. Off by default: candle is a long build.
 ai      = ["grpc", "fs-protocol/ai"]
-# The model on an NVIDIA GPU: needs CUDA's toolkit to build, and its libraries to start.
+# The model on an NVIDIA GPU, else the CPU: needs CUDA's toolkit to build, not to start.
 cuda    = ["ai", "fs-protocol/cuda"]
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
 os-login = ["dep:base64", "dep:libloading", "dep:libc"]

@@ -42,7 +42,7 @@ links to libs\, which take no more disk. When Ferry Service runs the bundle's fe
 fsd changed, it's stopped, given the new one and started again (Windows asks for an administrator).
   -Debug             debug build
   -Cuda              Find similar pictures' AI model on an NVIDIA GPU: needs NVIDIA's CUDA toolkit
-                     to build, and the app then needs its libraries and NVIDIA's driver to start
+                     to build; where CUDA or the GPU is missing, the model runs on the CPU
   -RebuildFsd        rebuild libs\fsd (always a release build, also with -Debug) even if it's up to date
   -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
   -FsdFeatures LIST  fsd's features besides ipc (default http, and cuda where it builds; http,grpc;

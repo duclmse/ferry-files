@@ -27,8 +27,8 @@ grpc = ["ferry-core/grpc"]
 # Find similar pictures with an AI model too (DINOv2 run by candle, on Metal on macOS), once
 # it's downloaded in Settings > Media.
 ai = ["ferry-core/ai"]
-# That model on an NVIDIA GPU on Windows and Linux. Off: it needs NVIDIA's CUDA toolkit to build
-# and NVIDIA's driver and CUDA libraries to start (ferry-core's `cuda`). `scripts/ferry.sh build --cuda`.
+# That model on an NVIDIA GPU on Windows and Linux, else the CPU. Off: it needs NVIDIA's CUDA
+# toolkit to build (ferry-core's `cuda`). `scripts/ferry.sh build --cuda`.
 cuda = ["ai", "ferry-core/cuda"]
 
 [build-dependencies]
@@ -108,6 +108,11 @@ resvg = { version = "0.45", default-features = false }
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]
+
+# The root workspace's candle with CUDA's libraries loaded when first used (vendor/README.md).
+[patch.crates-io]
+candle-core    = { path = "../../vendor/candle-core" }
+candle-kernels = { path = "../../vendor/candle-kernels" }
 
 # A debug build optimises every dependency (GPUI, ferry-core and what they use), as the root
 # workspace does; only this crate is left as it is, to debug. Unoptimised, a photo of a few dozen MB

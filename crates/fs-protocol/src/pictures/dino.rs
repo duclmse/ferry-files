@@ -236,15 +236,58 @@ pub fn device() -> Device {
         return d;
     }
     #[cfg(feature = "cuda")]
-    if let Ok(d) = Device::new_cuda(0) {
+    if let Some(d) = cuda() {
         return d;
     }
     Device::Cpu
 }
 
+/// CUDA's libraries the model uses, as candle-core's `cuda` feature names them for cudarc.
+pub const CUDA_LIBRARIES: [&str; 5] = ["driver", "cublas", "cublasLt", "curand", "nvrtc"];
+
+/// Those of `CUDA_LIBRARIES` that `present` says this computer lacks.
+pub fn cuda_missing(present: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    CUDA_LIBRARIES.into_iter().filter(|l| !present(l)).collect()
+}
+
+/// The first NVIDIA GPU, or `None` where the driver or one of CUDA's libraries is missing.
+///
+/// cudarc loads the libraries when first used (`dynamic-loading`, patched into candle-core in
+/// `vendor/`), so a program built with CUDA starts without them; but a call into one that is
+/// missing panics, so every one is looked for before the GPU is opened.
+#[cfg(feature = "cuda")]
+fn cuda() -> Option<Device> {
+    // SAFETY: each only opens its library with libloading, which runs the library's
+    // initialisers: the libraries named are NVIDIA's own.
+    let missing = cuda_missing(|l| unsafe {
+        match l {
+            "driver" => cudarc::driver::sys::is_culib_present(),
+            "cublas" => cudarc::cublas::sys::is_culib_present(),
+            "cublasLt" => cudarc::cublaslt::sys::is_culib_present(),
+            "curand" => cudarc::curand::sys::is_culib_present(),
+            "nvrtc" => cudarc::nvrtc::sys::is_culib_present(),
+            _ => false,
+        }
+    });
+    if !missing.is_empty() {
+        return None;
+    }
+    // A library of another CUDA version can still lack a function, which panics too.
+    std::panic::catch_unwind(|| Device::new_cuda(0).ok())
+        .ok()
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_one_of_cudas_libraries_the_model_keeps_to_the_cpu() {
+        assert!(cuda_missing(|_| true).is_empty());
+        assert_eq!(cuda_missing(|l| l != "cublasLt"), ["cublasLt"]);
+        assert_eq!(cuda_missing(|_| false), CUDA_LIBRARIES);
+    }
 
     #[test]
     fn cubic_weights_add_to_one_and_hit_the_samples() {
