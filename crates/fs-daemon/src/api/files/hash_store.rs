@@ -454,6 +454,8 @@ impl HashStore {
                 }
             }
         }
+        // Counted on Unix only, where a moved file is found by its inode.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut followed = 0;
         if !gone.is_empty() {
             #[cfg(unix)]
