@@ -14,12 +14,20 @@ fn main() -> Result<()> {
     // Build for PTX
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let ptx_path = out_dir.join("ptx.rs");
+    let is_target_msvc = env::var("TARGET").is_ok_and(|t| t.contains("msvc"));
+    // Ferry: CUDA 13.5's headers (CCCL) stop at MSVC's traditional preprocessor.
+    let msvc_args: &[&str] = if is_target_msvc {
+        &["-Xcompiler", "/Zc:preprocessor"]
+    } else {
+        &[]
+    };
     let bindings = KernelBuilder::new()
         .source_dir("src") // Scan src/ for .cu files
         .exclude(&["moe_*.cu", "mmvq_gguf.cu", "mmq_*.cu"]) // Exclude statically compiled kernels from ptx build
         .arg("--expt-relaxed-constexpr")
         .arg("-std=c++17")
         .arg("-O3")
+        .args(msvc_args.iter().copied())
         .build_ptx()?;
 
     bindings.write(&ptx_path)?;
@@ -49,7 +57,8 @@ fn main() -> Result<()> {
         .source_files(moe_sources)
         .arg("--expt-relaxed-constexpr")
         .arg("-std=c++17")
-        .arg("-O3");
+        .arg("-O3")
+        .args(msvc_args.iter().copied());
 
     // Disable bf16 WMMA kernels on GPUs older than sm_80 (Ampere).
     // bf16 WMMA fragments require compute capability >= 8.0.
@@ -60,12 +69,8 @@ fn main() -> Result<()> {
         moe_builder = moe_builder.arg("-DNO_BF16_KERNEL");
     }
 
-    let mut is_target_msvc = false;
-    if let Ok(target) = std::env::var("TARGET") {
-        if target.contains("msvc") {
-            is_target_msvc = true;
-            moe_builder = moe_builder.arg("-D_USE_MATH_DEFINES");
-        }
+    if is_target_msvc {
+        moe_builder = moe_builder.arg("-D_USE_MATH_DEFINES");
     }
 
     if !is_target_msvc {

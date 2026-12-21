@@ -250,7 +250,8 @@ pub fn cuda_missing(present: impl Fn(&str) -> bool) -> Vec<&'static str> {
     CUDA_LIBRARIES.into_iter().filter(|l| !present(l)).collect()
 }
 
-/// The first NVIDIA GPU, or `None` where the driver or one of CUDA's libraries is missing.
+/// The first NVIDIA GPU, or `None` where the driver or one of CUDA's libraries is missing, or the
+/// driver is too old to run the kernels.
 ///
 /// cudarc loads the libraries when first used (`dynamic-loading`, patched into candle-core in
 /// `vendor/`), so a program built with CUDA starts without them; but a call into one that is
@@ -272,10 +273,18 @@ fn cuda() -> Option<Device> {
     if !missing.is_empty() {
         return None;
     }
-    // A library of another CUDA version can still lack a function, which panics too.
-    std::panic::catch_unwind(|| Device::new_cuda(0).ok())
-        .ok()
-        .flatten()
+    // A library of another CUDA version can still lack a function, which panics too. And a
+    // driver older than the toolkit fsd was built with opens the GPU but can't run candle's
+    // kernels (CUDA_ERROR_UNSUPPORTED_PTX_VERSION): one small one is run first.
+    std::panic::catch_unwind(|| {
+        let d = Device::new_cuda(0).ok()?;
+        let runs = candle_core::Tensor::ones(4, candle_core::DType::F32, &d)
+            .and_then(|t| t.affine(2.0, 1.0))
+            .and_then(|t| t.to_vec1::<f32>());
+        runs.ok().map(|_| d)
+    })
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]

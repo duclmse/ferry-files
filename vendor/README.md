@@ -10,7 +10,9 @@ runs the AI model on the CPU there (`fs_protocol::pictures::dino::device`):
   starts.
 - `candle-kernels/build.rs`: CUDA's runtime is linked statically (`cudart_static`, with `dl`,
   `rt` and `pthread` off Windows) instead of `libcudart`. It finds the driver when first used.
+  With MSVC, nvcc passes `/Zc:preprocessor` to `cl.exe`: CUDA 13.5's headers refuse its older
+  preprocessor.
 
 Builds without `cuda` compile the same code as the crates.io release. To move to a new candle,
 copy its two crates here from `~/.cargo/registry/src` (and the `.crate` of candle-kernels, which
-only a `cuda` build downloads) and make the two changes again.
+only a `cuda` build downloads) and make the changes again.
