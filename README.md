@@ -78,7 +78,8 @@ large files 1.16 s (`cp -R`: 1.75 s).
 - **Books**: read, check and edit EPUBs; the editor changes only what
   you edit and keeps every other byte.
 - **Scripts**: Lua 5.4 on the files picked, books (EPUB), databases and searches included, writing only through the app
-  ([docs/scripting.md](docs/scripting.md)).
+  ([docs/scripting.md](docs/scripting.md); every function in
+  [docs/scripting-api.md](docs/scripting-api.md)).
 
 Press ? for every keyboard shortcut.
 
