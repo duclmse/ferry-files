@@ -208,6 +208,13 @@ pub enum PaneEvent {
     ReplaceOlder(Vec<String>),
     /// Rename these together; the folder's names, and what to put in Find.
     RenameMany(Vec<Entry>, Vec<String>, String),
+    /// Folder `from` renamed to the name of folder `into` beside it: move what it holds
+    /// (`paths`) into that one, then remove it.
+    Combine {
+        from: String,
+        into: String,
+        paths: Vec<String>,
+    },
     /// Items dropped here: copy (or move) `paths` on `src` into `to_dir` on this pane's device.
     Drop {
         src: String,

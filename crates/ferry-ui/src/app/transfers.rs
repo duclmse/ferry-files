@@ -19,7 +19,8 @@ impl Ferry {
     }
 
     /// A copy or move; with `replace`, files already there are written over (backed up first);
-    /// with `resume` (Retry), files already there with the same size count as done.
+    /// with `resume` (Retry), files already there with the same size count as done. Otherwise,
+    /// files whose names are taken where they go are asked about first (`clash_ask`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn transfer_with(
         &mut self,
@@ -32,6 +33,54 @@ impl Ferry {
         resume: bool,
         cx: &mut Context<Self>,
     ) {
+        let go = Go {
+            src,
+            paths,
+            into,
+            moving,
+            replace,
+            resume,
+            choices: None,
+            then_remove: None,
+        };
+        self.transfer_go(go, to, cx)
+    }
+
+    /// Moves what's in folder `from` into folder `into` on the pane's device, then removes `from`
+    /// once it's empty: a folder renamed to the name of one beside it, combined with it.
+    pub(super) fn combine(
+        &mut self,
+        from: String,
+        into: String,
+        paths: Vec<String>,
+        to: Entity<Pane>,
+        cx: &mut Context<Self>,
+    ) {
+        let src = to.read(cx).src.clone();
+        let go = Go {
+            src: src.clone(),
+            paths,
+            into: Some((src, into)),
+            moving: true,
+            replace: false,
+            resume: false,
+            choices: None,
+            then_remove: Some(from),
+        };
+        self.transfer_go(go, to, cx)
+    }
+
+    fn transfer_go(&mut self, go: Go, to: Entity<Pane>, cx: &mut Context<Self>) {
+        let Go {
+            src,
+            paths,
+            into,
+            moving,
+            replace,
+            resume,
+            choices,
+            then_remove,
+        } = go;
         let (to_src, to_dir, to_label) = {
             let t = to.read(cx);
             match into {
@@ -73,6 +122,82 @@ impl Ferry {
             });
             return;
         }
+        // Names taken where they go: asked about first, then it starts again with the answers.
+        let Some(choices) = choices.or((replace || resume).then(Default::default)) else {
+            // Counted as started (a cut is used up), whatever's answered.
+            self.next_job += 1;
+            let me = cx.entity().downgrade();
+            let (a2, b2, paths2, to_dir2) = (a.clone(), b.clone(), paths.clone(), to_dir.clone());
+            let checked = cx.background_executor().spawn(async move {
+                let stop = AtomicBool::new(false);
+                transfer::clashes(&a2, &b2, same, &paths2, &to_dir2, &stop)
+            });
+            let go = Go {
+                src,
+                paths,
+                into: Some((to_src, to_dir.clone())),
+                moving,
+                replace,
+                resume,
+                choices: None,
+                then_remove,
+            };
+            cx.spawn(async move |_, cx| {
+                let found = checked.await.unwrap_or_default();
+                cx.update(|cx| {
+                    if found.is_empty() {
+                        let _ = me.update(cx, |this, cx| {
+                            this.transfer_go(
+                                Go {
+                                    choices: Some(Default::default()),
+                                    ..go
+                                },
+                                to,
+                                cx,
+                            )
+                        });
+                        return;
+                    }
+                    let n = found.len();
+                    let title = format!(
+                        "{} already {} in {}",
+                        if n == 1 {
+                            format!("“{}”", found[0].from.name)
+                        } else {
+                            format!("{n} files with these names")
+                        },
+                        if n == 1 { "is" } else { "are" },
+                        basename(&to_dir)
+                    );
+                    let verb = if go.moving { "Move" } else { "Copy" };
+                    let go = std::cell::RefCell::new(Some(go));
+                    crate::clash_ask::ask(
+                        title,
+                        verb,
+                        found,
+                        move |choices, _, cx| {
+                            let Some(go) = go.borrow_mut().take() else {
+                                return;
+                            };
+                            let to = to.clone();
+                            let _ = me.update(cx, |this, cx| {
+                                this.transfer_go(
+                                    Go {
+                                        choices: Some(choices),
+                                        ..go
+                                    },
+                                    to,
+                                    cx,
+                                )
+                            });
+                        },
+                        cx,
+                    );
+                })
+            })
+            .detach();
+            return;
+        };
         let id = self.next_job;
         self.next_job += 1;
         let progress = Arc::new(Mutex::new(None));
@@ -122,11 +247,29 @@ impl Ferry {
                 .background_executor()
                 .spawn(async move {
                     crate::player::settle(held);
-                    transfer::run_transfer(&a, &b, same, id, &paths, &to_dir2, opts, &stop, |p| {
-                        if let Ok(mut slot) = progress.lock() {
-                            *slot = Some(p);
+                    let done = transfer::run_transfer_choosing(
+                        &a,
+                        &b,
+                        same,
+                        id,
+                        &paths,
+                        &to_dir2,
+                        opts,
+                        &choices,
+                        &stop,
+                        |p| {
+                            if let Ok(mut slot) = progress.lock() {
+                                *slot = Some(p);
+                            }
+                        },
+                    );
+                    // Folders combined: the one renamed goes once all it held has moved.
+                    if let (Ok(r), Some(dir)) = (&done, &then_remove) {
+                        if !r.cancelled && a.listdir(dir).is_ok_and(|k| k.is_empty()) {
+                            let _ = a.remove(dir);
                         }
-                    })
+                    }
+                    done
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -651,6 +794,20 @@ pub(super) fn pace_words(speed: f64, left: u64) -> String {
         _ => format!("about {} h {} min left", secs / 3600, (secs % 3600) / 60),
     };
     format!("{per}, {when}")
+}
+
+/// A copy or move to start: what goes where, how, and what was chosen for the names taken
+/// there (None: not asked yet).
+struct Go {
+    src: String,
+    paths: Vec<String>,
+    into: Option<(String, String)>,
+    moving: bool,
+    replace: bool,
+    resume: bool,
+    choices: Option<transfer::Choices>,
+    /// A folder to remove once it's empty, after its contents moved (folders combined).
+    then_remove: Option<String>,
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ mod batch;
 mod books;
 mod browse;
 mod changes;
+mod clash_ask;
 mod db;
 mod diff_view;
 mod drag_out;

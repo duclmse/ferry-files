@@ -79,6 +79,9 @@ impl Ferry {
             PaneEvent::RunScript { path, trial, at } => {
                 self.open_scripts_in(path.clone().map(|p| (p, *trial)), at.clone(), cx);
             }
+            PaneEvent::Combine { from, into, paths } => {
+                self.combine(from.clone(), into.clone(), paths.clone(), pane.clone(), cx);
+            }
             PaneEvent::Drop {
                 src,
                 paths,

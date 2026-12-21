@@ -30,6 +30,8 @@ pub struct TransferReport {
     pub removed: u32,
     /// Items moved whole in one step, on one of the computer's disks (not counted in `copied`).
     pub moved: u32,
+    /// Files left where they were, as chosen, because their names were taken (`Choice::Skip`).
+    pub left: u32,
     /// What the transfer made at the target's top level that wasn't there before (a file, or a
     /// folder with everything in it): what undoing the copy removes, or the move moves back.
     pub made: Vec<String>,
@@ -251,6 +253,132 @@ pub fn run_transfer(
     stop: &std::sync::atomic::AtomicBool,
     emit: impl Fn(Progress),
 ) -> Result<TransferReport, String> {
+    run_transfer_choosing(
+        a,
+        b,
+        same,
+        job,
+        paths,
+        to_dir,
+        opts,
+        &Choices::new(),
+        stop,
+        emit,
+    )
+}
+
+/// What's done with a file whose name is taken where it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// The one coming goes over the one there, which is backed up first.
+    Replace,
+    /// Both stay: the one coming takes a free name beside it ("name (2).ext").
+    KeepBoth,
+    /// It isn't copied or moved, and the one there stays.
+    Skip,
+}
+
+/// The choice for each file whose name is taken, by the path it comes from. A file not in it is
+/// skipped (or replaced, with `Opts::replace`), as before.
+pub type Choices = std::collections::HashMap<String, Choice>;
+
+/// A file going where a file of its name already is: the two, to compare and choose from.
+#[derive(Clone, Debug)]
+pub struct Clash {
+    /// The one coming.
+    pub from: device::Entry,
+    /// The one there.
+    pub there: device::Entry,
+}
+
+/// The files `paths` would put where a file of the same name already is, in folders that are
+/// merged too: only the folders already there are looked into, so a copy into new places
+/// lists nothing. Stops early, with what it found, when `stop` is set.
+pub fn clashes(
+    a: &Device,
+    b: &Device,
+    same: bool,
+    paths: &[String],
+    to_dir: &str,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<Clash>, String> {
+    fn look(
+        a: &Device,
+        b: &Device,
+        from: device::Entry,
+        to: &str,
+        out: &mut Vec<Clash>,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let Some(there) = b.stat(to).map_err(msg)? else {
+            return Ok(());
+        };
+        match (from.dir, there.dir) {
+            (false, false) => out.push(Clash { from, there }),
+            (true, true) => {
+                let mut kids = a.listdir(&from.path).map_err(msg)?;
+                kids.sort_by(|x, y| device::name_order(&x.name, &y.name));
+                for k in kids {
+                    let to = device::join(to, &k.name);
+                    look(a, b, k, &to, out, stop)?;
+                }
+            }
+            // A file and a folder: never one over the other; the copy says it skipped it.
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut out = vec![];
+    for p in paths {
+        if same
+            && (device::dirname(p) == to_dir || to_dir == p || to_dir.starts_with(&format!("{p}/")))
+        {
+            continue;
+        }
+        let Some(from) = a.stat(p).map_err(msg)? else {
+            continue;
+        };
+        let to = device::join(to_dir, &from.name);
+        look(a, b, from, &to, &mut out, stop)?;
+    }
+    Ok(out)
+}
+
+/// A name in `dir` on `b` free for a file called `name`: "name (2).ext", "name (3).ext"...
+pub fn free_name(b: &Device, dir: &str, name: &str) -> Result<String, String> {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    for n in 2..10_000 {
+        let candidate = format!("{stem} ({n}){ext}");
+        if b.stat(&device::join(dir, &candidate))
+            .map_err(msg)?
+            .is_none()
+        {
+            return Ok(candidate);
+        }
+    }
+    Err(format!("No free name for {name} in {}.", b.shown(dir)))
+}
+
+/// `run_transfer`, with `choices` saying what's done with each file whose name is taken.
+#[allow(clippy::too_many_arguments)]
+pub fn run_transfer_choosing(
+    a: &Device,
+    b: &Device,
+    same: bool,
+    job: u32,
+    paths: &[String],
+    to_dir: &str,
+    opts: Opts,
+    choices: &Choices,
+    stop: &std::sync::atomic::AtomicBool,
+    emit: impl Fn(Progress),
+) -> Result<TransferReport, String> {
     let mut report = TransferReport::default();
     let mut items = vec![];
     let mut new = vec![];
@@ -290,7 +418,34 @@ pub fn run_transfer(
                 }
             }
         }
+        let from = items.len();
         walk(a, p, to_dir, &mut items)?;
+        // The files whose names are taken, as chosen: replaced, kept both under a free name
+        // (made, for undoing it), or left out (so the folders holding them aren't emptied).
+        let mut kept = vec![];
+        for (k, it) in items.iter_mut().enumerate().skip(from) {
+            if it.dir {
+                continue;
+            }
+            match choices.get(&it.from) {
+                Some(Choice::Replace) => it.replace = true,
+                Some(Choice::KeepBoth) => {
+                    let dir = device::dirname(&it.to);
+                    let name = free_name(b, &dir, device::basename(&it.to))?;
+                    it.to = device::join(&dir, &name);
+                    if k == from {
+                        new.push(it.to.clone());
+                    }
+                }
+                Some(Choice::Skip) => kept.push(k),
+                None => {}
+            }
+        }
+        for k in kept.into_iter().rev() {
+            let it = items.remove(k);
+            report.left += 1;
+            let _ = it;
+        }
     }
     let mut report = run_items_on(a, b, same, job, &items, opts, stop, emit, report)?;
     report.made = new

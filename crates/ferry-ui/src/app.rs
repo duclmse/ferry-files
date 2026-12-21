@@ -1021,6 +1021,7 @@ impl Render for Ferry {
         let asked = crate::ask::layer(window, cx);
         let password = crate::password_ask::layer(window, cx);
         let naming = crate::name_ask::layer(window, cx);
+        let clashing = crate::clash_ask::layer(window, cx);
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.
@@ -1441,6 +1442,7 @@ impl Render for Ferry {
             // A question over everything, the form included.
             .children(password)
             .children(naming)
+            .children(clashing)
             .children(asked)
     }
 }

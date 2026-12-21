@@ -369,36 +369,99 @@ impl Pane {
                     cx.notify();
                     return;
                 }
-                let renamed = join(&dirname(&path), &name);
-                let src = self.src.clone();
-                let (old, new) = (path.clone(), renamed.clone());
-                // A video playing it lets go of it first, and plays on at its new name.
-                let held = crate::player::let_go_of(&dev, &path, cx);
-                let followed = dev.clone();
-                self.work_either(
-                    format!("Renaming to {name}"),
-                    move || {
-                        let now = renamed_letting_go(&dev, &path, &name, held)?;
-                        let old = basename(&path).to_string();
-                        let what = format!("Renamed {old} to {name}");
-                        let u = Undo::Renames {
-                            src,
-                            items: vec![(now, old)],
-                        };
-                        Ok((None, Some((what, u))))
-                    },
-                    Some(renamed),
-                    move |this, worked, cx| {
-                        let to = if worked { &new } else { &old };
-                        crate::player::follow(&followed, &old, to, cx);
-                        if worked {
-                            this.doc_moved(&old, &new, cx);
-                        }
-                    },
-                    cx,
-                );
+                self.rename_or_combine(path, name, cx);
             }
         }
+    }
+
+    /// Renames `path` to `name`; a folder given the name of a folder beside it is combined with
+    /// that one instead, once asked: what it holds moves in (names taken there asked about), and
+    /// it goes once empty.
+    pub(super) fn rename_or_combine(&mut self, path: String, name: String, cx: &mut Context<Self>) {
+        let into = join(&dirname(&path), &name);
+        // Only the case changed (the computer's names don't tell "a" from "A"): a rename.
+        let same_one = self.src == "pc" && into.to_lowercase() == path.to_lowercase();
+        let dev = self.dev.clone();
+        let (p2, i2) = (path.clone(), into.clone());
+        cx.spawn(async move |this, cx| {
+            let both = cx
+                .background_executor()
+                .spawn(async move {
+                    if same_one {
+                        return None;
+                    }
+                    let a = dev.stat(&p2).ok().flatten()?;
+                    let b = dev.stat(&i2).ok().flatten()?;
+                    if !(a.dir && b.dir) {
+                        return None;
+                    }
+                    let kids = dev.listdir(&p2).ok()?;
+                    Some(kids.into_iter().map(|k| k.path).collect::<Vec<_>>())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match both {
+                None => this.rename_now(path, name, cx),
+                Some(kids) => {
+                    let me = cx.entity().downgrade();
+                    let old = basename(&path).to_string();
+                    crate::ask::Ask::new(
+                        format!("Combine “{old}” with “{name}”?"),
+                        format!(
+                            "A folder named “{name}” is already here. Everything in “{old}” \
+                             moves into it, and “{old}” goes once it's empty. Files with the \
+                             same name in both are asked about first."
+                        ),
+                        "Combine",
+                        move |_, cx| {
+                            let (from, into, kids) = (path.clone(), into.clone(), kids.clone());
+                            let _ = me.update(cx, |_, cx| {
+                                cx.emit(PaneEvent::Combine {
+                                    from,
+                                    into,
+                                    paths: kids,
+                                })
+                            });
+                        },
+                    )
+                    .icon(Icon::Folder)
+                    .show(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Renames `path` to `name`.
+    fn rename_now(&mut self, path: String, name: String, cx: &mut Context<Self>) {
+        let dev = self.dev.clone();
+        let renamed = join(&dirname(&path), &name);
+        let src = self.src.clone();
+        let (old, new) = (path.clone(), renamed.clone());
+        // A video playing it lets go of it first, and plays on at its new name.
+        let held = crate::player::let_go_of(&dev, &path, cx);
+        let followed = dev.clone();
+        self.work_either(
+            format!("Renaming to {name}"),
+            move || {
+                let now = renamed_letting_go(&dev, &path, &name, held)?;
+                let old = basename(&path).to_string();
+                let what = format!("Renamed {old} to {name}");
+                let u = Undo::Renames {
+                    src,
+                    items: vec![(now, old)],
+                };
+                Ok((None, Some((what, u))))
+            },
+            Some(renamed),
+            move |this, worked, cx| {
+                let to = if worked { &new } else { &old };
+                crate::player::follow(&followed, &old, to, cx);
+                if worked {
+                    this.doc_moved(&old, &new, cx);
+                }
+            },
+            cx,
+        );
     }
 
     pub(super) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {

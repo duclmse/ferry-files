@@ -1005,3 +1005,58 @@ fn an_arrow_in_the_path_lists_the_subfolders(cx: &mut gpui::TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A folder renamed to the name of a folder beside it is combined with it, once asked: the pane
+/// asks, and on yes says what's to move where.
+#[gpui::test]
+fn a_folder_renamed_to_a_name_taken_is_combined(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-combine-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("A")).unwrap();
+    std::fs::create_dir_all(dir.join("B")).unwrap();
+    std::fs::write(dir.join("A/a.txt"), "a").unwrap();
+    std::fs::write(dir.join("note.txt"), "n").unwrap();
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), top.clone(), cx));
+    cx.executor().allow_parking();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let seen = got.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| {
+            if let super::PaneEvent::Combine { from, into, paths } = ev {
+                *seen.borrow_mut() = Some((from.clone(), into.clone(), paths.clone()));
+            }
+        })
+    });
+    pane.update(cx, |p, cx| {
+        p.rename_or_combine(format!("{top}/A"), "B".into(), cx)
+    });
+    cx.run_until_parked();
+    let title = cx.update(|_, cx| crate::ask::asked(cx));
+    assert_eq!(title.as_deref(), Some("Combine “A” with “B”?"));
+    cx.update(crate::ask::say_yes);
+    cx.run_until_parked();
+    assert_eq!(
+        got.borrow().clone(),
+        Some((
+            format!("{top}/A"),
+            format!("{top}/B"),
+            vec![format!("{top}/A/a.txt")]
+        ))
+    );
+    // A file given a folder's name isn't: it's a rename, which says the name is taken.
+    pane.update(cx, |p, cx| {
+        p.rename_or_combine(format!("{top}/note.txt"), "B".into(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| crate::ask::asked(cx)), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

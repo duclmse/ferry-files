@@ -84,6 +84,19 @@ struct Asking(Option<Showing>);
 
 impl gpui::Global for Asking {}
 
+/// The question asked now, its title.
+#[cfg(test)]
+pub fn asked(cx: &App) -> Option<String> {
+    let s = cx.try_global::<Asking>()?.0.as_ref()?;
+    Some(s.ask.title.to_string())
+}
+
+/// Answers yes, as its button does.
+#[cfg(test)]
+pub fn say_yes(window: &mut Window, cx: &mut App) {
+    answer(window, cx)
+}
+
 /// Takes the question away, giving the focus back to what had it.
 fn close(window: &mut Window, cx: &mut App) {
     let back = cx

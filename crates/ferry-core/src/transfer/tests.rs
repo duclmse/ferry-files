@@ -885,3 +885,74 @@ fn a_server_fetches_a_file_from_another_itself_and_backs_up_what_it_replaces() {
     }
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// Files whose names are taken where they go are listed, in folders merged too, and each is
+/// replaced, kept beside the other under a free name, or left where it was, as chosen.
+#[test]
+fn taken_names_are_listed_and_done_as_chosen() {
+    use super::{Choice, Choices};
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("ferry-clash-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (src, dst) = (root.join("src"), root.join("dst"));
+    fs::create_dir_all(src.join("book")).unwrap();
+    fs::create_dir_all(dst.join("book")).unwrap();
+    fs::write(src.join("a.txt"), b"new a").unwrap();
+    fs::write(src.join("b.txt"), b"new b").unwrap();
+    fs::write(src.join("c.txt"), b"new c").unwrap();
+    fs::write(src.join("fresh.txt"), b"fresh").unwrap();
+    fs::write(src.join("book/d.txt"), b"new d").unwrap();
+    for (n, t) in [("a.txt", "old a"), ("b.txt", "old b"), ("c.txt", "old c")] {
+        fs::write(dst.join(n), t).unwrap();
+    }
+    fs::write(dst.join("book/d.txt"), b"old d").unwrap();
+    let mac = crate::Device::new(Box::new(crate::local::Local));
+    let s = |p: &std::path::Path| crate::platform::app_path(p);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let paths: Vec<String> = ["a.txt", "b.txt", "c.txt", "fresh.txt", "book"]
+        .iter()
+        .map(|n| s(&src.join(n)))
+        .collect();
+    let found = super::clashes(&mac, &mac, true, &paths, &s(&dst), &stop).unwrap();
+    let names: Vec<&str> = found.iter().map(|c| c.from.name.as_str()).collect();
+    assert_eq!(names, ["a.txt", "b.txt", "c.txt", "d.txt"]);
+    assert_eq!(found[0].there.size, 5);
+    let mut choices = Choices::new();
+    choices.insert(s(&src.join("a.txt")), Choice::Replace);
+    choices.insert(s(&src.join("b.txt")), Choice::KeepBoth);
+    choices.insert(s(&src.join("c.txt")), Choice::Skip);
+    choices.insert(s(&src.join("book/d.txt")), Choice::KeepBoth);
+    let r = super::run_transfer_choosing(
+        &mac,
+        &mac,
+        true,
+        1,
+        &paths,
+        &s(&dst),
+        super::Opts {
+            moving: true,
+            ..Default::default()
+        },
+        &choices,
+        &stop,
+        |_| {},
+    )
+    .unwrap();
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert_eq!(r.left, 1);
+    assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"new a");
+    assert_eq!(r.backups.len(), 1, "the a.txt replaced is backed up");
+    assert_eq!(fs::read(dst.join("b.txt")).unwrap(), b"old b");
+    assert_eq!(fs::read(dst.join("b (2).txt")).unwrap(), b"new b");
+    assert_eq!(fs::read(dst.join("c.txt")).unwrap(), b"old c");
+    assert_eq!(
+        fs::read(src.join("c.txt")).unwrap(),
+        b"new c",
+        "left where it was"
+    );
+    assert_eq!(fs::read(dst.join("book/d (2).txt")).unwrap(), b"new d");
+    assert_eq!(fs::read(dst.join("fresh.txt")).unwrap(), b"fresh");
+    assert!(!src.join("a.txt").exists() && !src.join("book").exists());
+    assert!(r.made.contains(&s(&dst.join("b (2).txt"))));
+    let _ = fs::remove_dir_all(&root);
+}
