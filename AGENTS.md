@@ -47,31 +47,34 @@ scripts/ferry.sh install fs                   # what build fs made, with a confi
 the usual tests. CI runs the ferry-core tests, ferry-ui's tests and
 `scripts/ferry.sh build --debug`.
 
-`scripts/ferry.sh` is every build and run script in one (`scripts/ferry.sh
-COMMAND --help`); `scripts/ferry.ps1` is the same on Windows, with the same
-commands and `-Name` options: change the two together. A new crate in
-`crates/ext/fs-ext-*` (with an `extension.toml`) or `crates/db/ferry-db-*` (with
-a `src/main.rs`) is found by `build ext` or `build db` without a change there.
-`ferry.sh clean` deletes this repo's build output (`target`, `libs`...), which takes
-long to build again: run it only when asked. Scripts touch this repo and where Ferry
-and fs are installed, never other projects or the computer's shared caches.
-`fmt-stdin.sh`, `free-mtp.sh` and `copy-lua-scripts.py` stay on their own.
+`scripts/ferry.sh` is every build and run script in one
+(`scripts/ferry.sh COMMAND --help`); `scripts/ferry.ps1` is the same on Windows,
+with the same commands and `-Name` options: change the two together. A new crate
+in `crates/ext/fs-ext-*` (with an `extension.toml`) or `crates/db/ferry-db-*`
+(with a `src/main.rs`) is found by `build ext` or `build db` without a change
+there. `ferry.sh clean` deletes this repo's build output (`target`, `libs`...),
+which takes long to build again: run it only when asked. Scripts touch this repo
+and where Ferry and fs are installed, never other projects or the computer's
+shared caches. `fmt-stdin.sh`, `free-mtp.sh` and `copy-lua-scripts.py` stay on
+their own.
 
 fsd searches are the `fsd` cargo feature of ferry-core. It's on by default in
 `crates/ferry-ui` (`cargo build --no-default-features` there leaves it off); in
 ferry-core it's off, so add `--features fsd` to build and test it. RAR, 7z and
 tar archives are ferry-core's `archive` feature the same way (on in ferry-ui,
-off in ferry-core), and so is `libav`, ffmpeg's libraries in the app, and `grpc`, a
-Ferry server reached through fsd's gRPC API (`servers/fsd_grpc.rs`, its client built
-from `crates/fs-protocol/proto/fs.proto` with a bundled protoc), which also changes
-that computer's files; its REST connection (`fsd_remote.rs`) only reads them. Keep both
-ways building without warnings. `cuda` (off in both) runs the `ai` feature's model on an NVIDIA
-GPU on Windows and Linux (`scripts/ferry.sh build --cuda`, `run --cuda`); it needs NVIDIA's
-CUDA toolkit to build and can't be built on a Mac (CI doesn't build it). A `cuda` build starts
-anywhere: candle comes from `vendor/` (`[patch.crates-io]` in both workspaces, `vendor/README.md`),
-changed to link CUDA's runtime in and load its other libraries when the model first runs, and
-`dino::device` uses the CPU where NVIDIA's driver or one of those libraries is missing. Keep that
-patch when moving to another candle.
+off in ferry-core), and so is `libav`, ffmpeg's libraries in the app, and
+`grpc`, a Ferry server reached through fsd's gRPC API (`servers/fsd_grpc.rs`,
+its client built from `crates/fs-protocol/proto/fs.proto` with a bundled
+protoc), which also changes that computer's files; its REST connection
+(`fsd_remote.rs`) only reads them. Keep both ways building without warnings.
+`cuda` (off in both) runs the `ai` feature's model on an NVIDIA GPU on Windows
+and Linux (`scripts/ferry.sh build --cuda`, `run --cuda`); it needs NVIDIA's
+CUDA toolkit to build and can't be built on a Mac (CI doesn't build it). A
+`cuda` build starts anywhere: candle comes from `vendor/` (`[patch.crates-io]`
+in both workspaces, `vendor/README.md`), changed to link CUDA's runtime in and
+load its other libraries when the model first runs, and `dino::device` uses the
+CPU where NVIDIA's driver or one of those libraries is missing. Keep that patch
+when moving to another candle.
 
 `scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
 
@@ -91,16 +94,18 @@ patch when moving to another candle.
   file is copied in (on macOS, a source newer than its signed copy, and the app
   is signed again only then), and what it no longer gets is removed. PDFium and
   ffmpeg are hard links to `libs/` (copies on macOS, which signs them); the
-  programs are copies, as one running from the bundle would block the next build.
+  programs are copies, as one running from the bundle would block the next
+  build.
 - When the installed service runs the bundle's `ferry-fsd` and that changed, the
-  build restarts it on the new one (on Windows through one administrator prompt).
-  `ferry.sh build` on Git Bash runs `ferry.ps1 build`.
+  build restarts it on the new one (on Windows through one administrator
+  prompt). `ferry.sh build` on Git Bash runs `ferry.ps1 build`.
 - `scripts/ferry.ps1 build` does the same on Windows, with its own copies of the
   PDFium and ffmpeg fetches: change the two scripts together.
 - A debug build of ferry-core looks for fsd in `target/debug`, then
-  `libs/fsd/bin`; plain `cargo build` needs none. Settings > Search (`fsd_service.rs`) installs it
-  with fsd's own `install-service`, and only ever changes the service it
-  installed: the one started with Ferry's config in `platform::fsd_dir()`.
+  `libs/fsd/bin`; plain `cargo build` needs none. Settings > Search
+  (`fsd_service.rs`) installs it with fsd's own `install-service`, and only ever
+  changes the service it installed: the one started with Ferry's config in
+  `platform::fsd_dir()`.
 
 The backend is `crates/ferry-core`, used by the app in `crates/ferry-ui` (see
 `docs/gpui.md` for how that is laid out and how to add a feature). It must not
@@ -109,51 +114,52 @@ ferry-core function, runs it off the UI thread and passes progress on;
 ferry-core takes callbacks for that (`emit: impl Fn(Progress)` in `transfer`,
 `fsd::follow(changed)`). Put new logic in ferry-core and only the view in
 `ferry-ui`. SQLite is built in, and file indexes are the app's own driver
-(`ferry-ui/src/db/fsid.rs`, the one kept there); database servers' drivers (`crates/db`) are programs of their own, so ferry-core
-takes no server's client library. Its `test-support` feature gives other crates'
-tests its sample database (`db::testdb`).
+(`ferry-ui/src/db/fsid.rs`, the one kept there); database servers' drivers
+(`crates/db`) are programs of their own, so ferry-core takes no server's client
+library. Its `test-support` feature gives other crates' tests its sample
+database (`db::testdb`).
 
-Logic that needs nothing of the computer it runs on (no files, devices,
-threads, clock or C libraries) goes in `crates/ferry-logic`: listed items and
-paths, find and rename rules, fsd's query syntax and its completion, EPUB
-books in memory, diffs, Office documents. ferry-core re-exports each module
-under its old name (`ferry_core::fsd_query`, `ferry_core::books::epub`) and
-keeps what touches devices (`rename::rename_all`, `diff::apply`). ferry-logic
-must build for `wasm32-unknown-unknown`, as fsd's web page runs it through
-`crates/ferry-wasm` (`web/NOTES.md`): the page's search words, name order and
-completion, and its Word, EPUB, spreadsheet and CSV previews. The page starts
-the module itself, with no imports (fsd serves it as `/logic.wasm`, beside the
-page), so ferry-logic takes no crate that decodes pictures or needs JavaScript glue
-(wasm-bindgen): a picture's size comes from its header (`office/picture_size.rs`),
-and zip files are read and written by its own `zip` module (inflating through
-miniz_oxide), with no zip crate. It reads a part at a time: `zip::Pieces` is a
-file of which only the ranges fetched are known, and names every range a read
-lacked, for the page to fetch together (`File::want` in ferry-wasm asks for the
-parts a reader will need before it reads them). ferry-core keeps the zip crate
-for what it does on devices (writing, AES). What reads zip files is behind
-ferry-logic's `zip` feature (on by default).
+Logic that needs nothing of the computer it runs on (no files, devices, threads,
+clock or C libraries) goes in `crates/ferry-logic`: listed items and paths, find
+and rename rules, fsd's query syntax and its completion, EPUB books in memory,
+diffs, Office documents. ferry-core re-exports each module under its old name
+(`ferry_core::fsd_query`, `ferry_core::books::epub`) and keeps what touches
+devices (`rename::rename_all`, `diff::apply`). ferry-logic must build for
+`wasm32-unknown-unknown`, as fsd's web page runs it through `crates/ferry-wasm`
+(`web/NOTES.md`): the page's search words, name order and completion, and its
+Word, EPUB, spreadsheet and CSV previews. The page starts the module itself,
+with no imports (fsd serves it as `/logic.wasm`, beside the page), so
+ferry-logic takes no crate that decodes pictures or needs JavaScript glue
+(wasm-bindgen): a picture's size comes from its header
+(`office/picture_size.rs`), and zip files are read and written by its own `zip`
+module (inflating through miniz_oxide), with no zip crate. It reads a part at a
+time: `zip::Pieces` is a file of which only the ranges fetched are known, and
+names every range a read lacked, for the page to fetch together (`File::want` in
+ferry-wasm asks for the parts a reader will need before it reads them).
+ferry-core keeps the zip crate for what it does on devices (writing, AES). What
+reads zip files is behind ferry-logic's `zip` feature (on by default).
 
 Ferry talks to fsd with the `fs-protocol` crate's client
 (`crates/ferry-core/src/fsd.rs`, feature `fsd`), and depends on no other fs
 crate; fsd doesn't depend on ferry-core either. Code both need goes in
-`fs-protocol`, as the `.efu` file lists (`fs_protocol::efu`), the attribute
-bits (`fs_protocol::attrib`) and Find similar pictures' hash (`fs_protocol::pictures`,
-its `pictures` feature: decoding, pHash, EXIF and the RAW preview reader, re-exported
-as `ferry_core::raw`) already do. A hash fsd makes for Ferry (gRPC `PictureHashes`)
-must equal Ferry's own, so both take it from there; a change to it changes its `HOW`.
-The AI model's vectors too (`pictures::ai` and `dino`, fs-protocol's `ai` feature,
-fsd's `ai`): a change to how they're made changes `Model::how`.
-ferry-core depends on fs-protocol always, for that; its `fsd` feature adds the IPC
-client. The fs crates (`crates/fs-*`,
-`crates/ext/fs-ext-sftpd`) follow
-`crates/CLAUDE.md`. `crates/ferry-ui` is outside the workspace (`exclude` in the
-root `Cargo.toml`), with its own `Cargo.lock`: build, test, lint and format it
-in its folder (`docs/gpui.md`), and don't add it back to the workspace, as
-GPUI's pinned versions would change the fs crates' lock. A change to fs's
-`ipc_protocol.rs` bumps its `PROTOCOL_VERSION` and must keep ferry-core's
-`--features fsd` tests passing and ferry-ui building in the same change. An fsd
-installed separately can speak another version, so `fsd.rs` keeps its plain
-message for that ("update the older one").
+`fs-protocol`, as the `.efu` file lists (`fs_protocol::efu`), the attribute bits
+(`fs_protocol::attrib`) and Find similar pictures' hash
+(`fs_protocol::pictures`, its `pictures` feature: decoding, pHash, EXIF and the
+RAW preview reader, re-exported as `ferry_core::raw`) already do. A hash fsd
+makes for Ferry (gRPC `PictureHashes`) must equal Ferry's own, so both take it
+from there; a change to it changes its `HOW`. The AI model's vectors too
+(`pictures::ai` and `dino`, fs-protocol's `ai` feature, fsd's `ai`): a change to
+how they're made changes `Model::how`. ferry-core depends on fs-protocol always,
+for that; its `fsd` feature adds the IPC client. The fs crates (`crates/fs-*`,
+`crates/ext/fs-ext-sftpd`) follow `crates/CLAUDE.md`. `crates/ferry-ui` is
+outside the workspace (`exclude` in the root `Cargo.toml`), with its own
+`Cargo.lock`: build, test, lint and format it in its folder (`docs/gpui.md`),
+and don't add it back to the workspace, as GPUI's pinned versions would change
+the fs crates' lock. A change to fs's `ipc_protocol.rs` bumps its
+`PROTOCOL_VERSION` and must keep ferry-core's `--features fsd` tests passing and
+ferry-ui building in the same change. An fsd installed separately can speak
+another version, so `fsd.rs` keeps its plain message for that ("update the older
+one").
 
 Rust code is formatted with rustfmt (`rustfmt.toml`): run `cargo fmt` in the
 root and in `crates/ferry-ui`. `scripts/fmt-stdin.sh` runs it on one file
@@ -208,9 +214,9 @@ isn't the user's own session.
   doesn't answer crashes the app inside libusb. Keep it.
 - **PDFium** is loaded at runtime (`preview/pdfium.rs`, `pdfium-render` with the
   `pdfium_8125` bindings), from the bundle or `libs/pdfium`
-  (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Keep the scripts' version and
-  the cargo feature in step. It is the only PDF reader in the app (lopdf is a
-  dev-dependency, for building test PDFs), so the rest of the app must not
+  (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Keep the scripts' version
+  and the cargo feature in step. It is the only PDF reader in the app (lopdf is
+  a dev-dependency, for building test PDFs), so the rest of the app must not
   require it: without it there is no PDF preview. The last two PDFs opened stay
   open (`pdfium::doc`), so a page doesn't parse the file again. Searching,
   marking and selecting text read the same PDFium text, so the matches listed
@@ -218,9 +224,9 @@ isn't the user's own session.
   to their page, and only http, https and mailto addresses are opened
   (`pdfium::openable`).
 - **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
-  `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a C++
-  compiler is needed); the build scripts put its licence in the bundle. UnRAR's
-  licence allows reading RAR, never making it.
+  `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a
+  C++ compiler is needed); the build scripts put its licence in the bundle.
+  UnRAR's licence allows reading RAR, never making it.
   - `zipped`, `pdfium::zipped_reader` and scripts' `ferry.zip`/`ferry.unzip`
     pass an archive to `packed` by its name, so it's read as a ZIP is.
   - Another device's archive is read where it is, a range at a time
