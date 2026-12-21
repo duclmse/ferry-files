@@ -1,4 +1,12 @@
 fn main() {
+    // CUDA's runtime (cudart_static, in candle-kernels) was built for the static C runtime and asks
+    // for libcmt, where Rust links the DLL one: leave libcmt out, or MSVC's linker warns (LNK4098).
+    // Only a program's own build script can say so: a dependency's link-arg isn't passed on.
+    if std::env::var_os("CARGO_FEATURE_CUDA").is_some()
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-arg=/NODEFAULTLIB:libcmt.lib");
+    }
     // The crates fsd is built from, as scripts/ferry.sh's `fsd_stale` lists them.
     build_version(&[".", "../fs-common", "../fs-protocol", "../../Cargo.lock"]);
     #[cfg(feature = "http")]
