@@ -23,6 +23,28 @@ gpui::actions!(dupes, [DeleteChosen, DeleteChosenForever]);
 /// Where the panel's own keys work: anywhere in it but a field.
 pub const KEYS_CONTEXT: &str = "Duplicates && !TextField";
 
+/// The preview's keys, as a folder has them (Settings > Keyboard): they show or hide the file
+/// last clicked's preview.
+pub fn bind_preview_keys(keys: &[String], cx: &mut App) {
+    let bindings: Vec<_> = keys
+        .iter()
+        .filter(|k| !k.is_empty())
+        .filter_map(|k| {
+            let pred = gpui::KeyBindingContextPredicate::parse(KEYS_CONTEXT).ok()?;
+            gpui::KeyBinding::load(
+                k,
+                Box::new(crate::pane::keys::TogglePreview),
+                Some(std::rc::Rc::new(pred)),
+                false,
+                None,
+                cx,
+            )
+            .ok()
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
 /// Delete and Delete permanently, the keys a folder's are.
 pub fn bind_keys(cx: &mut App) {
     let c = Some(KEYS_CONTEXT);
@@ -207,6 +229,7 @@ enum Listed {
 /// The choices above the results that are dropdowns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Choice {
+    Keep,
     Look,
     MinSize,
     Closeness,
@@ -300,6 +323,10 @@ pub struct DupesView {
     peek: Option<((usize, String), gpui::Entity<crate::preview::Preview>)>,
     /// A file's menu: where it was asked for, and the file (group, place in it).
     menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
+    /// Which file of each group Keep keeps.
+    keep_by: KeepBy,
+    /// The file last clicked (folder index, path): the preview's keys preview it.
+    cursor: Option<(usize, String)>,
     /// A choice's dropdown open: where it was asked for, and which.
     drop: Option<(gpui::Point<gpui::Pixels>, Choice)>,
     /// A group's menu: where it was asked for, and the group.
@@ -577,15 +604,41 @@ fn unchecked(p: &Pictures, c: usize) -> Vec<(usize, usize)> {
     .collect()
 }
 
-/// The copy to keep in a group: one on the computer, else the oldest. Similar pictures come
-/// with theirs first (the most pixels: `similar::regroup`).
-fn keeper(g: &[Dupe], folders: &[Place], look: Look) -> usize {
-    if look == Look::Pictures {
-        return 0;
+/// Which file of each group Keep keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeepBy {
+    /// Similar pictures: the most pixels (they come first: `similar::regroup`); the same files:
+    /// one on the computer, else the oldest.
+    Best,
+    /// The fewest bytes, else as Best.
+    Smallest,
+    /// The most bytes, else as Best.
+    Biggest,
+}
+
+/// KeepBy's ways, as Keep's menu lists them.
+const KEEP_BY: [(KeepBy, &str); 3] = [
+    (KeepBy::Best, "Best quality"),
+    (KeepBy::Smallest, "Smallest"),
+    (KeepBy::Biggest, "Biggest"),
+];
+
+/// The copy to keep in a group, by `by`.
+fn keeper(g: &[Dupe], folders: &[Place], look: Look, by: KeepBy) -> usize {
+    let best = |i: usize| -> (bool, i64, usize) {
+        if look == Look::Pictures {
+            (false, 0, i)
+        } else {
+            (folders[g[i].at].0 != "pc", g[i].mtime, i)
+        }
+    };
+    let n = 0..g.len();
+    match by {
+        KeepBy::Best => n.min_by_key(|&i| best(i)),
+        KeepBy::Smallest => n.min_by_key(|&i| (g[i].size, best(i))),
+        KeepBy::Biggest => n.min_by_key(|&i| (std::cmp::Reverse(g[i].size), best(i))),
     }
-    (0..g.len())
-        .min_by_key(|&i| (folders[g[i].at].0 != "pc", g[i].mtime, i))
-        .unwrap_or(0)
+    .unwrap_or(0)
 }
 
 impl DupesView {
@@ -659,6 +712,8 @@ impl DupesView {
             menu: None,
             group_menu: None,
             drop: None,
+            cursor: None,
+            keep_by: KeepBy::Best,
         }
     }
 
@@ -1594,17 +1649,40 @@ impl DupesView {
         )
     }
 
+    /// The groups on the page shown, as indexes into the groups listed.
+    fn page_groups(&self) -> Vec<usize> {
+        let mut gs: Vec<usize> = self
+            .rows
+            .iter()
+            .map(|r| match *r {
+                Row::Group(gi) | Row::Head(gi) | Row::File(gi, _) => gi,
+            })
+            .collect();
+        gs.dedup();
+        gs
+    }
+
+    /// The files chosen in the groups on the page shown: what Delete deletes.
+    fn chosen_on_page(&self) -> HashSet<(usize, String)> {
+        let Some(gs) = self.listed_groups() else {
+            return HashSet::new();
+        };
+        self.page_groups()
+            .into_iter()
+            .filter_map(|gi| gs.get(gi))
+            .flatten()
+            .map(|x| (x.at, x.path.clone()))
+            .filter(|k| self.chosen.contains(k))
+            .collect()
+    }
+
+    /// Keep, on the page shown: in each of its groups, all but the one to keep chosen.
     fn keep_one(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = &self.found else { return };
-        self.chosen.clear();
-        for g in &d.groups {
-            let k = keeper(g, &self.folders, self.look);
-            self.chosen.extend(
-                g.iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != k)
-                    .map(|(_, x)| (x.at, x.path.clone())),
-            );
+        if self.listed == Listed::Gone {
+            return;
+        }
+        for gi in self.page_groups() {
+            self.choose_in_group(gi, false, cx);
         }
         cx.notify();
     }
@@ -1619,6 +1697,7 @@ impl DupesView {
         clicks: usize,
         cx: &mut Context<Self>,
     ) {
+        self.cursor = Some(key.clone());
         if self.peek.is_some() {
             self.peek_at(gi, fi, cx);
             return;
@@ -1682,7 +1761,7 @@ impl DupesView {
     fn delete(&mut self, forever: bool, only: Option<(usize, String)>, cx: &mut Context<Self>) {
         let picked: HashSet<(usize, String)> = match only {
             Some(one) => HashSet::from([one]),
-            None => self.chosen.clone(),
+            None => self.chosen_on_page(),
         };
         if picked.is_empty() {
             return;
@@ -2048,11 +2127,12 @@ impl DupesView {
             .listed_groups()
             .and_then(|gs| gs.get(gi)?.get(fi))
             .map(|f| (f.at, f.path.clone()))?;
-        let with_chosen = self.chosen.contains(&key) && self.chosen.len() > 1;
+        let on_page = self.chosen_on_page();
+        let with_chosen = on_page.contains(&key) && on_page.len() > 1;
         let can_delete = self.listed != Listed::Gone && self.stop.is_none() && !self.deleting;
         let only = (!with_chosen).then_some(key);
         let only2 = only.clone();
-        let n = self.chosen.len();
+        let n = on_page.len();
         let (del, del_forever) = if with_chosen {
             (
                 format!("Delete {n} chosen…"),
@@ -2149,7 +2229,7 @@ impl DupesView {
         let Some(g) = self.found.as_ref().and_then(|d| d.groups.get(gi)) else {
             return;
         };
-        let k = keeper(g, &self.folders, self.look);
+        let k = keeper(g, &self.folders, self.look, self.keep_by);
         for (i, x) in g.iter().enumerate() {
             let key = (x.at, x.path.clone());
             if none || i == k {
@@ -2309,6 +2389,30 @@ impl DupesView {
         cx.notify();
     }
 
+    /// The preview's keys: close it, else preview the file last clicked (or the first listed).
+    fn toggle_peek(&mut self, cx: &mut Context<Self>) {
+        if self.peek.is_some() {
+            self.close_peek(cx);
+            return;
+        }
+        let Some(gs) = self.listed_groups() else {
+            return;
+        };
+        let at = self.cursor.as_ref().and_then(|key| {
+            gs.iter().enumerate().find_map(|(gi, g)| {
+                let fi = g.iter().position(|x| x.at == key.0 && x.path == key.1)?;
+                Some((gi, fi))
+            })
+        });
+        let first = self.rows.first().map(|r| match *r {
+            Row::Group(gi) | Row::Head(gi) => (gi, 0),
+            Row::File(gi, fi) => (gi, fi),
+        });
+        if let Some((gi, fi)) = at.or(first) {
+            self.peek_at(gi, fi, cx);
+        }
+    }
+
     fn close_peek(&mut self, cx: &mut Context<Self>) {
         self.peek = None;
         cx.notify();
@@ -2377,7 +2481,7 @@ impl DupesView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let t = theme(cx);
-        let k = keeper(g, &self.folders, self.look);
+        let k = keeper(g, &self.folders, self.look, self.keep_by);
         let freed: u64 = g
             .iter()
             .enumerate()
@@ -2615,6 +2719,14 @@ impl DupesView {
     /// Choice `c`'s options, the one chosen, and the words before it on its button.
     fn options(&self, c: Choice, cx: &App) -> (Vec<SharedString>, usize, &'static str) {
         match c {
+            Choice::Keep => (
+                KEEP_BY.iter().map(|(_, l)| (*l).into()).collect(),
+                KEEP_BY
+                    .iter()
+                    .position(|k| k.0 == self.keep_by)
+                    .unwrap_or(0),
+                "Keep: ",
+            ),
             Choice::Look => (
                 vec!["Same content".into(), "Similar pictures".into()],
                 (self.look == Look::Pictures) as usize,
@@ -2664,6 +2776,11 @@ impl DupesView {
             }
             Choice::Closeness => self.set_closeness(i, cx),
             Choice::Likeness => self.set_likeness(i, cx),
+            // Picked, it keeps that way at once.
+            Choice::Keep => {
+                self.keep_by = KEEP_BY[i].0;
+                self.keep_one(cx)
+            }
         }
     }
 
@@ -2742,7 +2859,7 @@ impl DupesView {
             .groups
             .iter()
             .map(|g| {
-                let k = keeper(g, &self.folders, self.look);
+                let k = keeper(g, &self.folders, self.look, self.keep_by);
                 g.iter()
                     .enumerate()
                     .filter(|(i, _)| *i != k)
@@ -2797,7 +2914,7 @@ impl DupesView {
                 .unwrap_or_default();
             words += &format!(" ({:.1} s{read})", took.as_secs_f64());
         }
-        let n = self.chosen.len();
+        let n = self.chosen_on_page().len();
         Some(
             div()
                 .flex()
@@ -2823,13 +2940,25 @@ impl DupesView {
                     }))
                 })
                 .when(!d.groups.is_empty() && !searching, |b| {
-                    b.child(word_button(
+                    let way = KEEP_BY
+                        .iter()
+                        .find(|k| k.0 == self.keep_by)
+                        .map_or("", |k| k.1)
+                        .to_lowercase();
+                    b.child(crate::widgets::word_split_button(
                         "dupes-keep",
-                        Some(Icon::Check),
-                        "Keep one each",
-                        false,
+                        Icon::Check,
+                        "Keep",
+                        format!(
+                            "Keep the {way} file in each group on this page, and choose the others"
+                        ),
+                        "Which file to keep",
                         t,
                         cx.listener(|this, _, _, cx| this.keep_one(cx)),
+                        cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                            this.drop = Some((ev.position(), Choice::Keep));
+                            cx.notify();
+                        }),
                     ))
                     .child(word_button(
                         "dupes-clear",
@@ -2900,6 +3029,9 @@ impl Render for DupesView {
                     cx.stop_propagation();
                     cx.notify();
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::pane::keys::TogglePreview, _, cx| {
+                this.toggle_peek(cx)
             }))
             .on_action(cx.listener(|this, _: &DeleteChosen, _, cx| {
                 if !this.deleting && this.listed != Listed::Gone {
@@ -3638,6 +3770,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_preview_key_previews_the_file_last_clicked(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            // Nothing clicked: the first file listed.
+            v.toggle_peek(cx);
+            assert_eq!(v.peek_place(), Some((0, 0)));
+            v.toggle_peek(cx);
+            assert!(v.peek.is_none());
+            v.click_file((0, "/p/c.png".into()), 0, 2, 1, cx);
+            v.toggle_peek(cx);
+            assert_eq!(v.peek_place(), Some((0, 2)));
+        });
+    }
+
+    #[gpui::test]
+    fn the_preview_keys_follow_settings(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut p = crate::settings::Prefs::default();
+            assert_eq!(
+                crate::keys::keys_of(&p, "preview"),
+                ["secondary-p", "space"]
+            );
+            p.keys.insert("preview".into(), "f3".into());
+            assert_eq!(crate::keys::keys_of(&p, "preview"), ["f3"]);
+            crate::keys::bind_all(&p, cx);
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let stack = [gpui::KeyContext::parse("Duplicates").unwrap()];
+            let typed = |k: &'static str| {
+                let k = gpui::Keystroke::parse(k).unwrap();
+                let found = keymap.bindings_for_input(&[k], &stack).0;
+                found.first().map(|b| b.action().name().to_string())
+            };
+            assert_eq!(typed("f3").as_deref(), Some("pane::TogglePreview"));
+            assert_eq!(typed("space"), None);
+        });
+    }
+
+    #[gpui::test]
     fn a_picture_previewed_steps_through_its_group(cx: &mut gpui::TestAppContext) {
         let view = panel(cx);
         let pv = view.update(cx, |v, cx| {
@@ -3878,6 +4049,70 @@ mod tests {
     }
 
     #[gpui::test]
+    fn keep_keeps_the_best_the_smallest_or_the_biggest(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let one = |path: &str, size: u64, mtime: i64| Dupe {
+                at: 0,
+                path: path.into(),
+                name: basename(path).into(),
+                size,
+                mtime,
+            };
+            // The first has the most pixels; the oldest is the third.
+            let g = vec![
+                one("/p/a", 500, 9),
+                one("/p/b", 900, 5),
+                one("/p/c", 100, 1),
+            ];
+            let k = |look, by| keeper(&g, &v.folders, look, by);
+            assert_eq!(k(Look::Pictures, KeepBy::Best), 0);
+            assert_eq!(k(Look::Same, KeepBy::Best), 2);
+            assert_eq!(k(Look::Pictures, KeepBy::Smallest), 2);
+            assert_eq!(k(Look::Pictures, KeepBy::Biggest), 1);
+            // Picked from Keep's menu, it chooses all but that one at once.
+            v.pick(Choice::Keep, 2, cx);
+            assert_eq!(v.keep_by, KeepBy::Biggest);
+            let mut chosen: Vec<_> = v.chosen.iter().map(|x| x.1.as_str()).collect();
+            chosen.sort();
+            assert_eq!(chosen, vec!["/p/a.jpg", "/p/c.png"]);
+        });
+    }
+
+    #[gpui::test]
+    fn keep_and_delete_work_on_the_page_shown(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let one = |path: String| Dupe {
+                at: 0,
+                name: basename(&path).to_string(),
+                path,
+                size: 10,
+                mtime: 0,
+            };
+            let groups = (0..150)
+                .map(|i| vec![one(format!("/p/{i}a")), one(format!("/p/{i}b"))])
+                .collect();
+            v.found = Some(Dupes {
+                groups,
+                files: 300,
+                complete: true,
+                from_index: false,
+            });
+            v.rows_again();
+            // One a page: 100 groups, one each chosen.
+            v.keep_one(cx);
+            assert_eq!(v.chosen.len(), 100);
+            // On the next page, nothing is chosen to delete; Keep there adds its 50.
+            v.go_to_page(1, cx);
+            assert!(v.chosen_on_page().is_empty());
+            v.keep_one(cx);
+            assert_eq!((v.chosen.len(), v.chosen_on_page().len()), (150, 50));
+            assert!(v.chosen_on_page().iter().all(|k| k.1.as_str() >= "/p/100"));
+        });
+    }
+
+    #[gpui::test]
     fn keep_one_keeps_the_most_pixels(cx: &mut gpui::TestAppContext) {
         let view = panel(cx);
         view.update(cx, |v, cx| {
@@ -3916,8 +4151,8 @@ mod tests {
                     mtime: 10,
                 },
             ];
-            assert_eq!(keeper(&g, &v.folders, Look::Same), 1);
-            assert_eq!(keeper(&g, &v.folders, Look::Pictures), 0);
+            assert_eq!(keeper(&g, &v.folders, Look::Same, KeepBy::Best), 1);
+            assert_eq!(keeper(&g, &v.folders, Look::Pictures, KeepBy::Best), 0);
         });
     }
 }

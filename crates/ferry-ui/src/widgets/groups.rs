@@ -158,6 +158,45 @@ pub fn split_button(
         )
 }
 
+/// [`split_button`] with words: the icon and `label` do the usual thing, and the chevron beside
+/// them opens a menu of the ways to do it (`on_menu`, with the click).
+#[allow(clippy::too_many_arguments)]
+pub fn word_split_button(
+    id: &'static str,
+    i: Icon,
+    label: impl Into<SharedString>,
+    tip: impl Into<SharedString>,
+    menu_label: impl Into<SharedString>,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_menu: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let (label, tip, menu_label): (SharedString, SharedString, SharedString) =
+        (label.into(), tip.into(), menu_label.into());
+    let fill = |d: gpui::Stateful<gpui::Div>| {
+        d.hover(|s| s.bg(t.hover_strong))
+            .active(|s| s.bg(t.line_strong))
+    };
+    group_box(t)
+        .child(
+            fill(segment((id, 0usize).into(), true, false, t))
+                .px_2()
+                .gap_1()
+                .text_color(t.text)
+                .child(icon(i, t.muted))
+                .child(label)
+                .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
+                .on_click(on_click),
+        )
+        .child(
+            fill(segment((id, 1usize).into(), false, true, t))
+                .w(px(18.))
+                .child(sized_icon(Icon::Down, 10., t.muted))
+                .tooltip(move |_, cx| Tip::view(menu_label.clone(), cx))
+                .on_click(on_menu),
+        )
+}
+
 /// Where a button that opens a menu is drawn, in the window, so the menu can open under it.
 pub type Spot = std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
 

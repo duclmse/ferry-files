@@ -531,6 +531,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     crate::browse::bind_keys(cx);
     crate::db::bind_keys(cx);
     crate::dupes::bind_keys(cx);
+    crate::dupes::bind_preview_keys(&keys_of(p, "preview"), cx);
     let mut extra = vec![];
     for (cmd, keys) in changes(p) {
         // Its own keys do nothing where each was bound now.
@@ -594,6 +595,17 @@ fn changes(p: &crate::settings::Prefs) -> Vec<(&'static Command, Vec<(String, St
         out.push((cmd, keys));
     }
     out
+}
+
+/// Command `id`'s keys as `p` has them: those Settings > Keyboard gave it, else its own.
+pub fn keys_of(p: &crate::settings::Prefs, id: &str) -> Vec<String> {
+    let Some(cmd) = COMMANDS.iter().find(|c| c.id == id) else {
+        return vec![];
+    };
+    match changes(p).into_iter().find(|(c, _)| c.id == id) {
+        Some((_, keys)) => keys.into_iter().map(|(k, _)| k).collect(),
+        None => cmd.defaults(),
+    }
 }
 
 /// Where command `c`'s keys work, as `p` has it: the context given it (`key_context`), else
