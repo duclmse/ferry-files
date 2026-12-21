@@ -144,11 +144,13 @@ impl Cell {
     }
 }
 
-/// A whole value (`Session::cell`): text, or bytes in base64, cut only past `FULL_MAX`.
+/// A whole value (`Session::cell`): text or bytes, cut only past `FULL_MAX`. Its JSON gives the
+/// bytes in base64, as `base64`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Full {
     pub text: Option<String>,
-    pub base64: Option<String>,
+    #[serde(rename = "base64", with = "in_base64", default)]
+    pub bytes: Option<Vec<u8>>,
     pub len: usize,
     pub mime: Option<String>,
     /// Longer than `FULL_MAX`, so only its start is here.
@@ -163,7 +165,7 @@ impl Full {
         }
         Full {
             text: Some(s[..end].to_string()),
-            base64: None,
+            bytes: None,
             len: s.len(),
             mime: None,
             cut: end < s.len(),
@@ -171,15 +173,33 @@ impl Full {
     }
 
     pub fn bytes(b: &[u8]) -> Full {
-        use base64::Engine;
         let end = b.len().min(FULL_MAX);
         Full {
             text: None,
-            base64: Some(base64::engine::general_purpose::STANDARD.encode(&b[..end])),
+            bytes: Some(b[..end].to_vec()),
             len: b.len(),
             mime: sniff(b).map(Into::into),
             cut: end < b.len(),
         }
+    }
+}
+
+mod in_base64 {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(b: &Option<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        match b {
+            Some(b) => s.serialize_some(&STANDARD.encode(b)),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u8>>, D::Error> {
+        Option::<String>::deserialize(d)?
+            .map(|t| STANDARD.decode(t).map_err(serde::de::Error::custom))
+            .transpose()
     }
 }
 

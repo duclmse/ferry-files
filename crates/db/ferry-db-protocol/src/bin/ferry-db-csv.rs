@@ -321,7 +321,7 @@ impl Session for Folder {
             format,
             Dialect::Sqlite,
             head,
-            &[table.name.clone()],
+            std::slice::from_ref(&table.name),
         )?;
         for r in rows {
             let vals: Vec<Val> = r.into_iter().map(Val::Text).collect();

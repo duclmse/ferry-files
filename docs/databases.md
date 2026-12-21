@@ -76,11 +76,17 @@ A driver extension is an executable named `ferry-db-<name>` in Ferry's drivers f
 - **Trust:** none runs until it's turned on by name in Settings > Databases, and one whose file
   changed since is off again. It runs with the user's rights, so on Unix a file or folder not
   the user's, or writable by others, is refused (`db/ext.rs`).
-- **Protocol** (`crates/db/ferry-db-protocol`): Ferry starts `<exe> serve` and speaks JSON lines,
-  one request per line on stdin and one reply per line on stdout, each with the request's id.
-  Stdout carries only the protocol; the driver's messages go to stderr, which Ferry logs. Stdin
-  closing means shut down. Versions are compared first, and a mismatch says which side to
-  update. The password is sent over stdin, never on the command line or in the environment.
+- **Protocol** (`crates/db/ferry-db-protocol`, version 2): Ferry starts `<exe> serve` and speaks
+  protobuf with it, the messages in `proto/driver.proto` (built with a bundled protoc, so a
+  driver in another language can be made from the same file). Each side first writes one line,
+  `ferry-db 2`, and when the versions differ nothing more is sent and Ferry says which side to
+  update; a driver of version 1, which spoke JSON lines, and Ferry of version 1 still get that
+  message. Then Ferry writes calls on stdin and the driver one reply for each on stdout, each
+  message framed by its length (a varint), in whatever order the calls finish. Cells travel
+  typed: integers as varints, NULL as an empty cell, a whole value's bytes as they are, not in
+  base64. Stdout carries only the protocol; the driver's messages go to stderr, which Ferry logs.
+  Stdin closing means shut down. The password is sent over stdin, never on the command line or
+  in the environment.
 - **SDK:** implement the crate's `Driver` and `Session` and call `serve`; Ferry's side is
   `Client`. The PostgreSQL, MySQL and Redis drivers are written this way, depend on no
   other Ferry crate than `ferry-db-protocol`, and aren't bundled: build one, put it in the drivers folder, turn it on.

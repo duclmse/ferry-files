@@ -10,12 +10,19 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Bytes in exported files and whole cells.
 base64 = "0.23"
+# The wire: proto/driver.proto's messages.
+prost = "0.14"
 
 # The example driver: a folder of CSV files, browsed as tables. Built with the crate, so the
 # tests can run it as Ferry does (`CARGO_BIN_EXE_ferry-db-csv`).
 [[bin]]
 name = "ferry-db-csv"
 path = "src/bin/ferry-db-csv.rs"
+
+[build-dependencies]
+prost-build = "0.14"
+# protoc for prost-build, so none is needed on the PATH.
+protoc-bin-vendored = "3"
 
 [dev-dependencies]
 tempfile = "3"

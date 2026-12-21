@@ -1,0 +1,306 @@
+// Ferry's database driver protocol, version 2 (`PROTOCOL_VERSION`).
+//
+// Ferry starts `<driver> serve`. Before any message, each side writes one line of text: Ferry
+// `ferry-db 2\n`, the driver the same with its own version. When the two differ, nothing more
+// is sent, and Ferry says which side to update.
+//
+// Then Ferry writes `Call`s to the driver's stdin and the driver writes one `Reply` to its
+// stdout for each, with the call's id, in whatever order its calls finish. Each message is
+// framed by its length, as a varint (protobuf's "length-delimited" stream). The first call is
+// always `hello`; `cancel` comes while other calls run, and its reply isn't waited for.
+//
+// Unset fields are their zero value, and the comments say where zero means "none".
+
+syntax = "proto3";
+
+package ferry.db;
+
+message Call {
+  uint64 id = 1;
+  oneof req {
+    Empty hello = 2;
+    Connect connect = 3;
+    // One level of the tree under this path: none for the schemas, [schema] for its tables
+    // and views, [schema, table] for a table's columns, indexes and triggers.
+    Path tree = 4;
+    TableRef structure = 5;
+    TableRef count = 6;
+    Open open = 7;
+    Fetch fetch = 8;
+    uint32 close_cursor = 9;
+    CellAt cell = 10;
+    Apply apply = 11;
+    Export export = 12;
+    Empty cancel = 13;
+  }
+}
+
+message Reply {
+  uint64 id = 1;
+  oneof res {
+    // What went wrong, in words for the user.
+    string err = 2;
+    // Done, with nothing to give: connect, close_cursor, cancel.
+    Empty done = 3;
+    DriverInfo hello = 4;
+    Nodes nodes = 5;
+    Structure structure = 6;
+    // count's rows, or how many export wrote.
+    uint64 rows = 7;
+    Opened opened = 8;
+    Page page = 9;
+    Full full = 10;
+    Applied applied = 11;
+  }
+}
+
+message Empty {}
+
+message Connect {
+  // As the driver's form names them. A password is among them: it's sent here, never on the
+  // command line or in the environment.
+  map<string, string> fields = 1;
+  // Changes are allowed; otherwise the driver makes sure none can be made.
+  bool allow = 2;
+}
+
+message Path {
+  repeated string at = 1;
+}
+
+message Open {
+  Query query = 1;
+  // How many rows the first page has.
+  uint32 rows = 2;
+}
+
+message Fetch {
+  uint32 cursor = 1;
+  uint32 rows = 2;
+}
+
+// A cell whose value was cut in a page. `row` counts from the cursor's first.
+message CellAt {
+  uint32 cursor = 1;
+  uint64 row = 2;
+  uint32 col = 3;
+}
+
+message Apply {
+  uint32 cursor = 1;
+  repeated Edit edits = 2;
+  // Only say the SQL it would run.
+  bool dry_run = 3;
+}
+
+message Export {
+  Query query = 1;
+  Format format = 2;
+  // A file on the computer, as it writes paths.
+  string to = 3;
+}
+
+enum Format {
+  CSV = 0;
+  JSON = 1;
+  SQL = 2;
+}
+
+// What a driver is, and the form for connecting with it.
+message DriverInfo {
+  string name = 1;
+  string title = 2;
+  repeated Field fields = 3;
+}
+
+message Field {
+  string key = 1;
+  string label = 2;
+  // "text", "number", "file", "secret" or "choice".
+  string kind = 3;
+  string default = 4;
+  repeated Choice choices = 5;
+}
+
+message Choice {
+  string value = 1;
+  string label = 2;
+}
+
+message Nodes {
+  repeated Node nodes = 1;
+}
+
+message Node {
+  string name = 1;
+  // "schema", "table", "view", "column", "index" or "trigger".
+  string kind = 2;
+  // A column's type and key, an index's columns.
+  string detail = 3;
+  // Has nothing under it.
+  bool leaf = 4;
+}
+
+message TableRef {
+  string schema = 1;
+  string name = 2;
+}
+
+message Structure {
+  // "table" or "view".
+  string kind = 1;
+  repeated ColumnInfo columns = 2;
+  repeated IndexInfo indexes = 3;
+  repeated ForeignKey foreign = 4;
+  // The statements that make it, its indexes and triggers.
+  repeated string create = 5;
+  // SQLite: the table has a rowid.
+  bool rowid = 6;
+}
+
+message ColumnInfo {
+  string name = 1;
+  string decl = 2;
+  bool not_null = 3;
+  optional string default = 4;
+  // Its place in the primary key, from 1; 0 when it isn't in it.
+  uint32 pk = 5;
+}
+
+message IndexInfo {
+  string name = 1;
+  bool unique = 2;
+  repeated string columns = 3;
+  // "c" made by CREATE INDEX, "u" for a UNIQUE constraint, "pk" for the primary key.
+  string origin = 4;
+}
+
+message ForeignKey {
+  repeated string from = 1;
+  string table = 2;
+  repeated string to = 3;
+}
+
+// SQL as typed, or a table's rows.
+message Query {
+  oneof q {
+    Sql sql = 1;
+    TableQuery table = 2;
+  }
+}
+
+message Sql {
+  string sql = 1;
+  // The user confirmed what it destroys; without it, Ferry refuses such a statement first.
+  bool confirmed = 2;
+}
+
+message TableQuery {
+  TableRef table = 1;
+  // Unset: the table's own order.
+  Sort sort = 2;
+  // A WHERE clause, without the WHERE.
+  optional string filter = 3;
+}
+
+message Sort {
+  string column = 1;
+  bool desc = 2;
+}
+
+// A staged edit to the rows a cursor browses. `row` counts from the cursor's first row.
+message Edit {
+  oneof op {
+    Values update = 1;
+    Values insert = 2;
+    uint64 delete = 3;
+  }
+}
+
+message Values {
+  // update's row; unused by insert.
+  uint64 row = 1;
+  repeated Value values = 2;
+}
+
+// A column, by its place in the cursor's columns, and its new value as text (the database
+// turns it into the column's type), or unset for NULL.
+message Value {
+  uint32 col = 1;
+  optional string text = 2;
+}
+
+message Applied {
+  // The statements, with their values written in.
+  repeated string sql = 1;
+  uint64 changed = 2;
+  // The backup made before the first change, if the driver made one.
+  optional string backup = 3;
+}
+
+// A value as the grid shows it. Unset is NULL.
+message Cell {
+  oneof v {
+    sint64 int = 1;
+    // An integer past 64 bits, as the database writes it.
+    string big_int = 2;
+    // As the database writes it ("2.0", "1e+20"), decimals whole.
+    string float = 3;
+    Text text = 4;
+    Bytes bytes = 5;
+  }
+}
+
+message Text {
+  // Cut at 4096 bytes, on a character boundary.
+  string v = 1;
+  // The whole length in bytes when `v` was cut; 0 when it's whole.
+  uint64 len = 2;
+}
+
+message Bytes {
+  uint64 len = 1;
+  // The kind of file they are when they start like one; "" when not known.
+  string mime = 2;
+}
+
+message Row {
+  repeated Cell cells = 1;
+}
+
+message Page {
+  repeated Row rows = 1;
+  // No rows come after these.
+  bool done = 2;
+}
+
+message Column {
+  string name = 1;
+  // The type it was declared with, when it comes straight from a table's column.
+  optional string decl = 2;
+}
+
+// What open did: the cursor to fetch more from, the columns and the first rows, or, for a
+// statement that returns no rows, how many it changed.
+message Opened {
+  optional uint32 cursor = 1;
+  repeated Column columns = 2;
+  Page page = 3;
+  optional uint64 changed = 4;
+  // How a table is paged: "key" or "offset"; "" for SQL.
+  string paging = 5;
+  uint64 ms = 6;
+}
+
+// A whole value (cell): cut only past 16 MB.
+message Full {
+  oneof value {
+    string text = 1;
+    bytes bytes = 2;
+  }
+  uint64 len = 3;
+  // "" when not known.
+  string mime = 4;
+  // Longer than 16 MB, so only its start is here.
+  bool cut = 5;
+}

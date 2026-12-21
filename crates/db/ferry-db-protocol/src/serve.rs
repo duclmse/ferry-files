@@ -1,11 +1,12 @@
 //! The SDK: what an extension implements, and the loop that serves it on stdin and stdout.
 
 use crate::export::Format;
-use crate::wire::{Envelope, Hello, Reply, Request};
+use crate::wire::{self, pb, Answer, Request};
 use crate::{
     Applied, DriverInfo, Edit, Full, Node, Opened, Page, Query, Result, Structure, TableRef,
     PROTOCOL_VERSION,
 };
+use prost::Message;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -54,55 +55,43 @@ pub fn serve<D: Driver>(driver: D) -> std::io::Result<()> {
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
-fn send(out: &Out, id: u64, r: Result<serde_json::Value>) {
-    let reply = match r {
-        Ok(v) => Reply {
-            id,
-            ok: Some(v),
-            err: None,
-        },
-        Err(e) => Reply {
-            id,
-            ok: None,
-            err: Some(e),
-        },
-    };
-    let Ok(mut line) = serde_json::to_vec(&reply) else {
-        return;
-    };
-    line.push(b'\n');
+fn send(out: &Out, id: u64, r: Result<pb::reply::Res>) {
     let mut w = out.lock().unwrap_or_else(|e| e.into_inner());
     // Ferry gone: there's nobody to tell.
-    let _ = w.write_all(&line).and_then(|()| w.flush());
-}
-
-fn json<T: serde::Serialize>(r: Result<T>) -> Result<serde_json::Value> {
-    r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+    let _ = wire::write_frame(&mut *w, &wire::reply(id, r));
 }
 
 /// `serve` on any pipes, for tests.
 pub fn serve_on<D: Driver>(
     driver: D,
-    input: impl BufRead,
-    output: impl Write + Send + 'static,
+    mut input: impl BufRead,
+    mut output: impl Write + Send + 'static,
 ) -> std::io::Result<()> {
+    let line = wire::read_line(&mut input)?;
+    if line.first() == Some(&b'{') {
+        // Ferry of version 1, which spoke JSON lines: its hello is answered as it reads one, so
+        // it says to update it.
+        return answer_json_hello(&driver, &line, output);
+    }
+    output.write_all(wire::greeting(PROTOCOL_VERSION).as_bytes())?;
+    output.flush()?;
+    if wire::greeted(&line) != Some(PROTOCOL_VERSION) {
+        // Ferry says which side to update; there's nothing to serve.
+        return Ok(());
+    }
     let out: Out = Arc::new(Mutex::new(Box::new(output)));
     let driver = Arc::new(driver);
     let session: Arc<Mutex<Option<Arc<dyn Session>>>> = Arc::default();
-    // Set by a `hello` in this protocol's version; until then nothing else is served.
-    let mut ready = false;
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Envelope { id, req } = match serde_json::from_str::<Envelope>(&line) {
-            Ok(e) => e,
+    while let Some(frame) = wire::read_frame(&mut input)? {
+        let call = pb::Call::decode(&frame[..]);
+        let id = call.as_ref().map_or(0, |c| c.id);
+        let req = call
+            .map_err(|e| e.to_string())
+            .and_then(|c| c.req.ok_or_else(|| "it's empty".to_string()))
+            .and_then(Request::try_from);
+        let req = match req {
+            Ok(r) => r,
             Err(e) => {
-                let id = serde_json::from_str::<serde_json::Value>(&line)
-                    .ok()
-                    .and_then(|v| v.get("id")?.as_u64())
-                    .unwrap_or(0);
                 send(
                     &out,
                     id,
@@ -112,28 +101,14 @@ pub fn serve_on<D: Driver>(
             }
         };
         match req {
-            Request::Hello { version } => {
-                ready = version == PROTOCOL_VERSION;
-                let hello = Hello {
-                    version: PROTOCOL_VERSION,
-                    info: driver.info(),
-                };
-                send(&out, id, json(Ok(hello)));
-            }
-            _ if !ready => send(
-                &out,
-                id,
-                Err(
-                    "The driver protocol's versions don't match, so the driver won't serve.".into(),
-                ),
-            ),
+            Request::Hello => send(&out, id, Ok(driver.info().into_res())),
             // At once, on this thread: what it stops is running on another.
             Request::Cancel => {
                 let s = session.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(s) = s {
                     s.cancel();
                 }
-                send(&out, id, Ok(serde_json::Value::Null));
+                send(&out, id, Ok(().into_res()));
             }
             req => {
                 let (out, driver, session) = (out.clone(), driver.clone(), session.clone());
@@ -147,18 +122,39 @@ pub fn serve_on<D: Driver>(
     Ok(())
 }
 
+fn answer_json_hello(
+    driver: &dyn Driver,
+    line: &[u8],
+    mut output: impl Write,
+) -> std::io::Result<()> {
+    let id = serde_json::from_slice::<serde_json::Value>(line)
+        .ok()
+        .and_then(|v| v.get("id")?.as_u64())
+        .unwrap_or(0);
+    let reply = serde_json::json!({
+        "id": id,
+        "ok": { "version": PROTOCOL_VERSION, "info": driver.info() },
+    });
+    writeln!(output, "{reply}")?;
+    output.flush()
+}
+
+fn ok<T: Answer>(r: Result<T>) -> Result<pb::reply::Res> {
+    r.map(Answer::into_res)
+}
+
 fn run(
     driver: &dyn Driver,
     session: &Mutex<Option<Arc<dyn Session>>>,
     req: Request,
-) -> Result<serde_json::Value> {
+) -> Result<pb::reply::Res> {
     if let Request::Connect { fields, allow } = req {
         if session.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Err("This driver's process already has a session open.".into());
         }
         let s = driver.connect(&fields, allow)?;
         *session.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::from(s));
-        return Ok(serde_json::Value::Null);
+        return ok(Ok(()));
     }
     let s = session
         .lock()
@@ -166,23 +162,23 @@ fn run(
         .clone()
         .ok_or("The driver isn't connected yet.")?;
     match req {
-        Request::Tree { at } => json(s.tree(&at)),
-        Request::Structure { table } => json(s.structure(&table)),
-        Request::Count { table } => json(s.count(&table)),
-        Request::Open { query, rows } => json(s.open(query, rows)),
-        Request::Fetch { cursor, rows } => json(s.fetch(cursor, rows)),
+        Request::Tree { at } => ok(s.tree(&at)),
+        Request::Structure { table } => ok(s.structure(&table)),
+        Request::Count { table } => ok(s.count(&table)),
+        Request::Open { query, rows } => ok(s.open(query, rows)),
+        Request::Fetch { cursor, rows } => ok(s.fetch(cursor, rows)),
         Request::CloseCursor { cursor } => {
             s.close_cursor(cursor);
-            Ok(serde_json::Value::Null)
+            ok(Ok(()))
         }
-        Request::Cell { cursor, row, col } => json(s.cell(cursor, row, col)),
+        Request::Cell { cursor, row, col } => ok(s.cell(cursor, row, col)),
         Request::Apply {
             cursor,
             edits,
             dry_run,
-        } => json(s.apply(cursor, edits, dry_run)),
-        Request::Export { query, format, to } => json(s.export(query, format, Path::new(&to))),
-        Request::Hello { .. } | Request::Connect { .. } | Request::Cancel => {
+        } => ok(s.apply(cursor, edits, dry_run)),
+        Request::Export { query, format, to } => ok(s.export(query, format, Path::new(&to))),
+        Request::Hello | Request::Connect { .. } | Request::Cancel => {
             Err("That request isn't served here.".into())
         }
     }

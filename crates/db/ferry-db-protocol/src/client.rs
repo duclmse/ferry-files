@@ -1,9 +1,9 @@
-//! Ferry's side of the protocol: starts a driver, says hello, and makes calls on it, from any
+//! Ferry's side of the protocol: starts a driver, greets it, and makes calls on it, from any
 //! number of threads at once.
 
-use crate::wire::{mismatch, Envelope, Hello, Reply, Request};
+use crate::wire::{self, mismatch, pb, Answer, Request};
 use crate::{DriverInfo, Result, PROTOCOL_VERSION};
-use serde::de::DeserializeOwned;
+use prost::Message;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-/// How long a driver has to answer `hello`.
+/// How long a driver has to answer the greeting and `hello`.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 
 /// A driver's process, or anything else speaking the protocol.
@@ -27,7 +27,7 @@ pub struct Client {
 
 #[derive(Default)]
 struct Waiting {
-    calls: HashMap<u64, mpsc::Sender<Result<serde_json::Value>>>,
+    calls: HashMap<u64, mpsc::Sender<Result<pb::reply::Res>>>,
     /// Why no more replies will come: the driver stopped.
     gone: Option<String>,
 }
@@ -37,7 +37,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Client {
-    /// Starts `exe serve` and says hello. Each line the driver writes to stderr goes to `log`.
+    /// Starts `exe serve` and greets it. Each line the driver writes to stderr goes to `log`.
     /// `title` names the driver in messages.
     pub fn spawn(exe: &Path, title: &str, log: impl Fn(&str) + Send + 'static) -> Result<Client> {
         let mut child = Command::new(exe)
@@ -68,7 +68,8 @@ impl Client {
         Client::start(stdout, stdin, Some(child), last, title, PROTOCOL_VERSION)
     }
 
-    /// Says hello over pipes already open: `from` is what the driver writes, `to` what it reads.
+    /// Greets a driver over pipes already open: `from` is what the driver writes, `to` what it
+    /// reads.
     pub fn over(
         from: impl Read + Send + 'static,
         to: impl Write + Send + 'static,
@@ -96,19 +97,43 @@ impl Client {
                 fields: vec![],
             },
         };
+        let gone = || c.gone();
+        {
+            let mut input = lock(&c.input);
+            let w = input.as_mut().ok_or_else(gone)?;
+            w.write_all(wire::greeting(version).as_bytes())
+                .and_then(|()| w.flush())
+                .map_err(|_| gone())?;
+        }
+        let (greeted, greeting) = mpsc::channel();
         let waiting = c.waiting.clone();
         let who = title.to_string();
         std::thread::spawn(move || {
-            for line in BufReader::new(from).lines() {
-                let Ok(line) = line else { break };
-                // Anything else on stdout is the driver's mistake; its replies still count.
-                let Ok(reply) = serde_json::from_str::<Reply>(&line) else {
+            let mut from = BufReader::new(from);
+            let line = wire::read_line(&mut from).unwrap_or_default();
+            let theirs = match wire::greeted(&line) {
+                Some(v) => v,
+                // A driver of version 1 speaks JSON lines, and answers this greeting with an
+                // error in JSON.
+                None if line.first() == Some(&b'{') => 1,
+                None => 0,
+            };
+            let _ = greeted.send(theirs);
+            if theirs != version {
+                return;
+            }
+            // A frame that isn't a reply is the driver's mistake; its other replies still count.
+            while let Ok(Some(frame)) = wire::read_frame(&mut from) {
+                let Ok(reply) = pb::Reply::decode(&frame[..]) else {
                     continue;
                 };
                 if let Some(tx) = lock(&waiting).calls.remove(&reply.id) {
-                    let _ = tx.send(match reply.err {
-                        Some(e) => Err(e),
-                        None => Ok(reply.ok.unwrap_or(serde_json::Value::Null)),
+                    let _ = tx.send(match reply.res {
+                        Some(pb::reply::Res::Err(e)) => Err(e),
+                        Some(res) => Ok(res),
+                        None => Err(format!(
+                            "The driver “{who}” answered in a way Ferry can't read."
+                        )),
                     });
                 }
             }
@@ -122,11 +147,15 @@ impl Client {
             // Its calls get the message above.
             w.calls.clear();
         });
-        let hello: Hello = c.call_wait(Request::Hello { version }, Some(HELLO_WAIT))?;
-        if hello.version != version {
-            return Err(mismatch(title, version, hello.version));
+        let silent = || {
+            format!("The driver “{title}” didn't answer. Check that it's a Ferry database driver.")
+        };
+        match greeting.recv_timeout(HELLO_WAIT) {
+            Ok(v) if v == version => {}
+            Ok(0) | Err(_) => return Err(silent()),
+            Ok(theirs) => return Err(mismatch(title, version, theirs)),
         }
-        c.info = hello.info;
+        c.info = c.call_wait(Request::Hello, Some(HELLO_WAIT))?;
         Ok(c)
     }
 
@@ -136,7 +165,7 @@ impl Client {
     }
 
     /// Makes a call and waits for its reply, however long.
-    pub fn call<T: DeserializeOwned>(&self, req: Request) -> Result<T> {
+    pub fn call<T: Answer>(&self, req: Request) -> Result<T> {
         self.call_wait(req, None)
     }
 
@@ -148,17 +177,18 @@ impl Client {
     }
 
     fn write(&self, id: u64, req: Request) -> std::io::Result<()> {
-        let mut line = serde_json::to_vec(&Envelope { id, req })?;
-        line.push(b'\n');
+        let call = pb::Call {
+            id,
+            req: Some(req.into()),
+        };
         let mut input = lock(&self.input);
         let w = input
             .as_mut()
             .ok_or_else(|| std::io::Error::other("closed"))?;
-        w.write_all(&line)?;
-        w.flush()
+        wire::write_frame(w, &call)
     }
 
-    fn call_wait<T: DeserializeOwned>(&self, req: Request, wait: Option<Duration>) -> Result<T> {
+    fn call_wait<T: Answer>(&self, req: Request, wait: Option<Duration>) -> Result<T> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         {
@@ -185,9 +215,9 @@ impl Client {
                 mpsc::RecvTimeoutError::Disconnected => self.gone(),
             }),
         }??;
-        serde_json::from_value(got).map_err(|e| {
+        T::from_res(got).ok_or_else(|| {
             format!(
-                "The driver “{}” answered in a way Ferry can't read: {e}",
+                "The driver “{}” answered in a way Ferry can't read.",
                 self.info.title
             )
         })
@@ -460,53 +490,127 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_that_says_another_version_serves_nothing() {
+    fn a_driver_greeted_with_another_version_serves_nothing() {
         let (driver_reads, mut ferry_writes) = std::io::pipe().unwrap();
         let (ferry_reads, driver_writes) = std::io::pipe().unwrap();
         let served = std::thread::spawn(move || {
             serve_on(Counting, BufReader::new(driver_reads), driver_writes)
         });
-        let ask = |w: &mut std::io::PipeWriter, line: &str| {
-            w.write_all(format!("{line}\n").as_bytes()).unwrap();
+        ferry_writes.write_all(b"ferry-db 999\n").unwrap();
+        let hello = pb::Call {
+            id: 1,
+            req: Some(Request::Hello.into()),
         };
-        ask(
-            &mut ferry_writes,
-            r#"{"id":1,"req":{"op":"hello","version":999}}"#,
-        );
-        ask(&mut ferry_writes, r#"{"id":2,"req":{"op":"tree","at":[]}}"#);
-        ask(&mut ferry_writes, "not json");
-        drop(ferry_writes);
-        let replies: Vec<Reply> = BufReader::new(ferry_reads)
-            .lines()
-            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
-            .collect();
+        // Not read: the driver has stopped serving.
+        let _ = wire::write_frame(&mut ferry_writes, &hello);
+        let mut answer = Vec::new();
+        BufReader::new(ferry_reads)
+            .read_to_end(&mut answer)
+            .unwrap();
         served.join().unwrap().unwrap();
-        let hello: Hello = serde_json::from_value(replies[0].ok.clone().unwrap()).unwrap();
-        assert_eq!(hello.version, PROTOCOL_VERSION);
-        assert!(replies[1].err.as_ref().unwrap().contains("don't match"));
-        assert_eq!(replies[2].id, 0);
-        assert!(replies[2].err.as_ref().unwrap().contains("couldn't read"));
+        assert_eq!(answer, wire::greeting(PROTOCOL_VERSION).as_bytes());
+    }
+
+    #[test]
+    fn a_request_the_driver_cant_read_is_answered_with_why() {
+        let (driver_reads, mut ferry_writes) = std::io::pipe().unwrap();
+        let (ferry_reads, driver_writes) = std::io::pipe().unwrap();
+        let served = std::thread::spawn(move || {
+            serve_on(Counting, BufReader::new(driver_reads), driver_writes)
+        });
+        ferry_writes
+            .write_all(wire::greeting(PROTOCOL_VERSION).as_bytes())
+            .unwrap();
+        // Not a Call, then a Call without its request.
+        ferry_writes.write_all(&[2, 0xff, 0xff]).unwrap();
+        wire::write_frame(&mut ferry_writes, &pb::Call { id: 3, req: None }).unwrap();
+        drop(ferry_writes);
+        let mut from = BufReader::new(ferry_reads);
+        assert_eq!(
+            wire::greeted(&wire::read_line(&mut from).unwrap()),
+            Some(PROTOCOL_VERSION)
+        );
+        let mut replies = vec![];
+        while let Some(f) = wire::read_frame(&mut from).unwrap() {
+            replies.push(pb::Reply::decode(&f[..]).unwrap());
+        }
+        served.join().unwrap().unwrap();
+        assert_eq!(replies.iter().map(|r| r.id).collect::<Vec<_>>(), [0, 3]);
+        for r in replies {
+            let Some(pb::reply::Res::Err(e)) = r.res else {
+                panic!("not an error")
+            };
+            assert!(e.starts_with("The driver couldn't read the request"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_json_driver_of_version_1_is_told_to_update() {
+        let (driver_reads, ferry_writes) = std::io::pipe().unwrap();
+        let (ferry_reads, mut driver_writes) = std::io::pipe().unwrap();
+        // As version 1 answered a line it couldn't read.
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(driver_reads).read_line(&mut line).unwrap();
+            writeln!(
+                driver_writes,
+                r#"{{"id":0,"err":"The driver couldn't read the request"}}"#
+            )
+            .unwrap();
+        });
+        let e = Client::over(ferry_reads, ferry_writes, "Old")
+            .err()
+            .unwrap();
+        assert_eq!(e, mismatch("Old", PROTOCOL_VERSION, 1));
+        assert!(e.contains("Update the driver “Old”"), "{e}");
+    }
+
+    #[test]
+    fn ferry_of_version_1_is_told_to_update() {
+        let (driver_reads, mut ferry_writes) = std::io::pipe().unwrap();
+        let (ferry_reads, driver_writes) = std::io::pipe().unwrap();
+        let served = std::thread::spawn(move || {
+            serve_on(Counting, BufReader::new(driver_reads), driver_writes)
+        });
+        ferry_writes
+            .write_all(b"{\"id\":1,\"req\":{\"op\":\"hello\",\"version\":1}}\n")
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(ferry_reads).read_line(&mut line).unwrap();
+        served.join().unwrap().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["id"], 1);
+        assert_eq!(v["ok"]["version"], PROTOCOL_VERSION);
+        assert_eq!(v["ok"]["info"]["title"], "Counting");
+    }
+
+    #[test]
+    fn a_program_that_isnt_a_driver_is_said_plainly() {
+        let (_driver_reads, ferry_writes) = std::io::pipe().unwrap();
+        let (ferry_reads, mut driver_writes) = std::io::pipe().unwrap();
+        writeln!(driver_writes, "usage: something else").unwrap();
+        drop(driver_writes);
+        let e = Client::over(ferry_reads, ferry_writes, "Else")
+            .err()
+            .unwrap();
+        assert!(e.contains("didn't answer"), "{e}");
     }
 
     #[test]
     fn calls_fail_plainly_once_the_driver_stops() {
         let (driver_reads, ferry_writes) = std::io::pipe().unwrap();
         let (ferry_reads, driver_writes) = std::io::pipe().unwrap();
-        // Answers hello, then stops.
+        // Answers the greeting and hello, then stops.
         std::thread::spawn(move || {
-            let mut line = String::new();
-            BufReader::new(driver_reads).read_line(&mut line).unwrap();
+            let mut from = BufReader::new(driver_reads);
+            wire::read_line(&mut from).unwrap();
             let mut w = driver_writes;
-            let hello = Hello {
-                version: PROTOCOL_VERSION,
-                info: Counting.info(),
-            };
-            let reply = Reply {
-                id: 1,
-                ok: Some(serde_json::to_value(hello).unwrap()),
-                err: None,
-            };
-            writeln!(w, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            w.write_all(wire::greeting(PROTOCOL_VERSION).as_bytes())
+                .unwrap();
+            let call =
+                pb::Call::decode(&wire::read_frame(&mut from).unwrap().unwrap()[..]).unwrap();
+            let reply = wire::reply(call.id, Ok(Counting.info().into_res()));
+            wire::write_frame(&mut w, &reply).unwrap();
         });
         let c = Client::over(ferry_reads, ferry_writes, "Counting").unwrap();
         let e = c

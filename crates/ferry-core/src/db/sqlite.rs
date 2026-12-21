@@ -1580,12 +1580,8 @@ mod tests {
                 mime: Some("image/png".into())
             }
         );
-        use base64::Engine;
         let whole = s.cell(c, blob, 4).unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(whole.base64.unwrap())
-            .unwrap();
-        assert_eq!(bytes, testdb::long_blob());
+        assert_eq!(whole.bytes.unwrap(), testdb::long_blob());
         // Still there by its key after more pages.
         s.fetch(c, 10).unwrap();
         assert_eq!(s.cell(c, row, 2).unwrap().text, Some(testdb::long_text()));

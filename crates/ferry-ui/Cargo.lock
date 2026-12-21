@@ -2418,6 +2418,9 @@ name = "ferry-db-protocol"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "prost",
+ "prost-build",
+ "protoc-bin-vendored",
  "serde",
  "serde_json",
 ]

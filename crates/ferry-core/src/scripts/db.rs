@@ -426,15 +426,9 @@ fn value(
                     ferry_db_protocol::FULL_MAX / 1024 / 1024
                 )));
             }
-            match (full.text, full.base64) {
+            match (full.text, full.bytes) {
                 (Some(t), _) => Value::String(lua.create_string(&t)?),
-                (None, Some(b)) => {
-                    use base64::Engine;
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(b)
-                        .map_err(fail)?;
-                    Value::String(lua.create_string(&bytes)?)
-                }
+                (None, Some(b)) => Value::String(lua.create_string(&b)?),
                 (None, None) => Value::String(lua.create_string("")?),
             }
         }
