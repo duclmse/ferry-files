@@ -1060,3 +1060,66 @@ fn a_folder_renamed_to_a_name_taken_is_combined(cx: &mut gpui::TestAppContext) {
     assert_eq!(cx.update(|_, cx| crate::ask::asked(cx)), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A folder in the path bar drags as a folder in the list does, and what's dropped on one goes
+/// into it: the folder shown, dragged onto the one two above, moves there.
+#[gpui::test]
+fn a_folder_in_the_path_drags_and_takes_drops(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-crumb-drag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Aa/Bb")).unwrap();
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), format!("{top}/Aa/Bb"), cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let seen = got.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| {
+            if let super::PaneEvent::Drop { paths, to_dir, .. } = ev {
+                *seen.borrow_mut() = Some((paths.clone(), to_dir.clone()));
+            }
+        })
+    });
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(600.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    draw(cx);
+    let name = dir.file_name().unwrap().to_string_lossy().to_string();
+    let to: &'static str = Box::leak(format!("crumb-{name}").into_boxed_str());
+    let from = cx.debug_bounds("crumb-Bb").unwrap().center();
+    let into = cx.debug_bounds(to).unwrap().center();
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        from + gpui::point(gpui::px(-30.), gpui::px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+    cx.simulate_mouse_move(into, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    cx.simulate_mouse_up(into, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(
+        got.borrow().clone(),
+        Some((vec![format!("{top}/Aa/Bb")], top.clone()))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

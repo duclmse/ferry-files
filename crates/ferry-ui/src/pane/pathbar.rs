@@ -558,6 +558,10 @@ impl Pane {
                     .child(
                         div()
                             .id(("crumb", i))
+                            .debug_selector({
+                                let name = name.clone();
+                                move || format!("crumb-{name}")
+                            })
                             .px_1p5()
                             .h(px(crate::theme::size::CTL_XS))
                             .flex()
@@ -577,9 +581,42 @@ impl Pane {
                                     t.text
                                 })
                             })
-                            .child(name)
+                            .child(name.clone())
                             // A press here is a click on the folder, not on the bar.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            // A folder in the path is dragged as one in a list is (to move or
+                            // copy it), and what's dropped on it goes into it. Not the top, which
+                            // can't go anywhere, nor "…", which stands for several.
+                            .when(i > 0 && name != "…" && !archived, |d| {
+                                d.on_drag(
+                                    Dragged {
+                                        src: self.src.clone(),
+                                        paths: vec![path.clone()],
+                                        folders: true,
+                                    },
+                                    |d: &Dragged, at, _, cx| super::drag::start_drag(d, at, cx),
+                                )
+                                .drags_out()
+                            })
+                            .when(!archived && !(i == 0 && self.src == "pc"), |d| {
+                                d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+                                    .on_drop({
+                                        let path = path.clone();
+                                        cx.listener(move |this, d: &Dragged, window, cx| {
+                                            cx.stop_propagation();
+                                            this.dropped(d, path.clone(), window, cx)
+                                        })
+                                    })
+                                    .on_drop({
+                                        let path = path.clone();
+                                        cx.listener(
+                                            move |this, paths: &gpui::ExternalPaths, _, cx| {
+                                                cx.stop_propagation();
+                                                this.dropped_outside_into(paths, path.clone(), cx)
+                                            },
+                                        )
+                                    })
+                            })
                             .on_click({
                                 let path = path.clone();
                                 cx.listener(move |this, _, _, cx| {
