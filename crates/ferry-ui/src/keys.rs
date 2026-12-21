@@ -407,6 +407,22 @@ pub const COMMANDS: &[Command] = &[
         crate::db::RUN_KEYS,
     ),
     ce(
+        "dupes_delete",
+        "Find duplicates: Delete the files chosen",
+        "dupes::DeleteChosen",
+        crate::dupes::KEYS_CONTEXT,
+        "delete",
+        &[("secondary-backspace", crate::dupes::KEYS_CONTEXT)],
+    ),
+    ce(
+        "dupes_forever",
+        "Find duplicates: Delete the files chosen permanently",
+        "dupes::DeleteChosenForever",
+        crate::dupes::KEYS_CONTEXT,
+        "shift-delete",
+        &[("shift-backspace", crate::dupes::KEYS_CONTEXT)],
+    ),
+    ce(
         "browse_back",
         "Browse dialog: Back",
         "browse::Back",
@@ -514,6 +530,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     crate::player::bind_keys(cx);
     crate::browse::bind_keys(cx);
     crate::db::bind_keys(cx);
+    crate::dupes::bind_keys(cx);
     let mut extra = vec![];
     for (cmd, keys) in changes(p) {
         // Its own keys do nothing where each was bound now.

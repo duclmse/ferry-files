@@ -225,12 +225,25 @@ impl Ferry {
     }
 
     /// Find duplicates or similar pictures, in the active pane's folder and the other pane's.
+    /// Find duplicates or Find similar pictures, in a tab of its own: the one open, if there is.
     pub(super) fn open_dupes(
         &mut self,
         look: crate::dupes::Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let open = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
+            let at = tabs.iter().position(|p| {
+                p.read(cx)
+                    .dupes_view()
+                    .is_some_and(|v| v.read(cx).look() == look)
+            })?;
+            Some((side, at))
+        });
+        if let Some((side, at)) = open {
+            self.show_tab(side, at, window, cx);
+            return;
+        }
         let act = self.active_pane();
         let mut folders = vec![Self::place_of(&act, cx)];
         for p in &self.panes {
@@ -246,19 +259,33 @@ impl Ferry {
         let sub = cx.subscribe_in(
             &v,
             window,
-            |this, _, ev: &DupesEvent, window, cx| match ev {
+            |this, v, ev: &DupesEvent, window, cx| match ev {
                 DupesEvent::Close => {
-                    this.panel = None;
-                    cx.notify();
+                    // Later: closing the tab drops this subscription, which is running.
+                    let (handle, me, v) = (this.window, cx.entity(), v.clone());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            me.update(cx, |this, cx| this.close_dupes(&v, window, cx))
+                        });
+                    });
                 }
                 DupesEvent::Show { src, path } => {
-                    this.panel = None;
-                    let pane = this.files_pane(cx);
+                    // Beside the results: the other side's folder, else a new tab.
+                    let other = this.panes.iter().position(|p| {
+                        let p = p.read(cx);
+                        p.kind() == crate::pane::TabKind::Files && !p.covered(cx)
+                    });
+                    let pane = match other {
+                        Some(side) => {
+                            this.activate(side, window, cx);
+                            this.panes[side].clone()
+                        }
+                        None => this.add_tab(cx),
+                    };
                     pane.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
                     cx.notify();
                 }
                 DupesEvent::ShowInTab { src, path } => {
-                    this.panel = None;
                     let dir = ferry_core::device::dirname(path);
                     let tab = this.open_tab(Some((src.clone(), dir)), window, cx);
                     tab.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
@@ -268,7 +295,35 @@ impl Ferry {
                 DupesEvent::Did(what, u) => this.undos.push((what.clone(), u.clone())),
             },
         );
-        self.show_panel(v.into(), sub, cx);
+        let (src, dir) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        let tab = self.open_tab(Some((src, dir)), window, cx);
+        tab.update(cx, |p, cx| p.show_dupes(v, sub, cx));
+        tab.update(cx, |p, cx| p.focus(window, cx));
+    }
+
+    /// Closes the tab of Find duplicates' results `v`; the last tab shows its folder instead.
+    fn close_dupes(
+        &mut self,
+        v: &gpui::Entity<DupesView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
+            let tab = tabs
+                .iter()
+                .position(|p| p.read(cx).dupes_view() == Some(v))?;
+            Some((side, tab))
+        });
+        let Some((side, tab)) = at else { return };
+        if self.tabs[side].len() > 1 || self.panes.len() > 1 {
+            self.close_tab_at(side, tab, window, cx);
+        } else {
+            let pane = self.tabs[side][tab].clone();
+            pane.update(cx, |p, cx| p.drop_dupes(cx));
+        }
     }
 
     /// What takes space in the active pane's folder, on the computer.

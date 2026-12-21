@@ -7,15 +7,34 @@ impl Ferry {
     /// (a phone or server gets a new id each time): others become the home folder.
     pub(super) fn snapshot(&self, name: String, cx: &gpui::App) -> Workspace {
         let saved = |p: &Entity<Pane>| self.saved_pane(p, cx);
-        Workspace {
-            name,
-            sides: self
-                .tabs
+        // Find duplicates' tabs aren't kept: their results are, and come back when it's opened.
+        let kept = |t: &Vec<Entity<Pane>>| -> Vec<bool> {
+            let keep: Vec<bool> = t
                 .iter()
-                .map(|t| t.iter().map(saved).collect())
-                .collect(),
-            on: self.tab_on.clone(),
+                .map(|p| p.read(cx).dupes_view().is_none())
+                .collect();
+            if keep.contains(&true) {
+                keep
+            } else {
+                vec![true; t.len()]
+            }
+        };
+        let (mut sides, mut on) = (vec![], vec![]);
+        for (side, t) in self.tabs.iter().enumerate() {
+            let keep = kept(t);
+            let shown = self.tab_on.get(side).copied().unwrap_or(0);
+            // The tab shown, or the one kept before it.
+            let before = keep.iter().take(shown + 1).filter(|k| **k).count();
+            on.push(before.saturating_sub(1));
+            sides.push(
+                t.iter()
+                    .zip(&keep)
+                    .filter(|(_, k)| **k)
+                    .map(|(p, _)| saved(p))
+                    .collect(),
+            );
         }
+        Workspace { name, sides, on }
     }
 
     /// Tab `pane` as it's kept. Only the computer's folders are (a phone or server gets a new id

@@ -124,6 +124,8 @@ pub enum TabKind {
     Files,
     Database,
     Search,
+    /// Find duplicates or Find similar pictures.
+    Duplicates,
 }
 
 /// What a tab put back from the last run opens again, once its folder is listed: the search
@@ -443,6 +445,8 @@ pub struct Pane {
     tree_reveal: Option<String>,
     /// A database file open, shown in place of the files.
     dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
+    /// Find duplicates' results, shown in place of the files; the window follows its events.
+    dupes: Option<(Entity<crate::dupes::DupesView>, Subscription)>,
     /// A book open to read or edit, shown in place of the files.
     book: Option<(Entity<crate::books::BookView>, Subscription)>,
     /// The terminal under the files, and the device it runs on; kept running while hidden.
@@ -705,6 +709,7 @@ impl Pane {
             term_on: false,
             book: None,
             dbv: None,
+            dupes: None,
             hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
             space_of: String::new(),
@@ -808,7 +813,13 @@ impl Pane {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
-        window.focus(&self.focus, cx);
+        match &self.dupes {
+            Some((d, _)) => {
+                let h = gpui::Focusable::focus_handle(d.read(cx), cx);
+                window.focus(&h, cx)
+            }
+            None => window.focus(&self.focus, cx),
+        }
     }
 
     /// Shows `path` on `src` (the history remembers where it was).
@@ -1133,7 +1144,9 @@ impl Pane {
 
     /// What the tab shows.
     pub fn kind(&self) -> TabKind {
-        if self.dbv.is_some() {
+        if self.dupes.is_some() {
+            TabKind::Duplicates
+        } else if self.dbv.is_some() {
             TabKind::Database
         } else if self.is_search() {
             TabKind::Search
@@ -1151,6 +1164,9 @@ impl Pane {
 
     /// The tab's name: the database's, the search's, else the folder's.
     pub fn tab_name(&self, cx: &App) -> SharedString {
+        if let Some((v, _)) = &self.dupes {
+            return v.read(cx).title().into();
+        }
         match (&self.dbv, self.global.as_ref().or(self.in_folder.as_ref())) {
             (Some((v, _)), _) => v.read(cx).name().into(),
             _ if self.listed.is_some() => self
@@ -1183,6 +1199,31 @@ impl Pane {
         self.dbv = None;
         self.focus_next = true;
         cx.notify();
+    }
+
+    /// Shows Find duplicates' results `v` in place of the files, the window following them with
+    /// `sub`.
+    pub fn show_dupes(
+        &mut self,
+        v: Entity<crate::dupes::DupesView>,
+        sub: Subscription,
+        cx: &mut Context<Self>,
+    ) {
+        self.dupes = Some((v, sub));
+        self.focus_next = true;
+        cx.notify();
+    }
+
+    /// Find duplicates' results put away: the files shown again.
+    pub fn drop_dupes(&mut self, cx: &mut Context<Self>) {
+        self.dupes = None;
+        self.focus_next = true;
+        cx.notify();
+    }
+
+    /// Find duplicates' results shown in place of the files, if they are.
+    pub fn dupes_view(&self) -> Option<&Entity<crate::dupes::DupesView>> {
+        self.dupes.as_ref().map(|d| &d.0)
     }
 
     /// The database shown in place of the files, if one is.
@@ -1311,14 +1352,15 @@ impl Render for Pane {
             let doc = self.doc().filter(|_| self.view == View::Code);
             match doc {
                 Some(ed) => ed.update(cx, |x, cx| x.focus(window, cx)),
-                None => window.focus(&self.focus, cx),
+                None => self.focus(window, cx),
             }
         }
         let shown: Option<gpui::AnyView> = self
             .book
             .as_ref()
             .map(|b| b.0.clone().into())
-            .or_else(|| self.dbv.as_ref().map(|d| d.0.clone().into()));
+            .or_else(|| self.dbv.as_ref().map(|d| d.0.clone().into()))
+            .or_else(|| self.dupes.as_ref().map(|d| d.0.clone().into()));
         if let Some(pl) = shown {
             return div()
                 .track_focus(&self.focus)

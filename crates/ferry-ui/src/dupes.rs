@@ -18,6 +18,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+gpui::actions!(dupes, [DeleteChosen, DeleteChosenForever]);
+
+/// Where the panel's own keys work: anywhere in it but a field.
+pub const KEYS_CONTEXT: &str = "Duplicates && !TextField";
+
+/// Delete and Delete permanently, the keys a folder's are.
+pub fn bind_keys(cx: &mut App) {
+    let c = Some(KEYS_CONTEXT);
+    cx.bind_keys([
+        crate::keys::key("delete", DeleteChosen, c, cx),
+        crate::keys::key("secondary-backspace", DeleteChosen, c, cx),
+        crate::keys::key("shift-delete", DeleteChosenForever, c, cx),
+        crate::keys::key("shift-backspace", DeleteChosenForever, c, cx),
+    ]);
+}
+
 /// Smallest file looked at: label and bytes.
 const MIN_SIZES: [(&str, u64); 5] = [
     ("Any size", 1),
@@ -46,6 +62,33 @@ const LIKENESS: [&str; 5] = ["Off", "Close", "Alike", "Loose", "Same photo"];
 const SAME_PHOTO: usize = 4;
 /// The index of Alike, the default with the model.
 const ALIKE: usize = 2;
+
+/// What CLOSENESS[i] groups, for its button's tooltip.
+fn closeness_tip(i: usize) -> String {
+    let bits = CLOSENESS[i].1;
+    format!(
+        "Pictures whose fingerprints differ in up to {bits} of 64 bits, and their fine detail in \
+         up to {} of 256",
+        bits * similar::DETAIL_PER_BIT
+    )
+}
+
+/// What LIKENESS[i] adds for the model `model` (`have`: it's downloaded), for its tooltip.
+fn likeness_tip(i: usize, model: Model, have: bool) -> String {
+    match likeness(i, model) {
+        None => "Group by the pictures' hashes alone".to_string(),
+        Some(_) if i == SAME_PHOTO && have => "Also pictures that are one photo: a crop, mirror, \
+             colour change or smaller copy, checked pixel for pixel. A small crop or a caption \
+             over it isn't caught"
+            .to_string(),
+        Some(l) if have => format!(
+            "Also pictures {} sees {:.0}% alike: crops, colour changes, retouches",
+            model.name(),
+            l * 100.0
+        ),
+        Some(_) => "Needs the AI model: download it in Settings > Media".to_string(),
+    }
+}
 
 /// LIKENESS[l]'s level for the model `m`; None for Off.
 fn likeness(l: usize, m: Model) -> Option<f32> {
@@ -161,6 +204,15 @@ enum Listed {
     Gone,
 }
 
+/// The choices above the results that are dropdowns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Choice {
+    Look,
+    MinSize,
+    Closeness,
+    Likeness,
+}
+
 /// The order groups are listed in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Order {
@@ -181,6 +233,8 @@ const QUICK: usize = 2000;
 
 pub struct DupesView {
     st: Arc<AppState>,
+    /// Has the keyboard for Delete and Delete permanently.
+    focus: gpui::FocusHandle,
     folders: Vec<Place>,
     use_folder: Vec<bool>,
     hidden: bool,
@@ -246,6 +300,8 @@ pub struct DupesView {
     peek: Option<((usize, String), gpui::Entity<crate::preview::Preview>)>,
     /// A file's menu: where it was asked for, and the file (group, place in it).
     menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
+    /// A choice's dropdown open: where it was asked for, and which.
+    drop: Option<(gpui::Point<gpui::Pixels>, Choice)>,
     /// A group's menu: where it was asked for, and the group.
     group_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
     /// The pictures' thumbnails by (folder index, path), None for one that couldn't be made.
@@ -258,6 +314,12 @@ pub struct DupesView {
 }
 
 impl EventEmitter<DupesEvent> for DupesView {}
+
+impl gpui::Focusable for DupesView {
+    fn focus_handle(&self, _: &App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
 
 impl Pictures {
     /// Drops the pictures `gone` (folder index, path), and the AI's pairs with them; the others'
@@ -547,6 +609,7 @@ impl DupesView {
         .detach();
         DupesView {
             st,
+            focus: cx.focus_handle(),
             use_folder: vec![true; folders.len()],
             folders,
             hidden,
@@ -595,6 +658,7 @@ impl DupesView {
             thumb_round: 0,
             menu: None,
             group_menu: None,
+            drop: None,
         }
     }
 
@@ -709,6 +773,18 @@ impl DupesView {
         self.note = None;
         self.show_last(cx);
         cx.notify();
+    }
+
+    /// What it looks for, as its tab is named.
+    pub fn title(&self) -> &'static str {
+        match self.look {
+            Look::Same => "Duplicates",
+            Look::Pictures => "Similar pictures",
+        }
+    }
+
+    pub fn look(&self) -> Look {
+        self.look
     }
 
     /// Lets go of what came from a kept result, for another search or look.
@@ -1533,6 +1609,42 @@ impl DupesView {
         cx.notify();
     }
 
+    /// A click on a file: with the preview open, it previews it; else it picks it, or a
+    /// double-click previews it (the first click picked it).
+    fn click_file(
+        &mut self,
+        key: (usize, String),
+        gi: usize,
+        fi: usize,
+        clicks: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.peek.is_some() {
+            self.peek_at(gi, fi, cx);
+            return;
+        }
+        self.flip(key, cx);
+        if clicks >= 2 {
+            self.peek_at(gi, fi, cx)
+        }
+    }
+
+    /// A file's check box: a click on it picks the file, the preview open or not.
+    fn check(&self, key: (usize, String), on: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .id(SharedString::from(format!(
+                "dupe-check-{}-{}",
+                key.0, key.1
+            )))
+            .flex_none()
+            .child(check_box(on, theme(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.flip(key.clone(), cx)
+            }))
+            .into_any_element()
+    }
+
     fn flip(&mut self, key: (usize, String), cx: &mut Context<Self>) {
         // The groups gone are only to look at: deleting goes by the groups found now.
         if self.listed == Listed::Gone {
@@ -1544,28 +1656,37 @@ impl DupesView {
         cx.notify();
     }
 
-    fn chosen_bytes(&self) -> u64 {
+    /// The bytes the files `picked` (folder index, path) take.
+    fn bytes_of(&self, picked: &[(usize, String)]) -> u64 {
         self.found.as_ref().map_or(0, |d| {
             d.groups
                 .iter()
                 .flatten()
-                .filter(|x| self.chosen.contains(&(x.at, x.path.clone())))
+                .filter(|x| picked.contains(&(x.at, x.path.clone())))
                 .map(|x| x.size)
                 .sum()
         })
     }
 
     /// A group with every copy picked would lose the file.
-    fn all_of_one(&self) -> bool {
+    fn all_of_one(&self, picked: &HashSet<(usize, String)>) -> bool {
         self.found.as_ref().is_some_and(|d| {
-            d.groups.iter().any(|g| {
-                g.iter()
-                    .all(|x| self.chosen.contains(&(x.at, x.path.clone())))
-            })
+            d.groups
+                .iter()
+                .any(|g| g.iter().all(|x| picked.contains(&(x.at, x.path.clone()))))
         })
     }
 
-    fn delete(&mut self, cx: &mut Context<Self>) {
+    /// Asks, then deletes the files chosen, or file `only`: backed up first, or with `forever`
+    /// permanently, with no backup (on the computer and phones only).
+    fn delete(&mut self, forever: bool, only: Option<(usize, String)>, cx: &mut Context<Self>) {
+        let picked: HashSet<(usize, String)> = match only {
+            Some(one) => HashSet::from([one]),
+            None => self.chosen.clone(),
+        };
+        if picked.is_empty() {
+            return;
+        }
         if self.stop.is_some() {
             self.note = Some(("Wait for the search to finish, then delete.".into(), true));
             cx.notify();
@@ -1582,26 +1703,61 @@ impl DupesView {
             cx.notify();
             return;
         }
-        if self.all_of_one() {
+        if self.all_of_one(&picked) {
             self.note = Some(("Keep at least one copy in each group.".into(), true));
             cx.notify();
             return;
         }
-        let n = self.chosen.len();
+        if forever {
+            // A server keeps no file deleted permanently: Delete backs it up instead.
+            let server = picked.iter().find_map(|(at, _)| {
+                let (src, _, label) = &self.folders[*at];
+                let phone = self
+                    .st
+                    .source(Some(src))
+                    .is_ok_and(|d| ferry_core::device::is_phone(d.kind()));
+                (src != "pc" && !phone).then(|| label.clone())
+            });
+            if let Some(label) = server {
+                self.note = Some((
+                    format!("{label}'s files can't be deleted permanently: Delete keeps a backup of them."),
+                    true,
+                ));
+                cx.notify();
+                return;
+            }
+        }
+        let mut picked: Vec<(usize, String)> = picked.into_iter().collect();
+        picked.sort();
+        let n = picked.len();
+        let bytes = self.bytes_of(&picked);
+        let title = match (picked.as_slice(), forever) {
+            ([(_, p)], false) => format!("Delete “{}”?", basename(p)),
+            ([(_, p)], true) => format!("Delete “{}” permanently?", basename(p)),
+            (_, false) => format!("Delete {n} files?"),
+            (_, true) => format!("Delete {n} files permanently?"),
+        };
+        let size = crate::folder::human_size(bytes);
+        let body = if forever {
+            format!("{size} in all. No backup is kept: this can't be undone.")
+        } else {
+            format!("{size} in all. Each is backed up first.")
+        };
         let me = cx.entity().downgrade();
-        crate::ask::Ask::new(
-            format!("Delete {n} file{}?", if n == 1 { "" } else { "s" }),
-            format!(
-                "{} in all. Each is backed up first.",
-                crate::folder::human_size(self.chosen_bytes())
-            ),
-            "Delete",
+        let ask = crate::ask::Ask::new(
+            title,
+            body,
+            if forever {
+                "Delete permanently"
+            } else {
+                "Delete"
+            },
             move |_, cx| {
-                let _ = me.update(cx, |this, cx| this.delete_now(cx));
+                let _ = me.update(cx, |this, cx| this.delete_now(picked.clone(), forever, cx));
             },
         )
-        .icon(Icon::Trash)
-        .show(cx);
+        .icon(Icon::Trash);
+        if forever { ask.danger() } else { ask }.show(cx);
     }
 
     /// The folder each searched folder gets for the groups moved into folders.
@@ -1712,13 +1868,11 @@ impl DupesView {
         .detach();
     }
 
-    fn delete_now(&mut self, cx: &mut Context<Self>) {
+    fn delete_now(&mut self, picked: Vec<(usize, String)>, forever: bool, cx: &mut Context<Self>) {
         if self.deleting {
             return;
         }
         self.deleting = true;
-        let mut picked: Vec<(usize, String)> = self.chosen.iter().cloned().collect();
-        picked.sort();
         let folders = self.folders.clone();
         let st = self.st.clone();
         cx.notify();
@@ -1732,9 +1886,14 @@ impl DupesView {
                     let mut error = None;
                     for (at, path) in picked {
                         let src = &folders[at].0;
-                        let done = st
-                            .source(Some(src))
-                            .and_then(|d| d.remove(&path).map_err(|e| e.to_string()));
+                        let done = st.source(Some(src)).and_then(|d| {
+                            if forever {
+                                d.remove_forever(&path).map(|()| None)
+                            } else {
+                                d.remove(&path)
+                            }
+                            .map_err(|e| e.to_string())
+                        });
                         match done {
                             Ok(backup) => {
                                 undo.entry(src.clone()).or_default().push((
@@ -1756,6 +1915,19 @@ impl DupesView {
             let _ = this.update(cx, |this, cx| {
                 this.deleting = false;
                 for (src, items) in undo {
+                    let mut dirs: Vec<String> = items.iter().map(|x| dirname(&x.0)).collect();
+                    dirs.sort();
+                    dirs.dedup();
+                    for dir in dirs {
+                        cx.emit(DupesEvent::Changed {
+                            src: src.clone(),
+                            dir,
+                        });
+                    }
+                    // Nothing to put back.
+                    if forever {
+                        continue;
+                    }
                     let what = match (items.len(), this.look) {
                         (1, _) => basename(&items[0].0).to_string(),
                         (n, Look::Same) => format!("{n} duplicates"),
@@ -1766,9 +1938,6 @@ impl DupesView {
                         .iter()
                         .find(|f| f.0 == src)
                         .map_or(String::new(), |f| f.2.clone());
-                    let mut dirs: Vec<String> = items.iter().map(|x| dirname(&x.0)).collect();
-                    dirs.sort();
-                    dirs.dedup();
                     cx.emit(DupesEvent::Did(
                         format!("Deleted {what} from {place}"),
                         Undo::Delete {
@@ -1776,20 +1945,21 @@ impl DupesView {
                             items,
                         },
                     ));
-                    for dir in dirs {
-                        cx.emit(DupesEvent::Changed {
-                            src: src.clone(),
-                            dir,
-                        });
-                    }
                 }
                 this.forget_files(&gone, cx);
-                let words = format!(
-                    "Deleted {} file{}. They're in Backups on {}.",
+                let files = format!(
+                    "{} file{}",
                     gone.len(),
-                    if gone.len() == 1 { "" } else { "s" },
-                    ferry_core::platform::COMPUTER
+                    if gone.len() == 1 { "" } else { "s" }
                 );
+                let words = if forever {
+                    format!("Deleted {files} permanently.")
+                } else {
+                    format!(
+                        "Deleted {files}. They're in Backups on {}.",
+                        ferry_core::platform::COMPUTER
+                    )
+                };
                 this.note = Some(match error {
                     None => (words, false),
                     Some(e) => (format!("{words} Then: {e}"), true),
@@ -1872,11 +2042,43 @@ impl DupesView {
         let (at, gi, fi) = self.menu?;
         let (src, path) = self.file_at(gi, fi)?;
         let t = theme(cx);
+        // A file chosen deletes with the others chosen, as a folder's selection does; another,
+        // alone. The groups gone are only to look at.
+        let key = self
+            .listed_groups()
+            .and_then(|gs| gs.get(gi)?.get(fi))
+            .map(|f| (f.at, f.path.clone()))?;
+        let with_chosen = self.chosen.contains(&key) && self.chosen.len() > 1;
+        let can_delete = self.listed != Listed::Gone && self.stop.is_none() && !self.deleting;
+        let only = (!with_chosen).then_some(key);
+        let only2 = only.clone();
+        let n = self.chosen.len();
+        let (del, del_forever) = if with_chosen {
+            (
+                format!("Delete {n} chosen…"),
+                format!("Delete {n} chosen permanently…"),
+            )
+        } else {
+            ("Delete…".to_string(), "Delete permanently…".to_string())
+        };
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.menu = None;
             cx.notify();
         };
         let m = crate::widgets::menu_box(t)
+            .child(crate::widgets::menu_item(
+                "dupe-menu-peek",
+                Icon::Eye,
+                "Preview",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.peek_at(gi, fi, cx)
+                }),
+            ))
+            .child(crate::widgets::separator(t))
             .child(crate::widgets::menu_item(
                 "dupe-menu-show",
                 Icon::Folder,
@@ -1906,15 +2108,27 @@ impl DupesView {
             ))
             .child(crate::widgets::separator(t))
             .child(crate::widgets::menu_item(
-                "dupe-menu-peek",
-                Icon::Eye,
-                "Preview (or double-click)",
-                "",
-                true,
+                "dupe-menu-delete",
+                Icon::Trash,
+                del,
+                crate::pane::keys("⌘⌫", "Delete"),
+                can_delete,
                 t,
                 cx.listener(move |this, _, _, cx| {
                     close(this, cx);
-                    this.peek_at(gi, fi, cx)
+                    this.delete(false, only.clone(), cx)
+                }),
+            ))
+            .child(crate::widgets::menu_item(
+                "dupe-menu-forever",
+                Icon::Trash,
+                del_forever,
+                crate::pane::keys("⇧⌫", "Shift+Delete"),
+                can_delete,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.delete(true, only2.clone(), cx)
                 }),
             ));
         Some(
@@ -2218,7 +2432,7 @@ impl DupesView {
                     .children(g.iter().enumerate().map(|(fi, f)| {
                         let key = (f.at, f.path.clone());
                         let on = self.chosen.contains(&key);
-                        let (src, _, label) = &self.folders[f.at];
+                        let (_, _, label) = &self.folders[f.at];
                         let size = match self.pixels.get(&key) {
                             Some(&(w, h)) if w > 0 => {
                                 format!("{w}×{h} · {}", crate::folder::human_size(f.size))
@@ -2242,7 +2456,6 @@ impl DupesView {
                                 .into_any_element(),
                             None => div().into_any_element(),
                         };
-                        let (src, path) = (src.clone(), f.path.clone());
                         div()
                             .id(SharedString::from(format!("dupe-tile-{}-{}", f.at, f.path)))
                             .w(px(TILE_W))
@@ -2263,9 +2476,11 @@ impl DupesView {
                                     .items_center()
                                     .justify_center()
                                     .child(picture)
-                                    .child(
-                                        div().absolute().top_1().left_1().child(check_box(on, t)),
-                                    )
+                                    .child(div().absolute().top_1().left_1().child(self.check(
+                                        key.clone(),
+                                        on,
+                                        cx,
+                                    )))
                                     .when(fi == k && !on, |d| {
                                         d.child(
                                             div()
@@ -2282,60 +2497,31 @@ impl DupesView {
                                     }),
                             )
                             .child(
-                                div()
-                                    .px_1()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .truncate()
-                                                    .child(SharedString::from(f.name.clone())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .truncate()
-                                                    .text_color(t.muted)
-                                                    .child(if several {
-                                                        format!("{size} · {label}")
-                                                    } else {
-                                                        size
-                                                    }),
+                                div().px_1().flex().flex_row().items_center().gap_1().child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .truncate()
+                                                .child(SharedString::from(f.name.clone())),
+                                        )
+                                        .child(
+                                            div().text_xs().truncate().text_color(t.muted).child(
+                                                if several {
+                                                    format!("{size} · {label}")
+                                                } else {
+                                                    size
+                                                },
                                             ),
-                                    )
-                                    .child(icon_button(
-                                        SharedString::from(format!(
-                                            "dupe-show-{}-{}",
-                                            f.at, f.path
-                                        )),
-                                        Icon::Folder,
-                                        "Show in its folder",
-                                        true,
-                                        t,
-                                        cx.listener(move |_, _, _, cx| {
-                                            cx.stop_propagation();
-                                            cx.emit(DupesEvent::Show {
-                                                src: src.clone(),
-                                                path: path.clone(),
-                                            })
-                                        }),
-                                    )),
+                                        ),
+                                ),
                             )
                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                this.flip(key.clone(), cx);
-                                // The first click picked it: a double-click previews it instead.
-                                if ev.click_count() >= 2 {
-                                    this.peek_at(gi, fi, cx)
-                                }
+                                this.click_file(key.clone(), gi, fi, ev.click_count(), cx)
                             }))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -2392,63 +2578,15 @@ impl DupesView {
             )
             .child(div().w_full())
             .when(self.look == Look::Same, |d| {
-                d.children(MIN_SIZES.iter().enumerate().map(|(i, (label, _))| {
-                    chip(("dupe-min", i), label, self.min == i, cx).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.min = i;
-                            this.show_last(cx);
-                            cx.notify();
-                        },
-                    ))
-                }))
+                d.child(self.drop_button(Choice::MinSize, None, cx))
             })
             .when(self.look == Look::Pictures, |d| {
-                d.child(div().text_color(t.muted).child("Closeness:"))
-                    .children(CLOSENESS.iter().enumerate().map(|(i, (label, bits))| {
-                        chip(("dupe-close", i), label, self.closeness == i, cx)
-                            .tooltip(move |_, cx| {
-                                crate::widgets::Tip::view(
-                                    format!(
-                                        "Pictures whose fingerprints differ in up to {bits} of 64 \
-                                         bits, and their fine detail in up to {} of 256",
-                                        bits * similar::DETAIL_PER_BIT
-                                    )
-                                    .into(),
-                                    cx,
-                                )
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_closeness(i, cx)))
-                    }))
+                let close = closeness_tip(self.closeness);
+                d.child(self.drop_button(Choice::Closeness, Some(close), cx))
                     .when(similar::AI_BUILT, |d| {
-                        d.child(div().ml_2().text_color(t.muted).child("AI:"))
-                            .children(LIKENESS.iter().enumerate().map(|(i, &label)| {
-                                let model = self.pictures.as_ref().map_or(chosen, |p| p.model);
-                                let tip = match likeness(i, model) {
-                                    None => "Group by the pictures' hashes alone".to_string(),
-                                    Some(_) if i == SAME_PHOTO && have => {
-                                        "Also pictures that are one photo: a crop, mirror, \
-                                         colour change or smaller copy, checked pixel for pixel. \
-                                         A small crop or a caption over it isn't caught"
-                                            .to_string()
-                                    }
-                                    Some(l) if have => format!(
-                                        "Also pictures {} sees {:.0}% alike: crops, colour \
-                                         changes, retouches",
-                                        model.name(),
-                                        l * 100.0
-                                    ),
-                                    Some(_) => "Needs the AI model: download it in Settings > \
-                                                Media"
-                                        .to_string(),
-                                };
-                                chip(("dupe-ai", i), label, self.likeness == i, cx)
-                                    .tooltip(move |_, cx| {
-                                        crate::widgets::Tip::view(tip.clone().into(), cx)
-                                    })
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.set_likeness(i, cx)),
-                                    )
-                            }))
+                        let model = self.pictures.as_ref().map_or(chosen, |p| p.model);
+                        let tip = likeness_tip(self.likeness, model, have);
+                        d.child(self.drop_button(Choice::Likeness, Some(tip), cx))
                     })
             })
             .child(if searching {
@@ -2472,6 +2610,127 @@ impl DupesView {
                 )
                 .into_any_element()
             })
+    }
+
+    /// Choice `c`'s options, the one chosen, and the words before it on its button.
+    fn options(&self, c: Choice, cx: &App) -> (Vec<SharedString>, usize, &'static str) {
+        match c {
+            Choice::Look => (
+                vec!["Same content".into(), "Similar pictures".into()],
+                (self.look == Look::Pictures) as usize,
+                "",
+            ),
+            Choice::MinSize => (
+                MIN_SIZES.iter().map(|(l, _)| (*l).into()).collect(),
+                self.min,
+                "Size: ",
+            ),
+            Choice::Closeness => (
+                CLOSENESS
+                    .iter()
+                    .map(|(l, bits)| format!("{l} (up to {bits} bits apart)").into())
+                    .collect(),
+                self.closeness,
+                "Closeness: ",
+            ),
+            Choice::Likeness => {
+                let model = self.pictures.as_ref().map_or(chosen_model(cx), |p| p.model);
+                let options = LIKENESS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| match likeness(i, model) {
+                        Some(x) if i != SAME_PHOTO => {
+                            format!("{l} ({:.0}% alike)", x * 100.).into()
+                        }
+                        Some(_) => format!("{l} (checked pixel for pixel)").into(),
+                        None => (*l).into(),
+                    })
+                    .collect();
+                (options, self.likeness, "AI: ")
+            }
+        }
+    }
+
+    fn pick(&mut self, c: Choice, i: usize, cx: &mut Context<Self>) {
+        match c {
+            Choice::Look => {
+                let look = if i == 0 { Look::Same } else { Look::Pictures };
+                self.set_look(look, cx)
+            }
+            Choice::MinSize => {
+                self.min = i;
+                self.show_last(cx);
+                cx.notify();
+            }
+            Choice::Closeness => self.set_closeness(i, cx),
+            Choice::Likeness => self.set_likeness(i, cx),
+        }
+    }
+
+    /// A choice's button: what's chosen, and ⌄; a click opens its dropdown.
+    fn drop_button(
+        &self,
+        c: Choice,
+        tip: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let t = theme(cx);
+        let (options, now, before) = self.options(c, cx);
+        // The option's name alone, without what's in brackets.
+        let name = options[now]
+            .split(" (")
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        div()
+            .id(("dupes-drop", c as usize))
+            .flex_none()
+            .px_2()
+            .h(px(24.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .rounded(crate::theme::size::r6())
+            .border_1()
+            .border_color(t.line_strong)
+            .hover(|s| s.bg(t.hover))
+            .cursor_pointer()
+            .child(div().text_color(t.muted).child(before))
+            .child(name)
+            .child(icon(Icon::Down, t.muted))
+            .when_some(tip, |d, tip| {
+                d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone().into(), cx))
+            })
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                this.drop = Some((ev.position(), c));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The dropdown open, if one is.
+    fn dropdown(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, c) = self.drop?;
+        let (options, now, _) = self.options(c, cx);
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "dupes-dropdown",
+            at,
+            options,
+            now,
+            theme(cx),
+            1,
+            move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| this.pick(c, i, cx));
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.drop = None;
+                    cx.notify();
+                });
+            },
+        ))
     }
 
     fn summary(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -2611,7 +2870,7 @@ impl DupesView {
                         t,
                         cx.listener(|this, _, _, cx| {
                             if !this.deleting {
-                                this.delete(cx)
+                                this.delete(false, None, cx)
                             }
                         }),
                     ))
@@ -2630,6 +2889,28 @@ impl Render for DupesView {
         let n = self.rows.len();
         let peek_side = self.peek_side(cx);
         div()
+            .track_focus(&self.focus)
+            .key_context("Duplicates")
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                // Escape closes a dropdown or menu open.
+                if ev.keystroke.key == "escape"
+                    && (this.drop.is_some() || this.menu.is_some() || this.group_menu.is_some())
+                {
+                    (this.drop, this.menu, this.group_menu) = (None, None, None);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DeleteChosen, _, cx| {
+                if !this.deleting && this.listed != Listed::Gone {
+                    this.delete(false, None, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DeleteChosenForever, _, cx| {
+                if !this.deleting && this.listed != Listed::Gone {
+                    this.delete(true, None, cx)
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -2646,13 +2927,7 @@ impl Render for DupesView {
                     .border_color(t.line)
                     .child(icon(Icon::Copy, t.muted))
                     .child(div().text_base().child("Find duplicates"))
-                    .child(chip("dupes-same", "Same content", self.look == Look::Same, cx).on_click(
-                        cx.listener(|this, _, _, cx| this.set_look(Look::Same, cx)),
-                    ))
-                    .child(
-                        chip("dupes-pictures", "Similar pictures", self.look == Look::Pictures, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.set_look(Look::Pictures, cx))),
-                    )
+                    .child(self.drop_button(Choice::Look, None, cx))
                     .child(div().text_xs().text_color(t.muted).child(match self.look {
                         Look::Same => "Files with the same content, compared byte for byte.",
                         Look::Pictures => {
@@ -2766,7 +3041,6 @@ impl Render for DupesView {
                                         .and_then(|p| p.strip_prefix('/'))
                                         .unwrap_or(&f.path);
                                     let shown = ferry_core::platform::shown_on(src, shown);
-                                    let (src, path) = (src.clone(), f.path.clone());
                                     div()
                                         .id(("dupe-row", i))
                                         .w_full()
@@ -2780,7 +3054,7 @@ impl Render for DupesView {
                                         .border_color(t.line)
                                         .when(on, |d| d.bg(t.selected))
                                         .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                                        .child(check_box(on, t))
+                                        .child(this.check(key.clone(), on, cx))
                                         .child(
                                             div()
                                                 .flex_1()
@@ -2800,27 +3074,15 @@ impl Render for DupesView {
                                                 .text_color(t.muted)
                                                 .child(crate::folder::date(f.mtime)),
                                         )
-                                        .child(icon_button(
-                                            ("dupe-show", i),
-                                            Icon::Folder,
-                                            "Show in its folder",
-                                            true,
-                                            t,
-                                            cx.listener(move |_, _, _, cx| {
-                                                cx.emit(DupesEvent::Show {
-                                                    src: src.clone(),
-                                                    path: path.clone(),
-                                                })
-                                            }),
-                                        ))
                                         .on_click(cx.listener(
                                             move |this, ev: &gpui::ClickEvent, _, cx| {
-                                                this.flip(key.clone(), cx);
-                                                // The first click picked it: a double-click
-                                                // previews it instead.
-                                                if ev.click_count() >= 2 {
-                                                    this.peek_at(gi, fi, cx)
-                                                }
+                                                this.click_file(
+                                                    key.clone(),
+                                                    gi,
+                                                    fi,
+                                                    ev.click_count(),
+                                                    cx,
+                                                )
                                             },
                                         ))
                                         .on_mouse_down(
@@ -2847,6 +3109,7 @@ impl Render for DupesView {
             .children(peek_side))
             .children(self.file_menu(cx))
             .children(self.group_menu(cx))
+            .children(self.dropdown(cx))
     }
 }
 
@@ -3115,7 +3378,7 @@ mod tests {
         view.update(cx, |v, cx| {
             v.saved = Some(0);
             v.chosen.insert((0, "/p/c.png".into()));
-            v.delete(cx);
+            v.delete(false, None, cx);
             assert!(!v.deleting);
             assert!(v
                 .note
@@ -3356,6 +3619,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_previews_while_the_preview_is_open(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let a = (0, "/p/a.jpg".to_string());
+            // Closed: a click picks, a double-click previews.
+            v.click_file(a.clone(), 0, 1, 1, cx);
+            assert!(v.chosen.contains(&a) && v.peek.is_none());
+            // The double-click's second click undoes the first's pick.
+            v.click_file(a.clone(), 0, 1, 2, cx);
+            assert_eq!(v.peek_place(), Some((0, 1)));
+            assert!(v.chosen.is_empty());
+            // Open: a click previews and picks nothing.
+            v.click_file((0, "/p/c.png".into()), 0, 2, 1, cx);
+            assert_eq!(v.peek_place(), Some((0, 2)));
+            assert!(v.chosen.is_empty());
+        });
+    }
+
+    #[gpui::test]
     fn a_picture_previewed_steps_through_its_group(cx: &mut gpui::TestAppContext) {
         let view = panel(cx);
         let pv = view.update(cx, |v, cx| {
@@ -3514,7 +3796,7 @@ mod tests {
             assert!(v.chosen.contains(&(0, "/p/a.jpg".to_string())));
             assert!(!v.found.as_ref().unwrap().complete);
             // Nothing is deleted while it looks.
-            v.delete(cx);
+            v.delete(false, None, cx);
             assert!(v.note.as_ref().is_some_and(|n| n.0.starts_with("Wait")));
         });
     }
@@ -3544,6 +3826,58 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_delete_keeps_a_copy_and_a_server_keeps_its_backups(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let note = |v: &DupesView| v.note.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+            // a and c chosen: b, the last of the group, isn't deleted alone or with them.
+            v.chosen.insert((0, "/p/a.jpg".into()));
+            v.chosen.insert((0, "/p/c.png".into()));
+            v.chosen.insert((0, "/p/b.jpg".into()));
+            v.delete(false, None, cx);
+            assert!(note(v).starts_with("Keep at least one"), "{}", note(v));
+            // On a server, nothing is deleted permanently: its files are backed up.
+            v.note = None;
+            v.chosen.remove(&(0, "/p/b.jpg".to_string()));
+            v.folders[0] = ("srv".into(), "/p".into(), "NAS".into());
+            v.delete(true, Some((0, "/p/a.jpg".into())), cx);
+            assert!(
+                note(v).starts_with("NAS's files can't be deleted permanently"),
+                "{}",
+                note(v)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn the_dropdowns_pick_what_they_list(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let (options, now, before) = v.options(Choice::Closeness, cx);
+            assert_eq!(
+                (options.len(), now, before),
+                (CLOSENESS.len(), 1, "Closeness: ")
+            );
+            assert!(
+                options[0].starts_with("Strict (up to 2 bits"),
+                "{}",
+                options[0]
+            );
+            v.pick(Choice::Closeness, 0, cx);
+            assert_eq!(v.closeness, 0);
+            v.pick(Choice::Likeness, 0, cx);
+            assert_eq!(
+                (v.likeness, v.options(Choice::Likeness, cx).0[0].as_ref()),
+                (0, "Off")
+            );
+            v.pick(Choice::Look, 0, cx);
+            assert!(v.look == Look::Same);
+            v.pick(Choice::MinSize, 2, cx);
+            assert_eq!(v.options(Choice::MinSize, cx).1, 2);
+        });
+    }
+
+    #[gpui::test]
     fn keep_one_keeps_the_most_pixels(cx: &mut gpui::TestAppContext) {
         let view = panel(cx);
         view.update(cx, |v, cx| {
@@ -3551,8 +3885,9 @@ mod tests {
             let mut chosen: Vec<_> = v.chosen.iter().map(|x| x.1.clone()).collect();
             chosen.sort();
             assert_eq!(chosen, vec!["/p/a.jpg", "/p/c.png"]);
-            assert!(!v.all_of_one());
-            assert_eq!(v.chosen_bytes(), 400);
+            assert!(!v.all_of_one(&v.chosen));
+            let chosen: Vec<_> = v.chosen.iter().cloned().collect();
+            assert_eq!(v.bytes_of(&chosen), 400);
         });
     }
 
