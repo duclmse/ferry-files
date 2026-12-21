@@ -453,8 +453,190 @@ pub fn find_dupes(
 /// The least time between two of `find_dupes`'s groups so far.
 const SHOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// What `sort_into_folders` did.
+#[derive(Debug, Default)]
+pub struct Sorted {
+    /// Each file moved: (folder index, path before, path now).
+    pub moved: Vec<(usize, String, String)>,
+    /// Files left where they were, by name, and why.
+    pub skipped: Vec<(String, String)>,
+    /// How to put them back: one per device.
+    pub undo: Vec<crate::undo::Undo>,
+}
+
+/// Where `sort_into_folders` puts a group numbered `n` of the files found in folder `top`.
+pub fn group_folder(top: &str, folder: &str, n: usize) -> String {
+    crate::device::join(&crate::device::join(top, folder), &format!("Group {n:03}"))
+}
+
+/// Moves each group's files into a folder of their own, to look at them together: a file found
+/// in folder `folders[at]` (device key, folder) goes to `group_folder` there, on its own device,
+/// numbered after the group folders already there, so a group moved before isn't joined.
+/// Two files of one name in a group: the second goes into a folder "2" inside it, and so on, so
+/// every file keeps its name and Undo puts it back. A file is moved in one step where it can be,
+/// else copied and its original removed once the copy reads back the same (`run_transfer`).
+/// Slow: off the UI thread.
+pub fn sort_into_folders(
+    st: &crate::state::AppState,
+    groups: &[Vec<Dupe>],
+    folders: &[(String, String)],
+    folder: &str,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Sorted {
+    use crate::device::{basename, dirname, join};
+    let mut out = Sorted::default();
+    let mut back: Vec<(String, Vec<(String, String)>)> = vec![];
+    let opts = crate::transfer::Opts {
+        moving: true,
+        verify: true,
+        ..Default::default()
+    };
+    // By (device key, folder): the next group number to try there.
+    let mut next: std::collections::HashMap<(String, String), usize> = Default::default();
+    for g in groups {
+        // This group's folder in each searched folder it has files from.
+        let mut here: std::collections::HashMap<(String, String), String> = Default::default();
+        for f in g {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let Some((src, top)) = folders.get(f.at) else {
+                continue;
+            };
+            let name = basename(&f.path).to_string();
+            let moved = (|| -> Result<String, String> {
+                let d = st.source(Some(src))?;
+                let msg = |e: crate::device::DevError| e.to_string();
+                let key = (src.clone(), top.clone());
+                let mut dir = match here.get(&key) {
+                    Some(dir) => dir.clone(),
+                    None => {
+                        let all = join(top, folder);
+                        if d.stat(&all).map_err(msg)?.is_none() {
+                            d.mkdir(&all).map_err(msg)?;
+                        }
+                        let n = next.entry(key.clone()).or_insert(1);
+                        while d
+                            .stat(&group_folder(top, folder, *n))
+                            .map_err(msg)?
+                            .is_some()
+                        {
+                            *n += 1;
+                        }
+                        let dir = group_folder(top, folder, *n);
+                        d.mkdir(&dir).map_err(msg)?;
+                        *n += 1;
+                        here.insert(key, dir.clone());
+                        dir
+                    }
+                };
+                let first = dir.clone();
+                let mut n = 1;
+                while d.stat(&join(&dir, &name)).map_err(msg)?.is_some() {
+                    n += 1;
+                    dir = join(&first, &n.to_string());
+                    if d.stat(&dir).map_err(msg)?.is_none() {
+                        d.mkdir(&dir).map_err(msg)?;
+                    }
+                }
+                let to = join(&dir, &name);
+                if d.move_to(&f.path, &to).map_err(msg)? {
+                    return Ok(to);
+                }
+                let r = crate::transfer::run_transfer(
+                    &d,
+                    &d,
+                    true,
+                    0,
+                    std::slice::from_ref(&f.path),
+                    &dir,
+                    opts,
+                    stop,
+                    |_| {},
+                )?;
+                match r.skipped.first() {
+                    Some((_, why)) => Err(why.clone()),
+                    None if r.moved + r.copied == 1 => Ok(to),
+                    None => Err("It wasn't moved.".into()),
+                }
+            })();
+            match moved {
+                Ok(now) => {
+                    let dir = dirname(&f.path);
+                    match back.iter_mut().find(|b| b.0 == *src) {
+                        Some(b) => b.1.push((now.clone(), dir)),
+                        None => back.push((src.clone(), vec![(now.clone(), dir)])),
+                    }
+                    out.moved.push((f.at, f.path.clone(), now));
+                }
+                Err(why) => out.skipped.push((name, why)),
+            }
+        }
+    }
+    out.undo = back
+        .into_iter()
+        .map(|(src, back)| crate::undo::Undo::Move {
+            from: src.clone(),
+            to: src,
+            back,
+        })
+        .collect();
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn groups_are_moved_into_folders_of_their_own_and_back() {
+        use crate::device::join;
+        let dir = tempfile::tempdir().unwrap();
+        let st = crate::state::AppState::default();
+        let top = crate::platform::app_path(dir.path());
+        let mac = &st.pc;
+        mac.mkdir(&join(&top, "sub")).unwrap();
+        for p in ["a.jpg", "b.jpg", "sub/a.jpg", "c.jpg"] {
+            mac.write(&join(&top, p), p.as_bytes(), None, true).unwrap();
+        }
+        let d = |path: &str| super::Dupe {
+            at: 0,
+            path: join(&top, path),
+            name: crate::device::basename(path).into(),
+            size: 1,
+            mtime: 0,
+        };
+        let groups = vec![
+            vec![d("a.jpg"), d("sub/a.jpg"), d("b.jpg")],
+            vec![d("c.jpg")],
+        ];
+        let folders = vec![("pc".to_string(), top.clone())];
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let r = super::sort_into_folders(&st, &groups, &folders, "To check", &stop);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        let g1 = super::group_folder(&top, "To check", 1);
+        let now: Vec<&str> = r.moved.iter().map(|m| m.2.as_str()).collect();
+        let want = [
+            join(&g1, "a.jpg"),
+            join(&join(&g1, "2"), "a.jpg"),
+            join(&g1, "b.jpg"),
+            join(&super::group_folder(&top, "To check", 2), "c.jpg"),
+        ];
+        assert_eq!(now, want.iter().map(String::as_str).collect::<Vec<_>>());
+        // Each one's bytes went with it.
+        let read = |p: &str| std::fs::read(crate::platform::native(p)).unwrap();
+        assert_eq!(read(&want[1]), b"sub/a.jpg");
+        assert!(mac.stat(&join(&top, "a.jpg")).unwrap().is_none());
+        // Undo puts each back where it was.
+        assert_eq!(r.undo.len(), 1);
+        crate::undo::run(&st, &r.undo[0]).unwrap();
+        for p in ["a.jpg", "b.jpg", "sub/a.jpg", "c.jpg"] {
+            assert_eq!(read(&join(&top, p)), p.as_bytes(), "{p}");
+        }
+        // Moved again, a group joins no folder made before.
+        let r = super::sort_into_folders(&st, &groups[1..], &folders, "To check", &stop);
+        let g3 = super::group_folder(&top, "To check", 3);
+        assert_eq!(r.moved[0].2, join(&g3, "c.jpg"));
+    }
     #[test]
     fn a_result_is_kept_by_its_folders_and_smallest_size() {
         let dir = tempfile::tempdir().unwrap();

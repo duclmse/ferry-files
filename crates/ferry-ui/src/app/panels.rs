@@ -225,7 +225,12 @@ impl Ferry {
     }
 
     /// Find duplicates or similar pictures, in the active pane's folder and the other pane's.
-    pub(super) fn open_dupes(&mut self, look: crate::dupes::Look, cx: &mut Context<Self>) {
+    pub(super) fn open_dupes(
+        &mut self,
+        look: crate::dupes::Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let act = self.active_pane();
         let mut folders = vec![Self::place_of(&act, cx)];
         for p in &self.panes {
@@ -238,20 +243,31 @@ impl Ferry {
         let st = self.st.clone();
         let v = cx.new(|cx| DupesView::new(st, folders, hidden, look, cx));
         v.update(cx, |v, cx| v.show_last(cx));
-        let sub = cx.subscribe(&v, |this, _, ev: &DupesEvent, cx| match ev {
-            DupesEvent::Close => {
-                this.panel = None;
-                cx.notify();
-            }
-            DupesEvent::Show { src, path } => {
-                this.panel = None;
-                let pane = this.files_pane(cx);
-                pane.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
-                cx.notify();
-            }
-            DupesEvent::Changed { src, dir } => this.reload(src, dir, cx),
-            DupesEvent::Did(what, u) => this.undos.push((what.clone(), u.clone())),
-        });
+        let sub = cx.subscribe_in(
+            &v,
+            window,
+            |this, _, ev: &DupesEvent, window, cx| match ev {
+                DupesEvent::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                DupesEvent::Show { src, path } => {
+                    this.panel = None;
+                    let pane = this.files_pane(cx);
+                    pane.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
+                    cx.notify();
+                }
+                DupesEvent::ShowInTab { src, path } => {
+                    this.panel = None;
+                    let dir = ferry_core::device::dirname(path);
+                    let tab = this.open_tab(Some((src.clone(), dir)), window, cx);
+                    tab.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
+                    cx.notify();
+                }
+                DupesEvent::Changed { src, dir } => this.reload(src, dir, cx),
+                DupesEvent::Did(what, u) => this.undos.push((what.clone(), u.clone())),
+            },
+        );
         self.show_panel(v.into(), sub, cx);
     }
 

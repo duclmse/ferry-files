@@ -1076,11 +1076,11 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
             .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
-            .on_action(cx.listener(|this, _: &FindDupes, _, cx| {
-                this.open_dupes(crate::dupes::Look::Same, cx)
+            .on_action(cx.listener(|this, _: &FindDupes, window, cx| {
+                this.open_dupes(crate::dupes::Look::Same, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &FindSimilarPictures, _, cx| {
-                this.open_dupes(crate::dupes::Look::Pictures, cx)
+            .on_action(cx.listener(|this, _: &FindSimilarPictures, window, cx| {
+                this.open_dupes(crate::dupes::Look::Pictures, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowSpace, _, cx| this.open_space(cx)))
             .on_action(cx.listener(|this, _: &ShowChanges, _, cx| this.open_changes(cx)))

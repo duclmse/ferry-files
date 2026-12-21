@@ -101,6 +101,11 @@ pub enum DupesEvent {
         src: String,
         path: String,
     },
+    /// Show this file, on `src`, in its folder in a new tab.
+    ShowInTab {
+        src: String,
+        path: String,
+    },
     /// Files in `dir` on `src` went: panes showing it list it again.
     Changed {
         src: String,
@@ -155,6 +160,18 @@ enum Listed {
     /// The groups before that are no group now (`Since::gone`); none can be chosen.
     Gone,
 }
+
+/// The order groups are listed in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Order {
+    /// As the search found them: the most space to free first.
+    Found,
+    /// By the path of each group's first file, A to Z.
+    Path,
+}
+
+/// How many groups a page lists; 100 is the default.
+const PAGE_SIZES: [usize; 4] = [50, 100, 200, 500];
 
 /// Where a search leaves its groups so far: the panel shows the last one left.
 type SoFarSlot = Arc<Mutex<Option<SoFar>>>;
@@ -218,8 +235,19 @@ pub struct DupesView {
     /// Where results are kept (`similar::cache_file`; tests set another).
     cache: std::path::PathBuf,
     listed: Listed,
+    /// The order groups are listed in, and the page of them shown (from 0) at PAGE_SIZES[page_size]
+    /// groups a page.
+    order: Order,
+    page: usize,
+    page_size: usize,
+    /// How many groups are listed over all the pages.
+    listed_count: usize,
     /// The file previewed beside the groups (folder index, path), and its preview.
     peek: Option<((usize, String), gpui::Entity<crate::preview::Preview>)>,
+    /// A file's menu: where it was asked for, and the file (group, place in it).
+    menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
+    /// A group's menu: where it was asked for, and the group.
+    group_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
     /// The pictures' thumbnails by (folder index, path), None for one that couldn't be made.
     thumbs: HashMap<(usize, String), Option<Arc<gpui::RenderImage>>>,
     /// Asked for as their rows came into view, not yet started.
@@ -555,12 +583,18 @@ impl DupesView {
             same_key: None,
             changes: None,
             listed: Listed::All,
+            order: Order::Found,
+            page: 0,
+            page_size: 1,
+            listed_count: 0,
             cache: similar::cache_file(),
             peek: None,
             thumbs: HashMap::new(),
             thumb_queue: vec![],
             thumb_active: 0,
             thumb_round: 0,
+            menu: None,
+            group_menu: None,
         }
     }
 
@@ -686,6 +720,7 @@ impl DupesView {
         self.same_key = None;
         self.changes = None;
         self.listed = Listed::All;
+        self.page = 0;
     }
 
     /// When the search compared with was.
@@ -704,6 +739,7 @@ impl DupesView {
 
     fn set_listed(&mut self, l: Listed, cx: &mut Context<Self>) {
         self.listed = l;
+        self.page = 0;
         self.rows_again();
         cx.notify();
     }
@@ -1363,8 +1399,25 @@ impl DupesView {
             _ => true,
         };
         let mut rows = vec![];
+        let (mut count, mut page) = (0, self.page);
         if let Some(gs) = self.listed_groups() {
-            for (gi, g) in gs.iter().enumerate().filter(|(gi, _)| listed(*gi)) {
+            let mut shown: Vec<usize> = (0..gs.len()).filter(|&gi| listed(gi)).collect();
+            if self.order == Order::Path {
+                // A group's first path, A to Z, the folder looked in before it.
+                let first = |gi: usize| {
+                    gs[gi]
+                        .iter()
+                        .map(|x| (x.path.to_lowercase(), x.at))
+                        .min()
+                        .unwrap_or_default()
+                };
+                shown.sort_by_cached_key(|&gi| first(gi));
+            }
+            let size = PAGE_SIZES[self.page_size];
+            count = shown.len();
+            page = page.min(count.saturating_sub(1) / size);
+            for gi in shown.into_iter().skip(page * size).take(size) {
+                let g = &gs[gi];
                 if self.look == Look::Pictures {
                     rows.push(Row::Group(gi));
                     continue;
@@ -1374,6 +1427,95 @@ impl DupesView {
             }
         }
         self.rows = rows;
+        (self.listed_count, self.page) = (count, page);
+    }
+
+    fn set_order(&mut self, o: Order, cx: &mut Context<Self>) {
+        self.order = o;
+        self.page = 0;
+        self.rows_again();
+        cx.notify();
+    }
+
+    fn set_page_size(&mut self, i: usize, cx: &mut Context<Self>) {
+        // The first group on this page stays on the page shown.
+        let first = self.page * PAGE_SIZES[self.page_size];
+        self.page_size = i;
+        self.page = first / PAGE_SIZES[i];
+        self.rows_again();
+        cx.notify();
+    }
+
+    fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.page = page;
+        self.rows_again();
+        cx.notify();
+    }
+
+    /// Under the groups: the order, which page is shown, and how many groups a page lists.
+    fn pages(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let t = theme(cx);
+        let count = self.listed_count;
+        if count == 0 || self.rows.is_empty() {
+            return None;
+        }
+        let size = PAGE_SIZES[self.page_size];
+        let last = (count - 1) / size;
+        let (from, to) = (self.page * size + 1, ((self.page + 1) * size).min(count));
+        let page = self.page;
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(t.line)
+                .text_xs()
+                .child(div().text_color(t.muted).child("Order"))
+                .children([(Order::Found, "Most to free"), (Order::Path, "Path")].map(
+                    |(o, label)| {
+                        chip(("dupes-order", o as usize), label, self.order == o, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_order(o, cx)))
+                    },
+                ))
+                .child(div().flex_1())
+                .child(icon_button(
+                    "dupes-page-back",
+                    Icon::Left,
+                    "Page before",
+                    page > 0,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.go_to_page(page.saturating_sub(1), cx)),
+                ))
+                .child(div().text_color(t.muted).child(format!(
+                    "Groups {from}–{to} of {count}, page {} of {}",
+                    page + 1,
+                    last + 1
+                )))
+                .child(icon_button(
+                    "dupes-page-on",
+                    Icon::Right,
+                    "Page after",
+                    page < last,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.go_to_page((page + 1).min(last), cx)),
+                ))
+                .child(div().flex_1())
+                .child(div().text_color(t.muted).child("A page"))
+                .children(PAGE_SIZES.iter().enumerate().map(|(i, n)| {
+                    chip(
+                        ("dupes-page-size", i),
+                        &n.to_string(),
+                        self.page_size == i,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_page_size(i, cx)))
+                })),
+        )
     }
 
     fn keep_one(&mut self, cx: &mut Context<Self>) {
@@ -1462,6 +1604,114 @@ impl DupesView {
         .show(cx);
     }
 
+    /// The folder each searched folder gets for the groups moved into folders.
+    fn to_check(&self) -> &'static str {
+        match self.look {
+            Look::Same => "Duplicates to check",
+            Look::Pictures => "Similar pictures to check",
+        }
+    }
+
+    /// Asks, then moves each group found, or only group `only`, into a folder of its own
+    /// (`sort_now`).
+    fn sort_into_folders(&mut self, only: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(when) = self.saved {
+            self.note = Some((
+                format!(
+                    "These groups were found {}. Search again before moving: the files may have changed since.",
+                    found_at(when)
+                ),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+        let Some(all) = self.found.as_ref().map(|d| &d.groups) else {
+            return;
+        };
+        let groups: Vec<Vec<Dupe>> = match only {
+            Some(gi) => all.get(gi).into_iter().cloned().collect(),
+            None => all.clone(),
+        };
+        let (g, n) = (groups.len(), groups.iter().map(Vec::len).sum::<usize>());
+        if g == 0 {
+            return;
+        }
+        let title = if g == 1 {
+            format!("Move the {n} files of this group into a folder?")
+        } else {
+            format!("Move {n} files into {g} folders?")
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            title,
+            format!(
+                "Each group goes into a folder of its own (Group 001, Group 002…) inside a folder named {} in the folder it was found in. Undo puts them back.",
+                self.to_check()
+            ),
+            "Move",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.sort_now(groups.clone(), cx));
+            },
+        )
+        .icon(Icon::Folder)
+        .show(cx);
+    }
+
+    fn sort_now(&mut self, groups: Vec<Vec<Dupe>>, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
+        self.deleting = true;
+        let folders: Vec<(String, String)> = self
+            .folders
+            .iter()
+            .map(|f| (f.0.clone(), f.1.clone()))
+            .collect();
+        let (st, name) = (self.st.clone(), self.to_check());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let stop = AtomicBool::new(false);
+                    dupes::sort_into_folders(&st, &groups, &folders, name, &stop)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.deleting = false;
+                for u in &r.undo {
+                    let n = r.moved.len();
+                    cx.emit(DupesEvent::Did(
+                        format!("Moved {n} files into folders to check"),
+                        u.clone(),
+                    ));
+                    for (src, dir) in u.folders() {
+                        cx.emit(DupesEvent::Changed { src, dir });
+                    }
+                }
+                let gone: Vec<(usize, String)> =
+                    r.moved.iter().map(|(at, p, _)| (*at, p.clone())).collect();
+                this.forget_files(&gone, cx);
+                let words = format!(
+                    "Moved {} file{} into folders named {} where they were found: search there to compare them again.",
+                    gone.len(),
+                    if gone.len() == 1 { "" } else { "s" },
+                    this.to_check()
+                );
+                this.note = Some(match r.skipped.first() {
+                    None => (words, false),
+                    Some((file, why)) => (
+                        format!("{words} {} weren't moved; the first, {file}: {why}", r.skipped.len()),
+                        true,
+                    ),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn delete_now(&mut self, cx: &mut Context<Self>) {
         if self.deleting {
             return;
@@ -1533,38 +1783,7 @@ impl DupesView {
                         });
                     }
                 }
-                if let Some(d) = &mut this.found {
-                    for g in &mut d.groups {
-                        g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
-                    }
-                    // What's known of each group stays with it.
-                    let kept: Vec<bool> = d.groups.iter().map(|g| g.len() > 1).collect();
-                    let mut k = kept.iter();
-                    this.by_ai.retain(|_| *k.next().unwrap_or(&true));
-                    if let Some(c) = &mut this.changes {
-                        let mut k = kept.iter();
-                        c.changes.groups.retain(|_| *k.next().unwrap_or(&true));
-                        for g in &mut c.gone {
-                            g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
-                        }
-                    }
-                    d.groups.retain(|g| g.len() > 1);
-                }
-                if let Some(p) = this.pictures.as_mut().map(Arc::make_mut) {
-                    p.forget(&gone);
-                }
-                // Deleted here, they're no change the next search should report.
-                if let Some((_, b)) = &mut this.before {
-                    Arc::make_mut(b).forget(&gone);
-                }
-                if let Some((_, b)) = &mut this.same_before {
-                    for g in &mut Arc::make_mut(b).groups {
-                        g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
-                    }
-                }
-                this.save_last(cx);
-                this.chosen.retain(|x| !gone.contains(x));
-                this.rows_again();
+                this.forget_files(&gone, cx);
                 let words = format!(
                     "Deleted {} file{}. They're in Backups on {}.",
                     gone.len(),
@@ -1579,6 +1798,42 @@ impl DupesView {
             });
         })
         .detach();
+    }
+
+    /// Takes files deleted or moved away out of the results, and groups left with one file.
+    fn forget_files(&mut self, gone: &[(usize, String)], cx: &mut Context<Self>) {
+        if let Some(d) = &mut self.found {
+            for g in &mut d.groups {
+                g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
+            }
+            // What's known of each group stays with it.
+            let kept: Vec<bool> = d.groups.iter().map(|g| g.len() > 1).collect();
+            let mut k = kept.iter();
+            self.by_ai.retain(|_| *k.next().unwrap_or(&true));
+            if let Some(c) = &mut self.changes {
+                let mut k = kept.iter();
+                c.changes.groups.retain(|_| *k.next().unwrap_or(&true));
+                for g in &mut c.gone {
+                    g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
+                }
+            }
+            d.groups.retain(|g| g.len() > 1);
+        }
+        if let Some(p) = self.pictures.as_mut().map(Arc::make_mut) {
+            p.forget(gone);
+        }
+        // Deleted here, they're no change the next search should report.
+        if let Some((_, b)) = &mut self.before {
+            Arc::make_mut(b).forget(gone);
+        }
+        if let Some((_, b)) = &mut self.same_before {
+            for g in &mut Arc::make_mut(b).groups {
+                g.retain(|x| !gone.contains(&(x.at, x.path.clone())));
+            }
+        }
+        self.save_last(cx);
+        self.chosen.retain(|x| !gone.contains(x));
+        self.rows_again();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -1597,6 +1852,179 @@ impl DupesView {
                     .position(|f| f.at == key.0 && f.path == key.1)
                     .map(|fi| (gi, fi))
             })
+    }
+
+    /// The device and path of file `fi` of group `gi`.
+    fn file_at(&self, gi: usize, fi: usize) -> Option<(String, String)> {
+        let f = self.listed_groups()?.get(gi)?.get(fi)?;
+        Some((self.folders[f.at].0.clone(), f.path.clone()))
+    }
+
+    /// Shows file `fi` of group `gi` in its folder, in a new tab.
+    fn show_in_tab(&mut self, gi: usize, fi: usize, cx: &mut Context<Self>) {
+        if let Some((src, path)) = self.file_at(gi, fi) {
+            cx.emit(DupesEvent::ShowInTab { src, path });
+        }
+    }
+
+    /// A file's menu: its folder, here or in a new tab, then its preview.
+    fn file_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, gi, fi) = self.menu?;
+        let (src, path) = self.file_at(gi, fi)?;
+        let t = theme(cx);
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.menu = None;
+            cx.notify();
+        };
+        let m = crate::widgets::menu_box(t)
+            .child(crate::widgets::menu_item(
+                "dupe-menu-show",
+                Icon::Folder,
+                "Show in its folder",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    cx.emit(DupesEvent::Show {
+                        src: src.clone(),
+                        path: path.clone(),
+                    })
+                }),
+            ))
+            .child(crate::widgets::menu_item(
+                "dupe-menu-tab",
+                Icon::NewTab,
+                "Open its folder in a new tab",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.show_in_tab(gi, fi, cx)
+                }),
+            ))
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "dupe-menu-peek",
+                Icon::Eye,
+                "Preview (or double-click)",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.peek_at(gi, fi, cx)
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("dupe-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
+                ),
+            )
+            .with_priority(1),
+        )
+    }
+
+    /// Chooses every file of group `gi` but the one it would keep (`keeper`), or, with `none`,
+    /// none of them.
+    fn choose_in_group(&mut self, gi: usize, none: bool, cx: &mut Context<Self>) {
+        let Some(g) = self.found.as_ref().and_then(|d| d.groups.get(gi)) else {
+            return;
+        };
+        let k = keeper(g, &self.folders, self.look);
+        for (i, x) in g.iter().enumerate() {
+            let key = (x.at, x.path.clone());
+            if none || i == k {
+                self.chosen.remove(&key);
+            } else {
+                self.chosen.insert(key);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The button left of a group's line, for its menu (`group_menu`). The groups gone are only
+    /// to look at: none.
+    fn group_button(&self, gi: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.listed == Listed::Gone || self.stop.is_some() {
+            return None;
+        }
+        Some(
+            icon_button(
+                ("dupe-group-menu", gi),
+                Icon::Menu,
+                "This group",
+                true,
+                theme(cx),
+                cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.group_menu = Some((ev.position(), gi));
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn group_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, gi) = self.group_menu?;
+        let t = theme(cx);
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.group_menu = None;
+            cx.notify();
+        };
+        let m = crate::widgets::menu_box(t)
+            .child(crate::widgets::menu_item(
+                "dupe-group-keep",
+                Icon::Check,
+                "Keep one, choose the rest",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.choose_in_group(gi, false, cx)
+                }),
+            ))
+            .child(crate::widgets::menu_item(
+                "dupe-group-clear",
+                Icon::Clear,
+                "Choose none",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.choose_in_group(gi, true, cx)
+                }),
+            ))
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "dupe-group-move",
+                Icon::Folder,
+                "Move into a folder…",
+                "",
+                !self.deleting,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.sort_into_folders(Some(gi), cx)
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("dupe-group-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     /// Previews file `fi` of group `gi` beside the groups; ← and → step through its group.
@@ -1756,10 +2184,12 @@ impl DupesView {
                 div()
                     .h(px(28.))
                     .flex()
-                    .items_end()
-                    .pb_1()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
                     .text_xs()
                     .text_color(t.muted)
+                    .children(self.group_button(gi, cx))
                     .child(format!(
                         "{} pictures alike{}; {} could be freed{}",
                         g.len(),
@@ -1775,10 +2205,19 @@ impl DupesView {
             .child(
                 div()
                     .id(("dupe-tiles", gi))
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
                     .gap_2()
+                    .pb_2()
                     .overflow_x_scroll()
+                    // The wheel scrolls the list; a sideways scroll, Shift and the wheel, or the bar
+                    // under the tiles scrolls them.
+                    .map(|mut d| {
+                        d.style().restrict_scroll_to_axis = Some(true);
+                        d
+                    })
                     .children(g.iter().enumerate().map(|(fi, f)| {
                         let key = (f.at, f.path.clone());
                         let on = self.chosen.contains(&key);
@@ -1878,20 +2317,6 @@ impl DupesView {
                                     )
                                     .child(icon_button(
                                         SharedString::from(format!(
-                                            "dupe-peek-{}-{}",
-                                            f.at, f.path
-                                        )),
-                                        Icon::Eye,
-                                        "Preview (or double-click)",
-                                        true,
-                                        t,
-                                        cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.peek_at(gi, fi, cx)
-                                        }),
-                                    ))
-                                    .child(icon_button(
-                                        SharedString::from(format!(
                                             "dupe-show-{}-{}",
                                             f.at, f.path
                                         )),
@@ -1915,7 +2340,16 @@ impl DupesView {
                                     this.peek_at(gi, fi, cx)
                                 }
                             }))
-                    })),
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.menu = Some((ev.position, gi, fi));
+                                    cx.notify();
+                                }),
+                            )
+                    }))
+                    .scrollbars(),
             )
             .into_any_element()
     }
@@ -2021,23 +2455,20 @@ impl DupesView {
                     })
             })
             .child(if searching {
-                icon_button(
+                word_button(
                     "dupes-stop",
-                    Icon::Stop,
+                    Some(Icon::Stop),
                     "Stop",
-                    true,
+                    false,
                     t,
                     cx.listener(|this, _, _, cx| this.stop(cx)),
                 )
                 .into_any_element()
             } else {
-                icon_button(
+                word_button(
                     "dupes-find",
-                    Icon::Search,
-                    match self.look {
-                        Look::Same => "Find duplicates",
-                        Look::Pictures => "Find similar pictures",
-                    },
+                    Some(Icon::Search),
+                    "Find",
                     true,
                     t,
                     cx.listener(|this, _, _, cx| this.search(cx)),
@@ -2138,21 +2569,35 @@ impl DupesView {
                 .when(!d.groups.is_empty() && !searching, |b| {
                     b.child(word_button(
                         "dupes-keep",
-                        None,
-                        "Keep one per group",
+                        Some(Icon::Check),
+                        "Keep one each",
                         false,
                         t,
                         cx.listener(|this, _, _, cx| this.keep_one(cx)),
                     ))
-                    .child(icon_button(
+                    .child(word_button(
                         "dupes-clear",
-                        Icon::Clear,
-                        "Clear what's chosen",
-                        true,
+                        Some(Icon::Clear),
+                        "Choose none",
+                        false,
                         t,
                         cx.listener(|this, _, _, cx| {
                             this.chosen.clear();
                             cx.notify();
+                        }),
+                    ))
+                })
+                .when(!d.groups.is_empty() && !searching, |b| {
+                    b.child(word_button(
+                        "dupes-sort",
+                        Some(Icon::Folder),
+                        "Move to folders…",
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            if !this.deleting {
+                                this.sort_into_folders(None, cx)
+                            }
                         }),
                     ))
                 })
@@ -2285,21 +2730,25 @@ impl Render for DupesView {
                                     else {
                                         return div().into_any_element();
                                     };
+                                    let words = format!(
+                                        "{} copies, {} each{}",
+                                        g.len(),
+                                        crate::folder::human_size(g[0].size),
+                                        this.change_words(gi)
+                                    );
                                     div()
                                         .id(("dupe-row", i))
                                         .w_full()
                                         .h(px(28.))
                                         .px_3()
                                         .flex()
-                                        .items_end()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1()
                                         .text_xs()
                                         .text_color(t.muted)
-                                        .child(format!(
-                                            "{} copies, {} each{}",
-                                            g.len(),
-                                            crate::folder::human_size(g[0].size),
-                                            this.change_words(gi)
-                                        ))
+                                        .children(this.group_button(gi, cx))
+                                        .child(words)
                                         .into_any_element()
                                 }
                                 Row::File(gi, fi) => {
@@ -2355,17 +2804,6 @@ impl Render for DupesView {
                                                 .child(crate::folder::date(f.mtime)),
                                         )
                                         .child(icon_button(
-                                            ("dupe-peek", i),
-                                            Icon::Eye,
-                                            "Preview (or double-click)",
-                                            true,
-                                            t,
-                                            cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.peek_at(gi, fi, cx)
-                                            }),
-                                        ))
-                                        .child(icon_button(
                                             ("dupe-show", i),
                                             Icon::Folder,
                                             "Show in its folder",
@@ -2388,6 +2826,14 @@ impl Render for DupesView {
                                                 }
                                             },
                                         ))
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Right,
+                                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.menu = Some((ev.position, gi, fi));
+                cx.notify();
+            }),
+                                        )
                                         .into_any_element()
                                 }
                             })
@@ -2399,8 +2845,11 @@ impl Render for DupesView {
                 .flex_1()
                 .scrollbars()
                 .into_any_element()
-            }))
+            })
+            .children(self.pages(cx)))
             .children(peek_side))
+            .children(self.file_menu(cx))
+            .children(self.group_menu(cx))
     }
 }
 
@@ -2933,6 +3382,98 @@ mod tests {
             assert!(v.chosen.is_empty());
             v.close_peek(cx);
             assert!(v.peek.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn a_file_opens_in_its_folder_in_a_new_tab(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        let asked = Arc::new(Mutex::new(vec![]));
+        let heard = asked.clone();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, ev: &DupesEvent, _| {
+                if let DupesEvent::ShowInTab { src, path } = ev {
+                    heard.lock().unwrap().push((src.clone(), path.clone()));
+                }
+            })
+            .detach()
+        });
+        view.update(cx, |v, cx| v.show_in_tab(0, 2, cx));
+        // Past the group's end: nothing.
+        view.update(cx, |v, cx| v.show_in_tab(0, 9, cx));
+        let src = view.update(cx, |v, _| v.folders[0].0.clone());
+        assert_eq!(*asked.lock().unwrap(), vec![(src, "/p/c.png".to_string())]);
+    }
+
+    #[gpui::test]
+    fn a_group_menu_chooses_all_but_its_keeper_or_none(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            v.chosen.insert((0, "/elsewhere.jpg".into()));
+            v.choose_in_group(0, false, cx);
+            let mut chosen: Vec<_> = v.chosen.iter().map(|c| c.1.as_str()).collect();
+            chosen.sort();
+            // b.jpg, the first, is kept; what was chosen elsewhere stays chosen.
+            assert_eq!(chosen, vec!["/elsewhere.jpg", "/p/a.jpg", "/p/c.png"]);
+            v.choose_in_group(0, true, cx);
+            assert_eq!(v.chosen.len(), 1);
+            // No group there: nothing.
+            v.choose_in_group(9, false, cx);
+            assert_eq!(v.chosen.len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn groups_are_listed_a_page_at_a_time_in_the_order_picked(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            // 250 groups of two, found in the order Z… to A… of their paths.
+            let one = |path: String| Dupe {
+                at: 0,
+                name: path.rsplit('/').next().unwrap().to_string(),
+                path,
+                size: 10,
+                mtime: 0,
+            };
+            let groups = (0..250)
+                .rev()
+                .map(|i| {
+                    vec![
+                        one(format!("/p/{i:03}b.jpg")),
+                        one(format!("/p/{i:03}a.jpg")),
+                    ]
+                })
+                .collect();
+            v.found = Some(Dupes {
+                groups,
+                files: 500,
+                complete: true,
+                from_index: false,
+            });
+            v.rows_again();
+            let first = |v: &DupesView| match v.rows[0] {
+                Row::Group(gi) => v.found.as_ref().unwrap().groups[gi][0].path.clone(),
+                r => panic!("{r:?}"),
+            };
+            // 100 a page at first, as found.
+            assert_eq!((v.rows.len(), v.listed_count), (100, 250));
+            assert_eq!(first(v), "/p/249b.jpg");
+            v.go_to_page(2, cx);
+            assert_eq!(v.rows.len(), 50);
+            assert_eq!(first(v), "/p/049b.jpg");
+            // A page past the last shows the last.
+            v.go_to_page(9, cx);
+            assert_eq!(v.page, 2);
+            // 200 a page keeps the group first shown on the page shown.
+            v.go_to_page(1, cx);
+            v.set_page_size(2, cx);
+            assert_eq!((v.page, v.rows.len()), (0, 200));
+            // By path, the first page starts at A.
+            v.set_order(Order::Path, cx);
+            assert_eq!(first(v), "/p/000b.jpg");
+            v.set_page_size(0, cx);
+            v.go_to_page(4, cx);
+            assert_eq!((v.rows.len(), first(v).as_str()), (50, "/p/200b.jpg"));
         });
     }
 
