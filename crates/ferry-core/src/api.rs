@@ -3,8 +3,10 @@
 //! vendored). `read` lists a file's requests with where each is written, `picked` the ones a
 //! selection covers, `send` sends one (blocking: off the UI thread), and `run` sends one with its
 //! Lua scripts (`lua.rs`). JavaScript scripts (Postman's, Bruno's, `> {% … %}`) need hello_api's
-//! V8 and aren't run; gRPC isn't sent.
+//! V8 and aren't run; gRPC isn't sent. hello_api's `.flow` files (`flow.rs`) run requests of
+//! other files in order, passing values of one's answer to the next.
 
+pub mod flow;
 mod lua;
 pub use lua::{Ran, Script};
 
@@ -35,6 +37,8 @@ pub enum Format {
     Har,
     /// One or more `curl` commands.
     Curl,
+    /// hello_api's `.flow`: requests of other files, run in order.
+    Flow,
 }
 
 impl Format {
@@ -47,6 +51,7 @@ impl Format {
             Format::OpenApi => "OpenAPI description",
             Format::Har => "HAR capture",
             Format::Curl => "curl commands",
+            Format::Flow => "request flow",
         }
     }
 }
@@ -63,6 +68,7 @@ pub fn format(name: &str, text: &str) -> Option<Format> {
         "bru" => Some(Format::Bruno),
         "har" => Some(Format::Har),
         "curl" => Some(Format::Curl),
+        "flow" => Some(Format::Flow),
         "json" | "yaml" | "yml" => sniff(text),
         _ => None,
     }
@@ -241,6 +247,8 @@ pub struct Request {
     /// Its script before it is sent, and after it's answered.
     pub pre: Option<Script>,
     pub post: Option<Script>,
+    /// A flow's step: the variables its answer sets.
+    pub capture: Vec<(String, flow::Capture)>,
 }
 
 impl Request {
@@ -273,6 +281,7 @@ pub fn read(format: Format, text: &str, dir: Option<&Path>) -> Result<Requests, 
     match format {
         Format::Http => read_http(text, dir),
         Format::Curl => Ok(read_curl(text)),
+        Format::Flow => read_flow(text, dir),
         Format::Bruno => {
             let t = BrunoAdapter::import(text)
                 .map_err(|e| format!("This Bruno file can't be read: {e}"))?;
@@ -314,6 +323,63 @@ pub fn read(format: Format, text: &str, dir: Option<&Path>) -> Result<Requests, 
             Ok(cases(c.tests, HashMap::new(), &url))
         }
     }
+}
+
+/// A flow's steps, each the request its file names, placed at the step; the flow's `env` and the
+/// step files' variables are the variables, the flow's winning.
+fn read_flow(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
+    let f = flow::read(text)?;
+    let dir = dir.ok_or(
+        "A flow's steps are files beside it, so a flow runs only from this computer's files.",
+    )?;
+    let mut vars: HashMap<String, String> = f.env.iter().cloned().collect();
+    let mut list = vec![];
+    // A file named by several steps is read once.
+    let mut files: HashMap<&str, Requests> = HashMap::new();
+    for step in &f.steps {
+        if !files.contains_key(step.file.as_str()) {
+            let path = dir.join(&step.file);
+            let words = std::fs::read_to_string(&path)
+                .map_err(|e| format!("Step {}: {} can't be read: {e}", step.id, step.file))?;
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let format = match format(&name, &words) {
+                Some(Format::Flow) | None => {
+                    return Err(format!(
+                        "Step {}: {} isn't a request file Ferry reads.",
+                        step.id, step.file
+                    ))
+                }
+                Some(f) => f,
+            };
+            let got = read(format, &words, path.parent())
+                .map_err(|e| format!("Step {}: {e}", step.id))?;
+            files.insert(&step.file, got);
+        }
+        let got = &files[step.file.as_str()];
+        for (k, v) in &got.vars {
+            vars.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        let leaf = |n: &str| n.rsplit('/').next().unwrap_or(n).to_string();
+        let r = match &step.entry {
+            Some(e) => got
+                .list
+                .iter()
+                .find(|r| &r.name == e)
+                .or_else(|| got.list.iter().find(|r| leaf(&r.name) == *e)),
+            None => got.list.first(),
+        };
+        let mut r = r
+            .ok_or_else(|| match &step.entry {
+                Some(e) => format!("Step {}: {} has no request named {e}.", step.id, step.file),
+                None => format!("Step {}: {} has no requests.", step.id, step.file),
+            })?
+            .clone();
+        r.name = format!("{}: {}", step.id, r.name);
+        r.at = step.at.clone();
+        r.capture = step.capture.clone();
+        list.push(r);
+    }
+    Ok(Requests { list, vars })
 }
 
 /// `s` as a JSON string, as it's found in a JSON file.
@@ -395,6 +461,7 @@ fn from_case(t: &TestCase) -> Request {
         // Postman's, Bruno's and OpenCollection's scripts are JavaScript.
         pre: t.pre_script.as_ref().map(|_| Script::Js),
         post: t.post_script.as_ref().map(|_| Script::Js),
+        capture: vec![],
     }
 }
 
@@ -718,6 +785,7 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
         at: 0..0,
         pre,
         post,
+        capture: vec![],
     })
 }
 
@@ -1067,6 +1135,8 @@ pub struct Sent {
     /// sent); None without one.
     pub pre: Option<Result<Ran, String>>,
     pub post: Option<Result<Ran, String>>,
+    /// A flow step's variables taken from its answer, and those its answer hasn't.
+    pub captured: Vec<(String, Option<String>)>,
 }
 
 /// Runs request `r`: fills it in from `vars`, runs its Lua pre-script, sends it and runs its
@@ -1090,6 +1160,7 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
                     got: Err(e.clone()),
                     pre: Some(Err(e)),
                     post: None,
+                    captured: vec![],
                 }
             }
         },
@@ -1100,6 +1171,7 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
                 got: Err(e.clone()),
                 pre: Some(Err(e)),
                 post: None,
+                captured: vec![],
             };
         }
         _ => {}
@@ -1116,11 +1188,22 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
         (Some(Script::Unread(e)), Ok(_)) => Some(Err(format!("Its post-script wasn't run: {e}"))),
         _ => None,
     };
+    let mut captured = vec![];
+    if let Ok(resp) = &got {
+        for (var, c) in &r.capture {
+            let v = c.of(resp);
+            if let Some(v) = &v {
+                vars.insert(var.clone(), v.clone());
+            }
+            captured.push((var.clone(), v));
+        }
+    }
     Sent {
         request,
         got,
         pre,
         post,
+        captured,
     }
 }
 

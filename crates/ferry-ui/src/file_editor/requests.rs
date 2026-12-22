@@ -109,7 +109,13 @@ fn script_words(sent: &api::Sent) -> (Option<String>, usize) {
             out.extend(post.failures.iter().map(|f| format!("✗ {f}")));
         }
     }
-    let ran = sent.pre.is_some() || sent.post.is_some();
+    for (var, v) in &sent.captured {
+        out.push(match v {
+            Some(v) => format!("captured {var} = {v}"),
+            None => format!("{var} wasn't captured: the answer hasn't it."),
+        });
+    }
+    let ran = sent.pre.is_some() || sent.post.is_some() || !sent.captured.is_empty();
     (ran.then(|| out.join("\n")), failed)
 }
 
@@ -148,7 +154,7 @@ impl FileEditor {
             None => {
                 self.tell(
                     "There are no requests here to run. Run requests works in .http, .rest, \
-                     .bru, .har and .curl files, Postman, OpenCollection and OpenAPI files, and on \
+                     .bru, .har, .curl and .flow files, Postman, OpenCollection and OpenAPI files, and on \
                      a curl command selected.",
                     true,
                     cx,
@@ -156,7 +162,9 @@ impl FileEditor {
                 return;
             }
         };
-        let whole = format == Format::Curl && sel.is_empty() && api::is_curl(&text);
+        // A flow's steps need the ones before them: with nothing selected, it runs whole.
+        let whole = sel.is_empty()
+            && (format == Format::Flow || format == Format::Curl && api::is_curl(&text));
         // `< body.json` and the like are read beside a file of the computer's.
         let dir = (self.dev.place() == "pc" && !ferry_core::inside::is_inside(&self.path))
             .then(|| ferry_core::platform::native(&self.path))

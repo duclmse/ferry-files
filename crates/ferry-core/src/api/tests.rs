@@ -408,3 +408,107 @@ fn reads_environments_beside_a_file() {
     assert!(!all.contains_key("token"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A `.flow` runs its steps' requests after those they depend on, each setting variables from
+/// its answer for the next; a selection picks steps, and a wrong flow says what's wrong where.
+#[test]
+fn runs_a_flow() {
+    let dir = std::env::temp_dir().join(format!("ferry-api-flow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("auth")).unwrap();
+    std::fs::write(
+        dir.join("auth/sign.http"),
+        "@who = file\n\n### @name Other\nGET {{base}}/other\n\n### @name Register\nPOST {{base}}/register?who={{who}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("next.http"),
+        "GET {{base}}/next?code={{code}}&x={{x}}\n",
+    )
+    .unwrap();
+    let (one, s1) = echo();
+    let (two, s2) = echo();
+    let text = format!(
+        "# Sign up\nflow {{ name: Sign up }}\n\nstep finish {{\n  file: next.http\n  depends_on: [notify]\n}}\n\nenv {{\n  base: {one}\n  who: flow\n}}\n\nparallel notify {{\n  depends_on: register\n  step mid {{ file: next.http }}\n}}\n\nstep register {{\n  file: auth/sign.http\n  entry: Register\n  capture {{\n    code: res.status\n    x: res.body.line\n    kind: res.headers.content-type\n    none: res.body.nothing\n  }}\n}}\n"
+    );
+    let r = read(Format::Flow, &text, Some(&dir)).unwrap();
+    let names: Vec<&str> = r.list.iter().map(|r| r.name.as_str()).collect();
+    assert!(
+        names[0] == "register: Register"
+            && names[1].starts_with("mid: ")
+            && names[2].starts_with("finish: ")
+    );
+    // The flow's env beats the file's own.
+    assert_eq!(r.vars["who"], "flow");
+    // A cursor in a step picks it.
+    let at = text.find("entry: Register").unwrap();
+    assert_eq!(picked(&r.list, at..at), [0]);
+    let mut vars = r.vars.clone();
+    let first = run(&r.list[0], &mut vars);
+    assert!(first.got.is_ok(), "{:?}", first.got);
+    s1.join().unwrap();
+    assert!(first.request.url.ends_with("/register?who=flow"));
+    assert_eq!(vars["code"], "404");
+    assert_eq!(vars["x"], "POST /register?who=flow HTTP/1.1");
+    assert_eq!(vars["kind"], "application/json");
+    assert_eq!(first.captured.last().unwrap(), &("none".to_string(), None));
+    vars.insert("base".into(), two);
+    vars.insert("x".into(), "y".into());
+    let second = run(&r.list[1], &mut vars);
+    assert!(second.got.is_ok(), "{:?}", second.got);
+    s2.join().unwrap();
+    assert!(second.request.url.ends_with("/next?code=404&x=y"));
+
+    let wrong = |t: &str| read(Format::Flow, t, Some(&dir)).unwrap_err();
+    assert_eq!(
+        wrong("step a {\n  file: next.http\n  depends_on: b\n}\nstep b {\n  file: next.http\n  depends_on: a\n}\n"),
+        "Step a depends on itself, through the steps it depends on."
+    );
+    assert_eq!(
+        wrong("step a { file: next.http\n depends_on: c }"),
+        "Step a depends on c, which isn't a step here."
+    );
+    assert_eq!(
+        wrong("\n\nstep a {\n  entry: x\n}\n"),
+        "Step a (line 3) has no file: write file: some.http in it."
+    );
+    assert_eq!(
+        wrong("step a {\n  file: next.http\n"),
+        "The { on line 1 is never closed."
+    );
+    assert_eq!(
+        wrong("step a {\n  file: next.http\n  capture {\n    x: body.id\n  }\n}"),
+        "Step a, line 4: \"body.id\" isn't something an answer has: write res.status, res.body, res.body.NAME or res.headers.NAME"
+    );
+    assert_eq!(
+        wrong("step a { file: gone.http }").split(':').next(),
+        Some("Step a")
+    );
+    assert_eq!(
+        wrong("step a { file: auth/sign.http\nentry: Nope }"),
+        "Step a: auth/sign.http has no request named Nope."
+    );
+    assert!(read(Format::Flow, "step a { file: next.http }", None)
+        .unwrap_err()
+        .contains("this computer's files"));
+
+    // The JSON form, each step placed at its id.
+    let json = r#"{"name": "j", "env": {"base": "http://h", "n": 1}, "nodes": [
+  {"type": "step", "id": "last", "file": "next.http", "depends_on": "grp"},
+  {"type": "parallel", "id": "grp", "depends_on": ["first"], "steps": [{"id": "inner", "file": "next.http"}]},
+  {"type": "step", "id": "first", "file": "auth/sign.http", "capture": {"code": "res.status"}}
+]}"#;
+    let r = read(Format::Flow, json, Some(&dir)).unwrap();
+    let ids: Vec<&str> = r
+        .list
+        .iter()
+        .map(|r| r.name.split(':').next().unwrap())
+        .collect();
+    assert_eq!(ids, ["first", "inner", "last"]);
+    assert_eq!(r.list[0].name, "first: Other");
+    assert_eq!(r.vars["n"], "1");
+    let at = json.find("auth/sign").unwrap();
+    assert_eq!(picked(&r.list, at..at), [0]);
+    assert_eq!(format("a.flow", json), Some(Format::Flow));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -22,6 +22,7 @@ so they're read as hello_api's `http` reads them:
 | `.json`, `.yaml` with `opencollection` | an OpenCollection | from its name to the next one's |
 | `.json`, `.yaml` with `openapi` or `swagger` | an OpenAPI 3 or Swagger 2 description | from its `operationId` (or summary) to the next |
 | `.har`, or `.json` with `log.entries` | a HAR capture | from its URL to the next one's |
+| `.flow` | hello_api's flow: requests of other files, in order | a step (see Flows) |
 
 In a collection, a request is found by its name (or URL) in the text, in the order the
 collection lists them. A request whose name isn't found isn't sent by a selection.
@@ -116,6 +117,55 @@ network (no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only tex
   to 60 s, and the first 16 MB of an answer are kept.
 - TLS is rustls with the usual root certificates, as for WebDAV and S3.
 
+## Flows
+
+A `.flow` file runs requests written in other files, each step after those it depends on, and
+passes values of one's answer to the steps after it:
+
+```text
+flow { name: Sign up }
+
+env {
+  base_url: https://api.example.com
+}
+
+step register {
+  file: auth/register.http
+  entry: Register
+  capture {
+    user_id: res.body.id
+    token: res.headers.X-Token
+  }
+}
+
+parallel notify {
+  depends_on: register
+  step email { file: email/welcome.http }
+  step profile { file: profiles/create.http }
+}
+
+step finish {
+  file: onboard/complete.http
+  depends_on: notify
+}
+```
+
+- `file` is read from the flow's folder; `entry` names its request (without it, the first).
+  The step runs that request as its file would, scripts and all.
+- `depends_on` is a step or a `parallel` group, or `[a, b]`; steps that depend on nothing run
+  in the order they're written.
+- `capture` takes `res.status`, `res.headers.NAME` (in any case), `res.body` or
+  `res.body.a.b` (a number picks from a list: `res.body.items.0`). The Script pick lists what
+  each step captured, and what its answer hadn't.
+- `env` gives variables, which beat those of the step files (`@name = value`); an environment
+  beside the flow beats both.
+- The JSON form, as hello_api reads it, works too:
+  `{"name": …, "env": {…}, "nodes": [{"type": "step", "id": …, "file": …}, {"type": "parallel", "id": …, "steps": […]}]}`.
+
+⌘↵ with nothing selected runs the whole flow; a selection runs the steps it touches, which
+may lack what earlier steps capture (the variable left is named). A flow runs only from the
+computer's files, as its steps are files beside it.
+
 ## What isn't done
 
 - JavaScript and TypeScript scripts (`> {% … %}`, `.js` files, Postman's and Bruno's) aren't
@@ -123,14 +173,16 @@ network (no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only tex
   put in Ferry. Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
   syntax (types, `+=`, `continue`) isn't understood.
 - gRPC requests are listed but not sent.
-- `.flow` files aren't read. hello_api's `-c` config file (defaults, timeout, collection
-  scripts) isn't either, nor JetBrains' `$shared` environment.
+- A `parallel` group's steps run one after another, not at once as hello_api runs them.
+- hello_api's `-c` config file (defaults, timeout, collection scripts) isn't read, nor
+  JetBrains' `$shared` environment.
 
 ## Code
 
 `ferry_core::api` reads a file (`format`, `read`), picks requests by a selection's byte range
 (`picked`), fills in variables (`filled`) and sends one (`send`, blocking, with ureq), or runs
-one with its scripts (`run`, the scripts in `api/lua.rs`); its tests send to a server on
+one with its scripts (`run`, the scripts in `api/lua.rs`), and reads flows (`api/flow.rs`, its
+own reader, as hello_api's knows no places in the text); its tests send to a server on
 127.0.0.1. The assertions are hello_api's `assert_framework.lua`, copied into
 `vendor/hello_client`. The editor side is `ferry-ui/src/file_editor/requests.rs`.
 To take a newer hello_core, copy hello_api's `crate/hello_core/src` over `vendor/hello_core/src`
