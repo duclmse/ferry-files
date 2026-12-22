@@ -1,8 +1,12 @@
 //! Request files run from the editor: `.http`/`.rest` collections, Postman, Bruno, OpenCollection,
 //! OpenAPI/Swagger and HAR files, and curl commands, read with hello_api's parsers (`hello_core`,
 //! vendored). `read` lists a file's requests with where each is written, `picked` the ones a
-//! selection covers, and `send` sends one (blocking: off the UI thread). Requests go as written:
-//! the pre- and post-scripts hello_api runs aren't run here, and gRPC isn't sent.
+//! selection covers, `send` sends one (blocking: off the UI thread), and `run` sends one with its
+//! Lua scripts (`lua.rs`). JavaScript scripts (Postman's, Bruno's, `> {% … %}`) need hello_api's
+//! V8 and aren't run; gRPC isn't sent.
+
+mod lua;
+pub use lua::{Ran, Script};
 
 use hello_core::client_parser::{request_collection_with_spans, RequestSpans};
 use hello_core::{
@@ -149,7 +153,7 @@ pub fn files(dir: &Path) -> Vec<RequestFile> {
             }
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|f| f.name.to_lowercase());
     out
 }
 
@@ -234,8 +238,18 @@ pub struct Request {
     pub protocol: Protocol,
     /// Where in the file it's written: picked when a selection touches it.
     pub at: Range<usize>,
-    /// It has scripts, which aren't run here.
-    pub scripts: bool,
+    /// Its script before it is sent, and after it's answered.
+    pub pre: Option<Script>,
+    pub post: Option<Script>,
+}
+
+impl Request {
+    /// It has a script Ferry can't run (JavaScript).
+    pub fn js(&self) -> bool {
+        [&self.pre, &self.post]
+            .iter()
+            .any(|s| matches!(s, Some(Script::Js)))
+    }
 }
 
 /// A file's requests and the variables it sets for them.
@@ -378,7 +392,9 @@ fn from_case(t: &TestCase) -> Request {
         body,
         protocol,
         at: 0..0,
-        scripts: t.pre_script.is_some() || t.post_script.is_some(),
+        // Postman's, Bruno's and OpenCollection's scripts are JavaScript.
+        pre: t.pre_script.as_ref().map(|_| Script::Js),
+        post: t.post_script.as_ref().map(|_| Script::Js),
     }
 }
 
@@ -500,7 +516,7 @@ fn read_http(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
     let mut prev_end = 0;
     for (entry, spans) in got {
         let end = end_of(&spans);
-        let mut r = http_entry(entry, dir)?;
+        let mut r = http_entry(entry, &shown, dir)?;
         // From the end of the one before: its `###` lines and scripts are this one's.
         r.at = prev_end..end;
         prev_end = end;
@@ -514,7 +530,8 @@ fn end_of(s: &RequestSpans) -> usize {
 }
 
 /// One `.http` request as it's sent, as hello_api's runner makes it (`entry_to_test_case`).
-fn http_entry(entry: RequestEntry<'_>, dir: Option<&Path>) -> Result<Request, String> {
+/// `src` is the text parsed, which keeps the file's offsets: a Lua block's errors name its line.
+fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<Request, String> {
     use hello_core::{Body, Url, UrlSegment};
     let url = match &entry.request.request_line.url {
         Url::Raw(raw) => raw
@@ -544,7 +561,6 @@ fn http_entry(entry: RequestEntry<'_>, dir: Option<&Path>) -> Result<Request, St
     let method = entry.request.request_line.method.to_uppercase();
     let params = &entry.metadata.params;
     let desc = entry.metadata.description.join(" ");
-    let scripts = entry.pre_script.is_some() || entry.post_script.is_some();
     let file = |p: &str| -> Result<String, String> {
         let Some(dir) = dir else {
             return Err(format!(
@@ -554,6 +570,33 @@ fn http_entry(entry: RequestEntry<'_>, dir: Option<&Path>) -> Result<Request, St
         let at: PathBuf = dir.join(p.trim());
         std::fs::read_to_string(&at).map_err(|e| format!("Can't read {}: {e}", at.display()))
     };
+    let script = |s: &Option<hello_core::Script>, name: &str| -> Option<Script> {
+        Some(match s.as_ref()? {
+            hello_core::Script::LuaInline(code) => {
+                let at = (code.as_ptr() as usize).wrapping_sub(src.as_ptr() as usize);
+                Script::Lua {
+                    name: name.into(),
+                    code: code.to_string(),
+                    line: src.get(..at).map_or(1, |b| b.matches('\n').count() + 1),
+                }
+            }
+            hello_core::Script::File(p) if p.trim().to_ascii_lowercase().ends_with(".lua") => {
+                match file(p) {
+                    Ok(code) => Script::Lua {
+                        name: p.trim().to_string(),
+                        code,
+                        line: 1,
+                    },
+                    Err(e) => Script::Unread(e),
+                }
+            }
+            _ => Script::Js,
+        })
+    };
+    let (pre, post) = (
+        script(&entry.pre_script, "pre-script"),
+        script(&entry.post_script, "post-script"),
+    );
     let (protocol, method, headers, body) = match method.as_str() {
         "GRAPHQL" | "GQL" => {
             let query = match params.get("graphql-file") {
@@ -673,7 +716,8 @@ fn http_entry(entry: RequestEntry<'_>, dir: Option<&Path>) -> Result<Request, St
         body,
         protocol,
         at: 0..0,
-        scripts,
+        pre,
+        post,
     })
 }
 
@@ -894,6 +938,73 @@ pub fn filled(r: &Request, vars: &HashMap<String, String>) -> Request {
         .collect();
     r.body = r.body.as_ref().map(|b| fill(b, vars));
     r
+}
+
+/// One request run with its scripts.
+#[derive(Debug, Clone)]
+pub struct Sent {
+    /// The request as it was sent: filled in, and as its pre-script changed it.
+    pub request: Request,
+    pub got: Result<Response, String>,
+    /// What its Lua scripts did, or why one failed (a pre-script failing, the request wasn't
+    /// sent); None without one.
+    pub pre: Option<Result<Ran, String>>,
+    pub post: Option<Result<Ran, String>>,
+}
+
+/// Runs request `r`: fills it in from `vars`, runs its Lua pre-script, sends it and runs its
+/// post-script on the answer, blocking. The variables the scripts set go into `vars`, for the
+/// requests after it. A pre-script that fails stops the request.
+pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
+    let mut request = filled(r, vars);
+    let mut pre = None;
+    match &r.pre {
+        Some(Script::Lua { name, code, line }) => match lua::pre(name, code, *line, &request, vars)
+        {
+            Ok((ran, changed)) => {
+                vars.extend(ran.set.iter().cloned());
+                // What it set fills in what was still `{{name}}`, as hello_api does.
+                request = filled(&changed, vars);
+                pre = Some(Ok(ran));
+            }
+            Err(e) => {
+                return Sent {
+                    request,
+                    got: Err(e.clone()),
+                    pre: Some(Err(e)),
+                    post: None,
+                }
+            }
+        },
+        Some(Script::Unread(e)) => {
+            let e = format!("Its pre-script wasn't run: {e}");
+            return Sent {
+                request,
+                got: Err(e.clone()),
+                pre: Some(Err(e)),
+                post: None,
+            };
+        }
+        _ => {}
+    }
+    let got = send(&request);
+    let post = match (&r.post, &got) {
+        (Some(Script::Lua { name, code, line }), Ok(resp)) => {
+            let ran = lua::post(name, code, *line, &request, resp, vars);
+            if let Ok(ran) = &ran {
+                vars.extend(ran.set.iter().cloned());
+            }
+            Some(ran)
+        }
+        (Some(Script::Unread(e)), Ok(_)) => Some(Err(format!("Its post-script wasn't run: {e}"))),
+        _ => None,
+    };
+    Sent {
+        request,
+        got,
+        pre,
+        post,
+    }
 }
 
 /// Sends request `r` (after `filled`), blocking until it's answered. Redirects are followed.

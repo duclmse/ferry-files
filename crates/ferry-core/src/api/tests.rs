@@ -270,3 +270,92 @@ fn lists_request_files_and_makes_new_ones() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Lua scripts run before and after their request: a pre-script's variables and changes go into
+/// the request, a post-script's assertions are reported, and what they set reaches the next one.
+#[test]
+fn runs_lua_scripts() {
+    let (one, s1) = echo();
+    let (two, s2) = echo();
+    let text = format!(
+        r#"@one = {one}
+@two = {two}
+
+### @name First
+< {{
+  env.set("token", "abc")
+  print("pre", req.method, req.headers["x-from"])
+  return {{ headers = {{ ["X-From"] = "pre" }}, body = json.encode({{ a = {{ 1, 2 }}, b = dofile }}) }}
+}}
+POST {{{{one}}}}/one?t={{{{token}}}}
+X-From: file
+
+hi
+
+> {{
+  local j = response.json()
+  expect(response.status).toBe(404)
+  expect(j.line).toContain("t=abc")
+  env.set("seen", j.line:match("t=(%w+)"))
+}}
+
+### @name Second
+GET {{{{two}}}}/two?s={{{{seen}}}}
+
+> {{
+  test("ok", function() expect(response.ok).toBe(true) end)
+  expect(tostring(io) .. tostring(os) .. tostring(loadfile)).toBe("nilnilnil")
+}}
+"#
+    );
+    let r = read(Format::Http, &text, None).unwrap();
+    assert!(matches!(r.list[0].pre, Some(Script::Lua { .. })));
+    let mut vars = r.vars.clone();
+    let first = run(&r.list[0], &mut vars);
+    // A request that wasn't sent would leave its server waiting.
+    assert!(first.got.is_ok(), "{:?}", first.got);
+    s1.join().unwrap();
+    assert_eq!(first.got.as_ref().unwrap().status, 404);
+    assert!(first.request.url.ends_with("/one?t=abc"));
+    assert_eq!(
+        first.request.headers,
+        [("X-From".to_string(), "pre".to_string())]
+    );
+    assert_eq!(first.request.body.as_deref(), Some(r#"{"a":[1,2]}"#));
+    assert_eq!(first.pre.unwrap().unwrap().logs, ["pre\tPOST\tfile"]);
+    assert_eq!(first.post.unwrap().unwrap().failures, Vec::<String>::new());
+    assert_eq!(vars["seen"], "abc");
+    let second = run(&r.list[1], &mut vars);
+    assert!(second.got.is_ok(), "{:?}", second.got);
+    s2.join().unwrap();
+    assert!(second.request.url.ends_with("/two?s=abc"));
+    assert_eq!(
+        second.post.unwrap().unwrap().failures,
+        ["expected false to be true"]
+    );
+}
+
+#[test]
+fn a_failed_pre_script_stops_its_request() {
+    let text = "< {\n  local x = 1\n  error(\"no token\")\n}\nGET http://127.0.0.1:9/\n";
+    let r = read(Format::Http, text, None).unwrap();
+    let got = run(&r.list[0], &mut r.vars.clone());
+    assert_eq!(
+        got.got.unwrap_err(),
+        "The pre-script failed on line 3: no token"
+    );
+    // A script file is read beside the request file; a JavaScript one isn't run.
+    let dir = std::env::temp_dir().join(format!("ferry-api-lua-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("check.lua"), "expect(1).toBe(1)\n").unwrap();
+    let text =
+        "GET http://h.test/\n\n> check.lua\n\n###\nGET http://h.test/\n\n> {% client.test(); %}\n";
+    let r = read(Format::Http, text, Some(&dir)).unwrap();
+    assert!(
+        matches!(&r.list[0].post, Some(Script::Lua { name, line: 1, .. }) if name == "check.lua")
+    );
+    assert!(!r.list[0].js() && r.list[1].js());
+    let r = read(Format::Http, text, None).unwrap();
+    assert!(matches!(&r.list[0].post, Some(Script::Unread(_))));
+    let _ = std::fs::remove_dir_all(&dir);
+}

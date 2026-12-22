@@ -21,7 +21,11 @@ only a `cuda` build downloads) and make the changes again.
 
 `hello_core` is hello_api's parser crate (`crate/hello_core` there, commit `9edad7c`), copied
 whole: its `src` as it is, and a `Cargo.toml` with hello_api's workspace dependencies written
-out. ferry-core's `api` feature links it, for the request files it reads (`.http`, Postman,
-Bruno, OpenCollection, OpenAPI, HAR and curl). Only it, of hello_api's crates: the runner
+out. ferry-core links it (`api`), for the request files it reads (`.http`, Postman, Bruno,
+OpenCollection, OpenAPI, HAR and curl). Only it, of hello_api's crates: the runner
 (`hello_client`) links its own SQLite and Luau, which clash with Ferry's. To move to a newer
 one, copy its `src` here again (`cargo test` in `vendor/hello_core` runs its tests).
+
+`hello_client/assert_framework.lua` is the runner's assertions for Lua post-scripts
+(`crate/hello_client/src` there, the same commit), as it is: ferry-core's `api/lua.rs` loads it
+into Lua 5.4, which runs it as Luau does.

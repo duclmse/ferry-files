@@ -38,7 +38,57 @@ collection lists them. A request whose name isn't found isn't sent by a selectio
 - everywhere, hello_api's own: `{{$guid}}` (also `$randomUUID`, `$uuid`), `{{$timestamp}}`,
   `{{$isoTimestamp}}`, `{{$randomInt}}` (0 to 1000), `{{$randomFloat}}`, `{{$randomBoolean}}`.
 
-A variable with no value stops the request and is named, so it can be set.
+A variable with no value stops the request and is named, so it can be set. One a script sets
+(`env.set`) is kept for the requests after it in the same run.
+
+## Scripts
+
+A `.http` request's Lua scripts run as hello_api runs them: `< { … }` before the request line
+(a pre-script), `> { … }` after the request (a post-script), or `< name.lua` / `> name.lua`,
+read beside the file. Each runs in a Lua 5.4 of its own, with Lua's string, table, math and
+utf8 libraries and:
+
+| Name | What it is |
+|---|---|
+| `req` | the request as filled in: `url`, `method`, `headers` (names in small letters), `body` |
+| `env.get(name)`, `env.set(name, value)` | the file's variables; those set reach the requests after it |
+| `json.encode(v)`, `json.decode(text)` | JSON, a table numbered 1 to n being an array |
+| `print(…)` | a line under **Script** |
+| `response` (post-scripts) | `status`, `ok` (2xx), `body`, `headers`, `response_time_ms`, `json()` |
+| `expect`, `test`, `it`, `describe`, `results` (post-scripts) | hello_api's assertions |
+
+A pre-script that returns a table with any of `url`, `method`, `headers` and `body` changes the
+request (headers are added or replaced by name); `{{name}}` it set is then filled in. If it
+fails, the request isn't sent. A post-script's failed assertions are listed under **Script**,
+the tab is marked ✗ and the status line counts them:
+
+```http
+### @name Log in
+< {
+  env.set("user", "ann")
+}
+POST {{host}}/login
+Content-Type: application/json
+
+{"user": "{{user}}"}
+
+> {
+  expect(response.status).toBe(200)
+  local token = response.json().token
+  expect(token).to.be.a("string")
+  env.set("token", token)
+}
+
+### @name Me
+GET {{host}}/me
+Authorization: Bearer {{token}}
+```
+
+Assertions are Jest's and Chai's: `toBe`, `toEqual`, `toContain`, `toMatch` (a Lua pattern),
+`toBeGreaterThan` and the like, `toBeTruthy`, `toBeNil`, `toHaveLength`; `equal`, `include`,
+`above`, `below`, `least`, `most`, `a`, `lengthOf`, `ok`, `exist`, `["true"]`, `["nil"]`; and
+`["not"]` before any. A script is stopped after 10 s or 256 MB, and has no files, programs or
+network (no `io`, `os`, `require`, `load` or `dofile`).
 
 ## How they're sent
 
@@ -54,16 +104,19 @@ A variable with no value stops the request and is named, so it can be set.
 
 ## What isn't done
 
-- Pre- and post-scripts (JavaScript, Lua) aren't run: the status line says so. They need
-  hello_api's runner, which can't be linked into Ferry (its SQLite and Luau would clash with
-  Ferry's), so Ferry sends the requests as written.
+- JavaScript and TypeScript scripts (`> {% … %}`, `.js` files, Postman's and Bruno's) aren't
+  run: the status line says so. hello_api runs them in V8 (`hello_sandbox`), too big a piece to
+  put in Ferry. Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
+  syntax (types, `+=`, `continue`) isn't understood.
 - gRPC requests are listed but not sent.
 - `.flow` files and hello_api's environments (`-e`) aren't read.
 
 ## Code
 
 `ferry_core::api` reads a file (`format`, `read`), picks requests by a selection's byte range
-(`picked`), fills in variables (`filled`) and sends one (`send`, blocking, with ureq); its
-tests send to a server on 127.0.0.1. The editor side is `ferry-ui/src/file_editor/requests.rs`.
+(`picked`), fills in variables (`filled`) and sends one (`send`, blocking, with ureq), or runs
+one with its scripts (`run`, the scripts in `api/lua.rs`); its tests send to a server on
+127.0.0.1. The assertions are hello_api's `assert_framework.lua`, copied into
+`vendor/hello_client`. The editor side is `ferry-ui/src/file_editor/requests.rs`.
 To take a newer hello_core, copy hello_api's `crate/hello_core/src` over `vendor/hello_core/src`
 (`vendor/README.md`).

@@ -71,19 +71,59 @@ pub struct Answer {
     method: String,
     url: String,
     pub(super) got: Option<Result<Response, String>>,
+    /// What its Lua scripts printed and found, when it has any.
+    pub(super) script: Option<String>,
+    /// Its post-script's assertions that failed, or the script failing (counted as one).
+    pub(super) failed: usize,
+}
+
+/// What of the shown answer is shown.
+#[derive(Clone, Copy, PartialEq)]
+enum Show {
+    Body,
+    Headers,
+    Script,
+}
+
+/// What a request's scripts did, as shown, and how many of its checks failed.
+fn script_words(sent: &api::Sent) -> (Option<String>, usize) {
+    let mut out = vec![];
+    let mut failed = 0;
+    for ran in [&sent.pre, &sent.post].into_iter().flatten() {
+        match ran {
+            Ok(ran) => {
+                out.extend(ran.logs.iter().cloned());
+                out.extend(ran.set.iter().map(|(k, v)| format!("set {k} = {v}")));
+            }
+            Err(e) => {
+                failed += 1;
+                out.push(e.clone());
+            }
+        }
+    }
+    if let Some(Ok(post)) = &sent.post {
+        if post.failures.is_empty() {
+            out.push("All checks passed.".into());
+        } else {
+            failed += post.failures.len();
+            out.extend(post.failures.iter().map(|f| format!("✗ {f}")));
+        }
+    }
+    let ran = sent.pre.is_some() || sent.post.is_some();
+    (ran.then(|| out.join("\n")), failed)
 }
 
 /// What a run sent, and which answer is shown.
 pub struct Answers {
     pub(super) list: Vec<Answer>,
     shown: usize,
-    /// The shown answer's body, or its headers.
-    headers: bool,
+    /// The shown answer's body, headers or script.
+    show: Show,
     body: Option<Entity<Editor>>,
     /// Counts the runs, so one run over doesn't fill in the next one's answers.
     run: u64,
-    /// Scripts the requests have, which weren't run.
-    scripts: bool,
+    /// The requests have JavaScript scripts, which Ferry doesn't run.
+    js: bool,
 }
 
 impl FileEditor {
@@ -148,27 +188,31 @@ impl FileEditor {
                 });
                 return;
             }
-            let sent: Vec<api::Request> = picked
-                .iter()
-                .map(|&n| api::filled(&got.list[n], &got.vars))
-                .collect();
-            let scripts = sent.iter().any(|r| r.scripts);
+            let sent: Vec<api::Request> = picked.iter().map(|&n| got.list[n].clone()).collect();
+            let js = sent.iter().any(|r| r.js());
+            // What scripts set reaches the requests after them, for this run.
+            let vars = std::sync::Arc::new(std::sync::Mutex::new(got.vars.clone()));
             let ok = this.update(cx, |this, cx| {
                 this.answers = Some(Answers {
                     list: sent
                         .iter()
-                        .map(|r| Answer {
-                            name: r.name.clone(),
-                            method: r.method.clone(),
-                            url: r.url.clone(),
-                            got: None,
+                        .map(|r| {
+                            let r = api::filled(r, &got.vars);
+                            Answer {
+                                name: r.name,
+                                method: r.method,
+                                url: r.url,
+                                got: None,
+                                script: None,
+                                failed: 0,
+                            }
                         })
                         .collect(),
                     shown: 0,
-                    headers: false,
+                    show: Show::Body,
                     body: None,
                     run,
-                    scripts,
+                    js,
                 });
                 let n = sent.len();
                 this.tell(
@@ -186,15 +230,25 @@ impl FileEditor {
                 return;
             }
             for (n, r) in sent.into_iter().enumerate() {
-                let got = cx
+                let vars = vars.clone();
+                let sent = cx
                     .background_executor()
-                    .spawn(async move { api::send(&r) })
+                    .spawn(async move {
+                        let mut vars = vars.lock().unwrap_or_else(|e| e.into_inner());
+                        api::run(&r, &mut vars)
+                    })
                     .await;
                 let still = this.update(cx, |this, cx| {
                     let Some(a) = this.answers.as_mut().filter(|a| a.run == run) else {
                         return false;
                     };
-                    a.list[n].got = Some(got);
+                    let (script, failed) = script_words(&sent);
+                    let ans = &mut a.list[n];
+                    ans.method = sent.request.method;
+                    ans.url = sent.request.url;
+                    ans.script = script;
+                    ans.failed = failed;
+                    ans.got = Some(sent.got);
                     if n == a.shown {
                         a.body = None;
                     }
@@ -220,23 +274,32 @@ impl FileEditor {
                     (n, 0) => format!("All {n} answered."),
                     (n, f) => format!("{} of {n} answered.", n - f),
                 };
-                let words = if a.scripts {
-                    format!("{words} Their scripts weren't run: Ferry sends requests as written.")
+                let checks: usize = a.list.iter().map(|a| a.failed).sum();
+                let words = match checks {
+                    0 => words,
+                    1 => format!("{words} 1 check failed: see Script."),
+                    n => format!("{words} {n} checks failed: see Script."),
+                };
+                let words = if a.js {
+                    format!(
+                        "{words} Their JavaScript scripts weren't run: Ferry runs Lua scripts \
+                         only."
+                    )
                 } else {
                     words
                 };
-                this.tell(words, failed > 0, cx);
+                this.tell(words, failed + checks > 0, cx);
             });
         })
         .detach();
     }
 
     /// Shows answer `n` of the run.
-    fn show_answer(&mut self, n: usize, headers: bool, cx: &mut Context<Self>) {
+    fn show_answer(&mut self, n: usize, show: Show, cx: &mut Context<Self>) {
         if let Some(a) = self.answers.as_mut() {
-            if a.shown != n || a.headers != headers {
+            if a.shown != n || a.show != show {
                 a.shown = n;
-                a.headers = headers;
+                a.show = show;
                 a.body = None;
             }
         }
@@ -248,13 +311,19 @@ impl FileEditor {
         let t = theme(cx);
         let a = self.answers.as_mut()?;
         let shown = a.shown.min(a.list.len().saturating_sub(1));
-        let headers = a.headers;
+        // An answer without scripts has no Script to show.
+        let show = match a.show {
+            Show::Script if a.list[shown].script.is_none() => Show::Body,
+            s => s,
+        };
         // The body (or headers) in a box of its own, made again when another is shown.
         if a.body.is_none() {
-            let (text, lang) = match &a.list[shown].got {
+            let ans = &a.list[shown];
+            let (text, lang) = match &ans.got {
+                _ if show == Show::Script => (ans.script.clone().unwrap_or_default(), None),
                 None => (String::new(), None),
                 Some(Err(e)) => (e.clone(), None),
-                Some(Ok(r)) if headers => (
+                Some(Ok(r)) if show == Show::Headers => (
                     r.headers
                         .iter()
                         .map(|(k, v)| format!("{k}: {v}"))
@@ -280,6 +349,7 @@ impl FileEditor {
             .overflow_x_scroll();
         for (n, ans) in a.list.iter().enumerate() {
             let (mark, colour) = match &ans.got {
+                Some(Ok(r)) if ans.failed > 0 => (format!("{} ✗", r.status), t.danger),
                 None => ("…".to_string(), t.muted),
                 Some(Err(_)) => ("failed".to_string(), t.danger),
                 Some(Ok(r)) => (
@@ -309,7 +379,7 @@ impl FileEditor {
                     .child(div().text_color(colour).child(mark))
                     .child(div().text_color(t.text).child(ans.name.clone()))
                     .on_click(move |_, _, cx| {
-                        let _ = me.update(cx, |this, cx| this.show_answer(n, headers, cx));
+                        let _ = me.update(cx, |this, cx| this.show_answer(n, show, cx));
                     }),
             );
         }
@@ -334,7 +404,9 @@ impl FileEditor {
             ),
         }
         .into();
-        let pick = |id: &'static str, words: &'static str, on: bool| {
+        let has_script = ans.script.is_some();
+        let pick = |id: &'static str, words: &'static str, to: Show| {
+            let on = show == to;
             let me = me.clone();
             div()
                 .id(id)
@@ -346,9 +418,7 @@ impl FileEditor {
                 .hover(|d| d.bg(t.hover))
                 .child(words)
                 .on_click(move |_, _, cx| {
-                    let _ = me.update(cx, |this, cx| {
-                        this.show_answer(shown, id == "api-headers", cx)
-                    });
+                    let _ = me.update(cx, |this, cx| this.show_answer(shown, to, cx));
                 })
         };
         let close = me.clone();
@@ -377,8 +447,11 @@ impl FileEditor {
                         .px_2()
                         .py_1()
                         .child(tabs)
-                        .child(pick("api-body", "Body", !headers))
-                        .child(pick("api-headers", "Headers", headers))
+                        .child(pick("api-body", "Body", Show::Body))
+                        .child(pick("api-headers", "Headers", Show::Headers))
+                        .when(has_script, |d| {
+                            d.child(pick("api-script", "Script", Show::Script))
+                        })
                         .child(icon_button(
                             "api-answers-close",
                             Icon::Close,
