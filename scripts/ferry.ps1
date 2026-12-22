@@ -64,11 +64,11 @@ COMMAND -Help for options; write them -Name or --name.
     'build' = @'
 usage: scripts\ferry.ps1 build [app] [-Debug] [-Cuda] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
 
-Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with ferry-rules.exe (its
-script rules without the app), fsd (as ferry-fsd.exe), PDFium and ffmpeg; what's missing from
-libs\ is built or fetched first. PDFium and ffmpeg are hard links to libs\, which take no more
-disk. When Ferry Service runs the bundle's ferry-fsd.exe and fsd changed, it's stopped, given the
-new one and started again (Windows asks for an administrator).
+Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with ferry-rules.exe (its script
+rules, also in extensions\rules as fsd's extension), fsd (as ferry-fsd.exe), PDFium and ffmpeg;
+what's missing from libs\ is built or fetched first. PDFium and ffmpeg are hard links to libs\,
+which take no more disk. When Ferry Service runs the bundle's ferry-fsd.exe and fsd changed, it's
+stopped, given the new one and started again (Windows asks for an administrator).
   -Debug             debug build
   -Cuda              Find similar pictures' AI model on an NVIDIA GPU: needs NVIDIA's CUDA toolkit
                      to build; where CUDA or the GPU is missing, the model runs on the CPU
@@ -422,6 +422,16 @@ function Build-App([string[]]$list) {
     $files['Ferry.exe'] = "$out\Ferry.exe"
     $files['ferry-rules.exe'] = "$out\ferry-rules.exe"
     $files['ferry-fsd.exe'] = $fsd
+    # Ferry's rules as fsd's extension, which fsd runs from the folder beside it once Ferry is in
+    # Program Files (fsd trusts only extensions there). Written only when it changes, as the
+    # bundle's copy is compared by time.
+    $manifest = Join-Path $out 'rules-extension.toml'
+    $text = "name = `"rules`"`nversion = `"$version`"`nprotocol = 1`nexecutable = `"ferry-rules.exe`"`n"
+    if (-not (Test-Path $manifest) -or (Get-Content -Raw $manifest) -ne $text) {
+        [IO.File]::WriteAllText($manifest, $text)
+    }
+    $files['extensions\rules\extension.toml'] = $manifest
+    $files['extensions\rules\ferry-rules.exe'] = "$out\ferry-rules.exe"
     Get-ChildItem (Join-Path $libs 'pdfium') -Recurse -Filter 'pdfium.dll' | Select-Object -First 1 |
         ForEach-Object { $files['pdfium.dll'] = $_.FullName }
     if (Test-Filled (Join-Path $libs 'ffmpeg')) { & $addTree 'ffmpeg' (Join-Path $libs 'ffmpeg') }
@@ -469,6 +479,10 @@ function Build-App([string[]]$list) {
             # The same file, in use: it's made a link another time.
             if ($link -and $same -and (Test-Path $dest)) { continue }
             if ($to -eq 'ferry-fsd.exe' -and $_.Exception.Message -match 'Ferry Service') { throw }
+            if ($to -like 'extensions\*') {
+                Write-Warning "Ferry Service runs $dest, so it keeps the old one until it restarts; build again then."
+                continue
+            }
             throw "Couldn't replace $dest. If Ferry runs from the bundle, quit it and build again. ($_)"
         }
         $copied++

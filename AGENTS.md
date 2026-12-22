@@ -77,8 +77,10 @@ CPU where NVIDIA's driver or one of those libraries is missing. Keep that patch
 when moving to another candle.
 
 `scripts/ferry.sh build` bundles the app with `ferry-rules` (ferry-ui's second
-program, `src/bin/ferry-rules.rs`: the script rules while the app is closed) and
-fsd as `ferry-fsd`:
+program, `src/bin/ferry-rules.rs`: the script rules as fsd's extension `rules`,
+which Settings > Search installs; `scripts::service` is its side of fsd's
+extension protocol, and the app asks an fsd of the whole computer's as an
+administrator, `platform::run_as_admin`) and fsd as `ferry-fsd`:
 
 - fsd is built from `crates/fs-daemon` into `libs/fsd` only when it's missing,
   older than its crates, or built with other features. `FERRY_FSD=path` bundles

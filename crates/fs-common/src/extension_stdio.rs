@@ -8,37 +8,13 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::extension::Extension;
 
-pub const EXTENSION_PROTOCOL_VERSION: u32 = 1;
-
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum HostMessage {
-    Command {
-        id: u64,
-        command: String,
-    },
-    /// Apply the config file again (`Extension::reload`); answered like a
-    /// command, with empty output.
-    Reload {
-        id: u64,
-    },
-    Shutdown,
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ExtensionReply {
-    pub id: u64,
-    pub ok: bool,
-    /// Text for the user when `ok`, otherwise the error message.
-    pub output: String,
-}
+pub use fs_protocol::extension::{ExtensionReply, HostMessage, EXTENSION_PROTOCOL_VERSION};
 
 /// Runs `ext` as a child of the daemon until told to stop.
 ///

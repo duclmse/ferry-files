@@ -93,6 +93,12 @@ pub enum Trigger {
     Daily { at: u32 },
     /// Every this many minutes.
     Every { minutes: u32 },
+    /// At the minutes a cron schedule (`text`) names, the computer's time; one missed while no
+    /// runner ran, in the day before, runs when one starts (once it has run once).
+    Cron {
+        text: String,
+        cron: crate::cron::Cron,
+    },
     /// When Ferry starts.
     Start,
     /// When fsd finds new results for `query`, looked for every `minutes`.
@@ -143,6 +149,18 @@ impl Trigger {
             "every" => Ok(Trigger::Every {
                 minutes: minutes(arg(1), line)?,
             }),
+            "cron" => {
+                // Quoted ("0 9 * * mon-fri") or not: the rest of the line.
+                let text = w[1..].join(" ");
+                if text.trim().is_empty() {
+                    return Err(format!(
+                        "“{line}” needs a schedule, as cron \"0 9 * * mon-fri\"."
+                    ));
+                }
+                let cron =
+                    crate::cron::Cron::parse(&text).map_err(|e| format!("“{line}”: {e}."))?;
+                Ok(Trigger::Cron { text, cron })
+            }
             "start" => Ok(Trigger::Start),
             "search" => {
                 let query = arg(1)
@@ -166,8 +184,8 @@ impl Trigger {
             }),
             "conflict" => Ok(Trigger::Conflict),
             other => Err(format!(
-                "There's no rule “{other}”: added, changed, device, daily, every, start, search, \
-                 copied, deleting or conflict."
+                "There's no rule “{other}”: added, changed, device, daily, every, cron, start, \
+                 search, copied, deleting or conflict."
             )),
         }
     }
@@ -180,6 +198,7 @@ impl Trigger {
             Trigger::Device { .. } => "device",
             Trigger::Daily { .. } => "daily",
             Trigger::Every { .. } => "every",
+            Trigger::Cron { .. } => "cron",
             Trigger::Start => "start",
             Trigger::Search { .. } => "search",
             Trigger::Copied { .. } => "copied",
@@ -192,6 +211,25 @@ impl Trigger {
     pub fn is_hook(&self) -> bool {
         matches!(self, Trigger::Deleting { .. } | Trigger::Conflict)
     }
+}
+
+/// The last minute up to `now`, in the day before it, that `cron` names, as a Unix time: a rule
+/// is due when it last ran before then. A day back, so a schedule missed while no runner ran
+/// still runs once, as `daily` does, and an old one doesn't.
+fn cron_due(cron: &crate::cron::Cron, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
+    use chrono::{Datelike, Timelike};
+    let start = now.with_second(0)?.with_nanosecond(0)?;
+    (0..=24 * 60).find_map(|back| {
+        let t = start - chrono::Duration::minutes(back);
+        cron.matches(
+            t.minute(),
+            t.hour(),
+            t.day(),
+            t.month(),
+            t.weekday().num_days_from_sunday(),
+        )
+        .then(|| t.timestamp())
+    })
 }
 
 /// "30m", "2h" as minutes: at least one.
@@ -496,7 +534,7 @@ pub struct Rule {
 }
 
 /// Whether a rule may run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Status {
     /// Never tried: it can't be turned on.
     Untried,
@@ -610,6 +648,16 @@ pub fn set_places(places: Vec<String>, folder: Option<String>) {
     refresh();
 }
 
+/// `ferry-rules`, beside the app's program: fsd's extension that runs the rules, and what asks
+/// fsd's for the whole computer as an administrator.
+pub fn helper() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
+    let p = me
+        .parent()?
+        .join(format!("ferry-rules{}", std::env::consts::EXE_SUFFIX));
+    p.is_file().then_some(p)
+}
+
 /// Where scripts are, as the app last said (`set_places`), and finds the rules there: for a
 /// runner without the app. False when the app never said.
 pub fn use_kept_places() -> bool {
@@ -621,8 +669,8 @@ pub fn use_kept_places() -> bool {
     true
 }
 
-/// While held, this program runs the rules: one runner at a time, the app's or `ferry-rules`,
-/// or each would run every rule. The OS lets go of it when the program ends, however it ends.
+/// While held, this program runs the rules: one runner at a time, the app's or fsd's
+/// (`ferry-rules`), or each would run every rule. The OS lets go of it when the program ends, however it ends.
 fn hold_runner() -> Option<std::fs::File> {
     let file = crate::platform::rules_dir().join("runner.lock");
     if let Some(d) = file.parent() {
@@ -638,6 +686,46 @@ fn hold_runner() -> Option<std::fs::File> {
     Some(f)
 }
 
+/// The folders of fsd's rules for the whole computer, when this program runs them: only their
+/// scripts run, never a user's.
+static COMPUTER: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+/// Those of them refused when last looked, and why.
+static REFUSED: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Runs only the scripts in `folders` (the computer's paths), as an administrator: fsd's rules for
+/// the whole computer. Each folder is checked each time the rules are found again, and one that
+/// someone other than an administrator may change is left out (`refused`), as its scripts would
+/// run with the administrator's rights.
+pub fn only_computers(folders: Vec<PathBuf>) {
+    *COMPUTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(folders);
+    refresh();
+}
+
+/// The computer's script folders left out, each with why (`only_computers`).
+pub fn refused() -> Vec<String> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn computers_scripts(folders: &[PathBuf]) -> Result<Vec<ScriptInfo>, String> {
+    let (mut found, mut refused) = (vec![], vec![]);
+    for f in folders {
+        match crate::platform::admins_only(f) {
+            Ok(root) => {
+                let at = crate::platform::app_path(&root);
+                match super::list(&[], Some(&at)) {
+                    Ok(s) => found.extend(s),
+                    Err(e) => refused.push(e),
+                }
+            }
+            Err(e) => refused.push(format!("{} is left out: {e}.", f.display())),
+        }
+    }
+    let mut seen = HashSet::new();
+    found.retain(|s: &ScriptInfo| seen.insert(s.path.clone()));
+    *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = refused;
+    Ok(found)
+}
+
 /// Every script's rules, with what Settings says of each; whether they're all held off.
 pub fn list() -> Result<(Vec<Rule>, bool), String> {
     let (places, folder) = PLACES
@@ -645,7 +733,11 @@ pub fn list() -> Result<(Vec<Rule>, bool), String> {
         .unwrap_or_else(|e| e.into_inner())
         .clone()
         .unwrap_or_default();
-    let scripts = super::list(&places, folder.as_deref())?;
+    let computer = COMPUTER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let scripts = match computer {
+        Some(folders) => computers_scripts(&folders)?,
+        None => super::list(&places, folder.as_deref())?,
+    };
     let k = read_kept();
     let mut out = vec![];
     for s in scripts.into_iter().filter(|s| !s.on.is_empty()) {
@@ -767,7 +859,7 @@ pub fn try_rule(rule: &Rule, pc: Arc<Device>) -> Result<ScriptReport, String> {
             event.name = Some("example.txt".into());
             event.from = Some(device::join(&home, "example.txt"));
         }
-        Trigger::Daily { .. } | Trigger::Every { .. } | Trigger::Start => {}
+        Trigger::Daily { .. } | Trigger::Every { .. } | Trigger::Cron { .. } | Trigger::Start => {}
     }
     let on = On {
         dev: pc,
@@ -1163,8 +1255,18 @@ impl Work {
             if let Some(f) = hold_runner() {
                 break f;
             }
-            // Another runs them: what's told meanwhile is its to see, as it lists the same folders.
+            // Another runs them (fsd's, while the app is closed too): folders and schedules are
+            // its to see, as it lists the same folders. Only the app sees devices connect and
+            // its own copies, so those rules run here meanwhile.
             match rx.recv_timeout(Duration::from_secs(15)) {
+                Ok(Input::Device(on)) => {
+                    self.rules = refresh();
+                    self.device(on);
+                }
+                Ok(Input::Copied(on)) => {
+                    self.rules = refresh();
+                    self.copied(on);
+                }
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -1507,11 +1609,19 @@ impl Work {
                 Ok(Trigger::Every { minutes }) => {
                     last.is_none_or(|l| now.timestamp() - l >= *minutes as i64 * 60)
                 }
+                Ok(Trigger::Cron { cron, .. }) => {
+                    // One never run waits for its next minute, not one before it was turned on.
+                    cron_due(cron, now).is_some_and(|t| match last {
+                        Some(l) => l < t,
+                        None => now.timestamp() - t < 60,
+                    })
+                }
                 _ => false,
             };
             if due {
                 let why = match &rule.trigger {
                     Ok(Trigger::Daily { at }) => format!("Daily at {:02}:{:02}", at / 60, at % 60),
+                    Ok(Trigger::Cron { text, .. }) => format!("On schedule ({text})"),
                     _ => "On schedule".into(),
                 };
                 self.fire(&rule, None, why);
@@ -1718,6 +1828,43 @@ mod tests {
                 minutes: 5
             })
         );
+        assert_eq!(
+            Trigger::parse(r#"cron "0 9 * * mon-fri""#),
+            Ok(Trigger::Cron {
+                text: "0 9 * * mon-fri".into(),
+                cron: crate::cron::Cron::parse("0 9 * * mon-fri").unwrap()
+            })
+        );
+        assert_eq!(
+            Trigger::parse("cron */15 * * * *").map(|t| t.kind()),
+            Ok("cron")
+        );
+        assert!(Trigger::parse("cron \"61 * * * *\"")
+            .unwrap_err()
+            .contains("minute 61 isn't between 0 and 59"));
+        assert!(Trigger::parse("cron").is_err());
+        use chrono::TimeZone;
+        let at = |d, h, m| {
+            chrono::Local
+                .with_ymd_and_hms(2026, 12, d, h, m, 30)
+                .unwrap()
+        };
+        let weekdays = crate::cron::Cron::parse("0 9 * * mon-fri").unwrap();
+        // Monday the 21st at 09:00, and still at 15:00; Saturday's look finds Friday's.
+        assert_eq!(
+            cron_due(&weekdays, at(21, 9, 0)),
+            Some(at(21, 9, 0).timestamp() - 30)
+        );
+        assert_eq!(
+            cron_due(&weekdays, at(21, 15, 0)),
+            Some(at(21, 9, 0).timestamp() - 30)
+        );
+        assert_eq!(
+            cron_due(&weekdays, at(26, 8, 0)),
+            Some(at(25, 9, 0).timestamp() - 30)
+        );
+        // Sunday afternoon: Friday's is more than a day back.
+        assert_eq!(cron_due(&weekdays, at(27, 15, 0)), None);
         assert!(Trigger::parse("daily 25:00").is_err());
         assert!(Trigger::parse("added Downloads").is_err());
         assert!(Trigger::parse("whenever").is_err());

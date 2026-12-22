@@ -39,11 +39,12 @@ usage_build() {
   cat <<'EOF'
 usage: scripts/ferry.sh build [app] [--debug] [--cuda] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 
-Builds the app into crates/ferry-ui/target/<profile>/bundle, with ferry-rules (its script rules
-without the app), fsd (as ferry-fsd), PDFium, ffmpeg and, on macOS, libmtp; what's missing from
-libs/ is built or fetched first. On Linux, PDFium and ffmpeg are hard links to libs/, which take
-no more disk (macOS signs its copies). When Ferry Service runs the bundle's ferry-fsd and fsd
-changed, it's restarted on the new one (sudo asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build.
+Builds the app into crates/ferry-ui/target/<profile>/bundle, with ferry-rules (its script rules,
+which Settings > Search puts in Ferry Service's extensions), fsd (as ferry-fsd), PDFium, ffmpeg
+and, on macOS, libmtp; what's missing from libs/ is built or fetched first. On Linux, PDFium and
+ffmpeg are hard links to libs/, which take no more disk (macOS signs its copies). When Ferry
+Service runs the bundle's ferry-fsd and fsd changed, it's restarted on the new one (sudo asks for a
+service of the whole computer). On Git Bash this runs ferry.ps1 build.
   --debug             debug build
   --cuda              Find similar pictures' AI model on an NVIDIA GPU (Linux): needs NVIDIA's CUDA
                       toolkit to build; where CUDA or the GPU is missing, the model runs on the CPU

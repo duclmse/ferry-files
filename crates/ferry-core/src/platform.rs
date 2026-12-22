@@ -19,6 +19,8 @@ mod shell;
 pub use shell::*;
 mod vars;
 pub use vars::*;
+mod admin;
+pub use admin::*;
 #[cfg(windows)]
 mod thumbs;
 #[cfg(windows)]
@@ -163,6 +165,9 @@ pub fn scripts_dir() -> PathBuf {
 /// What scripts keep from run to run (`ferry.state`), and the rules (scripts run by themselves)
 /// with what they did: with the app's data, beside the scripts folder.
 pub fn rules_dir() -> PathBuf {
+    if let Some(d) = RULES_DIR.get() {
+        return d.clone();
+    }
     if cfg!(test) {
         return std::env::temp_dir().join("ferry-test-rules");
     }
@@ -170,6 +175,14 @@ pub fn rules_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")
         .join("rules")
+}
+
+static RULES_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps the rules (and scripts' state) in `dir` instead, from now on: fsd's rules for the whole
+/// computer, kept with fsd's data. Only the first call counts.
+pub fn use_rules_dir(dir: PathBuf) {
+    let _ = RULES_DIR.set(dir);
 }
 
 /// Each script's `ferry.state`.
@@ -257,43 +270,7 @@ fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
 pub fn run_for_service(program: &Path, args: &[String]) -> Result<(), String> {
     #[cfg(windows)]
     {
-        // Start-Process -Verb RunAs can't capture the output, so cmd sends stderr to a file.
-        let err_file = std::env::temp_dir().join(format!("ferry-fsd-{}.txt", std::process::id()));
-        let mut line = format!("\"{}\"", program.display());
-        for a in args {
-            line.push_str(&format!(" \"{a}\""));
-        }
-        line.push_str(&format!(" 2> \"{}\"", err_file.display()));
-        let ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
-        let script = format!(
-            "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
-            ps(&format!("/c \"{line}\""))
-        );
-        let out = command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-            .map_err(|e| format!("Can't run PowerShell: {e}"))?;
-        let written = std::fs::read_to_string(&err_file).unwrap_or_default();
-        let _ = std::fs::remove_file(&err_file);
-        if out.status.success() {
-            return Ok(());
-        }
-        let ps_err = String::from_utf8_lossy(&out.stderr);
-        if ps_err.contains("canceled") || ps_err.contains("cancelled") {
-            return Err(
-                "Windows didn't get an administrator's permission, so nothing changed.".into(),
-            );
-        }
-        let said = if written.trim().is_empty() {
-            ps_err.trim().to_string()
-        } else {
-            written.trim().to_string()
-        };
-        Err(if said.is_empty() {
-            format!("it stopped with code {}", out.status.code().unwrap_or(-1))
-        } else {
-            said
-        })
+        elevated(program, args, false).map(drop)
     }
     #[cfg(not(windows))]
     {

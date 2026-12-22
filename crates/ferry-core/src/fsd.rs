@@ -34,7 +34,7 @@ impl Client {
 
 /// Where fsd listens: its usual socket or pipe, or FERRY_FSD_IPC (a scratch fsd in tests, the one
 /// `scripts/ferry.sh run --rebuild-fsd` starts beside the installed service).
-fn ipc_path() -> std::path::PathBuf {
+pub fn ipc_path() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("FERRY_FSD_IPC") {
         return p.into();
     }
@@ -751,6 +751,34 @@ pub fn about() -> Result<Option<fs_protocol::ipc_protocol::DaemonInfo>, String> 
             }
         };
         match tokio::time::timeout(Duration::from_secs(3), ask).await {
+            Ok(r) => r,
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
+        }
+    })
+}
+
+/// Asks fsd's extension `name` to do `command`, and gives what it answered. None when fsd isn't
+/// running. fsd gives an extension a minute to answer.
+pub fn extension(name: &str, command: &str) -> Result<Option<String>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(None);
+            };
+            let request = Request::Extension {
+                name: name.into(),
+                command: command.into(),
+            };
+            match fsd.request(request).await? {
+                Response::Extension { output } => Ok(Some(output)),
+                _ => Err("Ferry Service answered something else.".to_string()),
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(70), ask).await {
             Ok(r) => r,
             Err(_) => Err("Ferry Service took too long to answer.".into()),
         }

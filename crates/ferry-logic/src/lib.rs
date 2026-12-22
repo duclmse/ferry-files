@@ -2,6 +2,7 @@
 //! libraries, so it builds for the web page too (wasm32). ferry-core re-exports each module under
 //! its old name and builds on it; what reads disks or phones stays there.
 //!
+//! - `cron`: cron schedules (`*/15 9-17 * * mon-fri`), for script rules.
 //! - `entry`: a listed item, "/a/b" paths and the order of names.
 //! - `find`: the Find box's options and name filter.
 //! - `rename`: renaming rules and the names they give.
@@ -18,6 +19,7 @@
 //! unless turned off.
 
 pub mod books;
+pub mod cron;
 pub mod diff;
 pub mod entry;
 pub mod find;

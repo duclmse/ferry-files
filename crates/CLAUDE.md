@@ -67,9 +67,9 @@ cargo bench -p fs-daemon
 
 ## Project structure
 
-`fs-common` (logger, errors, the extension protocol), `fs-protocol` (IPC wire
-format and client), `fs-cli` (`fs` and its TUI), `fs-daemon` (`fsd`) and
-`fs-ext-sftpd`. What each of fsd's modules does:
+`fs-common` (logger, errors, serving the extension protocol), `fs-protocol`
+(IPC wire format and client, and the extension protocol's messages), `fs-cli`
+(`fs` and its TUI), `fs-daemon` (`fsd`) and `fs-ext-sftpd`. What each of fsd's modules does:
 [docs/fs/reference/fs-daemon-modules.md](../docs/fs/reference/fs-daemon-modules.md).
 sftpd's `jail.rs` maps client paths and refuses escapes (`..`, symlinks);
 `exec.rs` runs only `sha256sum` and `rm -f`, no shell.
@@ -137,10 +137,10 @@ daemon's `fs.lock` or mutex ensures.
   that should leave them out filter on it (`Condition::IsArchiveEntry`).
 - A system service (`daemon --service`: every Windows service, `--system` units
   elsewhere) opens its IPC socket or pipe to all local users, and `ipc_server`
-  refuses requests that act as the daemon's account (`Open`, extension
-  commands). A new IPC request that does that must be refused too. Watch path
-  changes are allowed from an administrator only (`client_peer`,
-  `may_change_watch_paths`). Searches and notices leave out other users' home
+  refuses requests that act as the daemon's account (`Open`; extension
+  commands unless from an administrator). A new IPC request that does that must
+  be refused too. Watch path changes are allowed from an administrator only
+  (`client_peer`, `may_change_watch_paths`). Searches and notices leave out other users' home
   folders for anyone else (`api/privacy.rs`).
 - fsd does not follow its config file. The APIs change it through `ConfigEditor`
   (`config_edit.rs`), which writes the file and swaps the shared config; a

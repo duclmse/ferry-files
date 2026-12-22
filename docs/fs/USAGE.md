@@ -420,7 +420,7 @@ The config is validated before the service is registered.
 **System and user services.** A system service (every Windows service, and
 `--system` elsewhere) serves all local users. Any of them can search its index
 over IPC, so watch only folders they may all see. It refuses requests that would
-act with its own rights: `fs open` and extension commands, and watch-path
+act with its own rights: `fs open`, and extension commands and watch-path
 changes unless they come from an administrator (section 4). A user service
 serves only its user.
 

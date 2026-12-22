@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 pub mod attrib;
 pub mod efu;
+pub mod extension;
 pub mod ipc_client;
 pub mod ipc_protocol;
 pub mod password;

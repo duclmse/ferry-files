@@ -367,6 +367,8 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          watch_paths = [{roots}]\n\
          data_dir = {data}\n\
          log_dir = {logs}\n\
+         # Ferry Files' script rules run in fsd as its extension (ferry-rules).\n\
+         extensions_dir = {extensions}\n\
          \n\
          [exclusions]\n\
          path_patterns = [\n{skip}]\n\
@@ -390,7 +392,8 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          # for other programs on this computer.\n\
          [api]\n\
          rest_enabled = true\n\
-         grpc_enabled = false\n",
+         grpc_enabled = false\n\
+         {rules}",
         roots = roots.iter().map(|r| path(r)).collect::<Vec<_>>().join(", "),
         skip = usual_skip()
             .iter()
@@ -399,7 +402,104 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
         live = dirs::home_dir().map(|h| path(&h)).unwrap_or_default(),
         data = path(&dir.join("index")),
         logs = path(&dir.join("logs")),
+        extensions = path(&extensions_dir(dir)),
+        rules = RULES_SECTION,
     )
+}
+
+/// fsd's `[extensions.rules]`, for Ferry's script rules.
+const RULES_SECTION: &str = "\n\
+    # Ferry Files' script rules: the user's (Settings > Scripts) where fsd runs as\n\
+    # them; run for the whole computer, the scripts in these folders instead, each\n\
+    # only while nobody but an administrator may change it.\n\
+    [extensions.rules]\n\
+    scripts = []\n";
+
+/// Where Ferry's fsd finds its extensions. fsd runs only what an administrator or its own user
+/// put there: on Windows, beside the installed fsd in Program Files (the build lays the rules'
+/// out there); elsewhere a folder with its data, as the app's folder may be changed by others
+/// (/Applications is the admin group's), into which installing copies them.
+fn extensions_dir(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(d) = fsd_exe()
+            .and_then(|e| e.parent().map(|p| p.join("extensions")))
+            .filter(|d| d.is_dir())
+        {
+            return d;
+        }
+    }
+    dir.join("extensions")
+}
+
+/// Puts the rules' extension (`ferry-rules`, beside the app) where fsd looks: a copy in
+/// `extensions_dir` with its manifest, unless it's the same already. On Windows the build put it
+/// there. Without `ferry-rules` (a plain `cargo build` of ferry-core), fsd runs no rules.
+fn put_rules_extension(extensions: &Path) -> Result<(), String> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    let Some(program) = crate::scripts::rules::helper() else {
+        return Ok(());
+    };
+    let dir = extensions.join(crate::scripts::service::NAME);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    let name = program
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let to = dir.join(&name);
+    let cant = |e: std::io::Error| format!("Can't copy ferry-rules to {}: {e}", dir.display());
+    if !(to.is_file() && crate::transfer::same_files(&program, &to).map_err(cant)?) {
+        // Into a new file and then over the old one, which fsd may be running.
+        let new = to.with_extension("new");
+        std::fs::copy(&program, &new)
+            .and_then(|_| std::fs::rename(&new, &to))
+            .map_err(cant)?;
+    }
+    let manifest = format!(
+        "# Written by Ferry Files when it installs Ferry Service.\n\
+         name = {}\nversion = {}\nprotocol = {}\nexecutable = {}\n",
+        toml_str(crate::scripts::service::NAME),
+        toml_str(env!("CARGO_PKG_VERSION")),
+        fs_protocol::extension::EXTENSION_PROTOCOL_VERSION,
+        toml_str(&name),
+    );
+    let file = dir.join("extension.toml");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(manifest.as_str()) {
+        std::fs::write(&file, manifest)
+            .map_err(|e| format!("Can't write {}: {e}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// Ferry's settings for fsd from before the rules ran in it get its extensions: the folder and
+/// `[extensions.rules]`, kept as they are otherwise.
+fn add_extensions(config: &Path) -> Result<(), String> {
+    let Ok(text) = std::fs::read_to_string(config) else {
+        return Ok(());
+    };
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("Can't read {}: {e}", config.display()))?;
+    let mut changed = false;
+    if !doc.contains_key("extensions_dir") {
+        let at = extensions_dir(&fsd_dir());
+        doc["extensions_dir"] = toml_edit::value(at.to_string_lossy().into_owned());
+        changed = true;
+    }
+    let has_rules = doc
+        .get("extensions")
+        .and_then(|e| e.get(crate::scripts::service::NAME))
+        .is_some();
+    let mut out = doc.to_string();
+    if !has_rules {
+        out.push_str(RULES_SECTION);
+        changed = true;
+    }
+    if !changed {
+        return Ok(());
+    }
+    std::fs::write(config, out).map_err(|e| format!("Can't write {}: {e}", config.display()))
 }
 
 /// What fsd indexes until the user picks: on Windows every drive of the PC's own
@@ -1285,6 +1385,8 @@ pub fn install() -> Result<FsdStatus, String> {
         let exe = crate::platform::lasting_exe(&exe)?;
         let config = config_path();
         write_config(&config)?;
+        add_extensions(&config)?;
+        put_rules_extension(&extensions_dir(&fsd_dir()))?;
         let args = [
             "--config".to_string(),
             config.to_string_lossy().into_owned(),
@@ -1493,6 +1595,33 @@ mod tests {
         assert_eq!(parsed["disks"]["index_all"].as_bool(), Some(true));
         let home = dirs::home_dir().unwrap();
         assert_eq!(parsed["watcher"]["live_folders"][0].as_str(), home.to_str());
+        assert_eq!(
+            parsed["extensions_dir"].as_str(),
+            Some("/Users/me/Library/Application Support/ferry-files/fsd/extensions")
+        );
+        assert_eq!(
+            parsed["extensions"]["rules"]["scripts"]
+                .as_array()
+                .map(Vec::len),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn an_older_config_gets_the_rules_extension_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("fsd.toml");
+        let old = "# mine\nwatch_paths = [\"/a\"]\n\n[api]\nrest_enabled = true\n";
+        std::fs::write(&config, old).unwrap();
+        add_extensions(&config).unwrap();
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.starts_with("# mine\n"), "{text}");
+        let parsed: toml::Value = toml::from_str(&text).expect("valid TOML");
+        assert!(parsed["extensions_dir"].as_str().is_some());
+        assert_eq!(parsed["api"]["rest_enabled"].as_bool(), Some(true));
+        assert!(parsed["extensions"]["rules"].is_table());
+        add_extensions(&config).unwrap();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! the slow ones off its UI thread and pass progress on as it likes.
 
 pub mod books;
+pub use ferry_logic::cron;
 pub mod db;
 pub mod device;
 pub mod device_reader;

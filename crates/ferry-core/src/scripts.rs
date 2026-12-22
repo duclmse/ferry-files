@@ -27,6 +27,7 @@ mod files;
 mod modules;
 pub mod rules;
 mod search;
+pub mod service;
 mod state;
 #[cfg(test)]
 mod tests;

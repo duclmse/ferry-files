@@ -591,6 +591,7 @@ comes. Each `--@on` line is a rule:
 | `--@on changed FOLDER [PATTERN]` | The same, and also when such a file changes. |
 | `--@on device [NAME]` | When a phone or server whose name fits `NAME` connects (any, when left out). |
 | `--@on daily 09:30` | Every day at 09:30, or later that day when nothing ran rules at 09:30. |
+| `--@on cron "0 9 * * mon-fri"` | At the minutes a crontab schedule names, the computer's time: minute, hour, day, month and weekday, each `*`, a number, a range (`1-5`), a list (`1,15`) or a step (`*/15`); months and weekdays also by name. `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` too. A day and a weekday both given mean either, as in crontab. One missed while nothing ran rules runs once later, if it was in the last day; a rule turned on waits for its next time. |
 | `--@on every 30m` | Every 30 minutes (`2h`: every 2 hours). |
 | `--@on start` | When the app starts. |
 | `--@on search "QUERY" [every 10m]` | When the search finds what it didn't find before, looked at every 10 minutes unless it says. Needs fsd. What's already there at the first look doesn't count. |
@@ -671,12 +672,36 @@ too.
 
 ### Rules without the app
 
-While the app runs, it runs the rules. `ferry-rules`, beside the app's program (in
-`Ferry.app/Contents/MacOS` on a Mac), runs them while it doesn't, from a login item or a service; `ferry-rules --list` says which rules would run. It finds scripts where
-the app last said they are, so open **Settings > Scripts** once first. Only one runner runs the
-rules: started beside the app, it waits until the app quits, and the app's waits for it. It
-prints what each run tells. Device rules don't run there, as only the app sees phones connect;
-folder rules notice changes through fsd, and every minute without it.
+While the app runs, it runs the rules. So does Ferry Service (fsd, which **Settings > Search**
+installs), also while the app is closed: installing it puts `ferry-rules` in its extensions
+folder (`extensions/rules`, beside its config) and adds `[extensions.rules]` to its config, and
+fsd then starts it with itself. **Settings > Scripts** says which of the two runs them.
+
+- **Ferry Service run as you** (on a Mac and on Linux) runs your rules: the scripts and switches
+  of **Settings > Scripts**, read again within a few seconds of a change there, so the app needn't
+  ask it anything. Only one runner runs a rule at a time: while fsd's runs them, the app's runs
+  only the device and copy rules, which need the app (it sees phones connect and does the copies).
+  Its runs and errors are in fsd's log and in the list of runs.
+- **Ferry Service run for the whole computer** (every Windows service, a system unit elsewhere)
+  doesn't run anyone's own rules, as it would run them as the computer's account. It runs the
+  computer's rules instead: the scripts in the folders its config names, which only an
+  administrator may change (on a Mac and Linux, every folder up to the root and every file in
+  them owned by root, writable by no one else; on Windows, inside Program Files). A folder that
+  isn't is left out, and the problem shown.
+
+  ```toml
+  [extensions.rules]
+  scripts = ["/Library/Ferry/rules"]   # the computer's scripts
+  # folder = "/var/lib/ferry/rules"    # where its switches and runs are kept (else data_dir/rules)
+  ```
+
+  Their switches are under **This computer's rules** in **Settings > Scripts**: showing, trying
+  and turning one on or off asks for an administrator each time (the system's password prompt),
+  and the app passes it to fsd as `ferry-rules ask`. Such an fsd answers its extensions'
+  commands only from an administrator, so no one else can.
+
+A trial over fsd must finish within its 60 seconds for a command. `ferry-rules --list` says
+which of your rules would run.
 
 ## When something goes wrong
 
@@ -831,6 +856,16 @@ for _, e in ipairs(ferry.zip(from)) do
 end
 print(zip:close() .. " files")
 ```
+
+### Shrink the archives that land in Downloads
+
+`scripts/lua/shrink downloaded archives.lua` is a rule: once tried and turned on in **Settings >
+Scripts**, each ZIP, CBZ, RAR, CBR or 7z that appears in `~/Downloads` has its pictures made at
+most 2560 pixels on their longer side (`SIDE` at its top), with `lib/pictures.lua`. The archive
+becomes a ZIP of the same name (a CBZ for a comic; a RAR's gets `.zip`), its original deleted
+and backed up once the ZIP holds every file (`KEEP_ORIGINALS = true` keeps both, the new one as
+"name (smaller).zip"). One whose pictures all fit is left alone. It runs where the rules run:
+in the app, or in Ferry Service while the app is closed.
 
 ### Make pictures smaller
 

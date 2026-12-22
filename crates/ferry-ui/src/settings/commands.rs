@@ -230,6 +230,8 @@ pub enum SettingsDo {
     ScriptGuide,
     /// Every rule held off, or let run again.
     RulesOff(bool),
+    /// The computer's rules, from Ferry Service run for every user, as an administrator.
+    ComputerRules,
     ShowDrivers,
     FindDrivers,
     /// Find similar pictures' AI model: use, download or remove it.
@@ -259,7 +261,9 @@ impl SettingsDo {
             ShowFolder(_) | Clear(_) => Tab::Files,
             ResetKeys => Tab::Keys,
             NewScript | AddScripts | AddScriptFolder | UseScriptFolder | UseAppScriptFolder
-            | ShowScriptFolder | FindScripts | ScriptGuide | RulesOff(_) => Tab::Scripts,
+            | ShowScriptFolder | FindScripts | ScriptGuide | RulesOff(_) | ComputerRules => {
+                Tab::Scripts
+            }
         }
     }
 }
@@ -526,6 +530,10 @@ pub fn offered(cx: &App, open: Option<&SettingsView>) -> Vec<(&'static str, Stri
             D::RulesOff(false),
             "Let the script rules turned on run again",
         ),
+        (
+            D::ComputerRules,
+            "Show this computer's script rules (asks for an administrator)",
+        ),
     ] {
         out.push((scripts, words.into(), d));
     }
@@ -610,6 +618,7 @@ impl SettingsView {
             D::FindScripts => {}
             D::ScriptGuide => self.guide(cx),
             D::RulesOff(off) => self.set_rules_off(off, cx),
+            D::ComputerRules => self.ask_computer(ferry_core::scripts::service::Ask::List, cx),
             D::ShowDrivers => self.show_folder("db-drivers", cx),
             D::FindDrivers => {}
             // The Search page's commands wait for what it reads (`load_search`).

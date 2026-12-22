@@ -774,6 +774,117 @@ fn the_convert_archives_script_makes_zips_with_smaller_pictures() {
     assert!(dev.stat(&at("note.txt")).unwrap().is_some());
 }
 
+/// The example rule that shrinks downloaded archives' pictures to 2560 pixels, in place.
+#[cfg(feature = "archive")]
+#[test]
+fn the_downloaded_archives_rule_shrinks_their_pictures() {
+    use std::io::{Cursor, Read, Write};
+    let (_s, dir) = scratch("shrink-downloads");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let at = |p: &str| device::join(&dir, p);
+    let size_of = |b: &[u8]| {
+        let p = image::load_from_memory(b).unwrap();
+        (p.width(), p.height())
+    };
+    let picture = |w, h| {
+        let mut out = Vec::new();
+        image::DynamicImage::from(image::RgbImage::from_pixel(
+            w,
+            h,
+            image::Rgb([20, 120, 220]),
+        ))
+        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+        out
+    };
+    let wide = picture(3000, 120);
+    let small = picture(200, 100);
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("a/wide.png", &wide),
+        ("a/small.png", &small),
+        ("note.txt", &b"hi".to_vec()),
+    ] {
+        z.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(data).unwrap();
+    }
+    let big_zip = z.finish().unwrap().into_inner();
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    z.start_file("small.png", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    z.write_all(&small).unwrap();
+    let fits_zip = z.finish().unwrap().into_inner();
+    let rar = crate::preview::packed::tests::rar_of(&[("01.png", &picture(1000, 2600))]);
+    dev.write(&at("pics.zip"), &big_zip, None, true).unwrap();
+    dev.write(&at("fits.zip"), &fits_zip, None, true).unwrap();
+    dev.write(&at("comic.cbr"), &rar, None, true).unwrap();
+    let items = [at("pics.zip"), at("fits.zip"), at("comic.cbr")];
+    let script = "shrink downloaded archives.lua";
+    let code = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/lua")
+            .join(script),
+    )
+    .unwrap();
+    let ons: Vec<_> = code
+        .lines()
+        .filter_map(|l| l.strip_prefix("--@on "))
+        .collect();
+    assert_eq!(ons.len(), 6);
+    for on in ons {
+        let t = super::rules::Trigger::parse(on).unwrap();
+        assert!(format!("{t:?}").contains("Downloads"), "{t:?}");
+    }
+
+    let r = run_example(dev.clone(), &dir, &items, script, true, quiet());
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output,
+        [
+            "Would make pics (smaller).zip",
+            "Would make 1 of 3 files in pics.zip smaller",
+            "fits.zip: every picture fits in 2560 pixels already",
+            "Would make comic (smaller).cbz",
+            "Would make 1 of 1 files in comic.cbr smaller",
+        ]
+    );
+    assert_eq!(dev.read(&at("pics.zip")).unwrap().0, big_zip);
+
+    let r = run_example(dev.clone(), &dir, &items, script, false, quiet());
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output,
+        [
+            "pics.zip: 1 pictures made smaller, now pics.zip",
+            "fits.zip: every picture fits in 2560 pixels already",
+            "comic.cbr: 1 pictures made smaller, now comic.cbz",
+        ]
+    );
+    assert_eq!(
+        zip_names(&at("pics.zip")),
+        ["a/small.png", "a/wide.png", "note.txt"]
+    );
+    let f = std::fs::File::open(crate::platform::native(&at("pics.zip"))).unwrap();
+    let mut z = zip::ZipArchive::new(f).unwrap();
+    let mut read = |name: &str| {
+        let mut out = vec![];
+        z.by_name(name).unwrap().read_to_end(&mut out).unwrap();
+        out
+    };
+    assert_eq!(size_of(&read("a/wide.png")), (2560, 102));
+    assert_eq!(read("a/small.png"), small);
+    assert_eq!(read("note.txt"), b"hi");
+    let f = std::fs::File::open(crate::platform::native(&at("comic.cbz"))).unwrap();
+    let mut z = zip::ZipArchive::new(f).unwrap();
+    let mut out = vec![];
+    z.by_name("01.png").unwrap().read_to_end(&mut out).unwrap();
+    assert_eq!(size_of(&out), (985, 2560));
+    assert!(dev.stat(&at("comic.cbr")).unwrap().is_none());
+    assert!(dev.stat(&at("pics (smaller).zip")).unwrap().is_none());
+    assert_eq!(dev.read(&at("fits.zip")).unwrap().0, fits_zip);
+}
+
 /// A trial makes no ZIP: it checks the names and says it would make one.
 #[test]
 fn a_trial_makes_no_zip() {

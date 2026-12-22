@@ -9,8 +9,8 @@
 //!
 //! A daemon run as a system service (`shared`) serves every local user: the
 //! socket or pipe lets them all connect, and requests that would act as the
-//! daemon's own account on their behalf (`Open`, extension commands) are
-//! refused. Watch path changes are refused too, unless the client is an
+//! daemon's own account on their behalf are refused: `Open` always, and
+//! extension commands and watch path changes unless the client is an
 //! administrator (`client_peer`). Searches and change notices leave out
 //! what is inside other users' home folders (`super::privacy`).
 
@@ -442,6 +442,13 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
     {
         return error_response(request_id, "NOT_ALLOWED", SHARED_TIDY_REFUSAL);
     }
+    // An extension acts as the daemon's account too (Ferry's rules run scripts as it): only an
+    // administrator, who could change the config to the same end, asks a shared daemon's.
+    if matches!(req, IpcRequest::Extension { .. })
+        && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
+    {
+        return error_response(request_id, "NOT_ALLOWED", SHARED_EXTENSION_REFUSAL);
+    }
     match req {
         IpcRequest::Search {
             query,
@@ -450,7 +457,7 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
         } => search_handler(request_id, query, limit, offset, ctx).await,
         IpcRequest::Stats => stats_handler(request_id, ctx),
         IpcRequest::Reindex { full } => reindex_handler(request_id, full, ctx),
-        IpcRequest::Open { .. } | IpcRequest::Extension { .. } if ctx.shared => {
+        IpcRequest::Open { .. } if ctx.shared => {
             error_response(request_id, "NOT_ALLOWED", SHARED_REFUSAL)
         }
         IpcRequest::Open { path } => open_handler(request_id, path, ctx).await,
@@ -720,7 +727,9 @@ fn config_response(
     }
 }
 
-const SHARED_REFUSAL: &str = "fsd runs as a system service for all users, so it does not open files or run extension commands for a client; open the file yourself";
+const SHARED_REFUSAL: &str = "fsd runs as a system service for all users, so it does not open files for a client; open the file yourself";
+
+const SHARED_EXTENSION_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator runs its extensions' commands over IPC (root or api.admin_group on Unix, an elevated prompt on Windows)";
 
 const SHARED_CONFIG_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator reads or changes its config over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or use REST or gRPC with the token";
 

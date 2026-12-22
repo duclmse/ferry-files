@@ -2756,6 +2756,7 @@ name = "fs-common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "fs-protocol",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
