@@ -11,13 +11,15 @@
 
 mod disk;
 mod efu;
+pub mod kept;
 
-use disk::{Build, Disk};
+use disk::{Build, Disk, RECORD_BYTES};
 pub use disk::{Find, Reader};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAGIC: &[u8; 4] = b"FSID";
 const VERSION: u16 = 5;
@@ -70,6 +72,10 @@ pub struct Index {
     pub header: Vec<(&'static str, i64)>,
     /// Entries that aren't dead.
     pub live: u64,
+    /// The file it was read from, as it was then: None for the tests' own.
+    source: Option<kept::Source>,
+    /// Its unpacked copy is kept in Ferry's cache.
+    kept: AtomicBool,
 }
 
 fn damaged(why: &str) -> String {
@@ -146,9 +152,58 @@ impl<R: BufRead> Body<R> {
 }
 
 impl Index {
+    /// Reads the file at `path`, or the copy of it kept in Ferry's cache.
     pub fn open(path: &Path) -> Result<Index, String> {
+        Index::open_in(path, &kept::dir())
+    }
+
+    /// `open`, with copies kept in `dir`. A copy kept of an older version of the file is made
+    /// again from this one.
+    pub fn open_in(path: &Path, dir: &Path) -> Result<Index, String> {
         let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
-        let mut file = File::open(path).map_err(cant)?;
+        let file = File::open(path).map_err(cant)?;
+        let source = kept::Source::of(path, &file).map_err(cant)?;
+        if let Some(index) = kept::open(&source, dir)? {
+            return Ok(index);
+        }
+        let had = kept::file_for(dir, &source.path).exists();
+        let mut index = Index::unpack(path, file)?;
+        index.source = Some(source);
+        // A failure here costs only the next open's time.
+        if had && index.keep_in(dir).is_err() {
+            index.kept.store(false, Ordering::Relaxed);
+        }
+        Ok(index)
+    }
+
+    /// Whether its unpacked copy is kept in Ferry's cache; None when it can't be.
+    pub fn is_kept(&self) -> Option<bool> {
+        self.source.as_ref()?;
+        Some(self.kept.load(Ordering::Relaxed))
+    }
+
+    /// Keeps its unpacked copy in `dir`, for the file's next open; returns its size.
+    pub fn keep_in(&self, dir: &Path) -> Result<u64, String> {
+        let source = self
+            .source
+            .as_ref()
+            .ok_or("This index has no file to keep it for.")?;
+        let len = kept::write(self, source, dir)?;
+        self.kept.store(true, Ordering::Relaxed);
+        Ok(len)
+    }
+
+    /// Deletes its copy from `dir`: the next open unpacks the file again.
+    pub fn forget_in(&self, dir: &Path) -> Result<(), String> {
+        if let Some(source) = &self.source {
+            kept::forget(source, dir)?;
+        }
+        self.kept.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn unpack(path: &Path, mut file: File) -> Result<Index, String> {
+        let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
         let len = file.metadata().map_err(cant)?.len();
         let mut head = Vec::with_capacity(START);
         (&mut file)
@@ -289,6 +344,8 @@ impl Index {
             extra,
             meta,
             live,
+            source: None,
+            kept: AtomicBool::new(false),
         })
     }
 
@@ -310,7 +367,11 @@ impl Index {
         if let Some(name) = self.extra.get(&i).and_then(|x| x.name.as_ref()) {
             return Ok(name.clone());
         }
-        Ok(r.tail(&self.disk, e)?.split_off(e.name_off as usize))
+        let tail = r.tail(&self.disk, e)?;
+        // Checked when unpacked, but a kept copy may have changed since.
+        tail.get(e.name_off as usize..)
+            .map(str::to_string)
+            .ok_or_else(|| damaged("an entry's name isn't in its path"))
     }
 
     pub fn extension(&self, e: &Entry) -> Option<&str> {
@@ -478,7 +539,110 @@ pub mod tests {
     pub fn open(bytes: &[u8]) -> Result<Index, String> {
         let t = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(t.path(), bytes).unwrap();
-        Index::open(t.path())
+        // Never Ferry's own cache.
+        Index::open_in(t.path(), &tempfile::tempdir().unwrap().path().join("kept"))
+    }
+
+    /// Everything a query can see of `x`.
+    fn seen(x: &Index) -> Vec<String> {
+        let r = &mut Reader::new();
+        let mut out: Vec<String> = (0..x.count)
+            .map(|i| match x.get(r, i).unwrap() {
+                None => "removed".into(),
+                Some(e) => {
+                    let path = x.path(r, &e).unwrap();
+                    format!(
+                        "{path} {} {:?} {:?} {} {} {} {}",
+                        x.name(r, i, &e).unwrap(),
+                        x.extension(&e),
+                        x.archive(i, &e, &path),
+                        e.size,
+                        e.mtime,
+                        e.attrib,
+                        e.flags
+                    )
+                }
+            })
+            .collect();
+        out.push(format!("{:?} {:?} {}", x.meta, x.header, x.live));
+        for (path, find) in [
+            ("/data", Find::In),
+            ("/data/b.zip", Find::Start { nocase: true }),
+        ] {
+            out.push(format!("{:?}", x.find(r, path, find).unwrap()));
+        }
+        out
+    }
+
+    #[test]
+    fn an_unpacked_copy_kept_opens_as_the_file_did() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, cache) = (dir.path().join("index.fsid"), dir.path().join("cache"));
+        std::fs::write(&path, file(VERSION, &body(&ROWS))).unwrap();
+        let first = Index::open_in(&path, &cache).unwrap();
+        assert_eq!(first.is_kept(), Some(false));
+        let len = first.keep_in(&cache).unwrap();
+        assert_eq!(first.is_kept(), Some(true));
+        let kept = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(kept.len(), 1, "no part file left");
+        assert_eq!(std::fs::metadata(&kept[0]).unwrap().len(), len);
+        // The file isn't read again: a copy that weren't used would fail here.
+        let again = Index::open_in(&path, &cache).unwrap();
+        assert_eq!(again.is_kept(), Some(true));
+        assert_eq!(seen(&again), seen(&first));
+        assert_eq!(std::fs::read(&kept[0]).unwrap().len() as u64, len);
+
+        // A changed file is unpacked again, and its copy made again, being kept.
+        let fewer = &ROWS[..4];
+        std::fs::write(&path, file(VERSION, &body(fewer))).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let changed = Index::open_in(&path, &cache).unwrap();
+        assert_eq!(changed.len(), 4);
+        assert_eq!(changed.is_kept(), Some(true));
+        let reread = Index::open_in(&path, &cache).unwrap();
+        assert_eq!(seen(&reread), seen(&changed));
+
+        // A damaged copy is made again too.
+        let bytes = std::fs::read(&kept[0]).unwrap();
+        std::fs::write(&kept[0], &bytes[..bytes.len() - 30]).unwrap();
+        let mended = Index::open_in(&path, &cache).unwrap();
+        assert_eq!(seen(&mended), seen(&changed));
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), bytes);
+
+        changed.forget_in(&cache).unwrap();
+        assert_eq!(changed.is_kept(), Some(false));
+        assert!(!kept[0].exists());
+        assert_eq!(
+            Index::open_in(&path, &cache).unwrap().is_kept(),
+            Some(false)
+        );
+        // Deleting what's gone is no error.
+        changed.forget_in(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_list_is_kept_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, cache) = (dir.path().join("old.efu"), dir.path().join("cache"));
+        std::fs::write(
+            &path,
+            "Filename,Size,Date Modified,Date Created,Attributes\r\n\"D:\\a\\b.txt\",5,,,32\r\n",
+        )
+        .unwrap();
+        let first = Index::open_in(&path, &cache).unwrap();
+        first.keep_in(&cache).unwrap();
+        let again = Index::open_in(&path, &cache).unwrap();
+        assert_eq!(again.is_kept(), Some(true));
+        assert_eq!(seen(&again), seen(&first));
     }
 
     pub fn sample() -> Index {

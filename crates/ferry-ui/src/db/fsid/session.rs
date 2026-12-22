@@ -134,6 +134,28 @@ impl FsidSession {
         FsidSession::of(Source::Delimited(Arc::new(d)))
     }
 
+    /// Whether the index's unpacked copy is kept in Ferry's cache; None for what isn't an index
+    /// file.
+    pub fn kept(&self) -> Option<bool> {
+        match &self.source {
+            Source::File(index) => index.is_kept(),
+            _ => None,
+        }
+    }
+
+    /// Keeps the index's unpacked copy in Ferry's cache, or deletes it; returns the size kept.
+    pub fn keep(&self, on: bool) -> Result<Option<u64>> {
+        let Source::File(index) = &self.source else {
+            return Err("Only a file index has an unpacked copy.".into());
+        };
+        let dir = crate::db::fsid::index::kept::dir();
+        if on {
+            index.keep_in(&dir).map(Some)
+        } else {
+            index.forget_in(&dir).map(|()| None)
+        }
+    }
+
     fn of(source: Source) -> FsidSession {
         FsidSession {
             tables: source.tables(),

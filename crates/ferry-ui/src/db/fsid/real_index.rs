@@ -65,3 +65,22 @@ fn an_index_fsd_wrote() {
     };
     assert_eq!(ids(""), ids("+"));
 }
+
+/// How long it takes to open the index unpacking it, to keep its copy, and to open that.
+#[test]
+#[ignore = "needs an index: FERRY_TEST_FSID"]
+fn kept_copy_of_an_index_fsd_wrote() {
+    let path = std::env::var("FERRY_TEST_FSID").expect("FERRY_TEST_FSID=/path/to/index.fsid");
+    let cache = tempfile::tempdir().unwrap();
+    let began = Instant::now();
+    let x = super::index::Index::open_in(Path::new(&path), cache.path()).unwrap();
+    println!("unpacked {} entries in {:?}", x.len(), began.elapsed());
+    let began = Instant::now();
+    let len = x.keep_in(cache.path()).unwrap();
+    println!("kept {len} bytes in {:?}", began.elapsed());
+    let began = Instant::now();
+    let y = super::index::Index::open_in(Path::new(&path), cache.path()).unwrap();
+    println!("opened the kept copy in {:?}", began.elapsed());
+    assert_eq!(y.is_kept(), Some(true));
+    assert_eq!((y.len(), y.live, &y.header), (x.len(), x.live, &x.header));
+}

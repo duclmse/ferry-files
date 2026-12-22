@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io;
 
 const RECORD: usize = 72;
+pub const RECORD_BYTES: u64 = RECORD as u64;
 /// The end of a list of children.
 const NONE: u32 = u32::MAX;
 
@@ -160,6 +161,37 @@ impl Build {
             arena: self.arena,
             count: self.count,
         })
+    }
+}
+
+impl Disk {
+    /// A copy written before by `copy_to`, of which `count` entries and the tails are `arena`
+    /// long; `kept::read` checked that its parts end where the file says.
+    pub fn kept(file: File, arena: u64, count: u32) -> Disk {
+        Disk { file, arena, count }
+    }
+
+    pub fn arena(&self) -> u64 {
+        self.arena
+    }
+
+    /// Writes the whole of it to `w`; returns how many bytes.
+    pub fn copy_to(&self, w: &mut impl io::Write) -> io::Result<u64> {
+        let len = self.arena + u64::from(self.count) * (RECORD as u64 + 4) + 4;
+        let mut buf = vec![0; 1 << 20];
+        let mut at = 0;
+        while at < len {
+            let want = (len - at).min(buf.len() as u64) as usize;
+            let n = match read_at(&self.file, &mut buf[..want], at) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            w.write_all(&buf[..n])?;
+            at += n as u64;
+        }
+        Ok(len)
     }
 }
 

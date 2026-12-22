@@ -106,6 +106,8 @@ pub fn read(bytes: Vec<u8>) -> Result<Index, String> {
             ("skipped_rows", list.skipped as i64),
         ],
         live,
+        source: None,
+        kept: Default::default(),
     })
 }
 

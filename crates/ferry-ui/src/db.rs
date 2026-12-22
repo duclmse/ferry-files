@@ -129,6 +129,10 @@ pub struct DbView {
     on_computer: bool,
     name: String,
     session: Option<Arc<dyn Session>>,
+    /// The session again when it reads a file index, for its unpacked copy.
+    index: Option<Arc<fsid::FsidSession>>,
+    /// The index's unpacked copy is kept in Ferry's cache.
+    kept: bool,
     allow: bool,
     tables: Vec<tree::Listed>,
     table: Option<TableRef>,
@@ -300,6 +304,8 @@ impl DbView {
             path,
             on_computer: false,
             session: None,
+            index: None,
+            kept: false,
             allow: false,
             tables: vec![],
             table: None,
@@ -391,10 +397,13 @@ impl DbView {
                 .background_executor()
                 .spawn(async move {
                     let local = ferry_core::files::local_copy(&dev, mac, &path)?;
-                    let s: Box<dyn Session> = if is_index(&path) {
-                        Box::new(fsid::open(&local)?)
+                    let mut index = None;
+                    let s: Arc<dyn Session> = if is_index(&path) {
+                        let s = Arc::new(fsid::open(&local)?);
+                        index = Some(s.clone());
+                        s
                     } else if crate::preview::is_delimited(&path) {
-                        Box::new(fsid::open_delimited(&local)?)
+                        Arc::new(fsid::open_delimited(&local)?)
                     } else if allow && mac {
                         let d = dev.clone();
                         let backup: db::Backup = Arc::new(
@@ -407,26 +416,28 @@ impl DbView {
                                 .map_err(|e| e.to_string())
                             },
                         );
-                        db::open_file(
+                        Arc::from(db::open_file(
                             &local,
                             Opts {
                                 allow: true,
                                 backup: Some(backup),
                             },
-                        )?
+                        )?)
                     } else {
-                        db::open_read_only(&local)?
+                        Arc::from(db::open_read_only(&local)?)
                     };
-                    let s: Arc<dyn Session> = Arc::from(s);
+
                     let tables = tree::tables(&*s)?;
-                    Ok::<_, String>((s, tables))
+                    Ok::<_, String>((s, tables, index))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match got {
-                    Ok((s, tables)) => {
+                    Ok((s, tables, index)) => {
                         this.session = Some(s);
+                        this.kept = index.as_ref().and_then(|i| i.kept()) == Some(true);
+                        this.index = index;
                         this.allow = allow && this.on_computer && !reads_only(&this.path);
                         this.tables = tables;
                     }
@@ -1135,6 +1146,22 @@ impl DbView {
                         }),
                 )
             })
+            .when(self.on_computer && self.index.is_some(), |d| {
+                d.child(icon_button(
+                    "db-keep",
+                    Icon::Pin,
+                    if self.kept {
+                        "Delete the unpacked copy kept in Ferry's cache: the index is unpacked \
+                         at each open again"
+                    } else {
+                        "Keep the unpacked copy in Ferry's cache, so this index opens at once \
+                         until it changes"
+                    },
+                    !self.busy,
+                    t,
+                    cx.listener(|this, _, _, cx| this.keep_unpacked(cx)),
+                ))
+            })
             .when(
                 self.on_computer && !self.server && !reads_only(&self.path),
                 |d| {
@@ -1162,6 +1189,50 @@ impl DbView {
                 t,
                 cx.listener(|this, _, _, cx| this.close(cx)),
             ))
+    }
+
+    /// Keeps the index's unpacked copy in Ferry's cache, so it opens at once next time, or
+    /// deletes it.
+    fn keep_unpacked(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        let on = !self.kept;
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move { index.keep(on) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.note = Some(match got {
+                    Ok(Some(len)) => {
+                        this.kept = true;
+                        (
+                            format!(
+                                "Kept the unpacked copy ({}) in Ferry's cache: this index opens \
+                                 at once until it changes, when it's unpacked and kept again.",
+                                crate::folder::human_size(len)
+                            ),
+                            false,
+                        )
+                    }
+                    Ok(None) => {
+                        this.kept = false;
+                        (
+                            "Deleted the unpacked copy: the index is unpacked at each open again."
+                                .into(),
+                            false,
+                        )
+                    }
+                    Err(e) => (e, true),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Closes the database, as its × does: not while a script has changes not saved, which

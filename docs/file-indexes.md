@@ -64,6 +64,21 @@ disk, and reading it 9 MB of memory, then 10 to 30 MB in queries; what's in one
 folder takes 3 to 15 ms, and reading every entry 0.2 to 1.5 s (on an M-series Mac).
 Sorting or grouping much takes SQLite's own memory on top.
 
+### Keeping the unpacked copy
+
+The pin over an index or list on the computer keeps its unpacked copy in Ferry's
+cache (`indexes/` in the system's cache folder, `db/fsid/index/kept.rs`), so
+the next open reads it where it is instead of unpacking the file again. The pin
+again deletes it. The copy names the file it came from, with its size and
+modified time: when they change (fsd saves its index every few minutes), the next
+open unpacks the file again and keeps the new copy in place of the old. A copy that
+is damaged or of another Ferry is made again the same way. There is one copy per
+path; its name is the path's hash.
+
+An index of 1,124,000 entries (18 MB) unpacks in 0.26 s; its kept copy (120 MB)
+takes 0.07 s to write and opens in 1.3 ms (release build, M-series Mac). What it
+costs is the disk: about 7 times the file.
+
 ## The running fsd's index
 
 A connection of the kind "This computer's index (Ferry Service)" reads the
@@ -134,5 +149,5 @@ cd crates/ferry-ui
 cargo test fsid
 FERRY_TEST_CSV=/path/to/big.csv cargo test --release a_big_delimited_file -- --ignored --nocapture
 FERRY_FSD_IPC=/scratch/fsd.sock FERRY_FSD_DIR=/scratch/files cargo test the_live_index_answers_sql -- --ignored   # a scratch fsd watching a.txt and inner/b.md ("bb")
-FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture
+FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture   # and kept_copy_of_an_index_fsd_wrote
 ```

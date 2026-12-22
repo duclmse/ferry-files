@@ -16,7 +16,7 @@ mod session;
 mod table;
 
 use ferry_core::db::{Driver, DriverInfo, Field, Opts, Result, Session};
-use session::FsidSession;
+pub use session::FsidSession;
 use std::collections::HashMap;
 use std::path::Path;
 
