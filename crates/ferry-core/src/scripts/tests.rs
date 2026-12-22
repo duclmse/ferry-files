@@ -138,6 +138,18 @@ fn scripts_get_no_io_or_os_and_say_what_went_wrong() {
         let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
         assert!(r.error.is_some(), "{code}");
     }
+    // Lua's base library comes with every Lua: its functions that read files aren't given.
+    let r = run(
+        dev.clone(),
+        &dir,
+        &[],
+        "t",
+        "assert(dofile == nil and loadfile == nil, 'dofile or loadfile is there')
+assert(load('return 1 + 1')() == 2)
+assert(not load(string.dump(function() end)), 'a binary chunk was loaded')",
+        &NEVER,
+    );
+    assert_eq!(r.error, None);
     let r = run(
         dev.clone(),
         &dir,

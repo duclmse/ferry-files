@@ -46,6 +46,19 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Most memory a script may take.
 const MEMORY: usize = 512 * 1024 * 1024;
+
+/// Takes from `lua` what its base library (which every Lua has) reads files with: `dofile` and
+/// `loadfile` go, and `load` reads only text, as precompiled chunks can break the VM.
+pub(crate) fn without_files(lua: &Lua) -> mlua::Result<()> {
+    lua.load(
+        "dofile, loadfile = nil, nil
+         local load = load
+         _G.load = function(chunk, name, _, env) return load(chunk, name, 't', env) end",
+    )
+    .set_name("=sandbox")
+    .exec()
+}
+
 /// Biggest file `ferry.read` reads.
 const READ_MAX: u64 = 64 * 1024 * 1024;
 /// Lines of output kept: the last ones.
@@ -663,6 +676,7 @@ fn lua_run(
         let libs = StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         lua.set_memory_limit(MEMORY)?;
+        without_files(&lua)?;
         lua.set_hook(
             HookTriggers::new().every_nth_instruction(10_000),
             move |_, _| {

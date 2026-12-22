@@ -751,8 +751,9 @@ in **Backups** (in the sidebar), where they can be put back.
 ## What a script can't do
 
 So that every change goes through the app and is backed up, scripts don't get
-Lua's `io`, `os`, `package` or `debug` libraries (`require` is the app's own,
-and reads only `.lua` files in the scripts folder). They have
+Lua's `io`, `os`, `package` or `debug` libraries, or `dofile` and `loadfile`
+(`require` is the app's own, and reads only `.lua` files in the scripts folder;
+`load` takes only text). They have
 `string`, `table`, `math`, `utf8` and `coroutine`, and the basics (`pairs`,
 `ipairs`, `tostring`, `pcall` and so on).
 

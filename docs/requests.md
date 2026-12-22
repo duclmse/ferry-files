@@ -88,7 +88,7 @@ Assertions are Jest's and Chai's: `toBe`, `toEqual`, `toContain`, `toMatch` (a L
 `toBeGreaterThan` and the like, `toBeTruthy`, `toBeNil`, `toHaveLength`; `equal`, `include`,
 `above`, `below`, `least`, `most`, `a`, `lengthOf`, `ok`, `exist`, `["true"]`, `["nil"]`; and
 `["not"]` before any. A script is stopped after 10 s or 256 MB, and has no files, programs or
-network (no `io`, `os`, `require`, `load` or `dofile`).
+network (no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only text).
 
 ## How they're sent
 

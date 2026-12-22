@@ -76,11 +76,8 @@ fn state(
             }
         },
     )?;
+    crate::scripts::without_files(&lua)?;
     let g = lua.globals();
-    // Lua's base library comes with every Lua: these would read the computer's files.
-    for name in ["dofile", "loadfile", "load", "require", "collectgarbage"] {
-        g.set(name, Value::Nil)?;
-    }
     let out = logs.clone();
     g.set(
         "print",

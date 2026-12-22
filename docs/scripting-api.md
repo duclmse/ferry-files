@@ -11,7 +11,8 @@ is the guide (running scripts, examples); this is the reference. The code is
 - **Lua 5.4** (mlua), with the basics (`print`, `pairs`, `ipairs`, `pcall`,
   `error`, `tostring`, `select`, `setmetatable`…) and the `string`, `table`,
   `math`, `utf8` and `coroutine` libraries.
-- **Not given:** `io`, `os`, `package`, `debug`. Every read and change goes
+- **Not given:** `io`, `os`, `package`, `debug`, `dofile`, `loadfile` (`load`
+  takes only text, not precompiled chunks). Every read and change goes
   through `ferry`, on the device the pane shows, so each write and delete is
   checked and backed up as the app's own are.
 - **`require(name)`** takes code from another `.lua` file of the scripts folder
