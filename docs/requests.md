@@ -41,6 +41,20 @@ collection lists them. A request whose name isn't found isn't sent by a selectio
 A variable with no value stops the request and is named, so it can be set. One a script sets
 (`env.set`) is kept for the requests after it in the same run.
 
+## Environments
+
+Files beside the request file give it more variables, which beat the file's own:
+
+- hello_api's: `NAME.env`, lines of `param.host = https://dev` (or `host = …`; `#` and `//`
+  start comments), and `NAME.env.json`, `{"base_url": "…", "param": {"host": "…"}}`;
+- JetBrains': `http-client.env.json`, `{"dev": {"host": "…"}, "prod": {…}}`, and
+  `http-client.private.env.json` beside it, whose values win.
+
+When there are any, the answers strip shows **Env: all**, and a click on it picks the next
+environment for the next run. With **all**, every hello_api `.env` file there is read, the
+first by name having a variable (as hello_api does without `-e`); JetBrains' need a name. The
+status line names the environment a run used.
+
 ## Scripts
 
 A `.http` request's Lua scripts run as hello_api runs them: `< { … }` before the request line
@@ -109,7 +123,8 @@ network (no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only tex
   put in Ferry. Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
   syntax (types, `+=`, `continue`) isn't understood.
 - gRPC requests are listed but not sent.
-- `.flow` files and hello_api's environments (`-e`) aren't read.
+- `.flow` files aren't read. hello_api's `-c` config file (defaults, timeout, collection
+  scripts) isn't either, nor JetBrains' `$shared` environment.
 
 ## Code
 

@@ -940,6 +940,123 @@ pub fn filled(r: &Request, vars: &HashMap<String, String>) -> Request {
     r
 }
 
+/// JetBrains' environment files: each holds environments by name, the private one's values
+/// winning.
+const JETBRAINS_ENV: [&str; 2] = ["http-client.private.env.json", "http-client.env.json"];
+
+/// The environments beside a request file, by name: hello_api's (`NAME.env`, `NAME.env.json`)
+/// and those in JetBrains' `http-client.env.json` (and its `.private` one).
+pub fn environments(dir: &Path) -> Vec<String> {
+    let mut names = vec![];
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return names;
+    };
+    for e in rd.flatten() {
+        let file = e.file_name().to_string_lossy().to_string();
+        if JETBRAINS_ENV.contains(&file.as_str()) {
+            if let Some(o) = json_file(&e.path()).as_ref().and_then(|j| j.as_object()) {
+                names.extend(o.keys().filter(|k| !k.starts_with('$')).cloned());
+            }
+        } else if let Some(stem) = file
+            .strip_suffix(".env.json")
+            .or_else(|| file.strip_suffix(".env"))
+        {
+            if !stem.is_empty() {
+                names.push(stem.to_string());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The variables of environment `name` beside a request file. With None, those of every
+/// hello_api environment there, the first file by name having each (as hello_api does without
+/// `-e`).
+pub fn environment(dir: &Path, name: Option<&str>) -> HashMap<String, String> {
+    let mut vars = HashMap::new();
+    let Some(name) = name else {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = p.file_name().unwrap_or_default().to_string_lossy();
+                (n.ends_with(".env") || n.ends_with(".env.json")) && !n.starts_with("http-client.")
+            })
+            .collect();
+        files.sort();
+        for f in files {
+            env_file(&f, &mut vars);
+        }
+        return vars;
+    };
+    // `NAME.env` before `NAME.env.json`, as hello_api reads them; the first to have one wins.
+    env_file(&dir.join(format!("{name}.env")), &mut vars);
+    env_file(&dir.join(format!("{name}.env.json")), &mut vars);
+    for file in JETBRAINS_ENV {
+        if let Some(o) = json_file(&dir.join(file))
+            .as_ref()
+            .and_then(|j| j.get(name))
+            .and_then(|j| j.as_object())
+        {
+            for (k, v) in o {
+                vars.entry(k.clone()).or_insert_with(|| text_of(v));
+            }
+        }
+    }
+    vars
+}
+
+fn json_file(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn text_of(v: &serde_json::Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+/// One of hello_api's environment files into `vars`, which keep the values they have: JSON with
+/// `base_url` and a `param` object, or `param.NAME = value` lines (`NAME = value` too).
+fn env_file(path: &Path, vars: &mut HashMap<String, String>) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if text.trim_start().starts_with('{') {
+        let Ok(serde_json::Value::Object(o)) = serde_json::from_str(&text) else {
+            return;
+        };
+        if let Some(v) = o.get("base_url").and_then(|v| v.as_str()) {
+            vars.entry("base_url".into())
+                .or_insert_with(|| v.to_string());
+        }
+        for (k, v) in o
+            .get("param")
+            .and_then(|p| p.as_object())
+            .into_iter()
+            .flatten()
+        {
+            vars.entry(k.clone()).or_insert_with(|| text_of(v));
+        }
+        return;
+    }
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            let k = k.strip_prefix("param.").unwrap_or(k);
+            let v = v.trim().trim_matches('"').trim_matches('\'');
+            if !k.is_empty() {
+                vars.entry(k.to_string()).or_insert_with(|| v.to_string());
+            }
+        }
+    }
+}
+
 /// One request run with its scripts.
 #[derive(Debug, Clone)]
 pub struct Sent {

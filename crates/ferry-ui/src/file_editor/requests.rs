@@ -124,6 +124,9 @@ pub struct Answers {
     run: u64,
     /// The requests have JavaScript scripts, which Ferry doesn't run.
     js: bool,
+    /// The environments beside the file, and the one used (None: hello_api's files together).
+    envs: Vec<String>,
+    env: Option<String>,
 }
 
 impl FileEditor {
@@ -159,19 +162,26 @@ impl FileEditor {
             .then(|| ferry_core::platform::native(&self.path))
             .and_then(|p| p.parent().map(|d| d.to_path_buf()));
         let run = self.answers.as_ref().map_or(0, |a| a.run) + 1;
+        let env = self.answers.as_ref().and_then(|a| a.env.clone());
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    let got = api::read(format, &text, dir.as_deref())?;
+                    let mut got = api::read(format, &text, dir.as_deref())?;
                     let mut picked = api::picked(&got.list, sel);
                     if picked.is_empty() && whole {
                         picked = (0..got.list.len()).collect();
                     }
-                    Ok::<_, String>((got, picked))
+                    // An environment's values beat the file's own, as in hello_api.
+                    let envs = dir.as_deref().map(api::environments).unwrap_or_default();
+                    let env = env.filter(|e| envs.contains(e));
+                    if let Some(dir) = &dir {
+                        got.vars.extend(api::environment(dir, env.as_deref()));
+                    }
+                    Ok::<_, String>((got, picked, envs, env))
                 })
                 .await;
-            let (got, picked) = match read {
+            let (got, picked, envs, env) = match read {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| this.tell(e, true, cx));
@@ -213,6 +223,8 @@ impl FileEditor {
                     body: None,
                     run,
                     js,
+                    envs,
+                    env,
                 });
                 let n = sent.len();
                 this.tell(
@@ -274,6 +286,10 @@ impl FileEditor {
                     (n, 0) => format!("All {n} answered."),
                     (n, f) => format!("{} of {n} answered.", n - f),
                 };
+                let words = match &a.env {
+                    Some(e) => format!("{words} Environment: {e}."),
+                    None => words,
+                };
                 let checks: usize = a.list.iter().map(|a| a.failed).sum();
                 let words = match checks {
                     0 => words,
@@ -292,6 +308,27 @@ impl FileEditor {
             });
         })
         .detach();
+    }
+
+    /// Uses the next environment beside the file from the next run on (after the last: none).
+    fn next_env(&mut self, cx: &mut Context<Self>) {
+        let Some(a) = self.answers.as_mut() else {
+            return;
+        };
+        let at = a
+            .env
+            .as_ref()
+            .and_then(|e| a.envs.iter().position(|n| n == e));
+        a.env = match at {
+            None => a.envs.first().cloned(),
+            Some(n) => a.envs.get(n + 1).cloned(),
+        };
+        let words = match &a.env {
+            Some(e) => format!("The next run uses the {e} environment."),
+            None => "The next run uses every .env file beside this one.".into(),
+        };
+        self.tell(words, false, cx);
+        cx.notify();
     }
 
     /// Shows answer `n` of the run.
@@ -405,6 +442,26 @@ impl FileEditor {
         }
         .into();
         let has_script = ans.script.is_some();
+        let env_pick = (!a.envs.is_empty()).then(|| {
+            let me = me.clone();
+            div()
+                .id("api-env")
+                .px_2()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(t.muted)
+                .hover(|d| d.bg(t.hover))
+                .child(format!("Env: {}", a.env.as_deref().unwrap_or("all")))
+                .tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "The environment the next run uses: click for the next one".into(),
+                        cx,
+                    )
+                })
+                .on_click(move |_, _, cx| {
+                    let _ = me.update(cx, |this, cx| this.next_env(cx));
+                })
+        });
         let pick = |id: &'static str, words: &'static str, to: Show| {
             let on = show == to;
             let me = me.clone();
@@ -447,6 +504,7 @@ impl FileEditor {
                         .px_2()
                         .py_1()
                         .child(tabs)
+                        .children(env_pick)
                         .child(pick("api-body", "Body", Show::Body))
                         .child(pick("api-headers", "Headers", Show::Headers))
                         .when(has_script, |d| {

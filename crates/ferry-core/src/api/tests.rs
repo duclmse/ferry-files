@@ -359,3 +359,52 @@ fn a_failed_pre_script_stops_its_request() {
     assert!(matches!(&r.list[0].post, Some(Script::Unread(_))));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reads_environments_beside_a_file() {
+    let dir = std::env::temp_dir().join(format!("ferry-api-env-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    put(
+        "dev.env",
+        "# hello_api's\nparam.host = http://dev\nuser = 'ann'\n",
+    );
+    put(
+        "dev.env.json",
+        r#"{"param": {"host": "http://not", "port": 8080}}"#,
+    );
+    put(
+        "prod.env.json",
+        r#"{"base_url": "https://prod", "param": {"host": "https://prod"}}"#,
+    );
+    put(
+        "http-client.env.json",
+        r#"{"$shared": {}, "local": {"host": "http://localhost", "token": "public"}}"#,
+    );
+    put(
+        "http-client.private.env.json",
+        r#"{"local": {"token": "secret"}}"#,
+    );
+    assert_eq!(environments(&dir), ["dev", "local", "prod"]);
+    let dev = environment(&dir, Some("dev"));
+    assert_eq!(
+        (
+            dev["host"].as_str(),
+            dev["user"].as_str(),
+            dev["port"].as_str()
+        ),
+        ("http://dev", "ann", "8080")
+    );
+    let local = environment(&dir, Some("local"));
+    assert_eq!(
+        (local["host"].as_str(), local["token"].as_str()),
+        ("http://localhost", "secret")
+    );
+    // None: hello_api's files together, the first by name winning; JetBrains' need a name.
+    let all = environment(&dir, None);
+    assert_eq!(all["host"], "http://dev");
+    assert_eq!(all["base_url"], "https://prod");
+    assert!(!all.contains_key("token"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
