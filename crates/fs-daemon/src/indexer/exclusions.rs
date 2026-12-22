@@ -221,6 +221,28 @@ impl ExclusionEngine {
                 .iter()
                 .any(|(root, set)| path.starts_with(root) && set.is_match(path))
     }
+
+    /// `skips` for a path as the index spells it, a file list's entries
+    /// included: a list made on Windows names folders with `\`, which only
+    /// Windows takes as a separator, so `**/node_modules/**` would miss
+    /// `D:\p\node_modules\x.js` anywhere else.
+    pub fn skips_spelled(&self, path: &str, is_hidden: bool) -> bool {
+        match windows_spelled(path) {
+            Some(slashed) => self.skips(Path::new(&slashed), is_hidden),
+            None => self.skips(Path::new(path), is_hidden),
+        }
+    }
+}
+
+/// `path` with `/` for `\` when it is a Windows path (`D:\…`, `\\server\…`)
+/// met off Windows. A Unix name may hold a `\`, but a Unix path starts with `/`.
+fn windows_spelled(path: &str) -> Option<String> {
+    if cfg!(windows) || !path.contains('\\') {
+        return None;
+    }
+    let b = path.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    (drive || path.starts_with("\\\\")).then(|| path.replace('\\', "/"))
 }
 
 /// Where macOS's system volume shows the data volume's folders
@@ -573,6 +595,21 @@ log_dir = '{data_dir}/logs'"
         .unwrap();
         cfg.exclusions.path_patterns = patterns.iter().map(|s| s.to_string()).collect();
         cfg
+    }
+
+    #[test]
+    fn a_windows_path_matches_off_windows_too() {
+        let eng = ExclusionEngine::new(&ExclusionConfig {
+            path_patterns: vec!["**/node_modules/**".into()],
+            ..ExclusionConfig::default()
+        })
+        .unwrap();
+        assert!(eng.skips_spelled(r"D:\p\node_modules\x.js", false));
+        assert!(eng.skips_spelled(r"\\nas\share\node_modules\x.js", false));
+        assert!(eng.skips_spelled("/p/node_modules/x.js", false));
+        assert!(!eng.skips_spelled(r"D:\p\main.rs", false));
+        // A Unix name with a backslash in it stays one name.
+        assert!(!eng.skips_spelled(r"/p/a\node_modules\b", false));
     }
 
     #[test]

@@ -157,7 +157,7 @@ pub fn sync(
             let record = to_record(entry, now);
             if under_any(&record.path, &roots) {
                 under += 1;
-            } else if excl.skips(Path::new(&record.path), record.is_hidden) {
+            } else if excl.skips_spelled(&record.path, record.is_hidden) {
                 excluded += 1;
             } else {
                 records.push(record);

@@ -740,7 +740,7 @@ pub fn sweep_skipped(
     store: &FileStore,
     tantivy: &TantivyStore,
 ) -> Result<usize> {
-    let top = store.topmost_where(&|p, hidden, _| excl.skips(Path::new(p), hidden))?;
+    let top = store.topmost_where(&|p, hidden, _| excl.skips_spelled(p, hidden))?;
     if top.is_empty() {
         return Ok(0);
     }

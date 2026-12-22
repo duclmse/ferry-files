@@ -822,9 +822,8 @@ poll_secs = 30
 
 - Rows under a watch path are left out, since the crawl knows those files.
 - Rows the `[exclusions]` patterns (or `exclude_hidden`) match are left out, as
-  in a crawl. Patterns are matched against the path as the list spells it, so
-  `**/node_modules/**` misses `D:\p\node_modules\x.js` on macOS and Linux,
-  where `\` isn't a separator.
+  in a crawl. A list made on Windows matches the same patterns on macOS and
+  Linux: `**/node_modules/**` leaves out `D:\p\node_modules\x.js` there too.
 - Listed files aren't on this machine. Opening them fails like any missing file,
   and they have no content index.
 

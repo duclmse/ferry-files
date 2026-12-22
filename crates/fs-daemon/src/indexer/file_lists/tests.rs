@@ -236,10 +236,10 @@ fn exclusions_keep_entries_out_and_a_change_reloads_the_list() {
     write_list(
         &s.list,
         &[
-            r#""/n/p/node_modules",0,,,16"#,
-            r#""/n/p/node_modules/x.js",1,,,32"#,
-            r#""/n/p/main.rs",1,,,32"#,
-            r#""/n/p/.env",1,,,32"#,
+            r#""D:\p\node_modules",0,,,16"#,
+            r#""D:\p\node_modules\x.js",1,,,32"#,
+            r#""D:\p\main.rs",1,,,32"#,
+            r#""D:\p\.env",1,,,32"#,
         ],
     );
     let lists = [s.list.clone()];
@@ -253,13 +253,13 @@ fn exclusions_keep_entries_out_and_a_change_reloads_the_list() {
         (report.loaded[0].entries, report.loaded[0].excluded),
         (1, 3)
     );
-    assert!(has(&store, r"/n/p/main.rs"));
-    assert!(!has(&store, r"/n/p/node_modules/x.js"));
-    assert!(!has(&store, r"/n/p/.env"));
+    assert!(has(&store, r"D:\p\main.rs"));
+    assert!(!has(&store, r"D:\p\node_modules\x.js"));
+    assert!(!has(&store, r"D:\p\.env"));
 
     // The list itself is unchanged; dropping the patterns brings its rows in.
     let report = sync(&store, &lists, &[], &SkipList::default(), &s.data).unwrap();
     assert_eq!(report.loaded[0].entries, 4);
-    assert!(has(&store, r"/n/p/node_modules/x.js"));
-    assert!(has(&store, r"/n/p/.env"));
+    assert!(has(&store, r"D:\p\node_modules\x.js"));
+    assert!(has(&store, r"D:\p\.env"));
 }
