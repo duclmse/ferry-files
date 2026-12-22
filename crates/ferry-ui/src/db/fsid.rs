@@ -6,6 +6,7 @@
 //! sees it, and refuses every statement that doesn't just read. The running fsd's index is the
 //! same table read through fsd's IPC instead ([`live`]).
 
+mod delimited;
 mod index;
 #[cfg(feature = "fsd")]
 mod live;
@@ -43,6 +44,30 @@ impl Driver for Fsid {
     }
 }
 
+/// CSV, TSV and other delimited text as a table, read where it is.
+pub struct DelimitedText;
+
+impl Driver for DelimitedText {
+    fn info(&self) -> DriverInfo {
+        DriverInfo {
+            name: "delimited".into(),
+            title: "Delimited text (.csv, .tsv)".into(),
+            fields: vec![Field::new("path", "File", "file", "")],
+        }
+    }
+
+    /// Always read-only, whatever is asked.
+    fn connect(&self, fields: &HashMap<String, String>, _: Opts) -> Result<Box<dyn Session>> {
+        let path = fields
+            .get("path")
+            .filter(|p| !p.trim().is_empty())
+            .ok_or("Choose a CSV, TSV or other delimited text file.")?;
+        Ok(Box::new(open_delimited(&ferry_core::platform::native(
+            path,
+        ))?))
+    }
+}
+
 /// The running fsd's own index, read through its IPC as each query runs: nothing is copied.
 #[cfg(feature = "fsd")]
 pub struct FsdLive;
@@ -64,6 +89,12 @@ impl Driver for FsdLive {
         ferry_core::fsd::rows::Rows::connect()?;
         Ok(Box::new(s))
     }
+}
+
+/// Opens CSV, TSV or other delimited text (`ferry_logic::office::is_delimited`) as a table
+/// named after the file, read from the file at each query. Fast: only its first lines are read.
+pub fn open_delimited(path: &Path) -> Result<FsidSession> {
+    Ok(FsidSession::delimited(delimited::Delimited::open(path)?))
 }
 
 /// Opens an index or a list, which is read whole first. Slow.

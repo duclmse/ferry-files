@@ -76,6 +76,16 @@ pub fn opens(name: &str) -> bool {
     DB_EXTS.contains(&x.as_str()) || fsid::EXTS.contains(&x.as_str())
 }
 
+/// Whether file `name` opens in Databases from the preview: a database, an index or text.
+pub fn queries(name: &str) -> bool {
+    opens(name) || crate::preview::is_delimited(name)
+}
+
+/// Whether file `name` is opened only to be read: an index, a list or delimited text.
+fn reads_only(name: &str) -> bool {
+    is_index(name) || crate::preview::is_delimited(name)
+}
+
 /// Whether file `name` is an index or a file list, which can only be read.
 fn is_index(name: &str) -> bool {
     name.rsplit_once('.')
@@ -86,6 +96,7 @@ fn is_index(name: &str) -> bool {
 fn drivers() -> Vec<Box<dyn db::Driver>> {
     let mut d = db::drivers();
     d.push(Box::new(fsid::Fsid));
+    d.push(Box::new(fsid::DelimitedText));
     #[cfg(feature = "fsd")]
     d.push(Box::new(fsid::FsdLive));
     d
@@ -276,7 +287,13 @@ impl DbView {
         });
         let name = ferry_core::device::basename(&path).to_string();
         let sql_dir = sql_dir.unwrap_or_else(|| ferry_core::db::script::dir_for(&name));
-        let driver = if is_index(&path) { "fsid" } else { "sqlite" };
+        let driver = if is_index(&path) {
+            "fsid"
+        } else if crate::preview::is_delimited(&path) {
+            "delimited"
+        } else {
+            "sqlite"
+        };
         let mut this = DbView {
             name,
             dev,
@@ -376,6 +393,8 @@ impl DbView {
                     let local = ferry_core::files::local_copy(&dev, mac, &path)?;
                     let s: Box<dyn Session> = if is_index(&path) {
                         Box::new(fsid::open(&local)?)
+                    } else if crate::preview::is_delimited(&path) {
+                        Box::new(fsid::open_delimited(&local)?)
                     } else if allow && mac {
                         let d = dev.clone();
                         let backup: db::Backup = Arc::new(
@@ -408,7 +427,7 @@ impl DbView {
                 match got {
                     Ok((s, tables)) => {
                         this.session = Some(s);
-                        this.allow = allow && this.on_computer && !is_index(&this.path);
+                        this.allow = allow && this.on_computer && !reads_only(&this.path);
                         this.tables = tables;
                     }
                     Err(e) => this.note = Some((e, true)),
@@ -1117,7 +1136,7 @@ impl DbView {
                 )
             })
             .when(
-                self.on_computer && !self.server && !is_index(&self.path),
+                self.on_computer && !self.server && !reads_only(&self.path),
                 |d| {
                     let allow = self.allow;
                     d.child(icon_button(

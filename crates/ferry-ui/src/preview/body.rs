@@ -397,7 +397,7 @@ impl Preview {
             None => None,
         };
         about(e, thumb, (dir_kids, dir_size), t)
-            .when(!e.dir && crate::db::opens(&e.name), |d| {
+            .when(!e.dir && crate::db::queries(&e.name), |d| {
                 d.child(
                     div()
                         .pt_3()

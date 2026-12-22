@@ -87,6 +87,32 @@ a time in the index's order, so a query that stops early asks for no more.
   anyone else, as in searches. It needs an fsd that speaks IPC version 15 or
   later.
 
+## Delimited text
+
+A `.csv`, `.tsv`, `.tab` or `.psv` file opens the same way, as one table named
+after the file (`2024 sales.csv` is `t2024_sales`), from the preview's Open in
+Databases (Open still edits it as text) or a connection of the kind "Delimited
+text (.csv, .tsv)" (`db/fsid/delimited.rs`). Each query reads the file from its
+start a line at a time, so a file of any size is never held whole; nothing is
+passed down, as there is no index to use.
+
+Its first 1,000 records say the rest:
+
+- The separator: tab for `.tsv` and `.tab`, `|` for `.psv`, and for `.csv` the
+  one of comma, semicolon and tab found most steadily on its first lines.
+- Whether the first record names the columns: yes unless one of its fields is a
+  number. Otherwise the columns are `column1`, `column2`…; an empty or repeated
+  name gets the same, or a `_2`.
+- Each column's type: INTEGER or REAL when every value read is one, else TEXT. A
+  value starting with 0 (`02134`) makes the column TEXT, as it's a code; a later
+  value that isn't of its column's type stays text.
+- An empty field is NULL; a record's fields past the columns are left out.
+
+Fields are split as RFC 4180 says, and text that isn't UTF-8 reads as U+FFFD.
+
+A CSV of 2,000,000 records (100 MB) opens in 3 ms; counting its rows takes
+1.0 s, and grouping them 1.5 s (release build, M-series Mac).
+
 ## The file's format
 
 It reads version 5 of the index's format
@@ -106,6 +132,7 @@ used, and can be deleted.
 ```sh
 cd crates/ferry-ui
 cargo test fsid
+FERRY_TEST_CSV=/path/to/big.csv cargo test --release a_big_delimited_file -- --ignored --nocapture
 FERRY_FSD_IPC=/scratch/fsd.sock FERRY_FSD_DIR=/scratch/files cargo test the_live_index_answers_sql -- --ignored   # a scratch fsd watching a.txt and inner/b.md ("bb")
 FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture
 ```

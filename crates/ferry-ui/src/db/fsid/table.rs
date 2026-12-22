@@ -1,6 +1,7 @@
 //! The index as SQLite's virtual table `files`, a range of its unpacked copy at a time, and the connections
 //! that read it.
 
+use crate::db::fsid::delimited::{Delimited, DelimitedTable};
 use crate::db::fsid::index::{self, folder, Entry, Find, Index, Reader};
 #[cfg(feature = "fsd")]
 use crate::db::fsid::live::LiveFiles;
@@ -48,22 +49,101 @@ SELECT extension, count(*) AS files, sum(size) AS bytes
 FROM files WHERE kind = 'file' GROUP BY extension ORDER BY files DESC";
 
 /// The statement that makes a table with these columns.
-pub fn create(name: &str, columns: &[(&str, &str)]) -> String {
-    let columns: Vec<String> = columns.iter().map(|(n, t)| format!("{n} {t}")).collect();
-    format!("CREATE TABLE {name}({})", columns.join(", "))
+pub fn create<N: AsRef<str>, T: AsRef<str>>(name: &str, columns: &[(N, T)]) -> String {
+    let columns: Vec<String> = columns
+        .iter()
+        .map(|(n, t)| format!("{} {}", quote(n.as_ref()), t.as_ref()))
+        .collect();
+    format!("CREATE TABLE {}({})", quote(name), columns.join(", "))
 }
 
-/// What a session reads: a saved index, or the running fsd's.
+/// `name` as SQL names it: as it is when it can be, else in double quotes.
+pub fn quote(name: &str) -> String {
+    let plain = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        // SAFETY: SQLite reads `len` bytes of `name`, which outlives the call.
+        && unsafe { ffi::sqlite3_keyword_check(name.as_ptr().cast(), name.len() as c_int) } == 0;
+    if plain {
+        name.into()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+/// A table or view a session shows.
+#[derive(Clone)]
+pub struct Table {
+    pub name: String,
+    pub kind: &'static str,
+    pub columns: Vec<(String, String)>,
+    /// The SQL that makes it, shown as its structure.
+    pub create: String,
+    /// The column that names a row, if one does.
+    pub key: Option<&'static str>,
+}
+
+impl Table {
+    fn of(name: &str, kind: &'static str, columns: &[(&str, &str)], create: String) -> Table {
+        Table {
+            name: name.into(),
+            kind,
+            columns: columns
+                .iter()
+                .map(|(n, t)| (n.to_string(), t.to_string()))
+                .collect(),
+            create,
+            key: None,
+        }
+    }
+}
+
+/// What a session reads: a saved index, the running fsd's, or a file of delimited text.
 #[derive(Clone)]
 pub enum Source {
     File(Arc<Index>),
     #[cfg(feature = "fsd")]
     Live,
+    Delimited(Arc<Delimited>),
+}
+
+impl Source {
+    pub fn tables(&self) -> Vec<Table> {
+        if let Source::Delimited(d) = self {
+            return vec![Table {
+                name: d.table.clone(),
+                kind: "table",
+                columns: d.columns.clone(),
+                create: create(&d.table, &d.columns),
+                key: None,
+            }];
+        }
+        let mut files = Table::of("files", "table", &FILES, create("files", &FILES));
+        files.key = Some("id");
+        vec![
+            files,
+            Table::of("extensions", "view", &EXTENSIONS, EXTENSIONS_SQL.into()),
+            Table::of("meta", "table", &META, create("meta", &META)),
+            Table::of("header", "table", &HEADER, create("header", &HEADER)),
+        ]
+    }
 }
 
 /// A connection of its own to the index: nothing in it can be changed, and it reaches no file.
 pub fn connect(source: &Source) -> Result<Connection> {
     let mut c = Connection::open_in_memory()?;
+    if let Source::Delimited(d) = source {
+        const MODULE: Module<DelimitedTable> = Module::read_only_module();
+        c.create_module(c"delimited", &MODULE, Some(d.clone()))?;
+        c.execute_batch(&format!(
+            "CREATE VIRTUAL TABLE {} USING delimited;",
+            quote(&d.table)
+        ))?;
+        c.authorizer(Some(may))?;
+        return Ok(c);
+    }
     let (meta, header) = match source {
         Source::File(index) => {
             const MODULE: Module<Files> = Module::read_only_module();
@@ -71,6 +151,7 @@ pub fn connect(source: &Source) -> Result<Connection> {
             c.execute_batch("CREATE VIRTUAL TABLE files USING fsid;")?;
             (index.meta.clone(), index.header.clone())
         }
+        Source::Delimited(_) => (vec![], vec![]),
         #[cfg(feature = "fsd")]
         Source::Live => {
             const MODULE: Module<LiveFiles> = Module::read_only_module();

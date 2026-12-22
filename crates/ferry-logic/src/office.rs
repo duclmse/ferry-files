@@ -17,7 +17,7 @@ pub use picture_size::picture_size;
 mod scan;
 mod xlsx;
 
-pub use delimited::{is_delimited, read_delimited, DELIMITED_MAX};
+pub use delimited::{is_delimited, read_delimited, separator, LineChars, Records, DELIMITED_MAX};
 pub use docx::{
     Align, Block, Doc, Line, ListMark, Page, Para, Pic, Picture, Run, Table, TableCell,
 };

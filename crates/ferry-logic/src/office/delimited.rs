@@ -19,11 +19,7 @@ pub fn is_delimited(ext: &str) -> bool {
 pub fn read_delimited(bytes: &[u8], ext: &str, name: &str) -> Workbook {
     let text = String::from_utf8_lossy(bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let sep = match ext {
-        "tsv" | "tab" => '\t',
-        "psv" => '|',
-        _ => guess_separator(text),
-    };
+    let sep = separator(ext, text);
     let mut sheet = Sheet {
         name: name.to_string(),
         ..Default::default()
@@ -104,35 +100,59 @@ fn cell(mut text: String) -> Cell {
 }
 
 /// The records of delimited text, each its fields.
-struct Records<'a> {
-    chars: std::iter::Peekable<std::str::Chars<'a>>,
+pub struct Records<I> {
+    chars: I,
+    ahead: Option<char>,
     sep: char,
 }
 
-impl<'a> Records<'a> {
+impl<'a> Records<std::str::Chars<'a>> {
     fn new(text: &'a str, sep: char) -> Self {
-        Records {
-            chars: text.chars().peekable(),
-            sep,
-        }
+        Records::of(text.chars(), sep)
     }
 }
 
-impl Iterator for Records<'_> {
+impl<I: Iterator<Item = char>> Records<I> {
+    pub fn of(chars: I, sep: char) -> Self {
+        Records {
+            chars,
+            ahead: None,
+            sep,
+        }
+    }
+
+    /// What the records are read from.
+    pub fn source(&self) -> &I {
+        &self.chars
+    }
+
+    fn take(&mut self) -> Option<char> {
+        self.ahead.take().or_else(|| self.chars.next())
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        if self.ahead.is_none() {
+            self.ahead = self.chars.next();
+        }
+        self.ahead
+    }
+}
+
+impl<I: Iterator<Item = char>> Iterator for Records<I> {
     type Item = Vec<String>;
 
     fn next(&mut self) -> Option<Vec<String>> {
-        self.chars.peek()?;
+        self.peek()?;
         let mut fields = vec![];
         let mut field = String::new();
         let mut quoted = false;
         // Whether the field so far is only its opening quote's content (a quote there opens it).
         let mut fresh = true;
-        while let Some(c) = self.chars.next() {
+        while let Some(c) = self.take() {
             if quoted {
                 if c == '"' {
-                    if self.chars.peek() == Some(&'"') {
-                        self.chars.next();
+                    if self.peek() == Some('"') {
+                        self.take();
                         field.push('"');
                     } else {
                         quoted = false;
@@ -148,8 +168,8 @@ impl Iterator for Records<'_> {
                     fresh = false;
                 }
                 '\r' | '\n' => {
-                    if c == '\r' && self.chars.peek() == Some(&'\n') {
-                        self.chars.next();
+                    if c == '\r' && self.peek() == Some('\n') {
+                        self.take();
                     }
                     fields.push(field);
                     return Some(fields);
@@ -166,6 +186,68 @@ impl Iterator for Records<'_> {
         }
         fields.push(field);
         Some(fields)
+    }
+}
+
+/// The characters of text read a line at a time, as UTF-8 (a byte that isn't is read as U+FFFD),
+/// without a byte-order mark at its start: a file of any size is never held whole.
+pub struct LineChars<R> {
+    from: R,
+    line: Vec<char>,
+    at: usize,
+    started: bool,
+    /// Why reading stopped early, if it did.
+    pub failed: Option<std::io::Error>,
+}
+
+impl<R: std::io::BufRead> LineChars<R> {
+    pub fn new(from: R) -> Self {
+        LineChars {
+            from,
+            line: vec![],
+            at: 0,
+            started: false,
+            failed: None,
+        }
+    }
+}
+
+impl<R: std::io::BufRead> Iterator for LineChars<R> {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        while self.at == self.line.len() {
+            if self.failed.is_some() {
+                return None;
+            }
+            let mut bytes = vec![];
+            match self.from.read_until(b'\n', &mut bytes) {
+                Ok(0) => return None,
+                Ok(_) => {}
+                Err(e) => {
+                    self.failed = Some(e);
+                    return None;
+                }
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let text = match std::mem::replace(&mut self.started, true) {
+                false => text.strip_prefix('\u{feff}').unwrap_or(&text),
+                true => &text,
+            };
+            self.line = text.chars().collect();
+            self.at = 0;
+        }
+        self.at += 1;
+        Some(self.line[self.at - 1])
+    }
+}
+
+/// The separator of a file with extension `ext` (lower case) that starts with `text`.
+pub fn separator(ext: &str, text: &str) -> char {
+    match ext {
+        "tsv" | "tab" => '\t',
+        "psv" => '|',
+        _ => guess_separator(text),
     }
 }
 
@@ -190,6 +272,10 @@ mod tests {
         // No line break at the end, and a quote inside a field is kept.
         assert_eq!(rows("1,2 \"in\"", ','), [vec!["1", "2 \"in\""]]);
         assert_eq!(rows("", ','), Vec::<Vec<String>>::new());
+        // Read from a file a line at a time, the same.
+        let bytes = b"\xef\xbb\xbfa;\"b\nc\"\r\n\xff;2\n";
+        let read: Vec<_> = Records::of(LineChars::new(&bytes[..]), ';').collect();
+        assert_eq!(read, [vec!["a", "b\nc"], vec!["\u{fffd}", "2"]]);
     }
 
     #[test]

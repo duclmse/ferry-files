@@ -979,7 +979,9 @@ impl Pane {
                 moving: false,
             }),
             Ev::OpenOutside(e) => self.open_outside(e.clone(), cx),
-            Ev::OpenDb(e) | Ev::OpenFile(e) => self.open_file(e.clone(), cx),
+            // In a tab of its own, as Open does, also for text that Open edits.
+            Ev::OpenDb(e) => cx.emit(PaneEvent::OpenDbTab(e.clone())),
+            Ev::OpenFile(e) => self.open_file(e.clone(), cx),
         }
     }
 

@@ -2,7 +2,7 @@
 //! statement, all reading the one index.
 
 use crate::db::fsid::index::Index;
-use crate::db::fsid::table::{self, connect, Source};
+use crate::db::fsid::table::{self, connect, Source, Table};
 use ferry_core::db::export::{Dialect, Format, Val, Writer};
 use ferry_core::db::{
     Applied, Cell, Column, ColumnInfo, Edit, Full, Node, Opened, Page, Query, Result, Session,
@@ -18,16 +18,6 @@ use std::time::Instant;
 
 const SCHEMA: &str = "main";
 
-type Columns = &'static [(&'static str, &'static str)];
-
-/// The tables, and the view: name, kind, columns.
-const TABLES: [(&str, &str, Columns); 4] = [
-    ("files", "table", &table::FILES),
-    ("extensions", "view", &table::EXTENSIONS),
-    ("meta", "table", &table::META),
-    ("header", "table", &table::HEADER),
-];
-
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -36,10 +26,11 @@ fn gone() -> String {
     "These results were closed. Run the query again.".into()
 }
 
-fn find(t: &TableRef) -> Result<(&'static str, &'static str, Columns)> {
-    TABLES
-        .into_iter()
-        .find(|(name, _, _)| t.schema == SCHEMA && t.name == *name)
+fn find(tables: &[Table], t: &TableRef) -> Result<Table> {
+    tables
+        .iter()
+        .find(|x| t.schema == SCHEMA && t.name == x.name)
+        .cloned()
         .ok_or_else(|| format!("There's no table called “{}”.", t.name))
 }
 
@@ -48,7 +39,7 @@ fn plain(e: rusqlite::Error, sql: &str) -> String {
     match e.sqlite_error_code() {
         Some(ErrorCode::OperationInterrupted) => return "Stopped.".into(),
         Some(ErrorCode::AuthorizationForStatementDenied) => {
-            return "A file index can only be read: use SELECT.".into()
+            return "This can only be read: use SELECT.".into()
         }
         _ => {}
     }
@@ -68,8 +59,11 @@ fn plain(e: rusqlite::Error, sql: &str) -> String {
     }
 }
 
+/// A table's columns: name and type.
+type Columns = Vec<(String, String)>;
+
 /// The SQL for a query, and the table's columns when it browses one.
-fn sql_of(q: Query) -> Result<(String, Option<Columns>)> {
+fn sql_of(q: Query, tables: &[Table]) -> Result<(String, Option<Columns>)> {
     let (t, sort, filter) = match q {
         Query::Sql { sql, .. } => return Ok((sql, None)),
         Query::Table {
@@ -78,8 +72,8 @@ fn sql_of(q: Query) -> Result<(String, Option<Columns>)> {
             filter,
         } => (table, sort, filter),
     };
-    let (name, _, columns) = find(&t)?;
-    let mut sql = format!("SELECT * FROM {name}");
+    let Table { name, columns, .. } = find(tables, &t)?;
+    let mut sql = format!("SELECT * FROM {}", table::quote(&name));
     if let Some(f) = filter.filter(|f| !f.trim().is_empty()) {
         // On lines of its own, so a comment in it ends there.
         sql += &format!(" WHERE (\n{f}\n)");
@@ -89,7 +83,11 @@ fn sql_of(q: Query) -> Result<(String, Option<Columns>)> {
             .iter()
             .find(|(c, _)| *c == s.column)
             .ok_or_else(|| format!("There's no column called “{}”.", s.column))?;
-        sql += &format!(" ORDER BY {c}{}", if s.desc { " DESC" } else { "" });
+        sql += &format!(
+            " ORDER BY {}{}",
+            table::quote(c),
+            if s.desc { " DESC" } else { "" }
+        );
     }
     Ok((sql, Some(columns)))
 }
@@ -115,6 +113,7 @@ enum Ask {
 
 pub struct FsidSession {
     source: Source,
+    tables: Vec<Table>,
     cursors: Mutex<HashMap<u32, mpsc::Sender<Ask>>>,
     next: AtomicU32,
     running: Running,
@@ -131,8 +130,13 @@ impl FsidSession {
         FsidSession::of(Source::Live)
     }
 
+    pub fn delimited(d: crate::db::fsid::delimited::Delimited) -> FsidSession {
+        FsidSession::of(Source::Delimited(Arc::new(d)))
+    }
+
     fn of(source: Source) -> FsidSession {
         FsidSession {
+            tables: source.tables(),
             source,
             cursors: Mutex::default(),
             next: AtomicU32::new(1),
@@ -235,18 +239,22 @@ impl Session for FsidSession {
     fn tree(&self, at: &[String]) -> Result<Vec<Node>> {
         Ok(match at {
             [] => vec![Node::new(SCHEMA, "schema", "", false)],
-            [s] if s == SCHEMA => TABLES
+            [s] if s == SCHEMA => self
+                .tables
                 .iter()
-                .map(|(name, kind, _)| Node::new(*name, kind, "", false))
+                .map(|t| Node::new(&t.name, t.kind, "", false))
                 .collect(),
             [s, t] => {
-                let (_, _, columns) = find(&TableRef {
-                    schema: s.clone(),
-                    name: t.clone(),
-                })?;
-                columns
+                let t = find(
+                    &self.tables,
+                    &TableRef {
+                        schema: s.clone(),
+                        name: t.clone(),
+                    },
+                )?;
+                t.columns
                     .iter()
-                    .map(|(name, ty)| Node::new(*name, "column", *ty, true))
+                    .map(|(name, ty)| Node::new(name, "column", ty, true))
                     .collect()
             }
             _ => vec![],
@@ -254,32 +262,29 @@ impl Session for FsidSession {
     }
 
     fn structure(&self, t: &TableRef) -> Result<Structure> {
-        let (name, kind, columns) = find(t)?;
+        let t = find(&self.tables, t)?;
         Ok(Structure {
-            kind: kind.into(),
-            columns: columns
+            kind: t.kind.into(),
+            columns: t
+                .columns
                 .iter()
                 .map(|(column, ty)| ColumnInfo {
                     name: column.to_string(),
                     decl: ty.to_string(),
                     not_null: false,
                     default: None,
-                    pk: u32::from(name == "files" && *column == "id"),
+                    pk: u32::from(t.key == Some(column.as_str())),
                 })
                 .collect(),
             indexes: vec![],
             foreign: vec![],
-            create: vec![if kind == "view" {
-                table::EXTENSIONS_SQL.into()
-            } else {
-                table::create(name, columns)
-            }],
+            create: vec![t.create],
             rowid: false,
         })
     }
 
     fn count(&self, t: &TableRef) -> Result<u64> {
-        let (name, _, _) = find(t)?;
+        let Table { name, .. } = find(&self.tables, t)?;
         match &self.source {
             Source::File(index) if name == "files" => return Ok(index.live),
             // Counting by reading every row from fsd would take seconds: its own counts.
@@ -291,7 +296,7 @@ impl Session for FsidSession {
             }
             _ => {}
         }
-        let sql = format!("SELECT count(*) FROM {name}");
+        let sql = format!("SELECT count(*) FROM {}", table::quote(&name));
         let c = connect(&self.source).map_err(|e| e.to_string())?;
         self.running
             .during(self.id(), &c, || {
@@ -303,7 +308,7 @@ impl Session for FsidSession {
 
     fn open(&self, query: Query, rows: usize) -> Result<Opened> {
         let began = Instant::now();
-        let (sql, columns) = sql_of(query)?;
+        let (sql, columns) = sql_of(query, &self.tables)?;
         let id = self.id();
         let (source, running) = (self.source.clone(), self.running.clone());
         let (ask, asks) = mpsc::channel();
@@ -324,7 +329,10 @@ impl Session for FsidSession {
                 .enumerate()
                 .map(|(i, name)| Column {
                     name,
-                    decl: columns.and_then(|c| c.get(i)).map(|(_, ty)| ty.to_string()),
+                    decl: columns
+                        .as_ref()
+                        .and_then(|c| c.get(i))
+                        .map(|(_, ty)| ty.clone()),
                 })
                 .collect(),
             page,
@@ -353,7 +361,7 @@ impl Session for FsidSession {
     }
 
     fn apply(&self, _cursor: u32, _edits: Vec<Edit>, _dry_run: bool) -> Result<Applied> {
-        Err("A file index can only be read here.".into())
+        Err("This can only be read here.".into())
     }
 
     fn export(&self, query: Query, format: Format, to: &Path) -> Result<u64> {
@@ -361,7 +369,7 @@ impl Session for FsidSession {
             Query::Table { table, .. } => table.name.clone(),
             Query::Sql { .. } => "result".into(),
         };
-        let (sql, _) = sql_of(query)?;
+        let (sql, _) = sql_of(query, &self.tables)?;
         let c = connect(&self.source).map_err(|e| e.to_string())?;
         let mut stmt = c.prepare(&sql).map_err(|e| plain(e, &sql))?;
         let names: Vec<String> = stmt.column_names().map(String::from).collect();
@@ -692,5 +700,150 @@ mod tests {
         assert_eq!(q("SELECT count(*) FROM files WHERE name = NULL"), [["0"]]);
         assert!(s.count(&files()).unwrap() >= 3);
         assert!(run(&s, "DELETE FROM files").is_err());
+    }
+
+    /// A file `name` holding `text`, in a folder of its own, opened as a table.
+    fn delimited(name: &str, text: &str) -> (tempfile::TempDir, FsidSession) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let d = crate::db::fsid::delimited::Delimited::open(&path).unwrap();
+        (dir, FsidSession::delimited(d))
+    }
+
+    #[test]
+    fn delimited_text_reads_as_a_table() {
+        let (_dir, s) = delimited(
+            "2024 sales.csv",
+            "\u{feff}zip,city,\"amount\",amount\n\
+             02134,\"Boston, MA\",12,1.5\n\
+             10001,New York,,2\n\
+             94103,\"San \"\"SF\"\"\",7,x\n",
+        );
+        let t = &s.tables[0];
+        assert_eq!(t.name, "t2024_sales");
+        assert_eq!(
+            t.columns,
+            [
+                ("zip", "TEXT"),
+                ("city", "TEXT"),
+                ("amount", "INTEGER"),
+                ("amount_2", "TEXT")
+            ]
+            .map(|(n, ty)| (n.to_string(), ty.to_string()))
+        );
+        assert_eq!(
+            run(
+                &s,
+                "SELECT zip, city, amount, typeof(amount) FROM t2024_sales"
+            )
+            .unwrap(),
+            [
+                ["02134", "Boston, MA", "12", "integer"],
+                ["10001", "New York", "NULL", "null"],
+                ["94103", "San \"SF\"", "7", "integer"],
+            ]
+        );
+        assert_eq!(
+            run(
+                &s,
+                "SELECT sum(amount), count(*) FROM t2024_sales WHERE amount > 7"
+            )
+            .unwrap(),
+            [["12", "1"]]
+        );
+        let table = TableRef {
+            schema: SCHEMA.into(),
+            name: "t2024_sales".into(),
+        };
+        assert_eq!(s.count(&table).unwrap(), 3);
+        let browse = s
+            .open(
+                Query::Table {
+                    table: table.clone(),
+                    sort: Some(Sort {
+                        column: "amount_2".into(),
+                        desc: true,
+                    }),
+                    filter: None,
+                },
+                10,
+            )
+            .unwrap();
+        assert_eq!(browse.page.rows.len(), 3);
+        assert_eq!(show(&browse.page.rows[0][3]), "x");
+        assert!(run(&s, "DELETE FROM t2024_sales").is_err());
+        assert!(
+            s.structure(&table).unwrap().create[0].starts_with("CREATE TABLE t2024_sales(zip TEXT")
+        );
+    }
+
+    #[test]
+    fn delimited_text_without_a_header_or_with_tabs() {
+        let (_dir, s) = delimited("n.tsv", "1\t2.5\n3\t4\n5");
+        let t = &s.tables[0];
+        assert_eq!(t.name, "n");
+        assert_eq!(
+            t.columns,
+            [("column1", "INTEGER"), ("column2", "REAL")]
+                .map(|(n, ty)| (n.to_string(), ty.to_string()))
+        );
+        assert_eq!(
+            run(&s, "SELECT column1, column2, typeof(column2) FROM n").unwrap(),
+            [
+                ["1", "2.5", "real"],
+                ["3", "4.0", "real"],
+                ["5", "NULL", "null"]
+            ]
+        );
+        // A keyword as a name is quoted where Ferry writes it.
+        let (_dir, s) = delimited("order.csv", "group;select\na;b\n");
+        assert_eq!(s.tables[0].columns[0].0, "group");
+        assert_eq!(run(&s, "SELECT \"group\" FROM \"order\"").unwrap(), [["a"]]);
+        let o = s
+            .open(
+                Query::Table {
+                    table: TableRef {
+                        schema: SCHEMA.into(),
+                        name: "order".into(),
+                    },
+                    sort: Some(Sort {
+                        column: "select".into(),
+                        desc: false,
+                    }),
+                    filter: None,
+                },
+                10,
+            )
+            .unwrap();
+        assert_eq!(o.page.rows.len(), 1);
+        // An empty file is one empty column.
+        let (_dir, s) = delimited("empty.csv", "");
+        assert!(run(&s, "SELECT * FROM empty").unwrap().is_empty());
+    }
+
+    /// `FERRY_TEST_CSV`, a big file, counted and grouped by its first column.
+    #[test]
+    #[ignore]
+    fn a_big_delimited_file() {
+        let path = std::env::var("FERRY_TEST_CSV").expect("FERRY_TEST_CSV");
+        let start = Instant::now();
+        let d = crate::db::fsid::delimited::Delimited::open(Path::new(&path)).unwrap();
+        let (name, first) = (d.table.clone(), table::quote(&d.columns[0].0));
+        let s = FsidSession::delimited(d);
+        println!("opened in {:?}", start.elapsed());
+        let start = Instant::now();
+        let n = run(&s, &format!("SELECT count(*) FROM {}", table::quote(&name))).unwrap();
+        println!("{} rows counted in {:?}", n[0][0], start.elapsed());
+        let start = Instant::now();
+        let g = run(
+            &s,
+            &format!(
+                "SELECT {first} % 10, count(*) FROM {} GROUP BY 1",
+                table::quote(&name)
+            ),
+        )
+        .unwrap();
+        println!("{} groups in {:?}", g.len(), start.elapsed());
     }
 }
