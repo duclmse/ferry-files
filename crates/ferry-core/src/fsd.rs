@@ -206,7 +206,8 @@ async fn find_in(text: &str, offset: u32, max: u32) -> Result<Found, String> {
 /// their size with another file there, from fsd's index, `max` at most: the duplicate finder's
 /// first step, without walking the folder. None when fsd can't say for all of `dir` (it isn't
 /// running, doesn't index all of it, is still crawling it, or can't be asked), so the caller
-/// walks it. The sizes are the index's: the caller checks each file again.
+/// walks it, as when `dir` is in a folder its exclusions leave out. The sizes are the index's:
+/// the caller checks each file again.
 pub fn same_size(dir: &str, min_size: u64, max: usize) -> Option<Vec<Entry>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -243,6 +244,9 @@ async fn same_size_in(dir: &str, min_size: u64, max: usize) -> Option<Vec<Entry>
     loop {
         let (hits, _) = page(&mut fsd, &query, offset, SAME_SIZE_PAGE).await.ok()?;
         if hits.is_empty() {
+            if out.is_empty() && !has_folder(&mut fsd, &native).await? {
+                return None;
+            }
             return Some(out);
         }
         offset += hits.len() as u32;
@@ -600,30 +604,37 @@ async fn find_under_in(
             break;
         }
     }
-    // Nothing, when `dir` is in a folder whose contents fsd leaves out, isn't an answer.
-    if out.is_empty() {
-        let Response::FolderSize(r) = fsd
-            .request(Request::FolderSize {
-                path: native.clone(),
-            })
-            .await
-            .ok()?
-        else {
-            return None;
-        };
-        if !r.indexed
-            || r.skipped.iter().any(|s| {
-                s.trim_end_matches(std::path::MAIN_SEPARATOR)
-                    == native.trim_end_matches(std::path::MAIN_SEPARATOR)
-            })
-        {
-            return None;
-        }
+    if out.is_empty() && !has_folder(&mut fsd, &native).await? {
+        return None;
     }
     Some(Under {
         entries: out,
         complete: true,
     })
+}
+
+/// Whether fsd's index has the folder `native` (the computer's path) and what's in it. Nothing
+/// found there isn't an answer when it hasn't: `native` is in a folder whose contents fsd's
+/// exclusions leave out (`target`, the system's temporary files), or one fsd never reached (a
+/// link to a folder, as macOS's `/var` is). None when fsd doesn't answer.
+async fn has_folder(fsd: &mut Client, native: &str) -> Option<bool> {
+    let Response::FolderSize(r) = fsd
+        .request(Request::FolderSize {
+            path: native.to_string(),
+        })
+        .await
+        .ok()?
+    else {
+        return None;
+    };
+    let native = native.trim_end_matches(std::path::MAIN_SEPARATOR);
+    Some(
+        r.indexed
+            && !r
+                .skipped
+                .iter()
+                .any(|s| s.trim_end_matches(std::path::MAIN_SEPARATOR) == native),
+    )
 }
 
 /// Whether `path`, or a folder between `dir` and it, is hidden (`local::hidden_on_disk`), as a
