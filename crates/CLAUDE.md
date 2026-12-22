@@ -97,9 +97,10 @@ daemon's `fs.lock` or mutex ensures.
 
 ## Dependency notes
 
-- `notify` / `notify-debouncer-full` - filesystem watcher on Linux and macOS
-  (and Windows with `watcher.backend = "notify"`; the default there is
-  `watcher/live/rdcw.rs`). Debounce is 500ms.
+- No watcher crate: `watcher/live/` has its own backends, a disk's change log
+  (`usn.rs`, `fsevents.rs`, `fanotify.rs`) and folder by folder where there is
+  none (`rdcw.rs`, `inotify.rs`), all on the OS's API (`windows`,
+  `objc2-core-services`, `libc`). Debounce is `watcher.debounce_ms`, 500 ms.
 - `tantivy` - full-text index. Schema is defined once in `tantivy_store.rs`; do
   not add fields without migrating existing indices.
 - `nucleo` - SIMD fuzzy matcher (used for `fuzzy:` queries). Called from rayon
@@ -180,10 +181,20 @@ daemon's `fs.lock` or mutex ensures.
   directory alone. `process_event` walks or removes the subtree; keep that when
   changing event handling. FSEvents may report a deletion as a modification of a
   vanished path.
-- The notify debouncer runs without a file-ID cache (`NoCache`). Its `FileIdMap`
-  walks every watch path at start and on each rescan, holding the lock the event
-  callback needs: on a home folder that held changes back for minutes. Renames
-  arrive unpaired instead, which the point above covers.
+- fanotify and FSEvents report a move's halves unpaired (a delete and a
+  create), which the point above covers. fanotify names an event's folder by
+  handle: its paths are resolved through `open_by_handle_at`, which needs
+  CAP_DAC_READ_SEARCH, and a folder that is gone by then has its event dropped
+  (its own delete names it from its parent).
+- Without a change log, only `watcher.live_folders` are followed folder by
+  folder; the rest of a watch path is checked every `watcher.scan_secs` by the
+  timestamp scan (`Recovery::scan`). A disk with a change log ignores
+  `live_folders`: the log costs the same whatever it covers.
+- `watcher.elevate` (`watcher/elevate.rs`) runs in `main` before the daemon. On
+  Windows it starts fsd again elevated with `--elevated`, which shares IPC as a
+  service does (the person's unelevated programs talk to it); on Linux it gives
+  the program fanotify's capabilities with pkexec and setcap, and fsd runs again
+  as the same user, so its files stay the user's.
 - Events naming a watch path itself are dropped (`without_excluded`): a root
   that vanishes is offline and keeps its entries.
 - On Unix the IPC server won't start on a socket another fsd answers on (it logs
@@ -196,8 +207,8 @@ daemon's `fs.lock` or mutex ensures.
   (`/events`, gRPC and IPC subscriptions, IPC connections) end on their
   server's stop token, or a stopped server never finishes.
 - Live watcher backends (`watcher.backend`, `watcher/live/`) must report lost
-  changes (`Msg::Lost`) rather than drop them; recovery runs the timestamp scan.
-  notify's Windows backend drops overflows silently.
+  changes (`Msg::Lost`) rather than drop them; recovery runs the timestamp scan
+  (FSEvents marks on macOS).
 - Watcher events are applied by one consumer in arrival order
   (`process_events`), in batches of `indexer.event_batch_size`; do not
   reintroduce concurrent per-event tasks, which reorder a path's events.

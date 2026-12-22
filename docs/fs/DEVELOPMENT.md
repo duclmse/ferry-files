@@ -164,7 +164,7 @@ Reports go to `target/criterion/`. Compare against a baseline with
 ```sh
 scripts/bench.sh [DIR] [--with-content]          # crawl throughput only
 scripts/bench.sh query <kept-data-dir>            # query latency on a kept index
-scripts/bench.sh live [--backends notify,native]  # live-change latency (Python 3)
+scripts/bench.sh live [--backends native,folders]  # live-change latency (Python 3)
 ```
 
 On Windows, `scripts\bench.ps1 -KeepDb` and
@@ -197,7 +197,7 @@ Live changes, per watcher backend (each gets a fresh daemon on a temp folder;
 `usn` needs an elevated prompt, `--es` also polls a running Everything):
 
 ```powershell
-scripts\bench.ps1 live --backends notify,native,usn   # bench-live.py on target\release\fsd.exe
+scripts\bench.ps1 live --backends native,folders   # bench-live.py on target\release\fsd.exe
 ```
 
 Results go to `target\bench-windows\<timestamp>\` (`summary.txt`, `samples.csv`,

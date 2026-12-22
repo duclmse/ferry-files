@@ -45,8 +45,6 @@ fs-common          = { path = "../fs-common" }
 fs-protocol        = { path = "../fs-protocol" }
 
 # Filesystem watching
-notify                = "9"
-notify-debouncer-full = "0.8"
 
 # Full-text index
 tantivy = "0.27"
@@ -126,7 +124,8 @@ nix = { version = "0.32", features = ["fs", "process", "resource", "signal", "us
 libloading = { version = "0.9", optional = true }
 libc       = { version = "0.2", optional = true }
 
-# FSEvents history replay (watcher/journal.rs); notify already uses both.
+# FSEvents: the live watcher and history replay (watcher/live/fsevents.rs,
+# watcher/journal.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 # proc_pid_rusage, for the process's footprint (process_memory.rs).
 libc = "0.2"
@@ -143,6 +142,8 @@ trash = { version = "5.4.0", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sd-notify = "0.5"
+# fanotify and inotify (watcher/live/), and watcher.elevate's capabilities.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
@@ -160,6 +161,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Registry",
     "Win32_System_Services",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]
@@ -205,4 +208,8 @@ harness = false
 
 [[bench]]
 name    = "store_scale"
+harness = false
+
+[[bench]]
+name    = "mft_memory"
 harness = false

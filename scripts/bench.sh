@@ -4,7 +4,7 @@
 #
 #   scripts/bench.sh [crawl] [TARGET_DIR] [--with-content] [--keep-db] [--data-dir DIR]
 #   scripts/bench.sh query DATA_DIR [ITERATIONS]
-#   scripts/bench.sh live [--backends notify,native] [--dirs 40] [--files 1000] ...
+#   scripts/bench.sh live [--backends native,folders] [--dirs 40] [--files 1000] ...
 #
 # crawl (the default) times the first full crawl of a directory tree, from GET /stats. Archives
 # are never looked into, so runs compare whatever TARGET_DIR holds.

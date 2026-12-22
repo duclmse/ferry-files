@@ -71,6 +71,11 @@ pub struct DisksConfig {
     /// administrator's to pick.
     #[serde(default)]
     pub watch_new: bool,
+    /// Indexes every local disk: the startup disk's folders
+    /// (`daemon::disks::startup_disk`) and each disk mounted, as
+    /// `watch_new` does. A watch path inside one becomes part of it.
+    #[serde(default)]
+    pub index_all: bool,
 }
 
 /// A `[[watch]]` table: one watch path and how it is followed. Inside another
@@ -142,10 +147,27 @@ pub struct WatcherConfig {
     /// changed several times inside the window is applied once.
     #[serde(default = "default_debounce_ms")]
     pub debounce_ms: u64,
-    /// Windows `native`: the change buffer of each watch root, in KiB.
-    /// Network shares accept at most 64.
+    /// Windows, folder by folder: the change buffer of each watched folder,
+    /// in KiB. Network shares accept at most 64.
     #[serde(default = "default_watch_buffer_kib")]
     pub buffer_kib: u32,
+    /// Folders followed live where their disk has no change log fsd can
+    /// read (a network share, FAT, or no administrator rights for the USN
+    /// journal or fanotify): the rest of such a disk's watch paths is
+    /// scanned every `scan_secs`. Empty: every watch path is followed
+    /// folder by folder there.
+    #[serde(default)]
+    pub live_folders: Vec<PathBuf>,
+    /// Seconds between scans of the watch paths left to them by
+    /// `live_folders`.
+    #[serde(default = "default_poll_secs")]
+    pub scan_secs: u64,
+    /// When the disk's change log needs administrator rights fsd lacks, ask
+    /// for them as fsd starts: on Windows a UAC prompt starts fsd again
+    /// elevated, on Linux pkexec gives the fsd program the capabilities
+    /// fanotify needs. A service already has them.
+    #[serde(default)]
+    pub elevate: bool,
 }
 
 fn default_debounce_ms() -> u64 {
@@ -162,6 +184,9 @@ impl Default for WatcherConfig {
             backend: WatcherBackend::default(),
             debounce_ms: default_debounce_ms(),
             buffer_kib: default_watch_buffer_kib(),
+            live_folders: Vec::new(),
+            scan_secs: default_poll_secs(),
+            elevate: false,
         }
     }
 }
@@ -171,17 +196,16 @@ impl Default for WatcherConfig {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum WatcherBackend {
-    /// The `notify` crate on every platform. On Windows it loses changes
-    /// in a burst without saying so (`watcher/live.rs`).
-    Notify,
-    /// Windows: ReadDirectoryChangesW with a large buffer that reports
-    /// overflow. Elsewhere the same as `notify`.
+    /// Each disk's own change log where fsd can read it: the USN journal on
+    /// Windows (administrator), fanotify on Linux (CAP_SYS_ADMIN), FSEvents
+    /// on a Mac's local disks. Elsewhere folder by folder:
+    /// ReadDirectoryChangesW, inotify, FSEvents. `usn` and `notify`, the
+    /// names of earlier choices, mean this.
     #[default]
+    #[serde(alias = "auto", alias = "usn", alias = "notify")]
     Native,
-    /// Windows: the NTFS USN journal for every root on a volume whose
-    /// journal can be read (administrator rights), `native` for the rest.
-    /// Elsewhere the same as `notify`.
-    Usn,
+    /// Folder by folder everywhere, never a disk's change log.
+    Folders,
 }
 
 /// Everything file lists (`.efu`) whose entries are searchable alongside
@@ -764,6 +788,7 @@ pub fn from_text(text: &str, path: &Path) -> Result<Config> {
     };
     cfg.watch_paths.iter_mut().for_each(resolve);
     cfg.watch.iter_mut().for_each(|r| resolve(&mut r.path));
+    cfg.watcher.live_folders.iter_mut().for_each(resolve);
     // `canonicalize` keeps macOS's two names for a firmlinked folder apart
     // (`/System/Volumes/Data/Users/me` is `/Users/me`): given both, each
     // file there would be indexed twice.
@@ -773,6 +798,9 @@ pub fn from_text(text: &str, path: &Path) -> Result<Config> {
     }
     for r in cfg.watch.iter_mut() {
         r.path = crate::indexer::exclusions::unaliased(&r.path, links);
+    }
+    for p in cfg.watcher.live_folders.iter_mut() {
+        *p = crate::indexer::exclusions::unaliased(p, links);
     }
     let mut seen = std::collections::HashSet::new();
     cfg.watch_paths.retain(|p| seen.insert(p.clone()));

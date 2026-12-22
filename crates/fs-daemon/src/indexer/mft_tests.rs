@@ -177,6 +177,105 @@ fn listing(index: &MftIndex, root: &str) -> Vec<(String, u64)> {
     out
 }
 
+/// Everything a walk visits, with what it sees, in order of path.
+fn seen_by(walk: impl FnOnce(&mut dyn FnMut(&Path, &MftFile) -> bool)) -> Vec<String> {
+    let mut out = Vec::new();
+    walk(&mut |p, f| {
+        out.push(format!(
+            "{} {} {} {} {} {} {}",
+            p.to_string_lossy().replace('\\', "/"),
+            f.is_dir,
+            f.is_symlink,
+            f.size,
+            f.mtime,
+            f.ctime,
+            f.attributes
+        ));
+        !p.ends_with("skipped")
+    });
+    out.sort();
+    out
+}
+
+#[test]
+fn reading_twice_visits_what_one_read_does() {
+    let attribute_list = resident(ATTR_ATTRIBUTE_LIST, 0, &[0u8; 32]);
+    let spread = record(
+        RECORD_IN_USE,
+        0,
+        &[
+            standard_info(WINDOWS_2023, WINDOWS_2023, 0x20),
+            attribute_list.clone(),
+            file_name(24, "spread.bin", 1),
+        ],
+    );
+    let extent = record(
+        RECORD_IN_USE,
+        30,
+        &[non_resident(ATTR_DATA, 0, 9_000_000, &[0x11, 1, 1])],
+    );
+    let linked = record(
+        RECORD_IN_USE,
+        0,
+        &[
+            standard_info(WINDOWS_2023, WINDOWS_2023, 0x20),
+            file_name(24, "one", 1),
+            file_name(50, "two", 1),
+            file_name(50, "TWO~1", NAMESPACE_DOS),
+        ],
+    );
+    let link = record(
+        RECORD_IN_USE | RECORD_IS_DIRECTORY,
+        0,
+        &[
+            file_name(24, "link", 1),
+            resident(ATTR_REPARSE_POINT, 0, &REPARSE_SYMLINK.to_le_bytes()),
+        ],
+    );
+    let img = image(vec![
+        // A file before its folder, and folders after their files.
+        (25, file(50, "early.txt", 7)),
+        (24, dir(5, "Users")),
+        (26, file(24, "a.txt", 12)),
+        // The extension record comes before its base.
+        (29, extent),
+        (30, spread),
+        (31, linked),
+        (32, link),
+        (33, file(32, "behind-link", 1)),
+        (34, dir(24, "skipped")),
+        (35, file(34, "hidden.txt", 1)),
+        (36, record(0, 0, &[file_name(24, "gone.txt", 1)])),
+        (40, file(5, "far.txt", 3)),
+        (50, dir(24, "late")),
+        (51, file(50, "deep.txt", 5)),
+    ]);
+    for root in ["/", "/Users", "/Users/late"] {
+        let index = MftIndex::read(&img).unwrap();
+        let want = seen_by(|v| index.walk(Path::new(root), v).unwrap());
+        let mut folders = MftFolders::read(&img, false).unwrap();
+        assert_eq!(
+            folders.count_under(Path::new(root)).unwrap().0,
+            index.count_under(Path::new(root)).unwrap().0,
+            "{root}"
+        );
+        let folders = MftFolders::read(&img, false).unwrap();
+        let got = seen_by(|v| folders.walk(&img, Path::new(root), false, v).unwrap());
+        assert_eq!(got, want, "{root}");
+    }
+    let index = MftIndex::read(&img).unwrap();
+    let all = seen_by(|v| index.walk(Path::new("/"), v).unwrap()).join("\n");
+    for name in [
+        "spread.bin false false 9000000",
+        "/Users/late/two",
+        "early.txt",
+        "/link ",
+    ] {
+        assert!(all.contains(name), "{name} in\n{all}");
+    }
+    assert!(!all.contains("hidden") && !all.contains("behind") && !all.contains("gone"));
+}
+
 #[test]
 fn reads_a_tree_across_mft_runs() {
     // Record 40 lives in the second run.
@@ -484,13 +583,89 @@ fn unused_records_are_skipped_only_in_long_gaps() {
     assert_eq!(all[8].first, 8192);
 }
 
+/// A table of `dirs` folders of `files` files each, under folders
+/// `top0`..: several pages of every part.
+fn wide_table(tops: u32, dirs: u32, files: u32) -> Table {
+    let mut table = Table::default();
+    table.nodes.resize(24, Node::default());
+    let add = |table: &mut Table, parent: u32, name: &str, dir: bool| -> u32 {
+        let n = table.nodes.len() as u32;
+        let mut node = Node::default();
+        node.set(NODE_IN_USE, true);
+        node.set(NODE_DIR, dir);
+        table.nodes.push(node);
+        table.add_link(n, parent, name.encode_utf16());
+        n
+    };
+    table.nodes[5].set(NODE_IN_USE, true);
+    table.nodes[5].set(NODE_DIR, true);
+    for a in 0..tops {
+        let top = add(&mut table, 5, &format!("top{a}"), true);
+        for b in 0..dirs {
+            let dir = add(&mut table, top, &format!("folder-{b}"), true);
+            for c in 0..files {
+                let f = add(&mut table, dir, &format!("a file named {c}.rs"), false);
+                if c == 0 {
+                    // A hard link in the folder before, visited twice.
+                    table.add_link(
+                        f,
+                        dir.saturating_sub(1).max(top),
+                        "linked.rs".encode_utf16(),
+                    );
+                }
+            }
+        }
+    }
+    table
+}
+
+#[test]
+fn the_releasing_walk_lists_the_same_and_frees_the_whole_table() {
+    let root = if cfg!(windows) { r"E:\" } else { "/" };
+    let skip = |p: &Path| p.ends_with("folder-7");
+    let mut want = vec![];
+    let kept = MftIndex::from_table(wide_table(3, 60, 400), (0, 0));
+    kept.walk(Path::new(root), |p, f| {
+        want.push((p.to_path_buf(), f.size, f.is_dir));
+        !skip(p)
+    })
+    .unwrap();
+    assert!(want.len() > 70_000, "{}", want.len());
+    let held = |i: &MftIndex| i.heap_parts().iter().map(|p| p.1).sum::<usize>();
+    assert!(held(&kept) > 4 << 20, "{}", held(&kept));
+
+    let mut index = MftIndex::from_table(wide_table(3, 60, 400), (0, 0));
+    let mut got = vec![];
+    index
+        .walk_using_up(Path::new(root), |p, f| {
+            got.push((p.to_path_buf(), f.size, f.is_dir));
+            !skip(p)
+        })
+        .unwrap();
+    assert_eq!(got, want);
+    assert_eq!(held(&index), 0, "{:?}", index.heap_parts());
+}
+
+#[test]
+fn a_releasing_walk_below_the_root_frees_the_rest_at_once() {
+    // Each top folder fills about a page of records.
+    let mut index = MftIndex::from_table(wide_table(8, 30, 1000), (0, 0));
+    let before = index.heap_parts().iter().map(|p| p.1).sum::<usize>();
+    let root = if cfg!(windows) { r"E:\top3" } else { "/top3" };
+    let top = index.find(Path::new(root)).unwrap();
+    index.count_uses(top);
+    let after = index.heap_parts().iter().map(|p| p.1).sum::<usize>();
+    // One top folder in eight, and the pages it shares with its neighbours.
+    assert!(after * 2 < before, "{after} of {before}");
+}
+
 /// How long walking a table of 2M entries takes, without the disk:
 /// `cargo test --release --lib mft_walk_speed -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn mft_walk_speed() {
     let mut table = Table::default();
-    table.nodes.resize_with(24, Node::default);
+    table.nodes.resize(24, Node::default());
     let add = |table: &mut Table, parent: u32, name: &str, dir: bool| -> u32 {
         let n = table.nodes.len() as u32;
         let mut node = Node::default();
@@ -511,23 +686,7 @@ fn mft_walk_speed() {
             }
         }
     }
-    let mut children = vec![];
-    for (child, _) in table
-        .nodes
-        .iter()
-        .enumerate()
-        .skip(FIRST_USER_RECORD as usize)
-    {
-        for link in table.links_of(child as u32) {
-            children.push((table.links[link as usize].parent, child as u32, link));
-        }
-    }
-    children.sort_unstable();
-    let index = MftIndex {
-        table,
-        children,
-        bytes: (0, 0),
-    };
+    let index = MftIndex::from_table(table, (0, 0));
     let root = if cfg!(windows) { r"E:\" } else { "/" };
 
     let t = std::time::Instant::now();

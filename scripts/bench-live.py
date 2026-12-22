@@ -1,7 +1,7 @@
 """Live-change benchmark: how fast and how completely each watcher backend
 gets changes made while fsd runs into the index.
 
-usage: python scripts/bench-live.py <fsd binary> [--backends notify,native,usn]
+usage: python scripts/bench-live.py <fsd binary> [--backends native,folders]
                                     [--dirs 40] [--files 1000] [--es es.exe]
 
 Each backend gets a fresh daemon (memory store) watching a fresh folder under
@@ -14,8 +14,9 @@ the temp dir. Scenarios:
   flat delete   those files removed one by one (no folder event to lean on)
   folder move   a folder of --files files renamed
 
-"usn" needs an elevated console; without one it falls back to "native" and
-the log says so. --es also polls a running Everything through es.exe for the
+"native" follows each disk's own change log where it can (the USN journal
+needs an elevated console on Windows, fanotify CAP_SYS_ADMIN on Linux) and
+folder by folder otherwise, which "folders" always does; the log says which. --es also polls a running Everything through es.exe for the
 same changes (Everything must index the temp dir).
 """
 import argparse
@@ -33,7 +34,7 @@ import uuid
 
 ap = argparse.ArgumentParser()
 ap.add_argument("fsd")
-ap.add_argument("--backends", default="notify,native,usn")
+ap.add_argument("--backends", default="native,folders")
 ap.add_argument("--dirs", type=int, default=40)
 ap.add_argument("--files", type=int, default=1000)
 ap.add_argument("--port", type=int, default=17710)
@@ -237,8 +238,10 @@ for backend in args.backends.split(","):
         log = d.log_text()
         notes[backend] = (f"{log.count('watcher lost changes')} recovery scans; "
                           + ("USN journal" if "following the USN journal" in log else
-                             "ReadDirectoryChangesW" if "(Native" in log or "(Usn" in log
-                             else "notify"))
+                             "fanotify" if "with fanotify" in log else
+                             "FSEvents" if sys.platform == "darwin" else
+                             "inotify" if sys.platform.startswith("linux") else
+                             "ReadDirectoryChangesW"))
         for k, v in results[backend].items():
             print(f"  {k:12} {v}", flush=True)
     finally:
@@ -246,7 +249,7 @@ for backend in args.backends.split(","):
         print(f"  log: {d.log}")
 if args.es:
     print("== everything", flush=True)
-    d = Daemon("notify")  # only for its temp root; Everything does the watching
+    d = Daemon("native")  # only for its temp root; Everything does the watching
     try:
         if es_count("-path", d.root) < 0:
             print("  es.exe does not answer; skipped")

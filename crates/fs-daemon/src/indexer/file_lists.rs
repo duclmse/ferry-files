@@ -14,6 +14,7 @@ use fs_protocol::{attrib, efu};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
+use crate::indexer::exclusions::SkipList;
 use crate::store::{FileRecord, FileStore};
 
 const DIR: &str = "file_lists";
@@ -23,8 +24,9 @@ const BATCH: usize = 10_000;
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 struct Stamp {
     source: PathBuf,
-    /// Size, modification time and the watch paths: rows under a watch path
-    /// are left out, so a change there changes which rows load.
+    /// Size, modification time, the watch paths and the exclusions: rows
+    /// under a watch path or excluded are left out, so a change to either
+    /// changes which rows load.
     version: String,
     entries: usize,
 }
@@ -45,6 +47,7 @@ pub struct Loaded {
     pub entries: usize,
     pub removed: usize,
     pub under_watch_paths: usize,
+    pub excluded: usize,
     pub skipped: usize,
     pub first_problem: Option<String>,
 }
@@ -83,6 +86,7 @@ pub fn sync(
     store: &FileStore,
     lists: &[PathBuf],
     watch_paths: &[PathBuf],
+    skip: &SkipList,
     data_dir: &Path,
 ) -> Result<Report> {
     let _held = hold();
@@ -95,6 +99,10 @@ pub fn sync(
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
+    // The user's patterns alone: fsd's own folders and aliases are this
+    // computer's, and a list catalogues another.
+    let excl = skip.engine()?;
+    let skipping = serde_json::to_string(skip).map_err(|e| AppError::Config(e.to_string()))?;
     let mut report = Report::default();
 
     for (key, stamp) in stamps(&dir)? {
@@ -117,7 +125,7 @@ pub fn sync(
 
     for list in lists {
         let key = key_of(list);
-        let version = match version_of(list, &roots) {
+        let version = match version_of(list, &roots, &skipping) {
             Ok(v) => v,
             Err(e) => {
                 report.unreadable.push((list.clone(), e.to_string()));
@@ -143,12 +151,14 @@ pub fn sync(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let mut under = 0;
+        let (mut under, mut excluded) = (0, 0);
         let mut records: Vec<FileRecord> = Vec::with_capacity(parsed.entries.len());
         for entry in &parsed.entries {
             let record = to_record(entry, now);
             if under_any(&record.path, &roots) {
                 under += 1;
+            } else if excl.skips(Path::new(&record.path), record.is_hidden) {
+                excluded += 1;
             } else {
                 records.push(record);
             }
@@ -195,6 +205,7 @@ pub fn sync(
             entries: records.len(),
             removed: removes.len(),
             under_watch_paths: under,
+            excluded,
             skipped: parsed.skipped,
             first_problem: parsed.first_problem,
         });
@@ -264,15 +275,19 @@ fn remove(store: &FileStore, paths: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn version_of(list: &Path, roots: &[String]) -> std::io::Result<String> {
+fn version_of(list: &Path, roots: &[String], skipping: &str) -> std::io::Result<String> {
     let meta = std::fs::metadata(list)?;
     let mtime = meta
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let roots = blake3::hash(roots.join("\n").as_bytes()).to_hex();
-    Ok(format!("{}:{mtime}:{}", meta.len(), &roots[..16]))
+    let mut around = blake3::Hasher::new();
+    around.update(roots.join("\n").as_bytes());
+    around.update(b"\0");
+    around.update(skipping.as_bytes());
+    let around = around.finalize().to_hex();
+    Ok(format!("{}:{mtime}:{}", meta.len(), &around[..16]))
 }
 
 fn key_of(list: &Path) -> String {

@@ -135,7 +135,7 @@ through fsd instead:
 
 - **Keys** are dotted: `search.default_limit`, `content.extension_limits."*"`. A
   value is TOML (`200`, `true`, `"text"`, `["zip"]`); other text is taken as a
-  string, so `fs config set watcher.backend notify` works. `get` with a key the
+  string, so `fs config set watcher.backend folders` works. `get` with a key the
   file doesn't set shows the default.
 - **Checked first.** A change that doesn't parse or validate changes nothing.
   Otherwise fsd writes the file in place, keeping its comments, layout and
@@ -222,6 +222,15 @@ later in any of these ways:
 
   A disk without an identity (a filesystem without a UUID) is known by where it
   mounts alone. Ferry turns it on for the fsd it installs.
+
+- **Every disk.** `[disks] index_all = true` does what `watch_new` does and
+  indexes the startup disk too: on macOS `/Applications`, `/Library`, `/Users`,
+  `/opt` and `/usr/local` (the system volume is sealed, `/private` is the
+  system's own), on Linux the folders at the top of `/` but `proc`, `sys`,
+  `dev`, `run`, `tmp`, `media`, `mnt`, `snap` and `lost+found`, on Windows the
+  system drive. A disk that holds watch paths is added too, and takes them in.
+  Which folders are followed live is `watcher.live_folders`' choice (below).
+  Ferry turns it on for the fsd it installs.
 
 - **The path.** To add one, it must be an existing folder. `fs watch add .`
   resolves `.` against your current folder; REST and gRPC need an absolute path.
@@ -803,8 +812,8 @@ poll_secs = 30
 
 **When a list changes.**
 
-- A list is read again when its size or modification time changes. Rows it no
-  longer has are removed.
+- A list is read again when its size or modification time changes, or the
+  exclusions do. Rows it no longer has are removed.
 - A list taken out of the config takes its entries with it.
 - A list that can't be read, for example on a drive that isn't mounted, keeps
   its entries.
@@ -812,6 +821,10 @@ poll_secs = 30
 **What its entries are.**
 
 - Rows under a watch path are left out, since the crawl knows those files.
+- Rows the `[exclusions]` patterns (or `exclude_hidden`) match are left out, as
+  in a crawl. Patterns are matched against the path as the list spells it, so
+  `**/node_modules/**` misses `D:\p\node_modules\x.js` on macOS and Linux,
+  where `\` isn't a separator.
 - Listed files aren't on this machine. Opening them fails like any missing file,
   and they have no content index.
 
@@ -837,9 +850,22 @@ crawled: paths added while fsd was stopped, paths on a different volume than
 before, and paths whose history can't be trusted. A first start crawls
 everything.
 
-**Live changes** (`[watcher]`). `"native"` (the default) uses
-ReadDirectoryChangesW on Windows and notify elsewhere. `"usn"` reads the NTFS
-journal. Whenever a backend loses changes, a timestamp scan finds them.
+**Live changes** (`[watcher]`). fsd follows each disk through its own change
+log where it can, which sees every change on the disk for one reader whatever
+it holds: the NTFS USN journal on Windows (administrator rights), FSEvents on
+macOS, fanotify on Linux (5.9 or later, CAP_SYS_ADMIN and CAP_DAC_READ_SEARCH).
+Other disks (network shares, FAT and exFAT, or no rights) are followed folder
+by folder: ReadDirectoryChangesW on Windows, inotify on Linux, one watch per
+folder. `backend = "folders"` follows every disk that way; `"native"` is the
+default (`"usn"`, `"auto"` and `"notify"`, from older versions, mean it).
+Whenever a backend loses changes, a timestamp scan finds them.
+
+| Key            | Default | Meaning                                                                                                                                                                                                                  |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `live_folders` | `[]`    | Folders followed as they change on a disk without a change log; the rest of its watch paths is checked every `scan_secs`. Empty: all of them are followed live                                                              |
+| `scan_secs`    | `900`   | How often, in seconds, the watch paths not followed live are checked for changes (at least 60)                                                                                                                           |
+| `elevate`      | `false` | Started by hand rather than as a service, ask for the rights a change log needs: a UAC prompt on Windows (fsd starts again as administrator), on Linux pkexec giving the fsd program fanotify's two capabilities (`setcap`); a new build asks again |
+| `debounce_ms`  | `500`   | How long a path's changes gather before they're applied                                                                                                                                                                  |
 
 **Large drives.** On Windows, `indexer.use_mft = "auto"` crawls a whole-drive
 root from the NTFS file table, given administrator rights: 33 s against 650 s
@@ -853,7 +879,8 @@ Windows; elsewhere every root is crawled in turn.
 
 **Tuning.**
 
-- Linux: the default inotify limit (8192 watches) is too low for large trees:
+- Linux, without fanotify: the default inotify limit (8192 watches) is too low
+  for large trees; `watcher.live_folders` keeps the watches to those folders, or
   `sudo sysctl -w fs.inotify.max_user_watches=524288` (add it to
   `/etc/sysctl.conf` to keep it).
 - `indexer.crawl_threads` (default: the cores, at most 12) sets how many threads

@@ -18,6 +18,11 @@ use std::sync::Arc;
 
 use super::priority::Background;
 
+mod paged;
+mod two_reads;
+use paged::{Names, Paged};
+pub use two_reads::MftFolders;
+
 const ROOT_RECORD: u32 = 5;
 /// Records below this are NTFS's own metafiles (`$MFT`, `$Bitmap`, ...),
 /// which directory listings never show.
@@ -351,6 +356,7 @@ const NO_LINK: u32 = u32::MAX;
 // MB over the 1.4M records of a whole volume. 32 bytes, against 40 with
 // separate flags and the whole reparse tag: the table of a volume is held
 // while it is crawled, next to the index it fills.
+#[derive(Clone, Copy)]
 struct Node {
     size: u64,
     mtime: i64,
@@ -402,6 +408,7 @@ impl Default for Node {
 }
 
 /// One name of a record in its parent directory; hard links have several.
+#[derive(Clone, Copy)]
 struct Link {
     parent: u32,
     next: u32,
@@ -411,15 +418,17 @@ struct Link {
 
 #[derive(Default)]
 struct Table {
-    nodes: Vec<Node>,
-    links: Vec<Link>,
-    names: String,
+    nodes: Paged<Node>,
+    links: Paged<Link>,
+    names: Names,
+    /// The name being added, decoded before it is compared and stored.
+    scratch: String,
 }
 
 impl Table {
     fn name(&self, link: u32) -> &str {
         let l = &self.links[link as usize];
-        &self.names[l.name_off as usize..(l.name_off + l.name_len) as usize]
+        self.names.get(l.name_off, l.name_len)
     }
 
     fn links_of(&self, node: u32) -> impl Iterator<Item = u32> + '_ {
@@ -435,18 +444,24 @@ impl Table {
 
     /// Adds a name unless the record already has it under that parent.
     fn add_link(&mut self, node: u32, parent: u32, units: impl Iterator<Item = u16>) -> Option<()> {
-        let start = self.names.len();
-        self.names
-            .extend(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
-        let name_off = u32::try_from(start).ok()?;
-        let name_len = u32::try_from(self.names.len() - start).ok()?;
-        let duplicate = self.links_of(node).any(|l| {
-            self.links[l as usize].parent == parent && self.name(l) == &self.names[start..]
-        });
-        if duplicate {
-            self.names.truncate(start);
-            return Some(());
-        }
+        let mut name = std::mem::take(&mut self.scratch);
+        name.clear();
+        name.extend(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+        let duplicate = self
+            .links_of(node)
+            .any(|l| self.links[l as usize].parent == parent && self.name(l) == name);
+        let added = if duplicate {
+            Some(())
+        } else {
+            self.push_link(node, parent, &name)
+        };
+        self.scratch = name;
+        added
+    }
+
+    fn push_link(&mut self, node: u32, parent: u32, name: &str) -> Option<()> {
+        let name_off = self.names.push(name)?;
+        let name_len = u32::try_from(name.len()).ok()?;
         let link = u32::try_from(self.links.len()).ok()?;
         let head = &mut self.nodes[node as usize].first_link;
         self.links.push(Link {
@@ -461,6 +476,7 @@ impl Table {
 }
 
 /// One file as the crawl sees it.
+#[derive(Clone, Copy)]
 pub struct MftFile {
     pub is_dir: bool,
     pub is_symlink: bool,
@@ -471,14 +487,25 @@ pub struct MftFile {
 }
 
 fn merge_record(table: &mut Table, number: u32, record: &[u8]) -> Option<()> {
-    let flags = u16_at(record, 22)?;
-    let base = (u64_at(record, 32)? & REFERENCE_MASK) as u32;
+    let base = base_record(record)?;
     let index = if base == 0 { number } else { base };
     if index as usize >= table.nodes.len() {
-        table.nodes.resize_with(index as usize + 1, Node::default);
+        table.nodes.resize(index as usize + 1, Node::default());
     }
+    merge_into(table, index, base == 0, record)
+}
+
+/// The record this one extends, or 0 for a base record.
+fn base_record(record: &[u8]) -> Option<u32> {
+    Some((u64_at(record, 32)? & REFERENCE_MASK) as u32)
+}
+
+/// Adds a record's attributes to `table.nodes[index]`; only a base record
+/// carries the record's flags.
+fn merge_into(table: &mut Table, index: u32, is_base: bool, record: &[u8]) -> Option<()> {
+    let flags = u16_at(record, 22)?;
     let node = &mut table.nodes[index as usize];
-    if base == 0 {
+    if is_base {
         node.set(NODE_IN_USE, flags & RECORD_IN_USE != 0);
         node.set(NODE_DIR, flags & RECORD_IS_DIRECTORY != 0);
     }
@@ -525,12 +552,77 @@ fn merge_record(table: &mut Table, number: u32, record: &[u8]) -> Option<()> {
     Some(())
 }
 
+/// Reads every record in use of the volume's file table, a chunk at a time,
+/// and hands each whole one, fixups applied, to `each` in record order.
+/// `background` runs the thread reading the disk at background priority
+/// ([`Background`]), for a rescan; the calling thread, which parses, keeps
+/// the priority it has. Returns the bytes read and the table's size: the
+/// records not in use are mostly not read.
+fn read_records(
+    vol: &impl Volume,
+    background: bool,
+    mut each: impl FnMut(u32, &[u8]),
+) -> Result<(u64, u64), String> {
+    let mut boot = vec![0u8; BOOT_READ];
+    vol.read_at(0, &mut boot)
+        .map_err(|e| format!("read boot sector: {e}"))?;
+    let geo = parse_boot(&boot).ok_or("not an NTFS volume")?;
+    let layout = mft_layout(vol, &geo)?;
+
+    let record = geo.record as u64;
+    let block = geo.cluster.max(record);
+    let chunk = read_chunk(vol.seek_penalty());
+    let chunk = (chunk - chunk % block).max(block);
+    let total = layout.size / record;
+    let pieces = plan(&layout, record, block, chunk);
+    let bytes = (pieces.iter().map(|p| p.bytes).sum(), layout.size);
+
+    // One thread reads while this one parses what it read before, so the
+    // disk isn't left idle while records are parsed. Buffers go round
+    // between them.
+    std::thread::scope(|s| -> Result<(), String> {
+        let (full_tx, full_rx) = std::sync::mpsc::sync_channel::<io::Result<(Vec<u8>, &Piece)>>(1);
+        let (empty_tx, empty_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        for _ in 0..3 {
+            let _ = empty_tx.send(vec![0u8; chunk as usize]);
+        }
+        let pieces = &pieces;
+        s.spawn(move || {
+            let _priority = background.then(Background::begin);
+            for piece in pieces {
+                let Ok(mut buf) = empty_rx.recv() else { return };
+                let read = vol.read_at(piece.offset, &mut buf[..piece.bytes as usize]);
+                let failed = read.is_err();
+                if full_tx.send(read.map(|()| (buf, piece))).is_err() || failed {
+                    return;
+                }
+            }
+        });
+        for got in full_rx {
+            let (mut buf, piece) = got.map_err(|e| format!("read $MFT: {e}"))?;
+            let records = buf[..piece.bytes as usize].chunks_exact_mut(geo.record);
+            for (number, rec) in (piece.first..).zip(records) {
+                if u64::from(number) >= total {
+                    break;
+                }
+                if rec.starts_with(b"FILE") && apply_fixups(rec).is_some() {
+                    each(number, rec);
+                }
+            }
+            let _ = empty_tx.send(buf);
+        }
+        Ok(())
+    })?;
+    Ok(bytes)
+}
+
 /// The whole file table of one volume, ready to walk.
 pub struct MftIndex {
     table: Table,
-    /// `(parent, child, link)`, sorted so a directory's children are
-    /// one binary search away.
-    children: Vec<(u32, u32, u32)>,
+    /// Where each record's children start in `kids`; a directory's run
+    /// ends where the next record's starts.
+    first: Paged<u32>,
+    kids: Paged<Kid>,
     /// Bytes of the table read, and its size: the records not in use are
     /// mostly not read.
     bytes: (u64, u64),
@@ -545,88 +637,81 @@ impl MftIndex {
     /// background priority ([`Background`]), for a rescan. The calling
     /// thread, which parses, keeps the priority it has.
     pub fn read_with(vol: &impl Volume, background: bool) -> Result<Self, String> {
-        let mut boot = vec![0u8; BOOT_READ];
-        vol.read_at(0, &mut boot)
-            .map_err(|e| format!("read boot sector: {e}"))?;
-        let geo = parse_boot(&boot).ok_or("not an NTFS volume")?;
-        let layout = mft_layout(vol, &geo)?;
-
-        let record = geo.record as u64;
-        let block = geo.cluster.max(record);
-        let chunk = read_chunk(vol.seek_penalty());
-        let chunk = (chunk - chunk % block).max(block);
-        let total = layout.size / record;
-        let pieces = plan(&layout, record, block, chunk);
-        let bytes = (pieces.iter().map(|p| p.bytes).sum(), layout.size);
         let mut table = Table::default();
-        table.nodes.reserve(total as usize);
-
-        // One thread reads while this one parses what it read before, so the
-        // disk isn't left idle while records are parsed. Buffers go round
-        // between them.
-        std::thread::scope(|s| -> Result<(), String> {
-            let (full_tx, full_rx) =
-                std::sync::mpsc::sync_channel::<io::Result<(Vec<u8>, &Piece)>>(1);
-            let (empty_tx, empty_rx) = std::sync::mpsc::channel::<Vec<u8>>();
-            for _ in 0..3 {
-                let _ = empty_tx.send(vec![0u8; chunk as usize]);
-            }
-            let pieces = &pieces;
-            s.spawn(move || {
-                let _priority = background.then(Background::begin);
-                for piece in pieces {
-                    let Ok(mut buf) = empty_rx.recv() else { return };
-                    let read = vol.read_at(piece.offset, &mut buf[..piece.bytes as usize]);
-                    let failed = read.is_err();
-                    if full_tx.send(read.map(|()| (buf, piece))).is_err() || failed {
-                        return;
-                    }
-                }
-            });
-            for got in full_rx {
-                let (mut buf, piece) = got.map_err(|e| format!("read $MFT: {e}"))?;
-                let records = buf[..piece.bytes as usize].chunks_exact_mut(geo.record);
-                for (number, rec) in (piece.first..).zip(records) {
-                    if u64::from(number) >= total {
-                        break;
-                    }
-                    if rec.starts_with(b"FILE") && apply_fixups(rec).is_some() {
-                        // A record that does not parse is skipped like a torn
-                        // one; later changes come from the change log.
-                        let _ = merge_record(&mut table, number, rec);
-                    }
-                }
-                let _ = empty_tx.send(buf);
-            }
-            Ok(())
+        let bytes = read_records(vol, background, |number, rec| {
+            // A record that does not parse is skipped like a torn one; later
+            // changes come from the change log.
+            let _ = merge_record(&mut table, number, rec);
         })?;
         if table.nodes.len() <= ROOT_RECORD as usize || !table.nodes[ROOT_RECORD as usize].in_use()
         {
             return Err("$MFT has no root directory".into());
         }
-        table.names.shrink_to_fit();
-
-        let mut children = Vec::with_capacity(table.links.len());
-        for (child, node) in table.nodes.iter().enumerate() {
-            if !node.in_use() || (child as u32) < FIRST_USER_RECORD {
-                continue;
-            }
-            for link in table.links_of(child as u32) {
-                children.push((table.links[link as usize].parent, child as u32, link));
-            }
-        }
-        children.sort_unstable();
-        Ok(Self {
-            table,
-            children,
-            bytes,
-        })
+        Ok(Self::from_table(table, bytes))
     }
 
-    fn children_of(&self, dir: u32) -> &[(u32, u32, u32)] {
-        let start = self.children.partition_point(|c| c.0 < dir);
-        let len = self.children[start..].partition_point(|c| c.0 == dir);
-        &self.children[start..start + len]
+    /// Lists each directory's children together, counted first and then
+    /// placed, so no sort and no second copy is needed.
+    fn from_table(mut table: Table, bytes: (u64, u64)) -> Self {
+        table.names.seal();
+        let n = table.nodes.len();
+        let mut first = Paged::filled(n + 1, 0u32);
+        let each_link = |table: &Table, f: &mut dyn FnMut(u32, u32, u32)| {
+            for child in FIRST_USER_RECORD as usize..n {
+                if table.nodes[child].in_use() {
+                    for link in table.links_of(child as u32) {
+                        let parent = table.links[link as usize].parent;
+                        if (parent as usize) < n {
+                            f(parent, child as u32, link);
+                        }
+                    }
+                }
+            }
+        };
+        each_link(&table, &mut |parent, _, _| first[parent as usize + 1] += 1);
+        for i in 1..=n {
+            first[i] += first[i - 1];
+        }
+        let mut kids = Paged::filled(first[n] as usize, Kid { child: 0, link: 0 });
+        each_link(&table, &mut |parent, child, link| {
+            let at = &mut first[parent as usize];
+            kids[*at as usize] = Kid { child, link };
+            *at += 1;
+        });
+        // Each start was moved to the next record's start while filling.
+        for i in (1..=n).rev() {
+            first[i] = first[i - 1];
+        }
+        first[0] = 0;
+        Self {
+            table,
+            first,
+            kids,
+            bytes,
+        }
+    }
+
+    /// Heap held, by part, for logs and benchmarks.
+    pub fn heap_parts(&self) -> [(&'static str, usize); 5] {
+        [
+            ("records", self.table.nodes.heap_bytes()),
+            ("names' places", self.table.links.heap_bytes()),
+            ("names", self.table.names.heap_bytes()),
+            ("folder starts", self.first.heap_bytes()),
+            ("children", self.kids.heap_bytes()),
+        ]
+    }
+
+    fn kid_range(&self, dir: u32) -> std::ops::Range<usize> {
+        let d = dir as usize;
+        if d + 1 >= self.first.len() {
+            return 0..0;
+        }
+        self.first[d] as usize..self.first[d + 1] as usize
+    }
+
+    fn children_of(&self, dir: u32) -> impl Iterator<Item = Kid> + '_ {
+        self.kid_range(dir).map(|i| self.kids[i])
     }
 
     fn file(&self, number: u32) -> MftFile {
@@ -650,12 +735,16 @@ impl MftIndex {
             let want = part.to_string_lossy().to_lowercase();
             at = self
                 .children_of(at)
-                .iter()
-                .find(|(_, _, link)| self.table.name(*link).to_lowercase() == want)
-                .map(|c| c.1)
+                .find(|k| self.table.name(k.link).to_lowercase() == want)
+                .map(|k| k.child)
                 .ok_or_else(|| format!("{} is not in the file table", root.display()))?;
         }
         Ok(at)
+    }
+
+    fn opens(&self, number: u32) -> bool {
+        let file = self.file(number);
+        file.is_dir && !file.is_symlink
     }
 
     /// Entries `walk` would visit under `root`, with no exclusions, and the
@@ -666,13 +755,12 @@ impl MftIndex {
         let (mut entries, mut name_bytes) = (0, 0);
         while let Some(number) = stack.pop() {
             entries += 1;
-            let file = self.file(number);
-            if !file.is_dir || file.is_symlink {
+            if !self.opens(number) {
                 continue;
             }
-            for (_, child, link) in self.children_of(number) {
-                name_bytes += self.table.name(*link).len();
-                stack.push(*child);
+            for kid in self.children_of(number) {
+                name_bytes += self.table.name(kid.link).len();
+                stack.push(kid.child);
             }
         }
         Ok((entries, name_bytes))
@@ -694,12 +782,117 @@ impl MftIndex {
             if !visit(&path, &file) || !file.is_dir || file.is_symlink {
                 continue;
             }
-            for (_, child, link) in self.children_of(number) {
-                stack.push((*child, path.join(self.table.name(*link))));
+            for kid in self.children_of(number) {
+                stack.push((kid.child, path.join(self.table.name(kid.link))));
             }
         }
         Ok(())
     }
+
+    /// [`walk`](Self::walk), freeing the table a page at a time as the walk
+    /// uses it for the last time, so the table shrinks while the index it
+    /// fills grows. Consumes the table.
+    pub fn walk_releasing(
+        mut self,
+        root: &Path,
+        visit: impl FnMut(&Path, &MftFile) -> bool,
+    ) -> Result<(), String> {
+        self.walk_using_up(root, visit)
+    }
+
+    fn walk_using_up(
+        &mut self,
+        root: &Path,
+        mut visit: impl FnMut(&Path, &MftFile) -> bool,
+    ) -> Result<(), String> {
+        let top = self.find(root)?;
+        self.count_uses(top);
+        let mut stack = vec![(top, root.to_path_buf())];
+        let mut names = Vec::new();
+        while let Some((number, path)) = stack.pop() {
+            let file = self.file(number);
+            self.table.nodes.take(number as usize);
+            let opens = file.is_dir && !file.is_symlink;
+            let wanted = visit(&path, &file);
+            if !opens {
+                continue;
+            }
+            if !wanted {
+                self.release_below(number);
+                continue;
+            }
+            self.take_children(number, Some(&path), &mut names);
+            stack.append(&mut names);
+        }
+        Ok(())
+    }
+
+    /// Counts every use `walk_releasing` will make of the table below `top`,
+    /// and frees what it will not use.
+    fn count_uses(&mut self, top: u32) {
+        let mut stack = vec![top];
+        while let Some(number) = stack.pop() {
+            self.table.nodes.count(number as usize);
+            if !self.opens(number) {
+                continue;
+            }
+            self.first.count(number as usize);
+            self.first.count(number as usize + 1);
+            for i in self.kid_range(number) {
+                let kid = self.kids[i];
+                let off = self.table.links[kid.link as usize].name_off;
+                self.kids.count(i);
+                self.table.links.count(kid.link as usize);
+                self.table.names.count(off);
+                stack.push(kid.child);
+            }
+        }
+        self.table.nodes.release_unused();
+        self.table.links.release_unused();
+        self.table.names.release_unused();
+        self.first.release_unused();
+        self.kids.release_unused();
+    }
+
+    /// The children of `dir` with their paths under `path` (empty paths
+    /// when `None`), using up their entries.
+    fn take_children(&mut self, dir: u32, path: Option<&Path>, out: &mut Vec<(u32, PathBuf)>) {
+        let range = self.kid_range(dir);
+        self.first.take(dir as usize);
+        self.first.take(dir as usize + 1);
+        for i in range {
+            let kid = self.kids.take(i);
+            let link = self.table.links.take(kid.link as usize);
+            let child = match path {
+                Some(p) => p.join(self.table.names.get(link.name_off, link.name_len)),
+                None => PathBuf::new(),
+            };
+            out.push((kid.child, child));
+            self.table.names.release(link.name_off);
+        }
+    }
+
+    /// Uses up what lies below a directory the walk leaves out.
+    fn release_below(&mut self, dir: u32) {
+        let mut names = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            self.take_children(d, None, &mut names);
+            for (child, _) in names.drain(..) {
+                let opens = self.opens(child);
+                self.table.nodes.take(child as usize);
+                if opens {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Kid {
+    child: u32,
+    link: u32,
 }
 
 /// `C:` for a path on a lettered drive. A volume mounted on a folder has no

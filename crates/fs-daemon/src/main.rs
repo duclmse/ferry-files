@@ -24,6 +24,9 @@ enum Command {
         /// install-service --system; on Windows the SCM starts it this way)
         #[arg(long)]
         service: bool,
+        /// Started again with the rights `watcher.elevate` asked for
+        #[arg(long, hide = true)]
+        elevated: bool,
     },
 
     /// Stop the daemon that uses this config's data folder, cleanly: it
@@ -288,7 +291,7 @@ async fn main() {
                 std::process::exit(1);
             }
         },
-        Command::Daemon { service } => {
+        Command::Daemon { service, elevated } => {
             if service {
                 // A service starts in `/` or System32; relative paths in the
                 // config mean the config's own folder.
@@ -309,8 +312,19 @@ async fn main() {
                 }
                 return;
             }
+            let wants_rights =
+                !service && config::load(&cli.config).is_ok_and(|c| c.watcher.elevate);
+            if wants_rights {
+                match fs_daemon::watcher::elevate::ask(elevated) {
+                    Ok(fs_daemon::watcher::elevate::Asked::Restarted) => return,
+                    Ok(fs_daemon::watcher::elevate::Asked::Continue) => {}
+                    Err(e) => eprintln!("watcher.elevate: {e}"),
+                }
+            }
+            // An elevated fsd on Windows serves the person's unelevated
+            // programs, so its pipe is shared as a service's is.
             let opts = daemon::RunOptions {
-                system_service: service,
+                system_service: service || (cfg!(windows) && elevated),
             };
             if let Err(e) = daemon::run(cli.config, opts).await {
                 eprintln!("daemon error: {e}");

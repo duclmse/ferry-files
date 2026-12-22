@@ -1,16 +1,15 @@
-//! Live change sources of our own, chosen by `watcher.backend`, and the
-//! recovery every source shares.
+//! Live change sources of our own, and the recovery every source shares.
 //!
-//! notify's Windows backend reads ReadDirectoryChangesW into a 16 KiB
-//! buffer and ignores the overflow that Windows reports, so a burst of more
-//! than a few hundred changes (deleting a folder of 1,000 files) loses
-//! events without a trace; a lost delete leaves its rows in the index for
-//! good. The sources here never lose changes silently: `native` reads
-//! ReadDirectoryChangesW with a large buffer and reports overflow, and `usn`
-//! reads the NTFS change journal, which keeps every change on disk until it
-//! is read. When a source does learn that it lost changes, the timestamp
-//! scan (`journal::changes_since`) finds them, as it does for changes made
-//! while the daemon was stopped.
+//! Each disk is followed by its own change log where fsd can read it: the
+//! NTFS USN journal on Windows (`usn`), fanotify on Linux (`fanotify`),
+//! FSEvents on a Mac (`fsevents`). A log keeps up with a whole disk for the
+//! cost of one reader. Where there is none (a network share, FAT, no
+//! administrator rights) the watch paths, or only `watcher.live_folders`
+//! inside them, are followed folder by folder: ReadDirectoryChangesW with a
+//! large buffer that reports overflow (`rdcw`), inotify (`inotify`), or
+//! FSEvents on the path. No source loses changes silently: when one learns
+//! that it lost some, the timestamp scan (`journal::changes_since`) finds
+//! them, as it does for changes made while the daemon was stopped.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,11 +27,16 @@ use crate::store::FileStore;
 use super::journal::{self, CatchUp};
 
 mod device;
+#[cfg(target_os = "linux")]
+mod fanotify;
+#[cfg(target_os = "macos")]
+mod fsevents;
+#[cfg(target_os = "linux")]
+mod inotify;
 mod rdcw;
 mod usn;
 
 /// What a source thread hands the async side.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) enum Msg {
     Events(Vec<IndexEvent>),
     /// Changes made since `since` (Unix seconds) may be missing.
@@ -47,14 +51,12 @@ pub(super) enum Msg {
 /// touching it came in between: the rename moves rows, so what came before
 /// and after it are different files.
 #[derive(Default)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) struct Batch {
     events: Vec<Option<IndexEvent>>,
     latest: HashMap<PathBuf, usize>,
     opened: Option<Instant>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl Batch {
     pub(super) fn push(&mut self, event: IndexEvent) {
         self.opened.get_or_insert_with(Instant::now);
@@ -76,6 +78,7 @@ impl Batch {
         self.events.push(Some(event));
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn is_empty(&self) -> bool {
         self.opened.is_none()
     }
@@ -97,7 +100,6 @@ impl Batch {
 
 /// How long a source thread waits for the next change before it checks
 /// for shutdown and a due batch.
-#[cfg_attr(not(windows), allow(dead_code))]
 const POLL: Duration = Duration::from_millis(50);
 
 /// How long a source waits before trying again after its watch failed.
@@ -111,7 +113,6 @@ pub(super) fn unix_now() -> u64 {
 }
 
 /// How long until `batch` is due, at most [`POLL`].
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn wait_for(batch: &Batch, window: Duration) -> Duration {
     batch.deadline(window).map_or(POLL, |d| {
         d.saturating_duration_since(Instant::now()).min(POLL)
@@ -140,9 +141,19 @@ pub(super) fn pause(d: Duration, stop: &std::sync::atomic::AtomicBool) -> bool {
 /// the tree as it is when they run, so one pass covers every loss before.
 #[derive(Clone)]
 pub(super) struct Recovery {
-    tx: mpsc::UnboundedSender<(u64, String)>,
+    tx: mpsc::UnboundedSender<Request>,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     marks: Marks,
+}
+
+/// A scan asked for: of the watch paths `roots` (all of them when `None`)
+/// for changes since `since` (Unix seconds). `lost` when a source lost
+/// changes, rather than a scheduled scan of paths no source follows.
+struct Request {
+    since: u64,
+    reason: String,
+    roots: Option<Vec<PathBuf>>,
+    lost: bool,
 }
 
 /// `(Unix seconds, FSEvents event id)` as batches arrived, oldest first: the
@@ -184,7 +195,7 @@ impl Recovery {
         events: mpsc::Sender<IndexEvent>,
         shutdown: CancellationToken,
     ) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<(u64, String)>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Request>();
         let marks = Marks::default();
         let this = Self {
             tx,
@@ -193,7 +204,7 @@ impl Recovery {
         this.mark();
         tokio::spawn(async move {
             loop {
-                let (mut since, reason) = tokio::select! {
+                let mut first = tokio::select! {
                     _ = shutdown.cancelled() => return,
                     next = rx.recv() => match next {
                         Some(next) => next,
@@ -201,19 +212,39 @@ impl Recovery {
                     },
                 };
                 let mut merged = 1;
-                while let Ok((s, _)) = rx.try_recv() {
-                    since = since.min(s);
+                while let Ok(more) = rx.try_recv() {
+                    first.since = first.since.min(more.since);
+                    first.lost |= more.lost;
+                    first.roots = match (first.roots, more.roots) {
+                        (Some(mut a), Some(b)) => {
+                            a.extend(b);
+                            a.sort();
+                            a.dedup();
+                            Some(a)
+                        }
+                        _ => None,
+                    };
                     merged += 1;
                 }
-                tracing::warn!(
-                    "watcher lost changes ({reason}{}); scanning for changes since {since}",
-                    if merged > 1 {
-                        format!(", and {} more times", merged - 1)
-                    } else {
-                        String::new()
-                    }
-                );
-                let roots = roots.clone();
+                let Request {
+                    since,
+                    reason,
+                    roots: scope,
+                    lost,
+                } = first;
+                let more = if merged > 1 {
+                    format!(", and {} more times", merged - 1)
+                } else {
+                    String::new()
+                };
+                if lost {
+                    tracing::warn!(
+                        "watcher lost changes ({reason}{more}); scanning for changes since {since}"
+                    );
+                } else {
+                    tracing::debug!("{reason}{more}: scanning for changes since {since}");
+                }
+                let roots = scope.unwrap_or_else(|| roots.clone());
                 let (formats, exclusions) = {
                     let c = config.read().await;
                     (
@@ -252,8 +283,12 @@ impl Recovery {
                 })
                 .await;
                 match plan {
-                    Ok(CatchUp::UpToDate) => tracing::info!(
+                    Ok(CatchUp::UpToDate) if lost => tracing::info!(
                         "recovery scan: nothing missing ({:.1}s)",
+                        start.elapsed().as_secs_f64()
+                    ),
+                    Ok(CatchUp::UpToDate) => tracing::debug!(
+                        "scheduled scan: nothing changed ({:.1}s)",
                         start.elapsed().as_secs_f64()
                     ),
                     Ok(CatchUp::Events(found)) => {
@@ -280,7 +315,23 @@ impl Recovery {
     }
 
     pub(super) fn request(&self, since: u64, reason: String) {
-        let _ = self.tx.send((since, reason));
+        let _ = self.tx.send(Request {
+            since,
+            reason,
+            roots: None,
+            lost: true,
+        });
+    }
+
+    /// A scan of `roots`, which no source follows, for what changed since
+    /// `since`.
+    fn scan(&self, since: u64, roots: Vec<PathBuf>) {
+        let _ = self.tx.send(Request {
+            since,
+            reason: "scheduled scan of the watch paths followed by scans".into(),
+            roots: Some(roots),
+            lost: false,
+        });
     }
 
     /// Notes where FSEvents' history is now, for a loss reported later from
@@ -314,8 +365,8 @@ fn with_formats(event: IndexEvent, formats: &[String]) -> IndexEvent {
     }
 }
 
-/// Runs the configured native sources until shutdown. `Err` when this
-/// platform has none, for the caller to use notify instead.
+/// Follows `roots` with the sources [`start`] picks until shutdown, and
+/// scans the watch paths it leaves to scans every `watcher.scan_secs`.
 pub(super) async fn run(
     config: Arc<RwLock<Config>>,
     roots: Vec<PathBuf>,
@@ -326,18 +377,45 @@ pub(super) async fn run(
     let settings = config.read().await.watcher.clone();
     let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Msg>();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let threads = start(&roots, &settings, msg_tx, &stop)?;
+    let Sources { threads, scanned } = start(&roots, &settings, msg_tx, &stop)?;
     tracing::info!(
-        "filesystem watcher started ({:?}, {} ms window)",
-        settings.backend,
-        settings.debounce_ms
+        "filesystem watcher started ({} ms window{})",
+        settings.debounce_ms,
+        if scanned.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; {} watch paths scanned every {} s",
+                scanned.len(),
+                settings.scan_secs
+            )
+        }
     );
+    let mut scans = (!scanned.is_empty()).then(|| {
+        let every = Duration::from_secs(settings.scan_secs.max(60));
+        tokio::time::interval_at(tokio::time::Instant::now() + every, every)
+    });
+    // A scan reads modification times, which a file written in the second
+    // a scan ran in may share with what it already saw.
+    let mut scanned_from = unix_now().saturating_sub(2);
 
     'run: loop {
+        let tick = async {
+            match scans.as_mut() {
+                Some(i) => i.tick().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = shutdown.cancelled() => break,
+            _ = tick => {
+                let next = unix_now().saturating_sub(2);
+                recovery.scan(scanned_from, scanned.clone());
+                scanned_from = next;
+            }
             msg = msg_rx.recv() => match msg {
                 Some(Msg::Events(events)) => {
+                    recovery.mark();
                     let formats = config.read().await.archive_index.formats.clone();
                     for ev in events {
                         if tx.send(with_formats(ev, &formats)).await.is_err() {
@@ -362,44 +440,140 @@ pub(super) async fn run(
     Ok(())
 }
 
+/// The sources started for the watch paths.
+#[derive(Default)]
+struct Sources {
+    threads: Vec<std::thread::JoinHandle<()>>,
+    /// Watch paths no source follows whole, left to scheduled scans.
+    scanned: Vec<PathBuf>,
+}
+
+/// What the watch paths `rest`, which no disk's change log covers, are
+/// followed by: the folders followed folder by folder, and the watch paths
+/// left to scans. Without `live` folders that is every watch path, followed
+/// whole; with them, only those inside, and their watch paths are scanned.
+fn per_folder(rest: &[PathBuf], live: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    if live.is_empty() {
+        return (rest.to_vec(), Vec::new());
+    }
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut scanned = Vec::new();
+    for root in rest {
+        if live.iter().any(|l| root.starts_with(l)) {
+            folders.push(root.clone());
+            continue;
+        }
+        let mut inside: Vec<&PathBuf> = live.iter().filter(|l| l.starts_with(root)).collect();
+        inside.sort();
+        // Sorted, a folder comes before those inside it.
+        for l in inside {
+            if !folders.iter().any(|f| l.starts_with(f)) {
+                folders.push(l.clone());
+            }
+        }
+        scanned.push(root.clone());
+    }
+    (folders, scanned)
+}
+
+fn window(settings: &crate::config::WatcherConfig) -> Duration {
+    Duration::from_millis(settings.debounce_ms)
+}
+
 #[cfg(windows)]
 fn start(
     roots: &[PathBuf],
     settings: &crate::config::WatcherConfig,
     tx: mpsc::UnboundedSender<Msg>,
     stop: &Arc<std::sync::atomic::AtomicBool>,
-) -> std::result::Result<Vec<std::thread::JoinHandle<()>>, String> {
+) -> std::result::Result<Sources, String> {
     use crate::config::WatcherBackend;
 
-    let window = Duration::from_millis(settings.debounce_ms);
+    let window = window(settings);
     let mut threads = Vec::new();
     let mut rest: Vec<PathBuf> = roots.to_vec();
-    if settings.backend == WatcherBackend::Usn {
+    if settings.backend == WatcherBackend::Native {
         let (journaled, threads_usn) = usn::start(roots, window, &tx, stop);
         rest.retain(|r| !journaled.contains(r));
         threads.extend(threads_usn);
     }
+    let (folders, scanned) = per_folder(&rest, &settings.live_folders);
     let buffer = (settings.buffer_kib.max(4) as usize) * 1024;
-    for root in rest {
+    for folder in folders {
         threads.push(rdcw::start(
-            root,
+            folder,
             window,
             buffer,
             tx.clone(),
             Arc::clone(stop),
         )?);
     }
-    Ok(threads)
+    Ok(Sources { threads, scanned })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn start(
-    _roots: &[PathBuf],
-    _settings: &crate::config::WatcherConfig,
+    roots: &[PathBuf],
+    settings: &crate::config::WatcherConfig,
+    tx: mpsc::UnboundedSender<Msg>,
+    stop: &Arc<std::sync::atomic::AtomicBool>,
+) -> std::result::Result<Sources, String> {
+    use crate::config::WatcherBackend;
+
+    let window = window(settings);
+    let mut threads = Vec::new();
+    let mut rest: Vec<PathBuf> = roots.to_vec();
+    if settings.backend == WatcherBackend::Native {
+        let (covered, thread) = fanotify::start(roots, window, &tx, stop);
+        rest.retain(|r| !covered.contains(r));
+        threads.extend(thread);
+    }
+    let (folders, scanned) = per_folder(&rest, &settings.live_folders);
+    if !folders.is_empty() {
+        threads.push(inotify::start(folders, window, tx, Arc::clone(stop))?);
+    }
+    Ok(Sources { threads, scanned })
+}
+
+/// FSEvents follows every local disk whole whatever the paths asked for, so
+/// a Mac's local watch paths are followed whole either way; a network
+/// share's FSEvents see only this Mac's own changes to it.
+#[cfg(target_os = "macos")]
+fn start(
+    roots: &[PathBuf],
+    settings: &crate::config::WatcherConfig,
+    tx: mpsc::UnboundedSender<Msg>,
+    stop: &Arc<std::sync::atomic::AtomicBool>,
+) -> std::result::Result<Sources, String> {
+    let (mut paths, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+        roots.iter().cloned().partition(|r| fsevents::is_local(r));
+    let (folders, scanned) = per_folder(&rest, &settings.live_folders);
+    paths.extend(folders);
+    let mut threads = Vec::new();
+    if !paths.is_empty() {
+        threads.push(fsevents::start(
+            paths,
+            window(settings),
+            tx,
+            Arc::clone(stop),
+        )?);
+    }
+    Ok(Sources { threads, scanned })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn start(
+    roots: &[PathBuf],
+    settings: &crate::config::WatcherConfig,
     _tx: mpsc::UnboundedSender<Msg>,
     _stop: &Arc<std::sync::atomic::AtomicBool>,
-) -> std::result::Result<Vec<std::thread::JoinHandle<()>>, String> {
-    Err("only Windows has native watcher backends".into())
+) -> std::result::Result<Sources, String> {
+    let _ = window(settings);
+    tracing::warn!("no live watcher on this system: the watch paths are scanned instead");
+    Ok(Sources {
+        threads: Vec::new(),
+        scanned: roots.to_vec(),
+    })
 }
 
 #[cfg(test)]
@@ -427,6 +601,20 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    #[test]
+    fn live_folders_narrow_the_watch_paths_without_a_change_log() {
+        let rest = [p("/a"), p("/b"), p("/c/d")];
+        assert_eq!(per_folder(&rest, &[]), (rest.to_vec(), Vec::new()));
+        let live = [p("/a/x"), p("/a/x/y"), p("/a/z"), p("/c"), p("/elsewhere")];
+        assert_eq!(
+            per_folder(&rest, &live),
+            (
+                vec![p("/a/x"), p("/a/z"), p("/c/d")],
+                vec![p("/a"), p("/b")]
+            )
+        );
     }
 
     #[test]

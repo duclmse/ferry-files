@@ -375,9 +375,16 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          [archive_index]\n\
          enabled = false\n\
          \n\
-         # Each disk is indexed the first time it's connected.\n\
+         # Every disk is indexed, this computer's own and each one connected.\n\
          [disks]\n\
          watch_new = true\n\
+         index_all = true\n\
+         \n\
+         # A disk's own change log follows it whole where there is one (Windows' USN\n\
+         # journal, macOS' FSEvents, Linux's fanotify); elsewhere these folders are\n\
+         # followed as they change and the rest is checked every 15 minutes.\n\
+         [watcher]\n\
+         live_folders = [{live}]\n\
          \n\
          # Ferry Files asks over the local socket (a named pipe on Windows); the HTTP API is\n\
          # for other programs on this computer.\n\
@@ -389,6 +396,7 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
             .iter()
             .map(|p| format!("    {},\n", toml_str(p)))
             .collect::<String>(),
+        live = dirs::home_dir().map(|h| path(&h)).unwrap_or_default(),
         data = path(&dir.join("index")),
         logs = path(&dir.join("logs")),
     )
@@ -457,7 +465,8 @@ pub struct FsdSettings {
     /// Whether it tidies its index by itself, once a day (`store.tidy_interval_hours`).
     #[serde(default)]
     pub tidy: bool,
-    /// Whether it indexes each disk the first time it's connected (`disks.watch_new`).
+    /// Whether it indexes every disk: the computer's own whole (`disks.index_all`) and each
+    /// one the first time it's connected (`disks.watch_new`).
     #[serde(default)]
     pub disks: bool,
     /// A folder of web pages its HTTP API serves (`api.web_dir`), an app path.
@@ -662,11 +671,12 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .and_then(|s| s.get("tidy_interval_hours"))
             .and_then(Item::as_integer)
             .is_some_and(|h| h > 0),
-        disks: doc
-            .get("disks")
-            .and_then(|d| d.get("watch_new"))
-            .and_then(Item::as_bool)
-            .unwrap_or(false),
+        disks: ["watch_new", "index_all"].iter().any(|k| {
+            doc.get("disks")
+                .and_then(|d| d.get(k))
+                .and_then(Item::as_bool)
+                .unwrap_or(false)
+        }),
         web_dir: api
             .and_then(|a| a.get("web_dir"))
             .and_then(Item::as_str)
@@ -993,6 +1003,7 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             return Err("Ferry Service's settings file has disks as something other than a table. Fix it in the file.".into());
         }
         disks["watch_new"] = value(s.disks);
+        disks["index_all"] = value(s.disks);
     }
     Ok(doc.to_string())
 }
@@ -1479,6 +1490,9 @@ mod tests {
         assert_eq!(parsed["api"]["rest_enabled"].as_bool(), Some(true));
         assert_eq!(parsed["api"]["grpc_enabled"].as_bool(), Some(false));
         assert_eq!(parsed["archive_index"]["enabled"].as_bool(), Some(false));
+        assert_eq!(parsed["disks"]["index_all"].as_bool(), Some(true));
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(parsed["watcher"]["live_folders"][0].as_str(), home.to_str());
     }
 
     #[test]
@@ -1553,7 +1567,10 @@ mod tests {
             }
         );
         assert!(out.contains("tidy_interval_hours = 24"), "{out}");
-        assert!(out.contains("[disks]\nwatch_new = false"), "{out}");
+        assert!(
+            out.contains("[disks]\nwatch_new = false\nindex_all = false"),
+            "{out}"
+        );
         // Turned off, it says 0 rather than leaving the daily one.
         let off = with_settings(
             &out,

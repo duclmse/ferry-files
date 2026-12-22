@@ -78,7 +78,7 @@ fn resolve_own(dirs: &[PathBuf]) -> Vec<PathBuf> {
 /// What the user's settings leave out: the patterns, hidden files, and each
 /// watch path's own patterns. Kept with the index (`SkipList::META`), so a
 /// change made while fsd was stopped is followed when it starts.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SkipList {
     pub patterns: Vec<String>,
     pub hidden: bool,

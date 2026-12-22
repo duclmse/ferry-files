@@ -24,7 +24,8 @@ crate.
 - **Queries.** Everything's syntax, parsed by a hand-written recursive-descent parser
   (`query/parser`) and run by `query/evaluator`. `fuzzy:` (nucleo) and `dupe:` are fs's own
   additions. See [query-language.md](reference/query-language.md).
-- **Keeping up.** Live watchers (FSEvents, the USN journal, inotify through `notify`), with
+- **Keeping up.** Live watchers (a disk's own change log: the USN journal, FSEvents,
+  fanotify; else ReadDirectoryChangesW or inotify per folder), with
   catch-up after a restart; the NTFS file table crawl for whole drives on Windows.
 - **APIs.** IPC (Unix socket or named pipe), HTTP (axum) and gRPC (tonic), each a cargo
   feature (`ipc`, `http`, `grpc`) and a switch under `[api]`.

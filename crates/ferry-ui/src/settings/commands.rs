@@ -146,7 +146,7 @@ pub(super) const FSD_FLAGS: &[Flag<FsdSettings>] = &[
     ),
     flag!(
         "fsd-disks",
-        "Index each disk the first time it's connected",
+        "Index every disk: this computer's own and each one connected",
         disks
     ),
     flag!("fsd-http", "Answer over HTTP", http.on),

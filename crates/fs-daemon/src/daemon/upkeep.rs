@@ -312,11 +312,12 @@ pub(super) async fn keep_file_lists(
     // Logged once per problem, not on every poll.
     let mut unreadable: std::collections::HashMap<PathBuf, String> = Default::default();
     loop {
-        let (lists, roots, data_dir, poll) = {
+        let (lists, roots, skip, data_dir, poll) = {
             let c = cfg.read().await;
             (
                 c.file_lists.paths.clone(),
                 c.watch_paths.clone(),
+                crate::indexer::exclusions::SkipList::of(&c),
                 c.data_dir.clone(),
                 c.file_lists.poll_secs.max(1),
             )
@@ -327,7 +328,7 @@ pub(super) async fn keep_file_lists(
             let syncing = Arc::clone(&store);
             let configured = lists;
             let report = tokio::task::spawn_blocking(move || {
-                crate::indexer::file_lists::sync(&syncing, &configured, &roots, &data_dir)
+                crate::indexer::file_lists::sync(&syncing, &configured, &roots, &skip, &data_dir)
             })
             .await;
             match report {
@@ -338,11 +339,12 @@ pub(super) async fn keep_file_lists(
                     }
                     for l in &report.loaded {
                         tracing::info!(
-                            "file list {}: {} entries ({} removed, {} under watch paths left out)",
+                            "file list {}: {} entries ({} removed, {} under watch paths and {} excluded left out)",
                             l.list.display(),
                             l.entries,
                             l.removed,
                             l.under_watch_paths,
+                            l.excluded,
                         );
                         if l.skipped > 0 {
                             tracing::warn!(
