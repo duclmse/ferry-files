@@ -1105,19 +1105,19 @@ fn scripts_read_json_toml_yaml_and_xml() {
 }
 
 #[test]
-fn the_cbz_script_names_each_from_its_info_yaml() {
+fn the_cbz_script_names_each_from_its_comicinfo_xml_or_info_yaml() {
     use std::io::Write;
     let (_s, dir) = scratch("cbz-names");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
-    let cbz = |name: &str, info: Option<(&str, &str)>| {
+    let cbz = |name: &str, info: &[(&str, &str)]| {
         let mut buf = std::io::Cursor::new(Vec::new());
         {
             let mut z = zip::ZipWriter::new(&mut buf);
             let o = zip::write::SimpleFileOptions::default();
             z.start_file("001.jpg", o).unwrap();
             z.write_all(b"x").unwrap();
-            if let Some((at, text)) = info {
-                z.start_file(at, o).unwrap();
+            for (at, text) in info {
+                z.start_file(*at, o).unwrap();
                 z.write_all(text.as_bytes()).unwrap();
             }
             z.finish().unwrap();
@@ -1127,16 +1127,38 @@ fn the_cbz_script_names_each_from_its_info_yaml() {
     };
     cbz(
         "a.cbz",
-        Some(("info.yaml", "Title: \"Night: Part 1\"\nAuthor: Kim\n")),
+        &[("info.yaml", "Title: \"Night: Part 1\"\nAuthor: Kim\n")],
     );
     cbz(
         "b.cbz",
-        Some(("x/Info.YAML", "title: Two\nauthors:\n  - A\n  - B/C\n")),
+        &[("x/Info.YAML", "title: Two\nauthors:\n  - A\n  - B/C\n")],
     );
-    cbz("c.cbz", Some(("info.yaml", "title: Alone\n")));
-    cbz("d.cbz", None);
-    cbz("e.cbz", Some(("info.yaml", "title: [broken\n")));
-    cbz("f.cbz", Some(("info.yaml", "title: Alone\n")));
+    cbz("c.cbz", &[("info.yaml", "title: Alone\n")]);
+    cbz("d.cbz", &[]);
+    cbz("e.cbz", &[("info.yaml", "title: [broken\n")]);
+    cbz("f.cbz", &[("info.yaml", "title: Alone\n")]);
+    // ComicInfo.xml: series, number and title; writers as one line.
+    cbz(
+        "g.cbz",
+        &[(
+            "ComicInfo.xml",
+            "<?xml version=\"1.0\"?>\n<ComicInfo>\n  <Series>Rock &amp; Roll</Series>\n  \
+             <Number>3</Number>\n  <Title>Chapter Three</Title>\n  \
+             <Writer>Ann Lee,Bo Park</Writer>\n</ComicInfo>\n",
+        )],
+    );
+    // Both: ComicInfo.xml's title, info.yaml's author (ComicInfo.xml has none).
+    cbz(
+        "h.cbz",
+        &[
+            ("info.yaml", "title: Other\nauthor: Lee\n"),
+            (
+                "comicinfo.XML",
+                "<ComicInfo><Title>Solo</Title></ComicInfo>",
+            ),
+        ],
+    );
+    cbz("i.cbz", &[("ComicInfo.xml", "<ComicInfo><Title>Open")]);
     let code = include_str!("../../../../scripts/lua/rename cbz.lua");
     // Tried first: the names it would give, and nothing renamed.
     let r = run_with(
@@ -1166,23 +1188,30 @@ fn the_cbz_script_names_each_from_its_info_yaml() {
         [
             "Alone.cbz",
             "[A, B_C] Two.cbz",
+            "[Ann Lee, Bo Park] Rock & Roll #3 - Chapter Three.cbz",
             "[Kim] Night - Part 1.cbz",
+            "[Lee] Solo.cbz",
             "d.cbz",
             "e.cbz",
             "f.cbz",
+            "i.cbz",
         ],
         "{:?}",
         r.output
     );
     let out = r.output.join("\n");
-    assert!(out.contains("d.cbz: kept, no info.yaml in it"), "{out}");
+    assert!(
+        out.contains("d.cbz: kept, no ComicInfo.xml or info.yaml in it"),
+        "{out}"
+    );
+    assert!(out.contains("i.cbz: kept, XML"), "{out}");
     assert!(out.contains("e.cbz: kept, YAML line 1"), "{out}");
     assert!(
         out.contains("f.cbz: kept, Alone.cbz is already there"),
         "{out}"
     );
     assert!(
-        out.ends_with("Renamed 3 of 6 CBZs, 3 kept as they are."),
+        out.ends_with("Renamed 5 of 9 CBZs, 4 kept as they are."),
         "{out}"
     );
 }

@@ -1,11 +1,20 @@
--- Renames each CBZ to "[author] title.cbz", from the info.yaml packed in it.
+-- Renames each CBZ to "[author] title.cbz", from the ComicInfo.xml or info.yaml packed in it.
 --
--- It works on the CBZs picked, or every CBZ in the pane's folder when none are. The info.yaml
--- can be anywhere in the CBZ; its keys are matched whatever their case. The author is "author"
--- (or "authors", "artist", "writer"), and several are joined with ", "; with none, the name is
--- just the title. Characters a file name can't hold become "_", and ":" becomes " -".
+-- It works on the CBZs picked, or every CBZ in the pane's folder when none are. Either file can be
+-- anywhere in the CBZ (the one nearest the top is read), and their names and fields are matched
+-- whatever their case.
 --
--- A CBZ with no info.yaml, or no title in it, stays as it is, and so does one whose new name is
+-- ComicInfo.xml (as comic readers and taggers write it): the title is the Series, with " #" and
+-- its Number when there's one and " - " and its Title when that says something else; with no
+-- Series, the Title alone. The author is the Writer, or with none the Penciller.
+--
+-- info.yaml: the title is "title" (or "name", "series"); the author "author" (or "authors",
+-- "artist", "writer"), several joined with ", ".
+--
+-- When a CBZ has both, ComicInfo.xml comes first and info.yaml gives what it lacks. With no author
+-- the name is just the title. Characters a file name can't hold become "_", and ":" becomes " -".
+--
+-- A CBZ with neither file, or no title in them, stays as it is, and so does one whose new name is
 -- already taken. Each is listed. Trying it (the eye button at the end of its row in
 -- Run script ▸) lists the new names, and renames nothing.
 
@@ -52,23 +61,77 @@ local function clean(s)
   return (s:match("^%s*(.-)[%s%.]*$"))
 end
 
--- The info.yaml in the CBZ at `path`, read; or nil and why not.
-local function info(path)
-  local items = ferry.zip(path)
-  local name
+-- The entry of `items` called `want` (lower case), the one nearest the top; or nil.
+local function nearest(items, want)
+  local name, depth
   for _, e in ipairs(items) do
     local base = e.name:match("([^/]+)$")
-    if not e.dir and base and base:lower() == "info.yaml" then
-      -- The one nearest the top.
-      if not name or select(2, e.name:gsub("/", "")) < select(2, name:gsub("/", "")) then
-        name = e.name
-      end
+    if not e.dir and base and base:lower() == want then
+      local d = select(2, e.name:gsub("/", ""))
+      if not name or d < depth then name, depth = e.name, d end
     end
   end
-  if not name then return nil, "no info.yaml in it" end
-  local ok, doc = pcall(ferry.yaml, (ferry.unzip(path, name)))
+  return name
+end
+
+-- {title, author} from an info.yaml's text; or nil and why not.
+local function from_yaml(data)
+  local ok, doc = pcall(ferry.yaml, data)
   if not ok then return nil, tostring(doc) end
-  return doc
+  return { title = text(field(doc, TITLE_KEYS)), author = text(field(doc, AUTHOR_KEYS)) }
+end
+
+-- {title, author} from a ComicInfo.xml's text; or nil and why not.
+local function from_xml(data)
+  local ok, root = pcall(ferry.xml, data)
+  if not ok then return nil, tostring(root) end
+  -- Its fields are the root's child elements, each holding text: <Writer>Kim</Writer>.
+  local f = {}
+  for _, el in ipairs(root) do
+    if type(el) == "table" then
+      local parts = {}
+      for _, s in ipairs(el) do
+        if type(s) == "string" then parts[#parts + 1] = s end
+      end
+      f[el.tag:lower()] = text(table.concat(parts))
+    end
+  end
+  local title
+  if f.series then
+    title = f.series
+    if f.number then title = title .. " #" .. f.number end
+    if f.title and f.title:lower() ~= f.series:lower() then title = title .. " - " .. f.title end
+  else
+    title = f.title
+  end
+  -- Writers are written "A, B"; spaces around the commas made even.
+  local author = f.writer or f.penciller
+  if author then author = author:gsub("%s*,%s*", ", ") end
+  return { title = title, author = author }
+end
+
+-- {title, author} from the CBZ at `path`; or nil and why not.
+local function info(path)
+  local items = ferry.zip(path)
+  local found = {}
+  for _, src in ipairs({ { "comicinfo.xml", "ComicInfo.xml", from_xml }, { "info.yaml", "info.yaml", from_yaml } }) do
+    local name = nearest(items, src[1])
+    if name then found[#found + 1] = { name = name, shown = src[2], read = src[3] } end
+  end
+  if #found == 0 then return nil, "no ComicInfo.xml or info.yaml in it" end
+  local got, why, shown = {}, nil, {}
+  for _, f in ipairs(found) do
+    shown[#shown + 1] = f.shown
+    local t, err = f.read((ferry.unzip(path, f.name)))
+    if t then
+      got.title = got.title or t.title
+      got.author = got.author or t.author
+    else
+      why = why or err
+    end
+  end
+  if not got.title then return nil, why or ("no title in its " .. table.concat(shown, " or ")) end
+  return got
 end
 
 local cbzs = {}
@@ -85,15 +148,13 @@ end
 local renamed, kept = 0, 0
 for _, path in ipairs(cbzs) do
   local name = ferry.basename(path)
-  local ok, doc, why = pcall(info, path)
-  if not ok then doc, why = nil, tostring(doc) end
-  local title = doc and text(field(doc, TITLE_KEYS))
-  if not title then
-    print(name .. ": kept, " .. (why or "no title in its info.yaml"))
+  local ok, got, why = pcall(info, path)
+  if not ok then got, why = nil, tostring(got) end
+  if not got then
+    print(name .. ": kept, " .. why)
     kept = kept + 1
   else
-    local author = text(field(doc, AUTHOR_KEYS))
-    local new = clean(author and ("[" .. author .. "] " .. title) or title) .. ".cbz"
+    local new = clean(got.author and ("[" .. got.author .. "] " .. got.title) or got.title) .. ".cbz"
     if new == name then
       -- Already named so.
     elseif ferry.exists(ferry.join(ferry.dirname(path), new)) then
