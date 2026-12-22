@@ -73,7 +73,7 @@ pub fn read(
     fill: impl FnOnce(&Path, &AtomicBool) -> Result<(), String> + Send + 'static,
 ) -> Result<Vec<u8>, String> {
     // Tests stay out of the app's own copies.
-    let dir = if cfg!(test) {
+    let dir = if crate::platform::TESTING {
         std::env::temp_dir().join(format!("ferry-stream-{}", std::process::id()))
     } else {
         crate::files::opened_dir().join("stream")

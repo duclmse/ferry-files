@@ -93,7 +93,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 /// Where the histories are kept: with the app's data, as the backups are.
 pub fn root() -> PathBuf {
-    if cfg!(test) {
+    if crate::platform::TESTING {
         return std::env::temp_dir().join(format!("ferry-test-history-{}", std::process::id()));
     }
     dirs::data_local_dir()

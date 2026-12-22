@@ -135,6 +135,8 @@ overflow-checks = false
 debug-assertions = false
 
 [dev-dependencies]
+# ferry-core keeping its folders (backups, caches, scripts) apart from the user's in tests.
+ferry-core = { path = "../ferry-core", features = ["test-support"] }
 # GPUI's test platform, for driving a view in tests (a click on a PDF's link).
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11", "test-support"] }

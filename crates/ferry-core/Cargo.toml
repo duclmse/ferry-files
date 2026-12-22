@@ -42,7 +42,8 @@ ai = ["fs-protocol/ai", "dep:candle-core", "dep:candle-nn"]
 # (`vendor/candle-core`), so the program starts anywhere and, without them, runs the model on
 # the CPU. Off everywhere.
 cuda = ["ai", "fs-protocol/cuda", "candle-core/cuda", "candle-nn/cuda"]
-# What other crates' tests use: `db::testdb`, a sample SQLite database.
+# What other crates' tests use: `db::testdb`, a sample SQLite database, and the app's folders
+# kept apart from the user's (`platform::TESTING`).
 test-support = ["dep:tempfile"]
 
 [dependencies]

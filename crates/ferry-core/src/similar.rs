@@ -632,6 +632,9 @@ fn chrono_secs() -> i64 {
 
 /// Where the hashes are kept.
 pub fn cache_file() -> PathBuf {
+    if crate::platform::TESTING {
+        return std::env::temp_dir().join("ferry-test-similar.sqlite");
+    }
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("ferry-files/similar.sqlite")

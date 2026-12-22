@@ -2459,6 +2459,7 @@ dependencies = [
  "suppaftp",
  "syntect",
  "tar",
+ "tempfile",
  "tiny_http",
  "tokio",
  "tokio-rustls",

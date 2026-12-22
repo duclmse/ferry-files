@@ -224,8 +224,10 @@ mod tests {
     #[test]
     fn the_apps_folders_are_in_its_own() {
         let own = |p: &str| super::own_folder(p);
-        let scripts = crate::platform::app_path(&crate::platform::scripts_dir());
-        let dir = scripts.strip_suffix("/scripts").unwrap().to_string();
+        // The SQL folder: the scripts folder is a scratch one in tests.
+        let sql = crate::platform::app_path(&crate::platform::sql_dir());
+        let dir = sql.strip_suffix("/sql").unwrap().to_string();
+        let scripts = format!("{dir}/scripts");
         assert!(dir.ends_with("/ferry-files"));
         for p in [
             dir.clone(),

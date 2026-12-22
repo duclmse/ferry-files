@@ -83,6 +83,10 @@ pub fn download(dev: &Device, path: &str, dest: &std::path::Path) -> Result<(), 
 
 /// Where copies of phone files opened in the computer's apps go.
 pub fn opened_dir() -> std::path::PathBuf {
+    // The tests' copies go in a folder of their own, not among the user's (as backups do).
+    if crate::platform::TESTING {
+        return std::env::temp_dir().join("ferry-test-opened");
+    }
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")

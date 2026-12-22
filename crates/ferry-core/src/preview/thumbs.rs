@@ -121,12 +121,19 @@ fn raw_picture(dev: &Device, path: &str, size: u64) -> Option<DynamicImage> {
 }
 
 pub fn cache_dir() -> PathBuf {
+    // The tests' thumbnails go in a folder of their own, not among the user's.
+    if crate::platform::TESTING {
+        return std::env::temp_dir().join("ferry-test-thumbs");
+    }
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("ferry-files/thumbs")
 }
 
 fn previews_dir() -> PathBuf {
+    if crate::platform::TESTING {
+        return std::env::temp_dir().join("ferry-test-previews");
+    }
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("ferry-files/previews")

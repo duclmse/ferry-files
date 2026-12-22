@@ -124,6 +124,11 @@ pub fn machine_id() -> Option<String> {
     }
 }
 
+/// Whether this is a test build: ferry-core's own tests, or another crate's that turn on
+/// `test-support` (ferry-ui's). The app's folders are then scratch folders of their own, so tests
+/// never add to, change or read the user's.
+pub const TESTING: bool = cfg!(any(test, feature = "test-support"));
+
 /// Where backups of replaced and deleted files go: with the app's data rather than its cache,
 /// since a cache may be cleared by the system (and Time Machine skips macOS's): Application
 /// Support on macOS, `~/.local/share` (`$XDG_DATA_HOME`) on Linux, `%LOCALAPPDATA%` on Windows
@@ -131,7 +136,7 @@ pub fn machine_id() -> Option<String> {
 pub fn backup_dir() -> PathBuf {
     // The tests' replaced and deleted scratch files are backed up too: in a folder of their
     // own, not among the user's backups (which Settings > Files and Restore list).
-    if cfg!(test) {
+    if crate::platform::TESTING {
         return std::env::temp_dir().join("ferry-test-backups");
     }
     dirs::data_local_dir()
@@ -166,6 +171,10 @@ pub fn requests_dir() -> PathBuf {
 
 /// Where the user's Lua scripts are (Run script… in the context menu): with the app's data.
 pub fn scripts_dir() -> PathBuf {
+    // The tests' guide and example go in a folder of their own, not over the user's.
+    if crate::platform::TESTING {
+        return std::env::temp_dir().join("ferry-test-scripts");
+    }
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")
