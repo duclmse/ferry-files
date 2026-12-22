@@ -109,6 +109,9 @@ fn main() {
             // stays busy otherwise.
             cx.on_app_quit(move |_| {
                 let st = for_quit.clone();
+                // `quit` rules run first, while the phones are still open; they're given only a
+                // few seconds in all (`rules::QUIT_LIMIT`), as the app waits for them.
+                ferry_core::scripts::rules::at_quit(st.pc.clone());
                 async move {
                     st.close_all();
                     // Files unpacked from archives opened as folders.

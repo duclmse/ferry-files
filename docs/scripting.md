@@ -598,6 +598,25 @@ comes. Each `--@on` line is a rule:
 | `--@on copied [FOLDER]` | After a copy or move into `FOLDER` (anywhere, when left out) ends. |
 | `--@on deleting [FOLDER]` | Before files in `FOLDER` (anywhere, when left out) are deleted: the script can refuse. |
 | `--@on conflict` | When a file copied or moved in has a name that's taken: the script can name the copy. |
+| `--@on removed FOLDER [PATTERN]` | When files fitting `PATTERN` go from `FOLDER`, whoever deleted them. |
+| `--@on renamed FOLDER [PATTERN]` | When a file or folder in `FOLDER` is renamed or moved within it. |
+| `--@on grown FOLDER 20GB` | When `FOLDER` comes to hold more than that. |
+| `--@on stale FOLDER 30d [PATTERN]` | Once a day, with the files not changed for that long. |
+| `--@on disk [NAME]` | When a disk is mounted or ejected. |
+| `--@on low-space [FOLDER] 10%` | When the disk of `FOLDER` (your home folder's, when left out) gets that little free (`20GB` too). |
+| `--@on idle 10m` | When nobody has used the computer for 10 minutes. |
+| `--@on wake` | When the computer wakes from sleep. |
+| `--@on power [battery\|plugged]` | When it's plugged in or goes on battery. |
+| `--@on network [NAME]` | When it joins or leaves a network. |
+| `--@on transfer-failed` | When a copy or move fails or skips files. |
+| `--@on indexed` | When Ferry Service finishes indexing. |
+| `--@on after SCRIPT` | After the script `SCRIPT` ran as a rule. |
+| `--@on opened [PATTERN]` | When the preview shows a file fitting `PATTERN` for a moment. |
+| `--@on quit` | As the app quits (10 seconds for all of them). |
+
+A `--@if` line holds a script's rules until it holds: `--@if power` (plugged in) or
+`--@if idle 5m` (nobody using the computer for 5 minutes). Their events wait meanwhile, and run
+once, together, when it does.
 
 Folders are whole (`/Users/me/Downloads`) or start with `~`, your home folder. Quote one with
 spaces: `"~/My Books"`.
@@ -615,6 +634,11 @@ spaces: `"~/My Books"`.
 | `device` | The device's name. |
 | `query`  | A search rule's search. |
 | `name`, `from` | For `conflict`: the name that's taken, and the file being copied. |
+| `old`    | For `renamed`: each path's old path, in the order of `paths`. |
+| `change` | What happened: `mounted`/`ejected`, `battery`/`plugged`, `joined`/`left`. |
+| `bytes`  | For `grown`: the folder's size; for `low-space`: the space free. |
+| `error`  | For `transfer-failed`: what went wrong; for `after`: the first script's error, if any. |
+| `after`  | For `after`: the script that ran. |
 
 `ferry.items` are `ferry.event.paths`, on the device they're on (the computer for schedules, with
 `ferry.dir` your home folder). Outside a rule, `ferry.event` is `nil`.
@@ -680,7 +704,8 @@ fsd then starts it with itself. **Settings > Scripts** says which of the two run
 - **Ferry Service run as you** (on a Mac and on Linux) runs your rules: the scripts and switches
   of **Settings > Scripts**, read again within a few seconds of a change there, so the app needn't
   ask it anything. Only one runner runs a rule at a time: while fsd's runs them, the app's runs
-  only the device and copy rules, which need the app (it sees phones connect and does the copies).
+  only the rules that need the app: `device`, `copied`, `transfer-failed`, `opened` and `quit`
+  (it sees phones connect, does the copies and shows the preview).
   Its runs and errors are in fsd's log and in the list of runs.
 - **Ferry Service run for the whole computer** (every Windows service, a system unit elsewhere)
   doesn't run anyone's own rules, as it would run them as the computer's account. It runs the

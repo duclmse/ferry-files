@@ -21,6 +21,8 @@ mod vars;
 pub use vars::*;
 mod admin;
 pub use admin::*;
+mod system;
+pub use system::*;
 #[cfg(windows)]
 mod thumbs;
 #[cfg(windows)]

@@ -136,6 +136,9 @@ pub struct ScriptInfo {
     pub menu: Vec<String>,
     /// Its `--@on` lines, as written: the rules it can be (`rules`).
     pub on: Vec<String>,
+    /// Its `--@if` lines, as written: what each of its rules waits for before it runs
+    /// (`rules::Condition`).
+    pub when: Vec<String>,
     /// Its `--@column` line's name: a column of the panes, filled in by its `column` function.
     pub column: Option<String>,
 }
@@ -184,6 +187,7 @@ impl ScriptInfo {
 struct Header {
     menu: Vec<String>,
     on: Vec<String>,
+    when: Vec<String>,
     column: Option<String>,
 }
 
@@ -204,6 +208,7 @@ fn header(src: &str) -> Header {
         match key {
             "menu" => h.menu.extend(rules::words(rest)),
             "on" if !rest.is_empty() => h.on.push(rest.to_string()),
+            "if" if !rest.is_empty() => h.when.push(rest.to_string()),
             "column" => h.column = rules::words(rest).into_iter().next(),
             _ => {}
         }
@@ -243,6 +248,7 @@ fn info(path: &std::path::Path, folder: &str, root: &std::path::Path) -> Option<
         root: crate::platform::app_path(root),
         menu: h.menu,
         on: h.on,
+        when: h.when,
         column: h.column,
     })
 }

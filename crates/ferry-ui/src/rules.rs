@@ -94,6 +94,34 @@ pub fn device(dev: Arc<Device>, root: String, cx: &App) {
     });
 }
 
+/// A copy or move of `from` (on `dev`) into `to` failed or skipped files: `error` says why.
+pub fn failed(dev: Arc<Device>, to: String, from: Vec<String>, error: String, cx: &App) {
+    with(cx, |r| {
+        r.failed(
+            On {
+                dev,
+                dir: to.clone(),
+                items: from,
+                searched: None,
+            },
+            to,
+            error,
+        )
+    });
+}
+
+/// The preview shows the file `path` of `dev`.
+pub fn opened(dev: Arc<Device>, path: String, cx: &App) {
+    with(cx, |r| {
+        r.opened(On {
+            dev,
+            dir: ferry_core::device::dirname(&path),
+            items: vec![path],
+            searched: None,
+        })
+    });
+}
+
 /// Files were copied or moved into `dir`: `made` are where they are now.
 pub fn copied(dev: Arc<Device>, dir: String, made: Vec<String>, cx: &App) {
     if made.is_empty() {

@@ -734,6 +734,28 @@ async fn sees_inside(fsd: &mut Client, roots: &[String]) -> Result<bool, String>
     Ok(covered == 0)
 }
 
+/// When fsd last finished crawling its folders, in seconds since 1970: 0 before its first. None
+/// when it isn't running or doesn't answer.
+pub fn last_crawl() -> Option<u64> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        let ask = async {
+            let mut fsd = Client::connect().await.ok()?;
+            match fsd.request(Request::Stats).await.ok()? {
+                Response::Stats(s) => Some(s.last_crawl_secs),
+                _ => None,
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), ask)
+            .await
+            .ok()
+            .flatten()
+    })
+}
+
 /// Which fsd answers: its process, version and files (`fs info`). None when it isn't running.
 pub fn about() -> Result<Option<fs_protocol::ipc_protocol::DaemonInfo>, String> {
     let rt = tokio::runtime::Builder::new_current_thread()

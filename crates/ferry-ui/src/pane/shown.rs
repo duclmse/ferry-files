@@ -503,6 +503,9 @@ impl Pane {
             .then(|| self.chosen().into_iter().next())
             .flatten();
         let (key, dev) = (self.cache_key(), self.dev.clone());
+        if let Some(e) = one.as_ref().filter(|e| !e.dir) {
+            crate::rules::opened(dev.clone(), e.path.clone(), cx);
+        }
         self.preview.update(cx, |p, cx| p.show(key, dev, one, cx));
         // The pictures before and after are read ahead.
         let pics: Vec<bool> = self

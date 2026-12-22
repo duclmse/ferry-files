@@ -308,6 +308,11 @@ impl Ferry {
                 this.jobs.retain(|j| j.id != id);
                 // Finished, stopped or failed: no longer kept for the next launch.
                 this.remember(cx);
+                let (words, failed) = report_words(&done, moving);
+                if failed && !done.as_ref().is_ok_and(|r| r.cancelled) {
+                    let from = followed.2.clone();
+                    crate::rules::failed(followed.0.clone(), to_dir.clone(), from, words, cx);
+                }
                 if let Ok(r) = &done {
                     if let Ok(dev) = this.st.source(Some(&to_src)) {
                         crate::rules::copied(dev, to_dir.clone(), r.made.clone(), cx);

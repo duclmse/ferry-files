@@ -33,9 +33,21 @@ const FOLDERS_KEPT: usize = 4096;
 const NEW_FOLDER_MAX: usize = 2000;
 /// Runs kept in the log.
 const LOG_KEPT: usize = 200;
+/// Most rules one rule's run starts through `after` rules, one after another.
+const AFTER_DEEP: usize = 5;
+/// Longest the `quit` rules may take together: the app waits for them as it quits.
+const QUIT_LIMIT: Duration = Duration::from_secs(10);
+/// How long the preview must stay on a file before an `opened` rule takes it: going through a
+/// folder with the arrow keys shows each file for a moment.
+const OPEN_SETTLE: Duration = Duration::from_millis(1500);
+/// Most entries a folder's walk looks at, for `grown` and `stale`.
+const WALK_MAX: usize = 200_000;
+/// A wait that took this much longer by the clock than it was set for: the computer slept.
+const SLEPT: Duration = Duration::from_secs(60);
 
 static RULE_STOP: AtomicBool = AtomicBool::new(false);
 static HOOK_STOP: AtomicBool = AtomicBool::new(false);
+static QUIT_STOP: AtomicBool = AtomicBool::new(false);
 static COLUMN_STOP: AtomicBool = AtomicBool::new(false);
 /// Hooks and columns run one at a time each, as each has one stop flag.
 static HOOKS: Mutex<()> = Mutex::new(());
@@ -109,6 +121,95 @@ pub enum Trigger {
     Deleting { folder: String },
     /// When a copy's name is taken: `ferry.rename_to` gives another.
     Conflict,
+    /// Files and folders gone from `folder` or a folder in it whose names fit `pattern`, whatever
+    /// removed them (not renamed: `Renamed` has those).
+    Removed { folder: String, pattern: String },
+    /// Files and folders renamed or moved in `folder`: a name gone and one new, with the same
+    /// size and time, in the same look. Best effort: two alike may be paired the wrong way.
+    Renamed { folder: String, pattern: String },
+    /// When `folder` (with the folders in it) comes to hold more than `bytes`.
+    Grown { folder: String, bytes: u64 },
+    /// Files in `folder` (or a folder in it) whose names fit `pattern`, not changed for `secs`:
+    /// looked for once a day.
+    Stale {
+        folder: String,
+        secs: u64,
+        pattern: String,
+    },
+    /// A disk mounted or ejected, whose name fits `name`.
+    Disk { name: String },
+    /// When the disk holding `folder` comes to have less free than `free`.
+    LowSpace { folder: String, free: Free },
+    /// When nobody has used the computer for `secs`.
+    Idle { secs: u64 },
+    /// When the computer wakes from sleep.
+    Wake,
+    /// When it goes on battery (`Some(true)`), is plugged in (`Some(false)`), or either.
+    Power { battery: Option<bool> },
+    /// When it joins or leaves a network whose name fits `name` (`platform::network`).
+    Network { name: String },
+    /// After a copy or move in the app failed or skipped files.
+    TransferFailed,
+    /// After fsd finished crawling its folders.
+    Indexed,
+    /// After a rule of the script named `script` (a pattern of its name, with the folders it's
+    /// in: "comics/convert") ran.
+    After { script: String },
+    /// When the app quits: within QUIT_LIMIT.
+    Quit,
+    /// When the app's preview shows a file whose name fits `pattern`.
+    Opened { pattern: String },
+}
+
+/// How little free space `low-space` is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Free {
+    /// Of the disk's size.
+    Percent(u8),
+    Bytes(u64),
+}
+
+impl Free {
+    /// Whether `free` of `total` bytes is less.
+    fn under(self, free: u64, total: u64) -> bool {
+        match self {
+            Free::Percent(p) => (free as u128) * 100 < (p as u128) * (total as u128),
+            Free::Bytes(b) => free < b,
+        }
+    }
+}
+
+/// What a script's `--@if` line waits for: each of its rules holds its event until then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// The computer is plugged in (or has no battery).
+    Power,
+    /// Nobody has used it for this many seconds.
+    Idle { secs: u64 },
+}
+
+impl Condition {
+    pub fn parse(line: &str) -> Result<Condition, String> {
+        let w = words(line);
+        match w.first().map(String::as_str) {
+            Some("power") if w.len() == 1 => Ok(Condition::Power),
+            Some("idle") if w.len() == 2 => Ok(Condition::Idle {
+                secs: duration(w.get(1).map(String::as_str), line)?,
+            }),
+            _ => Err(format!(
+                "“--@if {line}”: a rule can wait for power (plugged in) or idle 10m."
+            )),
+        }
+    }
+
+    /// Whether it holds now. Where the system doesn't say, it does: a rule isn't held forever
+    /// for what can't be known (a desktop's battery, a service's idle time on Windows).
+    pub fn holds(&self) -> bool {
+        match self {
+            Condition::Power => crate::platform::on_battery() != Some(true),
+            Condition::Idle { secs } => crate::platform::idle_secs().is_none_or(|s| s >= *secs),
+        }
+    }
 }
 
 impl Trigger {
@@ -183,9 +284,72 @@ impl Trigger {
                 folder: optional(1)?,
             }),
             "conflict" => Ok(Trigger::Conflict),
+            kind @ ("removed" | "renamed") => {
+                let (folder, pattern) = (folder(1)?, arg(2).unwrap_or("*").to_string());
+                Ok(if kind == "removed" {
+                    Trigger::Removed { folder, pattern }
+                } else {
+                    Trigger::Renamed { folder, pattern }
+                })
+            }
+            "grown" => Ok(Trigger::Grown {
+                folder: folder(1)?,
+                bytes: size(arg(2), line)?,
+            }),
+            "stale" => Ok(Trigger::Stale {
+                folder: folder(1)?,
+                secs: duration(arg(2), line)?,
+                pattern: arg(3).unwrap_or("*").to_string(),
+            }),
+            "disk" => Ok(Trigger::Disk {
+                name: arg(1).unwrap_or("*").to_string(),
+            }),
+            "low-space" => {
+                let (at, amount) = match (arg(1), arg(2)) {
+                    (Some(f), Some(a)) => (expand(f)?, a),
+                    (Some(a), None) => (expand("~")?, a),
+                    _ => return Err(format!("“{line}”: give how little, as 10% or 20GB.")),
+                };
+                let free = match amount.strip_suffix('%') {
+                    Some(p) => match p.parse::<u8>() {
+                        Ok(p @ 1..=99) => Free::Percent(p),
+                        _ => return Err(format!("“{line}”: a percent from 1% to 99%.")),
+                    },
+                    None => Free::Bytes(size(Some(amount), line)?),
+                };
+                Ok(Trigger::LowSpace { folder: at, free })
+            }
+            "idle" => Ok(Trigger::Idle {
+                secs: duration(arg(1), line)?,
+            }),
+            "wake" => Ok(Trigger::Wake),
+            "power" => Ok(Trigger::Power {
+                battery: match arg(1) {
+                    None => None,
+                    Some("battery") => Some(true),
+                    Some("plugged") => Some(false),
+                    Some(_) => return Err(format!("“{line}”: power, power battery or power plugged.")),
+                },
+            }),
+            "network" => Ok(Trigger::Network {
+                name: arg(1).unwrap_or("*").to_string(),
+            }),
+            "transfer-failed" => Ok(Trigger::TransferFailed),
+            "indexed" => Ok(Trigger::Indexed),
+            "after" => Ok(Trigger::After {
+                script: arg(1)
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| format!("“{line}” needs a script's name, as after \"tidy\"."))?
+                    .to_string(),
+            }),
+            "quit" => Ok(Trigger::Quit),
+            "opened" => Ok(Trigger::Opened {
+                pattern: arg(1).unwrap_or("*").to_string(),
+            }),
             other => Err(format!(
-                "There's no rule “{other}”: added, changed, device, daily, every, cron, start, \
-                 search, copied, deleting or conflict."
+                "There's no rule “{other}”: added, changed, removed, renamed, grown, stale, \
+                 device, disk, low-space, daily, every, cron, start, idle, wake, power, network, \
+                 search, indexed, copied, transfer-failed, deleting, conflict, after, opened or quit."
             )),
         }
     }
@@ -204,6 +368,44 @@ impl Trigger {
             Trigger::Copied { .. } => "copied",
             Trigger::Deleting { .. } => "deleting",
             Trigger::Conflict => "conflict",
+            Trigger::Removed { .. } => "removed",
+            Trigger::Renamed { .. } => "renamed",
+            Trigger::Grown { .. } => "grown",
+            Trigger::Stale { .. } => "stale",
+            Trigger::Disk { .. } => "disk",
+            Trigger::LowSpace { .. } => "low-space",
+            Trigger::Idle { .. } => "idle",
+            Trigger::Wake => "wake",
+            Trigger::Power { .. } => "power",
+            Trigger::Network { .. } => "network",
+            Trigger::TransferFailed => "transfer-failed",
+            Trigger::Indexed => "indexed",
+            Trigger::After { .. } => "after",
+            Trigger::Quit => "quit",
+            Trigger::Opened { .. } => "opened",
+        }
+    }
+
+    /// Whether only the app sees it happen: those run there even while another runner (fsd's)
+    /// runs the rest.
+    pub fn app_only(&self) -> bool {
+        matches!(
+            self,
+            Trigger::Device { .. }
+                | Trigger::Copied { .. }
+                | Trigger::TransferFailed
+                | Trigger::Quit
+                | Trigger::Opened { .. }
+        )
+    }
+
+    /// The folder whose listings it follows, for the folder rules.
+    fn watches(&self) -> Option<&str> {
+        match self {
+            Trigger::Files { folder, .. }
+            | Trigger::Removed { folder, .. }
+            | Trigger::Renamed { folder, .. } => Some(folder),
+            _ => None,
         }
     }
 
@@ -247,6 +449,70 @@ fn minutes(w: Option<&str>, line: &str) -> Result<u32, String> {
         return Err(bad());
     }
     Ok(m)
+}
+
+/// "90s", "10m", "2h", "30d", "2w" as seconds: at least one.
+fn duration(w: Option<&str>, line: &str) -> Result<u64, String> {
+    let bad = || format!("“{line}”: give how long as 10m, 2h, 30d or 2w.");
+    let w = w.ok_or_else(bad)?;
+    let (n, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len()));
+    let n: u64 = n.parse().map_err(|_| bad())?;
+    let each = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        "w" => 7 * 86_400,
+        _ => return Err(bad()),
+    };
+    match n.saturating_mul(each) {
+        0 => Err(bad()),
+        s => Ok(s),
+    }
+}
+
+/// "20GB", "500MB", "1.5TB" (1000s, as the Finder counts), "4GiB" (1024s) as bytes.
+fn size(w: Option<&str>, line: &str) -> Result<u64, String> {
+    let bad = || format!("“{line}”: give the size as 500MB, 20GB or 1.5TB.");
+    let w = w.ok_or_else(bad)?;
+    let at = w
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(w.len());
+    let (n, unit) = w.split_at(at);
+    let n: f64 = n.parse().map_err(|_| bad())?;
+    let each: f64 = match unit.to_ascii_uppercase().as_str() {
+        "B" => 1.0,
+        "KB" | "K" => 1e3,
+        "MB" | "M" => 1e6,
+        "GB" | "G" => 1e9,
+        "TB" | "T" => 1e12,
+        "KIB" => 1024.0,
+        "MIB" => 1024f64.powi(2),
+        "GIB" => 1024f64.powi(3),
+        "TIB" => 1024f64.powi(4),
+        _ => return Err(bad()),
+    };
+    let b = n * each;
+    if !(b >= 1.0 && b < u64::MAX as f64) {
+        return Err(bad());
+    }
+    Ok(b as u64)
+}
+
+/// Bytes as people read them: "21.3 GB".
+fn size_words(b: u64) -> String {
+    let units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
+    let mut v = b as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < units.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{b} bytes")
+    } else {
+        format!("{v:.1} {}", units[i])
+    }
 }
 
 /// A rule's folder as an app path: `~` is the home folder; anything else must be whole.
@@ -319,9 +585,20 @@ pub struct Event {
     pub device: Option<String>,
     /// A search rule's search.
     pub query: Option<String>,
-    /// For a name taken: the name, and the file being copied.
+    /// For a name taken: the name, and the file being copied. A network's name.
     pub name: Option<String>,
     pub from: Option<String>,
+    /// For files renamed: where each of `paths` was before.
+    pub old: Vec<String>,
+    /// What happened: "mounted" or "ejected" (a disk), "battery" or "plugged" (power), "joined"
+    /// or "left" (a network).
+    pub change: Option<String>,
+    /// A folder's size (grown), a disk's free space (low-space).
+    pub bytes: Option<u64>,
+    /// Why a copy failed; the error of the run an `after` rule follows.
+    pub error: Option<String>,
+    /// The script whose run an `after` rule follows.
+    pub after: Option<String>,
 }
 
 /// Adds the rule functions to `ferry`: `event`, `notify`, `refuse` and `rename_to`.
@@ -346,6 +623,14 @@ pub(super) fn add(
         t.set("query", e.query.as_deref())?;
         t.set("name", e.name.as_deref())?;
         t.set("from", e.from.as_deref())?;
+        t.set(
+            "old",
+            lua.create_sequence_from(e.old.iter().map(String::as_str))?,
+        )?;
+        t.set("change", e.change.as_deref())?;
+        t.set("bytes", e.bytes.map(|b| b.min(i64::MAX as u64) as i64))?;
+        t.set("error", e.error.as_deref())?;
+        t.set("after", e.after.as_deref())?;
         ferry.set("event", t)?;
     }
     let raw = lua.create_table()?;
@@ -528,6 +813,8 @@ pub struct Rule {
     /// The line, as written: what the rule is known by.
     pub on: String,
     pub trigger: Result<Trigger, String>,
+    /// What it waits for before it runs: its script's `--@if` lines.
+    pub when: Vec<Condition>,
     /// Turned on in Settings.
     pub enabled: bool,
     pub status: Status,
@@ -750,10 +1037,17 @@ pub fn list() -> Result<(Vec<Rule>, bool), String> {
                 Some(h) if h == now => Status::Tried,
                 Some(_) => Status::Changed,
             };
+            let when: Result<Vec<Condition>, String> =
+                s.when.iter().map(|w| Condition::parse(w)).collect();
+            let (trigger, when) = match when {
+                Ok(when) => (Trigger::parse(on), when),
+                Err(e) => (Err(e), vec![]),
+            };
             out.push(Rule {
                 script: s.clone(),
                 on: on.clone(),
-                trigger: Trigger::parse(on),
+                trigger,
+                when,
                 enabled: kept.is_some_and(|r| r.enabled),
                 status,
             });
@@ -859,7 +1153,85 @@ pub fn try_rule(rule: &Rule, pc: Arc<Device>) -> Result<ScriptReport, String> {
             event.name = Some("example.txt".into());
             event.from = Some(device::join(&home, "example.txt"));
         }
-        Trigger::Daily { .. } | Trigger::Every { .. } | Trigger::Cron { .. } | Trigger::Start => {}
+        Trigger::Removed { folder, pattern } | Trigger::Renamed { folder, pattern } => {
+            // Files there stand in for those gone or renamed.
+            let mut files: Vec<Entry> = pc
+                .listdir(folder)
+                .map_err(|e| format!("Can't list {folder}: {e}"))?
+                .into_iter()
+                .filter(|e| !e.dir && fits(pattern, &e.name))
+                .collect();
+            files.sort_by_key(|e| std::cmp::Reverse(e.mtime));
+            event.paths = files.into_iter().take(3).map(|e| e.path).collect();
+            if matches!(trigger, Trigger::Renamed { .. }) {
+                event.old = event
+                    .paths
+                    .iter()
+                    .map(|p| device::join(folder, &format!("old {}", device::basename(p))))
+                    .collect();
+            }
+            event.folder = Some(folder.clone());
+            dir = folder.clone();
+        }
+        Trigger::Grown { folder, .. } => {
+            event.bytes = folder_bytes(&pc, folder).map(|(b, _)| b);
+            event.folder = Some(folder.clone());
+            dir = folder.clone();
+        }
+        Trigger::Stale {
+            folder,
+            secs,
+            pattern,
+        } => {
+            event.paths = stale_files(&pc, folder, *secs, pattern);
+            event.folder = Some(folder.clone());
+            dir = folder.clone();
+        }
+        Trigger::Disk { .. } => {
+            let (name, at) = crate::platform::drives()
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| ("Example disk".into(), home.clone()));
+            event.device = Some(name);
+            event.folder = Some(at.clone());
+            event.change = Some("mounted".into());
+            dir = at;
+        }
+        Trigger::LowSpace { folder, .. } => {
+            event.bytes = crate::platform::free_space(folder).map(|(f, _)| f);
+            event.folder = Some(folder.clone());
+            dir = folder.clone();
+        }
+        Trigger::Power { battery } => {
+            let now = battery.or(crate::platform::on_battery()).unwrap_or(false);
+            event.change = Some(if now { "battery" } else { "plugged" }.into());
+        }
+        Trigger::Network { .. } => {
+            event.name = crate::platform::network().filter(|n| !n.is_empty());
+            event.change = Some("joined".into());
+        }
+        Trigger::TransferFailed => {
+            event.paths = vec![device::join(&home, "example.txt")];
+            event.folder = Some(home.clone());
+            event.device = Some(pc.label());
+            event.error = Some("An example: the disk is full.".into());
+        }
+        Trigger::After { script } => {
+            event.after = Some(script.clone());
+        }
+        Trigger::Opened { .. } => {
+            event.paths = vec![device::join(&home, "example.txt")];
+            event.folder = Some(home.clone());
+            event.device = Some(pc.label());
+        }
+        Trigger::Daily { .. }
+        | Trigger::Every { .. }
+        | Trigger::Cron { .. }
+        | Trigger::Start
+        | Trigger::Idle { .. }
+        | Trigger::Wake
+        | Trigger::Indexed
+        | Trigger::Quit => {}
     }
     let on = On {
         dev: pc,
@@ -982,6 +1354,17 @@ pub fn history() -> Vec<Ran> {
 
 /// Runs `rule` for `event` on `on`; logs it.
 fn run_rule(rule: &Rule, on: &On, event: Event, why: String) -> Ran {
+    run_rule_in(rule, on, event, why, &RULE_STOP, RULE_LIMIT)
+}
+
+fn run_rule_in(
+    rule: &Rule,
+    on: &On,
+    event: Event,
+    why: String,
+    stop: &'static AtomicBool,
+    limit: Duration,
+) -> Ran {
     let at = now_secs();
     let extra = Extra {
         event: Some(event),
@@ -993,8 +1376,8 @@ fn run_rule(rule: &Rule, on: &On, event: Event, why: String) -> Ran {
         on,
         extra,
         false,
-        &RULE_STOP,
-        RULE_LIMIT,
+        stop,
+        limit,
     );
     let ran = match r {
         Ok((r, _)) => Ran {
@@ -1029,6 +1412,119 @@ fn now_secs() -> i64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// As the app quits: its `quit` rules, one after another, within QUIT_LIMIT together (the app
+/// waits). A rule whose `--@if` doesn't hold is left out, as it can't wait. What they say is
+/// only logged: the window is going.
+pub fn at_quit(pc: Arc<Device>) {
+    let rules: Vec<Rule> = active()
+        .into_iter()
+        .filter(|r| matches!(r.trigger, Ok(Trigger::Quit)))
+        .collect();
+    let start = Instant::now();
+    for rule in rules {
+        let left = QUIT_LIMIT.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        if !rule.when.iter().all(Condition::holds) {
+            continue;
+        }
+        let event = Event {
+            kind: "quit".into(),
+            rule: rule.on.clone(),
+            device: Some(pc.label()),
+            ..Default::default()
+        };
+        let on = On {
+            dev: pc.clone(),
+            dir: home_dir(),
+            items: vec![],
+            searched: None,
+        };
+        let ran = run_rule_in(&rule, &on, event, "Ferry quit".into(), &QUIT_STOP, left);
+        if let Some(e) = ran.error {
+            eprintln!("Rule {} (at quit): {e}", ran.script);
+        }
+    }
+}
+
+fn home_dir() -> String {
+    dirs::home_dir()
+        .map(|h| crate::platform::app_path(&h))
+        .unwrap_or_else(|| "/".into())
+}
+
+/// The bytes in `dir` and the folders in it, and whether that's all of them: fsd's count where it
+/// has one, else a walk of up to WALK_MAX entries (a part, then).
+fn folder_bytes(pc: &Device, dir: &str) -> Option<(u64, bool)> {
+    #[cfg(feature = "fsd")]
+    if let Some(f) = crate::fsd::folder_size(dir) {
+        // The folders fsd leaves out (`.git`, `node_modules`...) are measured here.
+        let mut bytes = f.bytes;
+        let mut whole = true;
+        for s in &f.skipped {
+            let (b, w) = walk_bytes(pc, &crate::platform::app_path(s));
+            bytes += b;
+            whole &= w;
+        }
+        return Some((bytes, whole));
+    }
+    pc.stat(dir).ok().flatten()?;
+    Some(walk_bytes(pc, dir))
+}
+
+fn walk_bytes(pc: &Device, dir: &str) -> (u64, bool) {
+    let (mut bytes, mut seen, mut todo) = (0u64, 0usize, vec![dir.to_string()]);
+    while let Some(d) = todo.pop() {
+        let Ok(es) = pc.listdir(&d) else {
+            continue;
+        };
+        for e in es {
+            seen += 1;
+            if seen > WALK_MAX {
+                return (bytes, false);
+            }
+            if e.dir {
+                todo.push(e.path);
+            } else {
+                bytes += e.size;
+            }
+        }
+    }
+    (bytes, true)
+}
+
+/// The files in `dir` (and the folders in it) whose names fit `pattern`, not changed for `secs`,
+/// the oldest first: up to NEW_FOLDER_MAX of them, of WALK_MAX entries looked at.
+fn stale_files(pc: &Device, dir: &str, secs: u64, pattern: &str) -> Vec<String> {
+    let before = now_secs().saturating_sub(secs.min(i64::MAX as u64) as i64);
+    let (mut out, mut seen, mut todo) = (vec![], 0usize, vec![dir.to_string()]);
+    'walk: while let Some(d) = todo.pop() {
+        let Ok(es) = pc.listdir(&d) else {
+            continue;
+        };
+        for e in es {
+            seen += 1;
+            if seen > WALK_MAX {
+                break 'walk;
+            }
+            if e.name.starts_with('.') {
+                continue;
+            }
+            if e.dir {
+                todo.push(e.path);
+            } else if e.mtime < before && !unfinished(&e.name) && fits(pattern, &e.name) {
+                out.push((e.mtime, e.path));
+            }
+        }
+    }
+    out.sort();
+    out.into_iter()
+        .take(NEW_FOLDER_MAX)
+        .map(|(_, p)| p)
+        .collect()
 }
 
 /// Before `paths` on `dev` are deleted: the `deleting` rules, as trials. An error says why not to
@@ -1153,12 +1649,98 @@ pub fn rename_for(dev: &Arc<Device>, dir: &str, name: &str, from: &str) -> Optio
     None
 }
 
+/// Everything `entries` (a folder's listing, as `Work::seen` keeps it) holds, as gone from `dir`.
+fn gone_of(dir: &str, entries: &HashMap<String, (u64, i64, bool)>) -> Vec<Gone> {
+    entries
+        .iter()
+        .map(|(name, &(size, mtime, dir_))| Gone {
+            path: device::join(dir, name),
+            size,
+            mtime,
+            dir: dir_,
+        })
+        .collect()
+}
+
+/// Pairs what's gone with what's new, alike (a file of the same size and time, a folder of the
+/// same time), as (old, new) paths: renamed or moved. One of the same name, then one in the same
+/// folder, is taken first. A folder paired takes what was in it, which isn't paired again.
+/// Leaves in `gone` what wasn't paired.
+fn pair_renames(gone: &mut Vec<Gone>, new: &mut Vec<Entry>) -> Vec<(String, String)> {
+    gone.sort_by(|a, b| a.path.len().cmp(&b.path.len()).then(a.path.cmp(&b.path)));
+    let mut pairs: Vec<(String, String)> = vec![];
+    let mut left: Vec<Gone> = vec![];
+    let mut taken = vec![false; new.len()];
+    let mut moved: Vec<(String, String)> = vec![];
+    for g in gone.drain(..) {
+        if moved.iter().any(|(old, _)| under(&g.path, old)) {
+            continue;
+        }
+        let alike = |e: &Entry| e.dir == g.dir && e.mtime == g.mtime && (g.dir || e.size == g.size);
+        let name = device::basename(&g.path);
+        let parent = device::dirname(&g.path);
+        let free: Vec<usize> = (0..new.len())
+            .filter(|&i| {
+                !taken[i]
+                    && alike(&new[i])
+                    && !moved.iter().any(|(_, now)| under(&new[i].path, now))
+            })
+            .collect();
+        let pick = free
+            .iter()
+            .find(|&&i| new[i].name == name)
+            .or_else(|| {
+                free.iter()
+                    .find(|&&i| device::dirname(&new[i].path) == parent)
+            })
+            .or_else(|| free.first())
+            .copied();
+        match pick {
+            Some(i) => {
+                taken[i] = true;
+                if g.dir {
+                    moved.push((g.path.clone(), new[i].path.clone()));
+                }
+                pairs.push((g.path, new[i].path.clone()));
+            }
+            None => left.push(g),
+        }
+    }
+    *gone = left;
+    let mut i = 0;
+    new.retain(|_| {
+        i += 1;
+        !taken[i - 1]
+    });
+    pairs
+}
+
+/// "30 days", "2 hours", "10 minutes": how long `secs` is, roughly.
+fn age_words(secs: u64) -> String {
+    let (n, unit) = match secs {
+        s if s >= 7 * 86_400 && s % (7 * 86_400) == 0 => (s / (7 * 86_400), "week"),
+        s if s >= 86_400 => (s / 86_400, "day"),
+        s if s >= 3600 => (s / 3600, "hour"),
+        s if s >= 60 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 /// What the runner is told.
 enum Input {
     /// These folders of the computer changed; None: any may have.
     Folders(Option<Vec<String>>),
     Device(On),
     Copied(On),
+    /// A copy or move of `on.items` into `to` failed, or skipped some: why.
+    Failed {
+        on: On,
+        to: String,
+        error: String,
+    },
+    /// The preview shows `on.items[0]`.
+    Opened(On),
     Refresh,
 }
 
@@ -1197,6 +1779,18 @@ impl Runner {
         let _ = self.tx.send(Input::Copied(on));
     }
 
+    /// A copy or move of `on.items` (on `on.dev`) into the folder `to` failed or skipped files:
+    /// `error` says why.
+    pub fn failed(&self, on: On, to: String, error: String) {
+        let _ = self.tx.send(Input::Failed { on, to, error });
+    }
+
+    /// The preview shows the file `on.items[0]`: `opened` rules take it once it has stayed there
+    /// OPEN_SETTLE.
+    pub fn opened(&self, on: On) {
+        let _ = self.tx.send(Input::Opened(on));
+    }
+
     /// The rules changed (turned on or off, a script edited): finds them again.
     pub fn refresh(&self) {
         let _ = self.tx.send(Input::Refresh);
@@ -1213,8 +1807,47 @@ struct Waiting {
     changed: bool,
 }
 
+/// A file or folder no longer where it was listed.
+#[derive(Clone, Debug)]
+struct Gone {
+    path: String,
+    size: u64,
+    mtime: i64,
+    dir: bool,
+}
+
 /// A rule by its script and line.
 type Key = (String, String);
+
+/// What the computer was like when last looked at, for the rules about its changes.
+#[derive(Default)]
+struct Looks {
+    /// When each look is next due, by what it's of (a rule's key for one rule's).
+    next: HashMap<String, Instant>,
+    disks: Option<Vec<(String, String)>>,
+    battery: Option<Option<bool>>,
+    network: Option<String>,
+    crawl: Option<u64>,
+    /// Per rule: whether what it's about held at its last look (grown, low-space, idle), so it
+    /// runs as that starts, not each look while it lasts.
+    was: HashMap<Key, bool>,
+}
+
+impl Looks {
+    /// Whether the look `what` is due: it's then next due `every` from now.
+    fn due(&mut self, what: &str, every: Duration) -> bool {
+        let now = Instant::now();
+        if self.next.get(what).is_some_and(|t| *t > now) {
+            return false;
+        }
+        self.next.insert(what.into(), now + every);
+        true
+    }
+}
+
+fn key_text(k: &Key) -> String {
+    format!("{}\n{}", k.0, k.1)
+}
 
 /// The runner's thread.
 struct Work {
@@ -1233,6 +1866,11 @@ struct Work {
     searches: HashMap<Key, (Option<HashSet<String>>, Instant)>,
     /// Schedules are looked at no more than this often.
     next_schedule: Instant,
+    /// Rules' events waiting for their `--@if` to hold: what each runs on, its event and why.
+    held: HashMap<Key, (On, Event, String)>,
+    looks: Looks,
+    /// The file the preview showed last, and since when, for `opened`.
+    opened: Option<(On, Instant)>,
 }
 
 impl Work {
@@ -1247,28 +1885,43 @@ impl Work {
             runs: HashMap::new(),
             searches: HashMap::new(),
             next_schedule: Instant::now(),
+            held: HashMap::new(),
+            looks: Looks::default(),
+            opened: None,
         }
     }
 
     fn run(mut self, rx: Receiver<Input>) {
+        // Read again only once changed: the preview tells of each file the cursor passes.
+        let mut stale = true;
         let _held = loop {
             if let Some(f) = hold_runner() {
                 break f;
             }
-            // Another runs them (fsd's, while the app is closed too): folders and schedules are
-            // its to see, as it lists the same folders. Only the app sees devices connect and
-            // its own copies, so those rules run here meanwhile.
-            match rx.recv_timeout(Duration::from_secs(15)) {
-                Ok(Input::Device(on)) => {
-                    self.rules = refresh();
-                    self.device(on);
+            // Another runs them (fsd's, while the app is closed too): folders, schedules and the
+            // computer are its to see, as it looks at the same ones. Only the app sees devices
+            // connect, its own copies and its preview, so those rules run here meanwhile.
+            let wait = if self.opened.is_some() {
+                Duration::from_millis(500)
+            } else {
+                Duration::from_secs(15)
+            };
+            match rx.recv_timeout(wait) {
+                Ok(Input::Folders(_)) => {}
+                Ok(Input::Refresh) => stale = true,
+                Ok(input) => {
+                    if stale {
+                        self.rules = refresh();
+                        stale = false;
+                    }
+                    self.app_input(input);
                 }
-                Ok(Input::Copied(on)) => {
-                    self.rules = refresh();
-                    self.copied(on);
-                }
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+            self.opened_settled();
+            if !self.held.is_empty() && self.looks.due("held", Duration::from_secs(15)) {
+                self.release_held();
             }
         };
         self.refresh();
@@ -1278,25 +1931,46 @@ impl Work {
             }
         }
         loop {
-            let wait = if self.waiting.is_empty() {
+            let wait = if self.waiting.is_empty() && self.opened.is_none() {
                 Duration::from_secs(15)
             } else {
                 Duration::from_millis(500)
             };
+            let before = SystemTime::now();
             match rx.recv_timeout(wait) {
                 Ok(Input::Folders(dirs)) => self.folders(dirs),
-                Ok(Input::Device(on)) => self.device(on),
-                Ok(Input::Copied(on)) => self.copied(on),
                 Ok(Input::Refresh) => self.refresh(),
+                Ok(input) => self.app_input(input),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
+            // The wait's deadline doesn't count time asleep, but the clock does.
+            if SystemTime::now()
+                .duration_since(before)
+                .is_ok_and(|d| d > wait + SLEPT)
+            {
+                self.woke();
+            }
             self.settled();
+            self.opened_settled();
             if Instant::now() >= self.next_schedule {
                 self.next_schedule = Instant::now() + Duration::from_secs(15);
                 self.schedules();
                 self.searches();
+                self.computer();
+                self.release_held();
             }
+        }
+    }
+
+    /// What only the app tells of.
+    fn app_input(&mut self, input: Input) {
+        match input {
+            Input::Device(on) => self.device(on),
+            Input::Copied(on) => self.copied(on),
+            Input::Failed { on, to, error } => self.failed(on, to, error),
+            Input::Opened(on) => self.opened = Some((on, Instant::now())),
+            Input::Folders(_) | Input::Refresh => {}
         }
     }
 
@@ -1304,20 +1978,14 @@ impl Work {
         self.rules = refresh();
         let keys: HashSet<_> = self.rules.iter().map(Rule::key).collect();
         self.searches.retain(|k, _| keys.contains(k));
+        self.held.retain(|k, _| keys.contains(k));
+        self.looks.was.retain(|k, _| keys.contains(k));
         self.waiting.retain(|_, w| {
             w.rules.retain(|k| keys.contains(k));
             !w.rules.is_empty()
         });
         // A folder rule's folder is known from the start, so only what comes after is new.
-        let folders: Vec<String> = self
-            .rules
-            .iter()
-            .filter_map(|r| match &r.trigger {
-                Ok(Trigger::Files { folder, .. }) => Some(folder.clone()),
-                _ => None,
-            })
-            .collect();
-        for f in folders {
+        for f in self.watched() {
             if !self.seen.contains_key(&f) {
                 self.relist(&f);
             }
@@ -1325,13 +1993,15 @@ impl Work {
     }
 
     /// Lists `dir` again, keeping what's in it: what was new or changed since the last listing
-    /// (all its files changed after `since`, when it wasn't listed before).
-    fn relist(&mut self, dir: &str) -> Vec<(Entry, bool)> {
-        let Ok(es) = self.pc.listdir(dir) else {
-            self.seen.remove(dir);
-            return vec![];
-        };
+    /// (all its files changed after `since`, when it wasn't listed before), and what's gone.
+    fn relist(&mut self, dir: &str) -> (Vec<(Entry, bool)>, Vec<Gone>) {
         let old = self.seen.get(dir);
+        let Ok(es) = self.pc.listdir(dir) else {
+            // The folder itself is gone (or can't be read): so is all it held.
+            let gone = old.map(|o| gone_of(dir, o)).unwrap_or_default();
+            self.seen.remove(dir);
+            return (vec![], gone);
+        };
         let mut out = vec![];
         for e in &es {
             match old.and_then(|o| o.get(&e.name)) {
@@ -1342,6 +2012,18 @@ impl Work {
                 _ => {}
             }
         }
+        let gone: Vec<Gone> = match old {
+            Some(o) => {
+                let now: HashSet<&str> = es.iter().map(|e| e.name.as_str()).collect();
+                let mut g: Vec<Gone> = gone_of(dir, o)
+                    .into_iter()
+                    .filter(|g| !now.contains(device::basename(&g.path)))
+                    .collect();
+                g.sort_by(|a, b| a.path.cmp(&b.path));
+                g
+            }
+            None => vec![],
+        };
         if self.seen.len() >= FOLDERS_KEPT && !self.seen.contains_key(dir) {
             // The folders rules watch stay: one of them dropped would make all its files new.
             let watched: Vec<String> = self.watched();
@@ -1356,45 +2038,78 @@ impl Work {
                 .map(|e| (e.name, (e.size, e.mtime, e.dir)))
                 .collect(),
         );
+        (out, gone)
+    }
+
+    /// What was known in the folder `dir` and the folders in it, now gone with it: forgotten.
+    fn forget_under(&mut self, dir: &str) -> Vec<Gone> {
+        let keys: Vec<String> = self
+            .seen
+            .keys()
+            .filter(|k| under(k, dir) && !dir.is_empty())
+            .cloned()
+            .collect();
+        let mut out = vec![];
+        for k in keys {
+            if let Some(o) = self.seen.remove(&k) {
+                out.extend(gone_of(&k, &o));
+            }
+        }
         out
     }
 
     fn watched(&self) -> Vec<String> {
         self.rules
             .iter()
-            .filter_map(|r| match &r.trigger {
-                Ok(Trigger::Files { folder, .. }) => Some(folder.clone()),
-                _ => None,
-            })
+            .filter_map(|r| r.trigger.as_ref().ok().and_then(Trigger::watches))
+            .map(String::from)
             .collect()
     }
 
     fn folders(&mut self, dirs: Option<Vec<String>>) {
-        let files: Vec<Rule> = self
+        let watching: Vec<Rule> = self
             .rules
             .iter()
-            .filter(|r| matches!(r.trigger, Ok(Trigger::Files { .. })))
+            .filter(|r| r.trigger.as_ref().ok().and_then(Trigger::watches).is_some())
             .cloned()
             .collect();
-        if files.is_empty() {
+        if watching.is_empty() {
             return;
         }
         let dirs = dirs.unwrap_or_else(|| self.seen.keys().cloned().collect());
+        let (mut new, mut gone): (Vec<Entry>, Vec<Gone>) = (vec![], vec![]);
         for dir in dirs {
-            let for_dir: Vec<&Rule> = files
+            let for_dir: Vec<&Rule> = watching
                 .iter()
-                .filter(|r| matches!(&r.trigger, Ok(Trigger::Files { folder, .. }) if under(&dir, folder)))
+                .filter(|r| {
+                    r.trigger
+                        .as_ref()
+                        .ok()
+                        .and_then(Trigger::watches)
+                        .is_some_and(|f| under(&dir, f))
+                })
                 .collect();
             if for_dir.is_empty() {
                 continue;
             }
-            let mut found = self.relist(&dir);
+            let (mut found, lost) = self.relist(&dir);
+            for g in lost.iter().filter(|g| g.dir) {
+                let inside = self.forget_under(&g.path);
+                gone.extend(inside);
+            }
+            gone.extend(lost);
             // A folder moved in brings its files: each is new.
             let mut more = vec![];
             for (e, _) in found.iter().filter(|(e, _)| e.dir) {
                 more.extend(self.tree(&e.path));
             }
             found.extend(more.into_iter().map(|e| (e, false)));
+            new.extend(
+                found
+                    .iter()
+                    .filter(|(_, changed)| !changed)
+                    .map(|(e, _)| e.clone()),
+            );
             for (e, changed) in found
                 .into_iter()
                 .filter(|(e, _)| !e.dir && !unfinished(&e.name))
@@ -1427,6 +2142,97 @@ impl Work {
                     }
                 }
             }
+        }
+        if !gone.is_empty() {
+            self.gone(gone, new);
+        }
+    }
+
+    /// Runs the `renamed` rules on what was gone and new in the same look, alike, and the
+    /// `removed` ones on the rest of what's gone.
+    fn gone(&mut self, mut gone: Vec<Gone>, mut new: Vec<Entry>) {
+        let pairs = pair_renames(&mut gone, &mut new);
+        for rule in self.rules.clone() {
+            match &rule.trigger {
+                Ok(Trigger::Removed { folder, pattern }) => {
+                    let paths: Vec<String> = gone
+                        .iter()
+                        .filter(|g| {
+                            under(&g.path, folder) && fits(pattern, device::basename(&g.path))
+                        })
+                        .map(|g| g.path.clone())
+                        .collect();
+                    if paths.is_empty() {
+                        continue;
+                    }
+                    let why = match paths.len() {
+                        1 => format!("Gone: {}", device::basename(&paths[0])),
+                        n => format!("{n} gone from {}", device::basename(folder)),
+                    };
+                    let event = Event {
+                        paths: paths.clone(),
+                        folder: Some(folder.clone()),
+                        ..self.event(&rule)
+                    };
+                    let on = self.on(folder, vec![]);
+                    self.fire(&rule, Some((on, event)), why);
+                }
+                Ok(Trigger::Renamed { folder, pattern }) => {
+                    let mine: Vec<&(String, String)> = pairs
+                        .iter()
+                        .filter(|(old, now)| {
+                            (under(now, folder) || under(old, folder))
+                                && (fits(pattern, device::basename(now))
+                                    || fits(pattern, device::basename(old)))
+                        })
+                        .collect();
+                    if mine.is_empty() {
+                        continue;
+                    }
+                    let why = match mine.as_slice() {
+                        [(old, now)] => format!(
+                            "Renamed: {} to {}",
+                            device::basename(old),
+                            device::basename(now)
+                        ),
+                        m => format!("{} renamed in {}", m.len(), device::basename(folder)),
+                    };
+                    let event = Event {
+                        paths: mine.iter().map(|(_, n)| n.clone()).collect(),
+                        old: mine.iter().map(|(o, _)| o.clone()).collect(),
+                        folder: Some(folder.clone()),
+                        ..self.event(&rule)
+                    };
+                    let on = self.on(folder, event.paths.clone());
+                    self.fire(&rule, Some((on, event)), why);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A rule's event, before what it's about: its kind and line, and the computer.
+    fn event(&self, rule: &Rule) -> Event {
+        Event {
+            kind: rule
+                .trigger
+                .as_ref()
+                .map(Trigger::kind)
+                .unwrap_or_default()
+                .into(),
+            rule: rule.on.clone(),
+            device: Some(self.pc.label()),
+            ..Default::default()
+        }
+    }
+
+    /// The computer's folder `dir`, with `items` picked, for a rule to run on.
+    fn on(&self, dir: &str, items: Vec<String>) -> On {
+        On {
+            dev: self.pc.clone(),
+            dir: dir.into(),
+            items,
+            searched: None,
         }
     }
 
@@ -1588,6 +2394,431 @@ impl Work {
         }
     }
 
+    fn failed(&mut self, on: On, to: String, error: String) {
+        for rule in self.rules.clone() {
+            if !matches!(rule.trigger, Ok(Trigger::TransferFailed)) {
+                continue;
+            }
+            let event = Event {
+                paths: on.items.clone(),
+                folder: Some(to.clone()),
+                device: Some(on.dev.label()),
+                error: Some(error.clone()),
+                ..self.event(&rule)
+            };
+            let why = format!("Copy to {} failed", device::basename(&to));
+            self.fire(&rule, Some((on.clone(), event)), why);
+        }
+    }
+
+    /// Runs the `opened` rules once the preview has stayed on a file OPEN_SETTLE.
+    fn opened_settled(&mut self) {
+        if !self
+            .opened
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() >= OPEN_SETTLE)
+        {
+            return;
+        }
+        let Some((on, _)) = self.opened.take() else {
+            return;
+        };
+        let Some(path) = on.items.first().cloned() else {
+            return;
+        };
+        let name = device::basename(&path).to_string();
+        for rule in self.rules.clone() {
+            let Ok(Trigger::Opened { pattern }) = &rule.trigger else {
+                continue;
+            };
+            if !fits(pattern, &name) {
+                continue;
+            }
+            let event = Event {
+                paths: vec![path.clone()],
+                folder: Some(device::dirname(&path)),
+                device: Some(on.dev.label()),
+                ..self.event(&rule)
+            };
+            self.fire(&rule, Some((on.clone(), event)), format!("Opened {name}"));
+        }
+    }
+
+    fn woke(&mut self) {
+        for rule in self.rules.clone() {
+            if matches!(rule.trigger, Ok(Trigger::Wake)) {
+                self.fire(&rule, None, "Woke from sleep".into());
+            }
+        }
+    }
+
+    /// The looks at the computer its rules are about, each as often as it's worth.
+    fn computer(&mut self) {
+        let kinds: HashSet<&'static str> = self
+            .rules
+            .iter()
+            .filter_map(|r| r.trigger.as_ref().ok().map(Trigger::kind))
+            .collect();
+        if kinds.contains("disk") && self.looks.due("disk", Duration::from_secs(15)) {
+            self.disks();
+        }
+        if kinds.contains("power") && self.looks.due("power", Duration::from_secs(15)) {
+            self.power();
+        }
+        if kinds.contains("network") && self.looks.due("network", Duration::from_secs(30)) {
+            self.network();
+        }
+        if kinds.contains("idle") {
+            self.idle();
+        }
+        if kinds.contains("indexed") && self.looks.due("indexed", Duration::from_secs(60)) {
+            self.indexed();
+        }
+        for rule in self.rules.clone() {
+            let every = match &rule.trigger {
+                Ok(Trigger::Grown { .. }) => Duration::from_secs(300),
+                Ok(Trigger::LowSpace { .. }) => Duration::from_secs(60),
+                Ok(Trigger::Stale { .. }) => Duration::from_secs(3600),
+                _ => continue,
+            };
+            if !self.looks.due(&key_text(&rule.key()), every) {
+                continue;
+            }
+            match &rule.trigger {
+                Ok(Trigger::Grown { folder, bytes }) => self.grown(&rule, folder, *bytes),
+                Ok(Trigger::LowSpace { folder, free }) => self.low_space(&rule, folder, *free),
+                Ok(Trigger::Stale {
+                    folder,
+                    secs,
+                    pattern,
+                }) => self.stale(&rule, folder, *secs, pattern),
+                _ => {}
+            }
+        }
+    }
+
+    fn disks(&mut self) {
+        let now = crate::platform::drives();
+        let Some(old) = self.looks.disks.replace(now.clone()) else {
+            return;
+        };
+        let mounted = now.iter().filter(|d| !old.iter().any(|o| o.1 == d.1));
+        let ejected = old.iter().filter(|o| !now.iter().any(|d| d.1 == o.1));
+        let changes: Vec<(&str, (String, String))> = mounted
+            .map(|d| ("mounted", d.clone()))
+            .chain(ejected.map(|d| ("ejected", d.clone())))
+            .collect();
+        for (change, (name, at)) in changes {
+            for rule in self.rules.clone() {
+                let Ok(Trigger::Disk { name: pattern }) = &rule.trigger else {
+                    continue;
+                };
+                if !fits(pattern, &name) {
+                    continue;
+                }
+                let event = Event {
+                    device: Some(name.clone()),
+                    folder: Some(at.clone()),
+                    change: Some(change.into()),
+                    ..self.event(&rule)
+                };
+                let dir = if change == "mounted" {
+                    at.clone()
+                } else {
+                    home_dir()
+                };
+                let on = self.on(&dir, vec![]);
+                self.fire(&rule, Some((on, event)), format!("{name} {change}"));
+            }
+        }
+    }
+
+    fn power(&mut self) {
+        let now = crate::platform::on_battery();
+        let was = self.looks.battery.replace(now);
+        let (Some(Some(was)), Some(now)) = (was, now) else {
+            return;
+        };
+        if was == now {
+            return;
+        }
+        for rule in self.rules.clone() {
+            let Ok(Trigger::Power { battery }) = &rule.trigger else {
+                continue;
+            };
+            if battery.is_some_and(|b| b != now) {
+                continue;
+            }
+            let event = Event {
+                change: Some(if now { "battery" } else { "plugged" }.into()),
+                ..self.event(&rule)
+            };
+            let why = if now { "On battery" } else { "Plugged in" };
+            let on = self.on(&home_dir(), vec![]);
+            self.fire(&rule, Some((on, event)), why.into());
+        }
+    }
+
+    fn network(&mut self) {
+        let Some(now) = crate::platform::network() else {
+            return;
+        };
+        let Some(was) = self.looks.network.replace(now.clone()) else {
+            return;
+        };
+        if was == now {
+            return;
+        }
+        let mut changes = vec![];
+        if !was.is_empty() {
+            changes.push(("left", was));
+        }
+        if !now.is_empty() {
+            changes.push(("joined", now));
+        }
+        for (change, name) in changes {
+            for rule in self.rules.clone() {
+                let Ok(Trigger::Network { name: pattern }) = &rule.trigger else {
+                    continue;
+                };
+                if !fits(pattern, &name) {
+                    continue;
+                }
+                let event = Event {
+                    name: Some(name.clone()),
+                    change: Some(change.into()),
+                    ..self.event(&rule)
+                };
+                let why = format!(
+                    "{} {name}",
+                    if change == "left" { "Left" } else { "Joined" }
+                );
+                let on = self.on(&home_dir(), vec![]);
+                self.fire(&rule, Some((on, event)), why);
+            }
+        }
+    }
+
+    fn idle(&mut self) {
+        let Some(idle) = crate::platform::idle_secs() else {
+            return;
+        };
+        for rule in self.rules.clone() {
+            let Ok(Trigger::Idle { secs }) = &rule.trigger else {
+                continue;
+            };
+            let now = idle >= *secs;
+            let was = self.looks.was.insert(rule.key(), now).unwrap_or(false);
+            if now && !was {
+                let why = format!("Not used for {}", age_words(*secs));
+                self.fire(&rule, None, why);
+            }
+        }
+    }
+
+    fn indexed(&mut self) {
+        #[cfg(feature = "fsd")]
+        {
+            let Some(t) = crate::fsd::last_crawl() else {
+                return;
+            };
+            let was = self.looks.crawl.replace(t);
+            if !was.is_some_and(|w| t > w) {
+                return;
+            }
+            for rule in self.rules.clone() {
+                if matches!(rule.trigger, Ok(Trigger::Indexed)) {
+                    self.fire(&rule, None, "Ferry Service finished indexing".into());
+                }
+            }
+        }
+        #[cfg(not(feature = "fsd"))]
+        {
+            // Built without fsd: nothing indexes.
+            self.looks.crawl = None;
+        }
+    }
+
+    fn grown(&mut self, rule: &Rule, folder: &str, limit: u64) {
+        let Some((bytes, whole)) = folder_bytes(&self.pc, folder) else {
+            return;
+        };
+        let over = bytes > limit;
+        // Part of a folder, under the size, doesn't say whether all of it is.
+        if !over && !whole {
+            return;
+        }
+        let key = rule.key();
+        // A rule that ran before ran as it grew: it isn't run again at each start for that.
+        let first = || {
+            read_kept()
+                .rules
+                .iter()
+                .any(|r| r.script == key.0 && r.on == key.1 && r.last.is_some())
+        };
+        let was = match self.looks.was.insert(key.clone(), over) {
+            Some(w) => w,
+            None => first(),
+        };
+        if !over || was {
+            return;
+        }
+        let event = Event {
+            folder: Some(folder.into()),
+            bytes: Some(bytes),
+            ..self.event(rule)
+        };
+        let why = format!(
+            "{} holds {}{}",
+            device::basename(folder),
+            if whole { "" } else { "over " },
+            size_words(bytes)
+        );
+        let on = self.on(folder, vec![]);
+        self.fire(rule, Some((on, event)), why);
+    }
+
+    fn low_space(&mut self, rule: &Rule, folder: &str, free: Free) {
+        let Some((left, total)) = crate::platform::free_space(folder) else {
+            return;
+        };
+        let low = free.under(left, total);
+        let was = self.looks.was.insert(rule.key(), low).unwrap_or(false);
+        if !low || was {
+            return;
+        }
+        let event = Event {
+            folder: Some(folder.into()),
+            bytes: Some(left),
+            ..self.event(rule)
+        };
+        let why = format!("{} free on the disk of {}", size_words(left), folder);
+        let on = self.on(folder, vec![]);
+        self.fire(rule, Some((on, event)), why);
+    }
+
+    /// Hands the files not changed for `secs` to the rule, at most once a day.
+    fn stale(&mut self, rule: &Rule, folder: &str, secs: u64, pattern: &str) {
+        let key = rule.key();
+        let last = read_kept()
+            .rules
+            .iter()
+            .find(|r| r.script == key.0 && r.on == key.1)
+            .and_then(|r| r.last);
+        if last.is_some_and(|l| now_secs() - l < 86_400) {
+            return;
+        }
+        let paths = stale_files(&self.pc, folder, secs, pattern);
+        if paths.is_empty() {
+            return;
+        }
+        let why = format!(
+            "{} not changed for {} in {}",
+            match paths.len() {
+                1 => "1 file".to_string(),
+                n => format!("{n} files"),
+            },
+            age_words(secs),
+            device::basename(folder)
+        );
+        let event = Event {
+            paths: paths.clone(),
+            folder: Some(folder.into()),
+            ..self.event(rule)
+        };
+        let on = self.on(folder, paths);
+        self.fire(rule, Some((on, event)), why);
+    }
+
+    /// Runs the rules held whose `--@if` holds now.
+    fn release_held(&mut self) {
+        let keys: Vec<Key> = self.held.keys().cloned().collect();
+        for k in keys {
+            let Some(rule) = self.rules.iter().find(|r| r.key() == k).cloned() else {
+                self.held.remove(&k);
+                continue;
+            };
+            if !rule.when.iter().all(Condition::holds) {
+                continue;
+            }
+            if let Some((on, event, why)) = self.held.remove(&k) {
+                self.fire(&rule, Some((on, event)), why);
+            }
+        }
+    }
+
+    /// Keeps `rule`'s event until its `--@if` holds: one event a rule, with the files of every
+    /// one held.
+    fn hold(&mut self, rule: &Rule, with: Option<(On, Event)>, why: String) {
+        let (on, event) = with.unwrap_or_else(|| self.plain(rule));
+        match self.held.get_mut(&rule.key()) {
+            Some((o, e, w)) => {
+                for (i, p) in event.paths.iter().enumerate() {
+                    if e.paths.contains(p) {
+                        continue;
+                    }
+                    e.paths.push(p.clone());
+                    if let Some(old) = event.old.get(i) {
+                        e.old.push(old.clone());
+                    }
+                    if !o.items.contains(p) {
+                        o.items.push(p.clone());
+                    }
+                }
+                *w = why;
+            }
+            None => {
+                self.held.insert(rule.key(), (on, event, why));
+            }
+        }
+    }
+
+    /// The event of a rule that's about no files: a schedule's, the computer's.
+    fn plain(&self, rule: &Rule) -> (On, Event) {
+        (self.on(&home_dir(), vec![]), self.event(rule))
+    }
+
+    /// The `after` rules of `done`'s script, which ran on `on` for `event`.
+    fn after(
+        &mut self,
+        done: &Rule,
+        on: &On,
+        event: &Event,
+        error: Option<String>,
+        mut chain: Vec<Key>,
+    ) {
+        chain.push(done.key());
+        if chain.len() > AFTER_DEEP {
+            return;
+        }
+        let name = done.script.full_name();
+        for rule in self.rules.clone() {
+            let Ok(Trigger::After { script }) = &rule.trigger else {
+                continue;
+            };
+            if !(fits(script, &name) || fits(script, &done.script.name))
+                || chain.contains(&rule.key())
+            {
+                continue;
+            }
+            let ev = Event {
+                paths: event.paths.clone(),
+                old: event.old.clone(),
+                folder: event.folder.clone(),
+                device: event.device.clone(),
+                after: Some(name.clone()),
+                error: error.clone(),
+                ..self.event(&rule)
+            };
+            self.fire_in(
+                &rule,
+                Some((on.clone(), ev)),
+                format!("After {name}"),
+                chain.clone(),
+            );
+        }
+    }
+
     fn schedules(&mut self) {
         let kept = read_kept();
         let now = chrono::Local::now();
@@ -1675,15 +2906,30 @@ impl Work {
         }
     }
 
-    /// Runs `rule`, unless it ran PER_HOUR times in the last hour; then lists the folders it may
-    /// have changed again, so its own files don't start rules.
+    /// Runs `rule`, unless it ran PER_HOUR times in the last hour (or waits for its `--@if`);
+    /// then lists the folders it may have changed again, so its own files don't start rules.
     fn fire(&mut self, rule: &Rule, with: Option<(On, Event)>, why: String) {
-        let hour = Duration::from_secs(3600);
-        let (runs, told) = self.runs.entry(rule.key()).or_default();
-        while runs.front().is_some_and(|t| t.elapsed() > hour) {
-            runs.pop_front();
+        self.fire_in(rule, with, why, vec![]);
+    }
+
+    /// As `fire`, for a rule started by the runs in `chain` (`after`): those count against the
+    /// first one's hourly runs too, so a chain is held as one rule would be.
+    fn fire_in(&mut self, rule: &Rule, with: Option<(On, Event)>, why: String, chain: Vec<Key>) {
+        if !rule.when.iter().all(Condition::holds) {
+            self.hold(rule, with, why);
+            return;
         }
-        if runs.len() >= PER_HOUR {
+        let hour = Duration::from_secs(3600);
+        let mut counted = vec![rule.key()];
+        counted.extend(chain.first().cloned());
+        for k in &counted {
+            let (runs, told) = self.runs.entry(k.clone()).or_default();
+            while runs.front().is_some_and(|t| t.elapsed() > hour) {
+                runs.pop_front();
+            }
+            if runs.len() < PER_HOUR {
+                continue;
+            }
             if !*told {
                 *told = true;
                 let ran = Ran {
@@ -1701,32 +2947,13 @@ impl Work {
             }
             return;
         }
-        runs.push_back(Instant::now());
-        *told = false;
-        let (on, event) = with.unwrap_or_else(|| {
-            let home = dirs::home_dir()
-                .map(|h| crate::platform::app_path(&h))
-                .unwrap_or_else(|| "/".into());
-            let event = Event {
-                kind: rule
-                    .trigger
-                    .as_ref()
-                    .map(Trigger::kind)
-                    .unwrap_or_default()
-                    .into(),
-                rule: rule.on.clone(),
-                device: Some(self.pc.label()),
-                ..Default::default()
-            };
-            let on = On {
-                dev: self.pc.clone(),
-                dir: home,
-                items: vec![],
-                searched: None,
-            };
-            (on, event)
-        });
-        let ran = run_rule(rule, &on, event, why);
+        for k in &counted {
+            let (runs, told) = self.runs.entry(k.clone()).or_default();
+            runs.push_back(Instant::now());
+            *told = false;
+        }
+        let (on, event) = with.unwrap_or_else(|| self.plain(rule));
+        let ran = run_rule(rule, &on, event.clone(), why);
         if ran.changed > 0 {
             self.since = now_secs() + 1;
             let dirs: Vec<String> = self.seen.keys().cloned().collect();
@@ -1734,7 +2961,9 @@ impl Work {
                 self.relist(&d);
             }
         }
+        let error = ran.error.clone();
         (self.told)(ran);
+        self.after(rule, &on, &event, error, chain);
     }
 }
 
@@ -1889,6 +3118,7 @@ mod tests {
             root: String::new(),
             menu: h.menu,
             on: vec![],
+            when: vec![],
             column: None,
         };
         assert!(s.fits(&[("A.CBZ".into(), false), ("d".into(), true)]));
@@ -2006,12 +3236,14 @@ print(pcall(ferry.ask, "?"))
                 root: app.clone(),
                 menu: vec![],
                 on: vec![],
+                when: vec![],
                 column: None,
             },
             on: format!("added {app}/in *.pdf"),
             trigger: Trigger::parse(&format!(r#"added "{app}/in" *.pdf"#)),
             enabled: true,
             status: Status::Tried,
+            when: vec![],
         };
         let ran = Arc::new(Mutex::new(vec![]));
         let r2 = ran.clone();
@@ -2035,6 +3267,299 @@ print(pcall(ferry.ask, "?"))
         // fsd tells of the file the rule made: it's known already.
         w.folders(Some(vec![inside]));
         assert!(w.waiting.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn rule_of(script: &std::path::Path, app: &str, line: &str) -> Rule {
+        Rule {
+            script: ScriptInfo {
+                name: script.file_stem().unwrap().to_string_lossy().into(),
+                path: crate::platform::app_path(script),
+                about: String::new(),
+                folder: String::new(),
+                root: app.into(),
+                menu: vec![],
+                on: vec![],
+                when: vec![],
+                column: None,
+            },
+            on: line.into(),
+            trigger: Trigger::parse(line),
+            enabled: true,
+            status: Status::Tried,
+            when: vec![],
+        }
+    }
+
+    #[test]
+    fn new_lines_say_their_triggers() {
+        let home = crate::platform::app_path(&dirs::home_dir().unwrap());
+        let ok = |l: &str| Trigger::parse(l).unwrap();
+        assert_eq!(
+            ok(r#"removed "~/Docs" *.pdf"#),
+            Trigger::Removed {
+                folder: format!("{home}/Docs"),
+                pattern: "*.pdf".into()
+            }
+        );
+        assert_eq!(
+            ok("grown ~/Downloads 20GB"),
+            Trigger::Grown {
+                folder: format!("{home}/Downloads"),
+                bytes: 20_000_000_000
+            }
+        );
+        assert_eq!(
+            ok("grown ~ 1.5GiB"),
+            Trigger::Grown {
+                folder: home.clone(),
+                bytes: 3 << 29
+            }
+        );
+        assert_eq!(
+            ok("stale ~/Downloads 30d *.dmg"),
+            Trigger::Stale {
+                folder: format!("{home}/Downloads"),
+                secs: 30 * 86_400,
+                pattern: "*.dmg".into()
+            }
+        );
+        assert_eq!(
+            ok("low-space 10%"),
+            Trigger::LowSpace {
+                folder: home.clone(),
+                free: Free::Percent(10)
+            }
+        );
+        assert_eq!(
+            ok("low-space / 20GB"),
+            Trigger::LowSpace {
+                folder: "/".into(),
+                free: Free::Bytes(20_000_000_000)
+            }
+        );
+        assert_eq!(ok("idle 10m"), Trigger::Idle { secs: 600 });
+        assert_eq!(
+            ok("power battery"),
+            Trigger::Power {
+                battery: Some(true)
+            }
+        );
+        assert_eq!(ok("power"), Trigger::Power { battery: None });
+        assert_eq!(ok("disk").kind(), "disk");
+        assert_eq!(ok("network Home*").kind(), "network");
+        assert_eq!(
+            ok(r#"after "tidy up""#),
+            Trigger::After {
+                script: "tidy up".into()
+            }
+        );
+        for (l, k) in [
+            ("wake", "wake"),
+            ("transfer-failed", "transfer-failed"),
+            ("indexed", "indexed"),
+            ("quit", "quit"),
+            ("opened *.epub", "opened"),
+            ("renamed ~", "renamed"),
+        ] {
+            assert_eq!(ok(l).kind(), k);
+        }
+        for bad in [
+            "grown ~/Downloads",
+            "grown ~ lots",
+            "low-space 0%",
+            "low-space ~ 100%",
+            "stale ~ 30x",
+            "idle",
+            "power soon",
+            "after",
+            "removed",
+        ] {
+            assert!(Trigger::parse(bad).is_err(), "{bad}");
+        }
+        assert!(Free::Percent(10).under(5, 100));
+        assert!(!Free::Percent(10).under(10, 100));
+        assert!(Free::Bytes(1000).under(999, 1 << 40));
+        assert_eq!(size_words(21_300_000_000), "21.3 GB");
+        assert_eq!(age_words(30 * 86_400), "30 days");
+        assert_eq!(age_words(600), "10 minutes");
+        assert_eq!(age_words(14 * 86_400), "2 weeks");
+    }
+
+    #[test]
+    fn if_lines_say_what_a_rule_waits_for() {
+        assert_eq!(Condition::parse("power"), Ok(Condition::Power));
+        assert_eq!(
+            Condition::parse("idle 5m"),
+            Ok(Condition::Idle { secs: 300 })
+        );
+        assert!(Condition::parse("idle").is_err());
+        assert!(Condition::parse("raining").is_err());
+        // Nobody can be idle for no time at all, plugged in or not: it holds.
+        assert!(Condition::Idle { secs: 0 }.holds());
+    }
+
+    fn entry(path: &str, dir: bool, size: u64, mtime: i64) -> Entry {
+        Entry {
+            name: device::basename(path).into(),
+            path: path.into(),
+            dir,
+            size,
+            mtime,
+            hidden: false,
+        }
+    }
+
+    fn gone(path: &str, dir: bool, size: u64, mtime: i64) -> Gone {
+        Gone {
+            path: path.into(),
+            size,
+            mtime,
+            dir,
+        }
+    }
+
+    #[test]
+    fn renames_are_paired_by_size_and_time() {
+        let mut g = vec![
+            gone("/a/x.txt", false, 5, 100),
+            gone("/a/y.txt", false, 5, 100),
+            gone("/a/lost.txt", false, 9, 100),
+            gone("/a/sub", true, 0, 50),
+            gone("/a/sub/in.txt", false, 3, 40),
+        ];
+        let mut n = vec![
+            entry("/b/y.txt", false, 5, 100),
+            entry("/a/x2.txt", false, 5, 100),
+            entry("/a/other", true, 0, 50),
+            entry("/a/other/in.txt", false, 3, 40),
+            entry("/a/fresh.txt", false, 1, 200),
+        ];
+        let mut pairs = pair_renames(&mut g, &mut n);
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            [
+                ("/a/sub".to_string(), "/a/other".to_string()),
+                ("/a/x.txt".into(), "/a/x2.txt".into()),
+                ("/a/y.txt".into(), "/b/y.txt".into()),
+            ]
+        );
+        // What was in the folder moved with it; what had no match is gone, or new.
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].path, "/a/lost.txt");
+        let left: Vec<&str> = n.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(left, ["/a/other/in.txt", "/a/fresh.txt"]);
+    }
+
+    #[test]
+    fn folder_rules_see_files_go_and_renamed() {
+        let (dir, app) = scratch("gone");
+        let watched = dir.join("in");
+        std::fs::create_dir_all(&watched).unwrap();
+        for n in ["a.txt", "b.txt", "c.pdf"] {
+            std::fs::write(watched.join(n), n).unwrap();
+        }
+        let script = dir.join("told.lua");
+        std::fs::write(
+            &script,
+            "for i, p in ipairs(ferry.event.paths) do\n  \
+               print(ferry.event.kind .. ' ' .. ferry.basename(p) .. ' ' .. \
+                 (ferry.event.old[i] and ferry.basename(ferry.event.old[i]) or '-'))\n\
+             end\n",
+        )
+        .unwrap();
+        let ran = Arc::new(Mutex::new(vec![]));
+        let r2 = ran.clone();
+        let mut w = Work::new(pc(), Box::new(move |r: Ran| r2.lock().unwrap().push(r)));
+        w.rules = vec![
+            rule_of(&script, &app, &format!(r#"removed "{app}/in" *.txt"#)),
+            rule_of(&script, &app, &format!(r#"renamed "{app}/in""#)),
+        ];
+        let inside = format!("{app}/in");
+        w.relist(&inside);
+        std::fs::rename(watched.join("a.txt"), watched.join("a2.txt")).unwrap();
+        std::fs::remove_file(watched.join("b.txt")).unwrap();
+        std::fs::remove_file(watched.join("c.pdf")).unwrap();
+        w.folders(Some(vec![inside]));
+        let ran = ran.lock().unwrap();
+        let said: Vec<String> = ran.iter().flat_map(|r| r.output.clone()).collect();
+        assert_eq!(said, ["removed b.txt -", "renamed a2.txt a.txt"], "{ran:?}");
+        drop(ran);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn after_rules_follow_a_run_but_never_round() {
+        let (dir, app) = scratch("after");
+        let first = dir.join("first.lua");
+        let then = dir.join("then.lua");
+        std::fs::write(&first, "print('first ' .. (ferry.event.after or '-'))\n").unwrap();
+        std::fs::write(&then, "print('then ' .. ferry.event.after)\n").unwrap();
+        let ran = Arc::new(Mutex::new(vec![]));
+        let r2 = ran.clone();
+        let mut w = Work::new(pc(), Box::new(move |r: Ran| r2.lock().unwrap().push(r)));
+        // Each follows the other: one round, then it stops.
+        let start = rule_of(&first, &app, "start");
+        w.rules = vec![
+            start.clone(),
+            rule_of(&then, &app, "after first"),
+            rule_of(&first, &app, "after then"),
+        ];
+        w.fire(&start, None, "test".into());
+        let said: Vec<String> = ran
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.output.clone())
+            .collect();
+        assert_eq!(said, ["first -", "then first", "first then"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_held_rule_keeps_its_files_until_it_may_run() {
+        let (dir, app) = scratch("held");
+        let script = dir.join("held.lua");
+        std::fs::write(&script, "print(#ferry.event.paths)\n").unwrap();
+        let ran = Arc::new(Mutex::new(vec![]));
+        let r2 = ran.clone();
+        let mut w = Work::new(pc(), Box::new(move |r: Ran| r2.lock().unwrap().push(r)));
+        let mut rule = rule_of(&script, &app, "transfer-failed");
+        // Idle for a century: never, so it's held.
+        rule.when = vec![Condition::Idle {
+            secs: 3_000_000_000,
+        }];
+        w.rules = vec![rule.clone()];
+        let on = |p: &str| On {
+            dev: pc(),
+            dir: app.clone(),
+            items: vec![p.into()],
+            searched: None,
+        };
+        w.failed(on("/x/1"), app.clone(), "full".into());
+        w.failed(on("/x/2"), app.clone(), "full".into());
+        w.failed(on("/x/1"), app.clone(), "full".into());
+        let platform_says = crate::platform::idle_secs().is_some();
+        if platform_says {
+            assert!(ran.lock().unwrap().is_empty());
+            let (o, e, _) = &w.held[&rule.key()];
+            assert_eq!(e.paths, ["/x/1", "/x/2"]);
+            assert_eq!(o.items, ["/x/1", "/x/2"]);
+            // It may run now: it runs once, with them all.
+            w.rules[0].when.clear();
+            w.release_held();
+            assert!(w.held.is_empty());
+        }
+        let said: Vec<String> = ran
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.output.clone())
+            .collect();
+        if platform_says {
+            assert_eq!(said, ["2"]);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }
