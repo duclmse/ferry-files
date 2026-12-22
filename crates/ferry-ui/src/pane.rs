@@ -49,7 +49,7 @@ mod view;
 mod words;
 
 use self::columns::*;
-pub use self::drag::{folder_dragging, Dragged, FolderDrag};
+pub use self::drag::{cancel_drag, folder_dragging, Dragged, FolderDrag};
 #[cfg(test)]
 pub use self::helpers::typed_match;
 use self::helpers::*;

@@ -132,6 +132,21 @@ pub fn folder_dragging(cx: &App) -> bool {
     cx.has_active_drag() && cx.try_global::<FolderDrag>().is_some_and(|g| g.0)
 }
 
+/// Esc while something is dragged: the drag ends where it is, dropping nothing. A size being
+/// dragged (an edge) stays as it was dragged to, as when let go. True when there was one.
+pub fn cancel_drag(e: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if e.keystroke.key != "escape" || !cx.has_active_drag() {
+        return false;
+    }
+    cx.stop_active_drag(window);
+    cx.set_global(FolderDrag(false));
+    crate::drag_out::ended(cx);
+    window.dispatch_action(Box::new(crate::split::Remember), cx);
+    cx.stop_propagation();
+    window.refresh();
+    true
+}
+
 /// The dragged items' view, marking whether they are folders, all of them.
 pub(in crate::pane) fn start_drag(
     d: &Dragged,

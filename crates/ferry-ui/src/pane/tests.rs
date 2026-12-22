@@ -1264,3 +1264,83 @@ fn a_script_is_in_its_folder_and_those_around_it() {
     assert!(!in_folder("comic", &open(&["comics"])));
     assert!(!in_folder("comics", &open(&["comics", "old"])));
 }
+
+/// Esc during a drag ends it: let go over a folder afterwards, nothing is dropped.
+#[gpui::test]
+fn esc_cancels_a_drag(cx: &mut gpui::TestAppContext) {
+    use gpui::{div, prelude::*, Context, Window};
+    struct Host(gpui::Entity<super::Pane>);
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .capture_key_down(|e, window, cx| {
+                    super::cancel_drag(e, window, cx);
+                })
+                .child(self.0.clone())
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("ferry-drag-esc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Aa/Bb")).unwrap();
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let pane = cx.new(|cx| {
+            let mut p = super::Pane::new(Default::default(), format!("{top}/Aa/Bb"), cx);
+            p.view = super::View::List;
+            p.preview_on = false;
+            p
+        });
+        Host(pane)
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    cx.executor().allow_parking();
+    let got = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = got.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| {
+            if matches!(ev, super::PaneEvent::Drop { .. }) {
+                seen.set(true);
+            }
+        })
+    });
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(600.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    draw(cx);
+    let name = dir.file_name().unwrap().to_string_lossy().to_string();
+    let to: &'static str = Box::leak(format!("crumb-{name}").into_boxed_str());
+    let from = cx.debug_bounds("crumb-Bb").unwrap().center();
+    let into = cx.debug_bounds(to).unwrap().center();
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        from + gpui::point(gpui::px(-30.), gpui::px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+    assert!(cx.update(|_, cx| cx.has_active_drag()));
+    // The pane has the keyboard, as it does once clicked.
+    pane.update_in(cx, |p, window, cx| p.focus(window, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_move(into, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    cx.simulate_mouse_up(into, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx);
+    assert!(!got.get(), "nothing dropped");
+    let _ = std::fs::remove_dir_all(&dir);
+}

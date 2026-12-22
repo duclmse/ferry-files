@@ -1151,6 +1151,10 @@ impl Render for Ferry {
                 }),
             )
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, cx| this.remember(cx)))
+            // Esc ends a drag, dropping nothing, wherever the focus is.
+            .capture_key_down(|e, window, cx| {
+                crate::pane::cancel_drag(e, window, cx);
+            })
             // A drag let go anywhere, over its edge or not, keeps the sizes it left.
             .capture_any_mouse_up(|_, window, cx| {
                 cx.set_global(crate::pane::FolderDrag(false));
