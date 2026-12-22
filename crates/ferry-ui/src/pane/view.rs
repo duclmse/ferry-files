@@ -456,6 +456,13 @@ impl Pane {
         if self.view == view {
             return;
         }
+        // A text file the preview showed is the Editor's to show, in its preview tab.
+        let previewed = (view == View::Code && self.preview_on && self.selected.len() == 1)
+            .then(|| self.chosen().into_iter().next())
+            .flatten()
+            .filter(|e| {
+                !e.dir && Self::edits_as_text(&e.name) && e.size <= crate::file_editor::TEXT_MAX
+            });
         self.view = view;
         self.focus_next = true;
         if self.view == View::Columns && self.found.is_none() {
@@ -468,6 +475,9 @@ impl Pane {
             self.close_zip();
             self.drop_next_col();
             self.rearrange();
+        }
+        if let Some(e) = previewed {
+            self.preview_text(e.path, cx);
         }
         cx.emit(PaneEvent::Moved);
         cx.notify();

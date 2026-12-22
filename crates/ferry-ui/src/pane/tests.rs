@@ -280,6 +280,55 @@ fn the_status_bar_fits_the_pane(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A text file the preview shows is in the Editor's preview tab when the Editor is picked; a
+/// picture isn't, nor is a file with the preview closed.
+#[gpui::test]
+fn the_editor_shows_the_text_file_previewed(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-editor-previewed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(dir.join("b.png"), "not a picture").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    pane.update(cx, |p, cx| p.load(cx));
+    cx.run_until_parked();
+    let pick = |name: &str, preview: bool, cx: &mut gpui::VisualTestContext| {
+        pane.update(cx, |p, cx| {
+            p.set_view(super::View::List, cx);
+            p.preview_on = preview;
+            p.selected = p
+                .entries
+                .iter()
+                .position(|e| e.name == name)
+                .into_iter()
+                .collect();
+            assert_eq!(p.selected.len(), 1);
+            p.set_view(super::View::Code, cx);
+        });
+        cx.run_until_parked();
+        pane.read_with(cx, |p, cx| p.doc().map(|d| d.read(cx).path().to_string()))
+    };
+    assert_eq!(pick("a.rs", false, cx), None);
+    assert_eq!(pick("b.png", true, cx), None);
+    assert_eq!(pick("a.rs", true, cx), Some(format!("{path}/a.rs")));
+    // In the preview tab, as a file clicked in the tree is.
+    assert!(pane.read_with(cx, |p, _| p.loose.is_some()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A folder among a search's results opens in the Search tab, and Back goes to the search; the
 /// files are covered while the preview fills the pane.
 #[gpui::test]
