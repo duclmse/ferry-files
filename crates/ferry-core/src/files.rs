@@ -3,6 +3,7 @@
 
 pub mod find;
 pub mod pack;
+pub mod picture;
 
 use crate::device::{self, Device};
 

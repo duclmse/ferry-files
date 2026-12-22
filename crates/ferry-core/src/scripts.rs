@@ -3,7 +3,10 @@
 //! Settings > Scripts. A UI runs `run_file` off its own thread, shows what `tick` gets, and puts
 //! a script's questions to the user through an `asker`, sending the answers to `answer`.
 //!
-//! A script sees only what `ferry` gives it: no `io`, `os` or `require`, so every change it makes
+//! Scripts in folders inside the scripts folder show in Run script as submenus, one a folder.
+//! A script takes code kept in other files with `require` (`scripts/modules.rs`).
+//!
+//! A script sees only what `ferry` gives it: no `io`, `os` or `package`, so every change it makes
 //! goes through `Device::write`, `Device::remove` and the rest, and is checked and backed up like
 //! any other. A database it opens to change goes through the Databases view's session, backed up
 //! first (`scripts/db.rs`). A book is changed in memory, and written when the script saves it
@@ -21,10 +24,12 @@ mod config;
 mod db;
 mod epub;
 mod files;
+mod modules;
 mod search;
 #[cfg(test)]
 mod tests;
 mod trial;
+mod zipping;
 
 use api::*;
 use files::*;
@@ -117,7 +122,31 @@ pub struct ScriptInfo {
     pub path: String,
     /// Its first comment line.
     pub about: String,
+    /// The folders it's in inside the scripts folder (or the place it was found in), with `/`:
+    /// "" when it's in that folder itself, "comics/old" two folders in. Run script shows each
+    /// folder as a submenu.
+    pub folder: String,
+    /// The scripts folder or place it was found in, as an app path: `require` looks for modules
+    /// up to there.
+    pub root: String,
 }
+
+impl ScriptInfo {
+    /// Its name with the folders it's in, for a list of every script: "comics/convert".
+    pub fn full_name(&self) -> String {
+        if self.folder.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.folder, self.name)
+        }
+    }
+}
+
+/// How many folders deep scripts are looked for in a scripts folder.
+const FOLDERS_DEEP: usize = 8;
+/// Most folders looked in for scripts in one scripts folder or place, so one with a big tree in
+/// it doesn't hold the menu up.
+const FOLDERS_MAX: usize = 1000;
 
 /// The first `--` comment of a script, if it starts with one.
 fn about(src: &str) -> String {
@@ -128,8 +157,8 @@ fn about(src: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The script at `path`, when it's a .lua file.
-fn info(path: &std::path::Path) -> Option<ScriptInfo> {
+/// The script at `path`, when it's a .lua file: `folder` and `root` say where it was found.
+fn info(path: &std::path::Path, folder: &str, root: &std::path::Path) -> Option<ScriptInfo> {
     let name = path.file_name()?.to_string_lossy().into_owned();
     let stem = name.strip_suffix(".lua")?.to_string();
     if !path.is_file() {
@@ -140,11 +169,54 @@ fn info(path: &std::path::Path) -> Option<ScriptInfo> {
         name: stem,
         path: crate::platform::app_path(path),
         about: about(&text),
+        folder: folder.to_string(),
+        root: crate::platform::app_path(root),
     })
 }
 
+/// The scripts in folder `at` and the folders in it, `folder` being where `at` is in `root`. A
+/// folder called `lib` holds modules for `require`, not scripts; hidden ones (".git") are left
+/// out too. `left` counts down the folders that may still be looked in.
+fn scripts_in(
+    at: &std::path::Path,
+    folder: &str,
+    root: &std::path::Path,
+    left: &mut usize,
+    out: &mut Vec<ScriptInfo>,
+) {
+    if *left == 0 {
+        return;
+    }
+    *left -= 1;
+    let mut subs = vec![];
+    for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = e.path();
+        if path.is_dir() {
+            let deep = folder.split('/').filter(|p| !p.is_empty()).count();
+            if !name.eq_ignore_ascii_case("lib") && deep < FOLDERS_DEEP {
+                subs.push((path, name));
+            }
+        } else {
+            out.extend(info(&path, folder, root));
+        }
+    }
+    for (path, name) in subs {
+        let inner = if folder.is_empty() {
+            name
+        } else {
+            format!("{folder}/{name}")
+        };
+        scripts_in(&path, &inner, root, left, out);
+    }
+}
+
 /// The scripts in the scripts folder (`folder`, or the app's), then in `places` (app paths of .lua files, and of folders
-/// whose .lua files are taken), each once, by name.
+/// whose .lua files are taken), each once, by folder then name. Scripts in folders inside a
+/// folder are taken too, each with the folders it's in.
 pub fn list(places: &[String], folder: Option<&str>) -> Result<Vec<ScriptInfo>, String> {
     {
         let mut found: Vec<ScriptInfo> = vec![];
@@ -152,23 +224,19 @@ pub fn list(places: &[String], folder: Option<&str>) -> Result<Vec<ScriptInfo>, 
             .chain(places.iter().map(|p| crate::platform::native(p)));
         for at in folders {
             if at.is_dir() {
-                found.extend(
-                    std::fs::read_dir(&at)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .filter_map(|e| info(&e.path())),
-                );
-            } else {
-                found.extend(info(&at));
+                let mut left = FOLDERS_MAX;
+                scripts_in(&at, "", &at, &mut left, &mut found);
+            } else if let Some(root) = at.parent() {
+                found.extend(info(&at, "", root));
             }
         }
         let mut seen = HashSet::new();
         found.retain(|s| seen.insert(s.path.clone()));
         found.sort_by(|a, b| {
-            a.name
+            a.folder
                 .to_lowercase()
-                .cmp(&b.name.to_lowercase())
+                .cmp(&b.folder.to_lowercase())
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.path.cmp(&b.path))
         });
         Ok(found)
@@ -301,16 +369,19 @@ pub fn asker(put: impl Fn(Question) + Send + Sync + 'static) -> Asker {
 const TICK: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Runs the script at `script` (an app path of a .lua file on this computer) on `on`. With `trial`, nothing is changed: each change it would make is a line
-/// of its output instead. `tick` gets what it prints while it runs. Slow: on a thread of its own.
+/// of its output instead. `tick` gets what it prints while it runs. `root` is the scripts folder
+/// it was found in (its `ScriptInfo::root`): `require` looks for modules up to there; None, in
+/// the script's own folder only. Slow: on a thread of its own.
 pub fn run_file(
     on: &On,
     script: &str,
+    root: Option<&str>,
     trial: bool,
     tick: &(dyn Fn(ScriptProgress) + Sync),
     ask: Asker,
 ) -> Result<ScriptReport, String> {
     let path = crate::platform::native(script);
-    let Some(s) = info(&path) else {
+    let Some(s) = path.parent().and_then(|p| info(&path, "", p)) else {
         return Err(format!(
             "{} isn't a Lua script (a .lua file) any more.",
             path.display()
@@ -323,7 +394,9 @@ pub fn run_file(
         return Err("A script is already running. Stop it first.".into());
     }
     STOP.store(false, Ordering::SeqCst);
-    let r = run(on, &name, &code, &STOP, trial, tick, ask);
+    let root = root.map(crate::platform::native);
+    let modules = modules::Modules::of(&path, root.as_deref());
+    let r = run(on, &name, &code, modules, &STOP, trial, tick, ask);
     RUNNING.store(false, Ordering::SeqCst);
     Ok(r)
 }
@@ -366,6 +439,7 @@ fn run(
     on: &On,
     name: &str,
     code: &str,
+    modules: Option<modules::Modules>,
     stop: &'static AtomicBool,
     trial: bool,
     tick: &(dyn Fn(ScriptProgress) + Sync),
@@ -392,7 +466,9 @@ fn run(
                 }
             }
         });
-        let r = lua_run(on, name, code, stop, trial, &output, &changed, ask, &shows);
+        let r = lua_run(
+            on, name, code, modules, stop, trial, &output, &changed, ask, &shows,
+        );
         done.store(true, Ordering::Relaxed);
         r
     });
@@ -411,6 +487,7 @@ fn lua_run(
     on: &On,
     name: &str,
     code: &str,
+    modules: Option<modules::Modules>,
     stop: &'static AtomicBool,
     trial: bool,
     output: &Arc<Out>,
@@ -456,6 +533,12 @@ fn lua_run(
             pretend: pretend.clone(),
             opened: Mutex::default(),
         });
+        let zips = Arc::new(zipping::Ctx {
+            dev: dev.clone(),
+            changed: changed.clone(),
+            pretend: pretend.clone(),
+            opened: Mutex::default(),
+        });
         let ferry = api(
             &lua,
             on,
@@ -465,10 +548,12 @@ fn lua_run(
             ask,
             dbs.clone(),
             books.clone(),
+            zips.clone(),
             shows,
         )?;
         let g = lua.globals();
         g.set("ferry", ferry)?;
+        modules::install(&lua, modules)?;
         let out = output.clone();
         g.set(
             "print",
@@ -479,7 +564,10 @@ fn lua_run(
         )?;
         // "@": named as a file, so errors say "name.lua:3:".
         let ran = lua.load(code).set_name(format!("@{name}.lua")).exec();
-        for line in epub::unsaved(&books) {
+        for line in epub::unsaved(&books)
+            .into_iter()
+            .chain(zipping::unclosed(&zips))
+        {
             output.push(line);
         }
         // Databases changed on a phone or server go back, whether or not the script finished:

@@ -44,6 +44,8 @@ enum Msg {
 pub struct ScriptRun {
     on: RunOn,
     path: String,
+    /// The scripts folder it was found in, where `require` looks for modules up to.
+    root: Option<String>,
     name: String,
     trial: bool,
     changed: u32,
@@ -82,8 +84,13 @@ impl ScriptRun {
     /// Runs the script `path` on `on` (with `trial`, only saying what it would do).
     pub fn start(on: RunOn, path: String, trial: bool, cx: &mut Context<Self>) -> Self {
         let log = cx.new(Editor::log_box);
+        let root = crate::scripts::found(cx)
+            .iter()
+            .find(|s| s.path == path)
+            .map(|s| s.root.clone());
         let mut this = ScriptRun {
             on,
+            root,
             name: script_name(&path),
             path,
             trial,
@@ -110,7 +117,12 @@ impl ScriptRun {
         self.shown = 0;
         self.log.update(cx, |l, cx| l.set_lines(&[], cx));
         let (tx, mut rx) = unbounded::<Msg>();
-        let (on, path, trial) = (self.on.on.clone(), self.path.clone(), self.trial);
+        let (on, path, root, trial) = (
+            self.on.on.clone(),
+            self.path.clone(),
+            self.root.clone(),
+            self.trial,
+        );
         let (t1, t2) = (tx.clone(), tx.clone());
         cx.background_executor()
             .spawn(async move {
@@ -120,7 +132,7 @@ impl ScriptRun {
                 let tick = move |p: ScriptProgress| {
                     let _ = t2.unbounded_send(Msg::Tick(p));
                 };
-                let r = scripts::run_file(&on, &path, trial, &tick, ask);
+                let r = scripts::run_file(&on, &path, root.as_deref(), trial, &tick, ask);
                 let _ = tx.unbounded_send(Msg::Done(r));
             })
             .detach();

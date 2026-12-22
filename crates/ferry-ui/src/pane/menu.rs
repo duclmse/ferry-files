@@ -205,63 +205,23 @@ impl Pane {
         .size_full()
     }
 
-    /// `trigger`, with its open submenu `sub` set aside (`sub_drawn`) to be drawn to its side:
-    /// to the right, or to the left when the window has no room there, moved up to stay in it.
-    /// Drawn over everything, so the menu's items after the trigger don't paint over it. It
-    /// goes beside the menu's `deferred`, not in it: GPUI panics on a `deferred` drawn inside
-    /// another.
+    /// `trigger`, with its open submenu `sub` set aside (`sub_drawn`) to be drawn to its side
+    /// (`placed_beside`). It goes beside the menu's `deferred`, not in it: GPUI panics on a
+    /// `deferred` drawn inside another.
     fn beside(
         &self,
         trigger: gpui::Stateful<gpui::Div>,
         sub: gpui::Stateful<gpui::Div>,
     ) -> gpui::AnyElement {
-        /// As wide as a submenu is likely to be, to tell whether it fits on the right.
-        const SUB_W: f32 = 240.;
-        /// `menu_box`'s padding: the submenu's first item is level with the one opening it.
-        const MENU_PAD: f32 = 2.;
         let sub_at = self.sub_at.clone();
-        let sub = sub.child(
-            // Where it is, so a click in it doesn't count as outside the menu.
-            gpui::canvas(move |b, _, _| sub_at.set(Some(b)), |_, _, _, _| {})
-                .absolute()
-                .size_full(),
-        );
         let placed = self
             .sub
             .and_then(|w| self.sub_room.borrow().get(w).copied());
-        let menu: Option<gpui::AnyElement> = match placed {
-            Some((b, window_w)) => {
-                // At the item's edge, over the menu's padding: no edge of the menu shows
-                // between them, so the submenu reads as coming out of it.
-                let left = b.right() + px(SUB_W + 8.) > window_w;
-                let (at, corner) = if left {
-                    (
-                        gpui::point(b.left(), b.top() - px(MENU_PAD)),
-                        gpui::Anchor::TopRight,
-                    )
-                } else {
-                    (
-                        gpui::point(b.right(), b.top() - px(MENU_PAD)),
-                        gpui::Anchor::TopLeft,
-                    )
-                };
-                Some(
-                    deferred(
-                        anchored()
-                            .position(at)
-                            .anchor(corner)
-                            .snap_to_window_with_margin(px(8.))
-                            // The scripts' submenu scrolls when there are many.
-                            .child(crate::scrollbar::div(sub.occlude())),
-                    )
-                    .with_priority(2)
-                    .into_any_element(),
-                )
-            }
-            // Not drawn yet: shown once its item's place is known, the next frame.
-            None => None,
-        };
-        *self.sub_drawn.borrow_mut() = menu;
+        // Not drawn yet: shown once its item's place is known, the next frame.
+        if let Some(place) = placed {
+            let menu = placed_beside(place, sub, move |b| sub_at.set(Some(b)), 2);
+            self.sub_drawn.borrow_mut().push(menu);
+        }
         trigger.into_any_element()
     }
 
@@ -455,8 +415,9 @@ impl Pane {
 
     /// Run script ▸: the scripts, each run on what's picked with a click or tried (changing
     /// nothing) with the eye at its end, then Scripts… for the panel. The scripts open to the side
-    /// from its chevron. With `at`, they run in that folder (a folder right-clicked alone) rather than on
-    /// what's picked.
+    /// from its chevron. A folder of scripts in the scripts folder is an item of its own, its
+    /// scripts and folders in a submenu beside it, and so on down. With `at`, they run in that
+    /// folder (a folder right-clicked alone) rather than on what's picked.
     fn script_menu(
         &self,
         id: &'static str,
@@ -466,22 +427,104 @@ impl Pane {
         let t = theme(cx);
         let trigger = self.sub_trigger(id, "script", Icon::FileText, "Run script", cx);
         if self.sub != Some("script") {
+            self.script_open.borrow_mut().clear();
             return trigger.into_any_element();
         }
+        let all = crate::scripts::found(cx).to_vec();
+        // A folder no longer there (the scripts were found again) closes, with those in it.
+        let open = {
+            let mut open = self.script_open.borrow_mut();
+            while !open.is_empty() && !all.iter().any(|s| in_folder(&s.folder, &open)) {
+                open.pop();
+            }
+            open.clone()
+        };
+        let run_at = at.clone();
+        let close_deeper = |level: usize| {
+            move |this: &mut Self, on: &bool, _: &mut Window, cx: &mut Context<Self>| {
+                if *on && this.script_open.borrow().len() > level {
+                    this.script_open.borrow_mut().truncate(level);
+                    cx.notify();
+                }
+            }
+        };
+        let first = self
+            .script_level(&all, &open, 0, &at, cx)
+            .child(separator(t))
+            .child(
+                menu_item(
+                    "m-scripts",
+                    Icon::Settings,
+                    "Scripts…",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        cx.emit(PaneEvent::RunScript {
+                            path: None,
+                            trial: false,
+                            at: at.clone(),
+                        });
+                        cx.notify();
+                    }),
+                )
+                .on_hover(cx.listener(close_deeper(0))),
+            );
+        let trigger = self.beside(trigger, first);
+        for level in 1..=open.len() {
+            // Shown once the folder's item has been drawn, the next frame.
+            let Some(place) = self.folder_room.borrow().get(&(level - 1)).copied() else {
+                break;
+            };
+            let sub = self.script_level(&all, &open, level, &run_at, cx);
+            let folder_at = self.folder_at.clone();
+            let menu = placed_beside(
+                place,
+                sub,
+                move |b| {
+                    folder_at.borrow_mut().insert(level, b);
+                },
+                2 + level,
+            );
+            self.sub_drawn.borrow_mut().push(menu);
+        }
+        trigger
+    }
+
+    /// One submenu of Run script ▸: the folders, then the scripts, in the folder `open[..level]`
+    /// (the scripts folder itself at level 0). `at` is where the scripts run, as in `script_menu`.
+    fn script_level(
+        &self,
+        all: &[ferry_core::scripts::ScriptInfo],
+        open: &[String],
+        level: usize,
+        at: &Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = theme(cx);
+        let prefix = &open[..level];
+        let mut folders: Vec<String> = vec![];
+        let mut scripts = vec![];
+        for (n, s) in all.iter().enumerate() {
+            let parts: Vec<&str> = s.folder.split('/').filter(|p| !p.is_empty()).collect();
+            if parts.len() < level || parts[..level].iter().zip(prefix).any(|(a, b)| a != b) {
+                continue;
+            }
+            match parts.get(level) {
+                None => scripts.push((n, s)),
+                Some(f) if !folders.iter().any(|x| x == f) => folders.push(f.to_string()),
+                Some(_) => {}
+            }
+        }
+        folders.sort_by_key(|f| f.to_lowercase());
         let keys = &crate::settings::prefs_ref(cx).script_keys;
-        let list: Vec<_> = crate::scripts::found(cx)
-            .iter()
-            .map(|s| {
-                let key = keys.get(&s.path).map(|k| crate::keys::shown(k));
-                (s.name.clone(), s.path.clone(), key)
-            })
-            .collect();
         let mut sub = menu_box(t)
             .max_h(px(420.))
-            .id("script-sub")
+            .id(("script-sub", level))
             .overflow_y_scroll()
             .wheel_on_axis();
-        if list.is_empty() {
+        if folders.is_empty() && scripts.is_empty() {
             sub = sub.child(menu_item(
                 "m-no-scripts",
                 Icon::Blank,
@@ -492,8 +535,56 @@ impl Pane {
                 |_, _, _| {},
             ));
         }
-        for (n, (name, path, key)) in list.into_iter().enumerate() {
-            let (run, try_) = (path.clone(), path);
+        for f in folders {
+            let is_open = open.get(level) == Some(&f);
+            let next: Vec<String> = prefix.iter().cloned().chain([f.clone()]).collect();
+            let (on_hover, on_click, on_chevron) = (next.clone(), next.clone(), next);
+            let me = cx.entity().downgrade();
+            let room = self.folder_room.clone();
+            sub = sub.child(
+                menu_item(
+                    SharedString::from(format!("m-script-folder-{level}-{f}")),
+                    Icon::Folder,
+                    f.clone(),
+                    "",
+                    true,
+                    t,
+                    |_, _, _| {},
+                )
+                .relative()
+                .when(is_open, |d| {
+                    // Where it is, for its submenu to open beside it.
+                    d.bg(t.hover_strong).child(
+                        gpui::canvas(
+                            move |b, window, _| {
+                                let w = window.viewport_size().width;
+                                room.borrow_mut().insert(level, (b, w));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                })
+                .child(crate::widgets::submenu_button(
+                    SharedString::from(format!("m-script-folder-sub-{level}-{f}")),
+                    is_open,
+                    t,
+                    move |_, cx| {
+                        let _ = me.update(cx, |this, cx| this.open_folder(&on_chevron, cx));
+                    },
+                ))
+                .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                    if *on {
+                        this.open_folder(&on_hover, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_folder(&on_click, cx))),
+            );
+        }
+        for (n, s) in scripts {
+            let key = keys.get(&s.path).map(|k| crate::keys::shown(k));
+            let (run, try_) = (s.path.clone(), s.path.clone());
             let (run_at, try_at) = (at.clone(), at.clone());
             sub = sub.child(
                 div()
@@ -508,7 +599,7 @@ impl Pane {
                     .rounded(crate::theme::size::r8())
                     .hover(|s| s.bg(t.hover_strong))
                     .child(icon(Icon::FileText, t.muted))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
                     .children(key.map(|k| div().text_xs().text_color(t.subtle).child(k)))
                     .child(crate::widgets::icon_button(
                         ("m-try", n),
@@ -527,6 +618,12 @@ impl Pane {
                             cx.notify();
                         }),
                     ))
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if *on && this.script_open.borrow().len() > level {
+                            this.script_open.borrow_mut().truncate(level);
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu = None;
                         cx.emit(PaneEvent::RunScript {
@@ -538,29 +635,21 @@ impl Pane {
                     })),
             );
         }
-        let sub = sub.child(separator(t)).child(menu_item(
-            "m-scripts",
-            Icon::Settings,
-            "Scripts…",
-            "",
-            true,
-            t,
-            cx.listener(move |this, _, _, cx| {
-                this.menu = None;
-                cx.emit(PaneEvent::RunScript {
-                    path: None,
-                    trial: false,
-                    at: at.clone(),
-                });
-                cx.notify();
-            }),
-        ));
-        self.beside(trigger, sub)
+        sub
+    }
+
+    /// Opens Run script's folder `path` (each folder from the scripts folder's own), closing
+    /// any other.
+    fn open_folder(&mut self, path: &[String], cx: &mut Context<Self>) {
+        if self.script_open.borrow().as_slice() != path {
+            *self.script_open.borrow_mut() = path.to_vec();
+            cx.notify();
+        }
     }
 
     /// The menu, and its open submenu beside it (`beside`).
     pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<Vec<gpui::AnyElement>> {
-        self.sub_drawn.borrow_mut().take();
+        self.sub_drawn.borrow_mut().clear();
         let (at, on_item) = self.menu?;
         let t = theme(cx);
         let one = self.selected.len() == 1;
@@ -841,9 +930,9 @@ impl Pane {
                     "m-archive-zip",
                     Icon::FilePlus,
                     if many {
-                        format!("Archive {n} items as ZIP…").into()
+                        format!("Archive {n} items…").into()
                     } else {
-                        "Archive as ZIP…".into()
+                        "Archive…".into()
                     },
                     "",
                     true,
@@ -1113,8 +1202,16 @@ impl Pane {
         let menu = deferred(anchored().position(at).snap_to_window().child(
             m.id("menu").occlude().on_mouse_down_out(cx.listener(
                 |this, ev: &MouseDownEvent, _, cx| {
+                    let open = this.script_open.borrow().len();
                     let in_sub = this.sub.is_some()
                         && this.sub_at.get().is_some_and(|b| b.contains(&ev.position));
+                    let in_folder = this.sub == Some("script")
+                        && this
+                            .folder_at
+                            .borrow()
+                            .iter()
+                            .any(|(l, b)| *l <= open && b.contains(&ev.position));
+                    let in_sub = in_sub || in_folder;
                     if !in_sub {
                         this.menu = None;
                         cx.notify();
@@ -1126,10 +1223,63 @@ impl Pane {
         .into_any_element();
         Some(
             std::iter::once(menu)
-                .chain(self.sub_drawn.borrow_mut().take())
+                .chain(self.sub_drawn.borrow_mut().drain(..))
                 .collect(),
         )
     }
+}
+
+/// `sub`, a submenu of the item at `place` (its bounds and the window's width), drawn beside it:
+/// to the right, or to the left when the window has no room there, moved up to stay in it, and
+/// over everything (`priority`: a deeper submenu higher), so the menu's items after the item
+/// don't paint over it. `at` is told where it is, so a click in it isn't outside the menu.
+fn placed_beside(
+    place: (gpui::Bounds<Pixels>, Pixels),
+    sub: gpui::Stateful<gpui::Div>,
+    at: impl Fn(gpui::Bounds<Pixels>) + 'static,
+    priority: usize,
+) -> gpui::AnyElement {
+    /// As wide as a submenu is likely to be, to tell whether it fits on the right.
+    const SUB_W: f32 = 240.;
+    /// `menu_box`'s padding: the submenu's first item is level with the one opening it.
+    const MENU_PAD: f32 = 2.;
+    let (b, window_w) = place;
+    let sub = sub.child(
+        gpui::canvas(move |b, _, _| at(b), |_, _, _, _| {})
+            .absolute()
+            .size_full(),
+    );
+    // At the item's edge, over the menu's padding: no edge of the menu shows between them, so
+    // the submenu reads as coming out of it.
+    let left = b.right() + px(SUB_W + 8.) > window_w;
+    let (point, corner) = if left {
+        (
+            gpui::point(b.left(), b.top() - px(MENU_PAD)),
+            gpui::Anchor::TopRight,
+        )
+    } else {
+        (
+            gpui::point(b.right(), b.top() - px(MENU_PAD)),
+            gpui::Anchor::TopLeft,
+        )
+    };
+    deferred(
+        anchored()
+            .position(point)
+            .anchor(corner)
+            .snap_to_window_with_margin(px(8.))
+            // The scripts' submenu scrolls when there are many.
+            .child(crate::scrollbar::div(sub.occlude())),
+    )
+    .with_priority(priority)
+    .into_any_element()
+}
+
+/// Whether a script in `folder` ("comics/old") is in the folder `open` (["comics"]) or one
+/// inside it.
+pub(super) fn in_folder(folder: &str, open: &[String]) -> bool {
+    let mut parts = folder.split('/').filter(|p| !p.is_empty());
+    open.iter().all(|o| parts.next() == Some(o.as_str()))
 }
 
 /// The menu's items with `None` made a line between groups: never two lines together, nor one

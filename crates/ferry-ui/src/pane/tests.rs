@@ -684,11 +684,17 @@ fn what_is_picked_is_archived_under_the_name_typed(cx: &mut gpui::TestAppContext
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert_eq!(said(cx), "Made photos2.zip from 2 items: 2 files.");
+    // A tar's name typed over the name offered, before its .zip, makes that tar.
+    ask(cx);
+    cx.simulate_input("photos.tar.gz");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(said(cx), "Made photos.tar.gz from 3 items: 3 files.");
     // The name offered for several is that of the folder they're in.
     ask(cx);
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert_eq!(said(cx), "Made Trip.zip from 3 items: 3 files.");
+    assert_eq!(said(cx), "Made Trip.zip from 4 items: 4 files.");
     pane.update(cx, |p, _| {
         // Not for one file, nor for several a search found.
         p.selected = p.entries.iter().position(|e| !e.dir).into_iter().collect();
@@ -1122,4 +1128,89 @@ fn a_folder_in_the_path_drags_and_takes_drops(cx: &mut gpui::TestAppContext) {
         Some((vec![format!("{top}/Aa/Bb")], top.clone()))
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Run script ▸ shows a folder of scripts as an item whose scripts and folders open beside it,
+/// a submenu a folder deep; pointing at a script closes the folders deeper than it.
+#[gpui::test]
+fn script_folders_open_as_submenus(cx: &mut gpui::TestAppContext) {
+    use ferry_core::scripts::ScriptInfo;
+    let dir = std::env::temp_dir().join(format!("ferry-script-menu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    let script = |folder: &str, name: &str| ScriptInfo {
+        name: name.into(),
+        path: format!("/scripts/{folder}/{name}.lua"),
+        about: String::new(),
+        folder: folder.into(),
+        root: "/scripts".into(),
+    };
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        cx.set_global(crate::scripts::Found(vec![
+            script("", "top"),
+            script("comics", "convert"),
+            script("comics/old", "fix"),
+        ]));
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| super::Pane::new(Default::default(), path, cx));
+    cx.executor().allow_parking();
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    // The folder's menu, with Run script ▸ open and its comics folder open in it (as pointing at
+    // them does).
+    pane.update(cx, |p, _| {
+        p.menu = Some((gpui::point(gpui::px(20.), gpui::px(20.)), false));
+        p.sub = Some("script");
+        *p.script_open.borrow_mut() = vec!["comics".into()];
+    });
+    draw(cx);
+    let comics = pane.read_with(cx, |p, _| p.folder_at.borrow().get(&1).copied());
+    let comics = comics.expect("the comics folder's submenu is shown");
+    // Its first item is the folder in it, old: pointing at it opens it beside.
+    let at = gpui::point(
+        comics.center().x,
+        comics.top() + gpui::px(2. + crate::theme::size::CTL_MD / 2.),
+    );
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(
+        pane.read_with(cx, |p, _| p.script_open.borrow().clone()),
+        ["comics", "old"]
+    );
+    assert!(pane.read_with(cx, |p, _| p.folder_at.borrow().contains_key(&2)));
+    // Its second, the script convert: old closes, comics stays open.
+    let at = gpui::point(at.x, at.y + gpui::px(crate::theme::size::CTL_MD));
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(
+        pane.read_with(cx, |p, _| p.script_open.borrow().clone()),
+        ["comics"]
+    );
+    assert!(pane.read_with(cx, |p, _| p.menu.is_some()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_script_is_in_its_folder_and_those_around_it() {
+    use super::menu::in_folder;
+    let open = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(in_folder("comics/old", &open(&["comics"])));
+    assert!(in_folder("comics", &open(&["comics"])));
+    assert!(in_folder("", &open(&[])));
+    assert!(!in_folder("", &open(&["comics"])));
+    assert!(!in_folder("comic", &open(&["comics"])));
+    assert!(!in_folder("comics", &open(&["comics", "old"])));
 }

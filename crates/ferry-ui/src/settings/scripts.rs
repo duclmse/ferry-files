@@ -460,7 +460,7 @@ impl SettingsView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .child(s.name.clone())
+                                .child(s.full_name())
                                 .child(
                                     div()
                                         .text_xs()

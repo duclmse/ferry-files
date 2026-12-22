@@ -698,4 +698,65 @@ pub(crate) mod tests {
         tar.extend([0u8; 1024]);
         tar
     }
+
+    /// A RAR 5 of the files `files`, stored (not compressed), made by hand from RARLAB's
+    /// description of the format: nothing here can write RAR, and UnRAR's licence keeps it so.
+    #[cfg(feature = "archive")]
+    pub(crate) fn rar_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &b in data {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        (c >> 1) ^ 0xEDB8_8320
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        fn vint(out: &mut Vec<u8>, mut n: u64) {
+            loop {
+                let b = (n & 0x7F) as u8;
+                n >>= 7;
+                if n == 0 {
+                    out.push(b);
+                    return;
+                }
+                out.push(b | 0x80);
+            }
+        }
+        // A block: its CRC32 of what follows it, its size, then the fields from its type on.
+        fn block(out: &mut Vec<u8>, fields: &[u8]) {
+            let mut sized = vec![];
+            vint(&mut sized, fields.len() as u64);
+            sized.extend(fields);
+            out.extend(crc32(&sized).to_le_bytes());
+            out.extend(sized);
+        }
+        let mut rar = b"Rar!\x1A\x07\x01\x00".to_vec();
+        // The main header: type 1, no flags, no archive flags.
+        block(&mut rar, &[1, 0, 0]);
+        for (name, data) in files {
+            let mut f = vec![];
+            vint(&mut f, 2); // a file
+            vint(&mut f, 0x0002); // with data after it
+            vint(&mut f, data.len() as u64);
+            vint(&mut f, 0x0004); // its CRC32 given
+            vint(&mut f, data.len() as u64);
+            vint(&mut f, 0o100644); // Unix attributes
+            f.extend(crc32(data).to_le_bytes());
+            vint(&mut f, 0); // version 0, stored
+            vint(&mut f, 1); // made on Unix
+            vint(&mut f, name.len() as u64);
+            f.extend(name.as_bytes());
+            block(&mut rar, &f);
+            rar.extend(*data);
+        }
+        // The end: type 5, no flags, the last volume.
+        block(&mut rar, &[5, 0, 0]);
+        rar
+    }
 }

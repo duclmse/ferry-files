@@ -251,7 +251,7 @@ fn handle(lua: &Lua, cx: Arc<Ctx>, o: Arc<Open>) -> mlua::Result<Table> {
             write_back(&c, &q).map_err(fail)
         })?,
     )?;
-    lua.load(LIFT).set_name("ferry.db").call(t)
+    lift(lua, t)
 }
 
 /// A Lua value as an SQL literal: nil and `ferry.null` as NULL, numbers and booleans as

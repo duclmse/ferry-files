@@ -34,7 +34,29 @@ fn run_with(
         items: items.to_vec(),
         searched: None,
     };
-    super::run(&on, name, code, stop, trial, tick, ask)
+    super::run(&on, name, code, None, stop, trial, tick, ask)
+}
+
+/// `run_with` for the example script `file` of scripts/lua, which takes modules from its lib.
+fn run_example(
+    dev: Arc<Device>,
+    dir: &str,
+    items: &[String],
+    file: &str,
+    trial: bool,
+    ask: Asker,
+) -> ScriptReport {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lua");
+    let path = root.join(file);
+    let code = std::fs::read_to_string(&path).unwrap();
+    let on = On {
+        dev,
+        dir: dir.into(),
+        items: items.to_vec(),
+        searched: None,
+    };
+    let m = modules::Modules::of(&path, Some(&root));
+    super::run(&on, file, &code, m, &NEVER, trial, &|_| {}, ask)
 }
 
 /// No one to ask: every question is cancelled.
@@ -232,7 +254,7 @@ fn the_cleanup_script_keeps_only_big_media() {
     put("song.mp3", b"ID3");
     dev.mkdir(&device::join(&dir, "sub")).unwrap();
     put("sub/tiny.png", &png(10, 10));
-    let code = include_str!("../../../../docs/scripts/delete non-media and small media.lua");
+    let code = include_str!("../../../../scripts/lua/delete non-media and small media.lua");
     let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
     assert_eq!(r.error, None, "{:?}", r.output);
     let left: Vec<String> = dev
@@ -330,7 +352,7 @@ fn the_grayscale_script_moves_gray_pictures_three_levels_down() {
     put("x/y/z/w/too deep.png", gray);
     dev.write(&device::join(&dir, "notes.txt"), b"hi", None, true)
         .unwrap();
-    let code = include_str!("../../../../docs/scripts/move grayscale pictures.lua");
+    let code = include_str!("../../../../scripts/lua/move grayscale pictures.lua");
     // Tried first: it says what it would move, and moves nothing.
     let r = run_with(
         dev.clone(),
@@ -413,6 +435,449 @@ fn scripts_read_whats_in_a_tar_as_in_a_zip() {
         "{}",
         r.output[5]
     );
+}
+
+/// The pictures in a RAR, made smaller and packed into a new ZIP with what else was in it.
+#[cfg(feature = "archive")]
+#[test]
+fn scripts_resize_the_pictures_in_a_rar_into_a_new_zip() {
+    use std::io::{Cursor, Read};
+    let (_s, dir) = scratch("rar-resize");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let encoded = |img: image::DynamicImage, f: image::ImageFormat| {
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), f).unwrap();
+        out
+    };
+    let jpg = encoded(
+        image::RgbImage::from_pixel(300, 200, image::Rgb([20, 120, 220])).into(),
+        image::ImageFormat::Jpeg,
+    );
+    let png = encoded(
+        image::RgbaImage::from_pixel(100, 100, image::Rgba([0, 0, 0, 0])).into(),
+        image::ImageFormat::Png,
+    );
+    let rar = crate::preview::packed::tests::rar_of(&[
+        ("pages/01.jpeg", &jpg),
+        ("pages/02.png", &png),
+        ("ComicInfo.xml", b"<ComicInfo/>"),
+    ]);
+    let a = device::join(&dir, "book.cbr");
+    dev.write(&a, &rar, None, true).unwrap();
+    let code = r#"
+        local rar = ferry.items[1]
+        local z = ferry.new_zip(ferry.join(ferry.dir, "small.zip"))
+        for _, e in ipairs(ferry.zip(rar)) do
+          if not e.dir then
+            local data = ferry.unzip(rar, e.name)
+            local small, ext, w, h = ferry.resize(data, 64)
+            if small then
+              local name = e.name:gsub("%.[^./]+$", "") .. "." .. ext
+              z:add(name, small)
+              print(name, w, h)
+            else
+              z:add(e.name, data)
+              print(e.name, "as it was")
+            end
+          end
+        end
+        print(pcall(z.add, z, "ComicInfo.xml", "again"))
+        print(pcall(z.add, z, "../up.txt", "x"))
+        print(z:close())
+        print(pcall(z.add, z, "late.txt", "x"))
+        print(pcall(ferry.new_zip, ferry.join(ferry.dir, "small.zip")))
+        ferry.new_zip(ferry.join(ferry.dir, "never.zip")):add("a.txt", "a")
+    "#;
+    let stop = Box::leak(Box::new(AtomicBool::new(false)));
+    let r = run(
+        dev.clone(),
+        &dir,
+        std::slice::from_ref(&a),
+        "rar",
+        code,
+        stop,
+    );
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output[..],
+        [
+            "pages/01.jpg\t64\t43".to_string(),
+            "pages/02.png\t64\t64".into(),
+            "ComicInfo.xml\tas it was".into(),
+            "false\tComicInfo.xml is in the ZIP already.".into(),
+            "false\t“../up.txt” can't be a name in a ZIP: give one like Photos/a.jpg.".into(),
+            "3".into(),
+            "false\tThis ZIP is closed: add files before zip:close().".into(),
+            format!("false\t{dir}/small.zip is already there. Not replaced."),
+            "never.zip wasn't made: zip:close() makes it.".into(),
+        ]
+    );
+    assert!(dev
+        .stat(&device::join(&dir, "never.zip"))
+        .unwrap()
+        .is_none());
+
+    let (zipped, _) = dev.read(&device::join(&dir, "small.zip")).unwrap();
+    let mut z = zip::ZipArchive::new(Cursor::new(zipped)).unwrap();
+    let mut names: Vec<_> = (0..z.len())
+        .map(|i| z.by_index(i).unwrap().name().unwrap().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["ComicInfo.xml", "pages/01.jpg", "pages/02.png"]);
+    let mut read = |name: &str| {
+        let mut out = vec![];
+        z.by_name(name).unwrap().read_to_end(&mut out).unwrap();
+        out
+    };
+    let page = image::load_from_memory(&read("pages/01.jpg")).unwrap();
+    assert_eq!((page.width(), page.height()), (64, 43));
+    let page = image::load_from_memory(&read("pages/02.png")).unwrap();
+    assert!(page.color().has_alpha());
+    assert_eq!(read("ComicInfo.xml"), b"<ComicInfo/>");
+}
+
+/// The example script that makes pictures smaller, by the side asked for, in place or into a
+/// "resized" folder.
+#[test]
+fn the_resize_pictures_script_makes_them_smaller_by_the_side_asked() {
+    use std::io::Cursor;
+    let (_s, dir) = scratch("resize-pictures");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let at = |p: &str| device::join(&dir, p);
+    std::fs::create_dir_all(crate::platform::native(&at("a/sub"))).unwrap();
+    let put = |p: &str, img: image::DynamicImage, f: image::ImageFormat| {
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), f).unwrap();
+        dev.write(&at(p), &out, None, true).unwrap();
+    };
+    let rgb = |w, h| image::DynamicImage::from(image::RgbImage::new(w, h));
+    let size = |p: &str| {
+        let (data, _) = dev.read(&at(p)).unwrap();
+        let i = image::load_from_memory(&data).unwrap();
+        (i.width(), i.height())
+    };
+    use image::ImageFormat::{Bmp, Jpeg, Png};
+    put("a/wide.jpg", rgb(300, 200), Jpeg);
+    put("a/tall.png", rgb(100, 400), Png);
+    // Made a JPEG: x.jpg.
+    put("a/x.bmp", rgb(80, 160), Bmp);
+    // Fits already.
+    put("a/small.jpg", rgb(40, 20), Jpeg);
+    put("a/sub/in.jpg", rgb(300, 200), Jpeg);
+    dev.write(&at("a/note.txt"), b"text", None, true).unwrap();
+
+    // By the height, in place, folders inside too.
+    let asked = Arc::new(Mutex::new(vec![]));
+    let ask = answering(
+        &[Some("100 height"), Some("yes"), Some("yes")],
+        asked.clone(),
+    );
+    let r = run_example(
+        dev.clone(),
+        &dir,
+        &[at("a")],
+        "resize pictures.lua",
+        false,
+        ask,
+    );
+    assert_eq!(r.error, None, "{:?}", r.output);
+    let asked = asked.lock().unwrap().clone();
+    assert!(asked[1].starts_with("confirm: Also make the pictures in the folders inside"));
+    assert!(
+        asked[2].starts_with("confirm: Replace the 5 pictures"),
+        "{asked:?}"
+    );
+    assert_eq!(size("a/wide.jpg"), (150, 100));
+    assert_eq!(size("a/tall.png"), (25, 100));
+    assert_eq!(size("a/x.jpg"), (50, 100));
+    assert!(dev.stat(&at("a/x.bmp")).unwrap().is_none());
+    assert_eq!(size("a/small.jpg"), (40, 20));
+    assert_eq!(size("a/sub/in.jpg"), (150, 100));
+    assert_eq!(
+        r.output.last().unwrap(),
+        "Made 4 of 5 pictures 100 pixels high, 1 fits already."
+    );
+
+    // By the shorter side, into "resized", this folder only; a name there already is kept.
+    std::fs::create_dir(crate::platform::native(&at("a/resized"))).unwrap();
+    put("a/resized/tall.png", rgb(1, 1), Png);
+    let ask = answering(
+        &[Some("10 shorter"), None, None],
+        Arc::new(Mutex::new(vec![])),
+    );
+    let r = run_example(
+        dev.clone(),
+        &dir,
+        &[at("a")],
+        "resize pictures.lua",
+        false,
+        ask,
+    );
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(size("a/resized/wide.jpg"), (15, 10));
+    assert_eq!(size("a/resized/small.jpg"), (20, 10));
+    assert_eq!(size("a/resized/tall.png"), (1, 1));
+    assert_eq!(size("a/wide.jpg"), (150, 100));
+    assert!(dev.stat(&at("a/resized/in.jpg")).unwrap().is_none());
+    let out = r.output.join("\n");
+    assert!(
+        out.contains("tall.png: kept as it is, resized/tall.png is already there"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("Made 3 of 4 pictures 10 pixels on the shorter side, 1 kept as it is."),
+        "{out}"
+    );
+
+    // What isn't a size stops it, changing nothing.
+    let ask = answering(&[Some("1600 huge")], Arc::new(Mutex::new(vec![])));
+    let r = run_example(
+        dev.clone(),
+        &dir,
+        &[at("a")],
+        "resize pictures.lua",
+        false,
+        ask,
+    );
+    assert_eq!(r.error, None);
+    assert_eq!(
+        r.output,
+        ["1600 huge isn't a size: “huge” isn't a size or a side. Type a whole number such as 1600, or 1600 width."]
+    );
+}
+
+/// The example script that converts archives to ZIPs, shrinking the pictures in them.
+#[cfg(feature = "archive")]
+#[test]
+fn the_convert_archives_script_makes_zips_with_smaller_pictures() {
+    use std::io::{Cursor, Read};
+    let (_s, dir) = scratch("convert-archives");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let at = |p: &str| device::join(&dir, p);
+    let encoded = |img: image::DynamicImage, f: image::ImageFormat| {
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), f).unwrap();
+        out
+    };
+    let rgb = |w, h| image::RgbImage::from_pixel(w, h, image::Rgb([20, 120, 220]));
+    let jpg = encoded(rgb(300, 200).into(), image::ImageFormat::Jpeg);
+    let png = encoded(
+        image::RgbaImage::from_pixel(100, 100, image::Rgba([0, 0, 0, 0])).into(),
+        image::ImageFormat::Png,
+    );
+    let bmp = encoded(rgb(80, 80).into(), image::ImageFormat::Bmp);
+    let tiny = encoded(rgb(10, 10).into(), image::ImageFormat::Jpeg);
+    let rar = crate::preview::packed::tests::rar_of(&[
+        ("pages/01.jpeg", &jpg),
+        ("pages/02.png", &png),
+        // Made a JPEG, so 03.jpg.
+        ("pages/03.bmp", &bmp),
+        // 04.jpg is taken: kept as it is.
+        ("pages/04.bmp", &bmp),
+        ("pages/04.jpg", &tiny),
+        ("ComicInfo.xml", b"<ComicInfo/>"),
+    ]);
+    dev.write(&at("book.cbr"), &rar, None, true).unwrap();
+    // book.cbz is taken: the script asks for another name.
+    dev.write(&at("book.cbz"), b"someone else's", None, true)
+        .unwrap();
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    let mut h = tar::Header::new_gnu();
+    h.set_size(5);
+    h.set_mode(0o644);
+    tar.append_data(&mut h, "logs/a.txt", &b"hello"[..])
+        .unwrap();
+    let tgz = tar.into_inner().unwrap().finish().unwrap();
+    dev.write(&at("logs.tar.gz"), &tgz, None, true).unwrap();
+    dev.write(&at("note.txt"), b"not an archive", None, true)
+        .unwrap();
+    let script = "convert archives to zip.lua";
+    let items = [at("book.cbr"), at("logs.tar.gz"), at("note.txt")];
+    let answers = [Some("64"), Some("yes"), Some("book new.cbz")];
+
+    // Tried: it asks the same, says what it would do, and changes nothing.
+    let ask = answering(&answers, Arc::new(Mutex::new(vec![])));
+    let r = run_example(dev.clone(), &dir, &items, script, true, ask);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output,
+        [
+            "Would make book new.cbz",
+            "Would delete book.cbr",
+            "Would make logs.zip",
+            "Would delete logs.tar.gz",
+            "Would convert 2 of 2, then delete them.",
+        ]
+    );
+    assert!(dev.stat(&at("book new.cbz")).unwrap().is_none());
+    assert!(dev.stat(&at("logs.zip")).unwrap().is_none());
+    assert!(dev.stat(&at("book.cbr")).unwrap().is_some());
+
+    let asked = Arc::new(Mutex::new(vec![]));
+    let ask = answering(&answers, asked.clone());
+    let r = run_example(dev.clone(), &dir, &items, script, false, ask);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(asked[0].starts_with("ask: Make the pictures inside at most"));
+    assert!(asked[1].starts_with("confirm: Delete 2 archives once converted?"));
+    assert_eq!(
+        asked[2],
+        "ask: book.cbz is already there. Name the ZIP for book.cbr (Cancel skips it): [book (2).cbz]"
+    );
+    assert_eq!(
+        r.output,
+        [
+            "converted book.cbr into book new.cbz (6 files, 3 pictures made smaller)",
+            "deleted book.cbr",
+            "converted logs.tar.gz into logs.zip (1 file, 0 pictures made smaller)",
+            "deleted logs.tar.gz",
+            "Converted 2 of 2, deleted 2, 0 not converted.",
+        ]
+    );
+    assert_eq!(
+        zip_names(&at("book new.cbz")),
+        [
+            "ComicInfo.xml",
+            "pages/01.jpeg",
+            "pages/02.png",
+            "pages/03.jpg",
+            "pages/04.bmp",
+            "pages/04.jpg"
+        ]
+    );
+    assert_eq!(zip_names(&at("logs.zip")), ["logs/a.txt"]);
+    let f = std::fs::File::open(crate::platform::native(&at("book new.cbz"))).unwrap();
+    let mut z = zip::ZipArchive::new(f).unwrap();
+    let mut read = |name: &str| {
+        let mut out = vec![];
+        z.by_name(name).unwrap().read_to_end(&mut out).unwrap();
+        out
+    };
+    let size = |b: &[u8]| {
+        let p = image::load_from_memory(b).unwrap();
+        (p.width(), p.height())
+    };
+    assert_eq!(size(&read("pages/01.jpeg")), (64, 43));
+    assert_eq!(size(&read("pages/02.png")), (64, 64));
+    assert_eq!(size(&read("pages/03.jpg")), (64, 64));
+    assert_eq!(read("pages/04.bmp"), bmp);
+    assert_eq!(read("pages/04.jpg"), tiny);
+    assert_eq!(read("ComicInfo.xml"), b"<ComicInfo/>");
+    // The originals are gone, backed up; the file that was there isn't touched.
+    assert!(dev.stat(&at("book.cbr")).unwrap().is_none());
+    assert!(dev.stat(&at("logs.tar.gz")).unwrap().is_none());
+    assert_eq!(dev.read(&at("book.cbz")).unwrap().0, b"someone else's");
+    assert!(dev.stat(&at("note.txt")).unwrap().is_some());
+}
+
+/// A trial makes no ZIP: it checks the names and says it would make one.
+#[test]
+fn a_trial_makes_no_zip() {
+    let (_s, dir) = scratch("zip-trial");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        local z = ferry.new_zip(ferry.join(ferry.dir, "out.zip"))
+        z:add("a.txt", "a")
+        print(z:close(), ferry.exists(z.path))
+        print(pcall(ferry.new_zip, ferry.join(ferry.dir, "out.zip")))
+        print(pcall(ferry.new_zip, ferry.join(ferry.dir, "nope/out.zip")))
+        print(ferry.resize("not a picture", 10))
+        print(pcall(ferry.resize, "x", 0))
+        print(pcall(ferry.resize, "x", 10, {format = "gif"}))
+    "#;
+    let stop = Box::leak(Box::new(AtomicBool::new(false)));
+    let r = run_with(
+        dev.clone(),
+        &dir,
+        &[],
+        "trial",
+        code,
+        stop,
+        true,
+        &|_| {},
+        quiet(),
+    );
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output[..],
+        [
+            "Would make out.zip".to_string(),
+            "1\ttrue".into(),
+            format!("false\t{dir}/out.zip is already there. Not replaced."),
+            format!("false\tThe folder {dir}/nope isn't there."),
+            "nil".into(),
+            "false\tferry.resize needs a size of at least 1 pixel.".into(),
+            "false\tferry.resize makes \"jpg\" or \"png\", not “gif”.".into(),
+        ]
+    );
+    assert!(dev.stat(&device::join(&dir, "out.zip")).unwrap().is_none());
+}
+
+/// `ferry.pack` makes a tar, gzipped or not, or bzip2ed, when the name says so, and Ferry reads
+/// each back as it reads a ZIP.
+#[cfg(feature = "archive")]
+#[test]
+fn scripts_pack_folders_into_tars() {
+    let (_s, dir) = scratch("tars");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    dev.mkdir(&device::join(&dir, "Trip")).unwrap();
+    dev.write(&device::join(&dir, "Trip/a.txt"), b"aaa", None, true)
+        .unwrap();
+    let code = r#"
+        for _, name in ipairs({"t.tar", "t.tar.gz", "t.tar.bz2"}) do
+          local to = ferry.join(ferry.dir, name)
+          local n = ferry.pack(ferry.join(ferry.dir, "Trip"), to)
+          local names = {}
+          for _, e in ipairs(ferry.zip(to)) do names[#names + 1] = e.name end
+          print(name, n, table.concat(names, " "), (ferry.unzip(to, "Trip/a.txt")))
+        end
+        print(pcall(ferry.new_zip, ferry.join(ferry.dir, "x.tgz")))
+    "#;
+    let stop = Box::leak(Box::new(AtomicBool::new(false)));
+    let r = run(dev, &dir, &[], "tars", code, stop);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output[..],
+        [
+            "t.tar\t1\tTrip/ Trip/a.txt\taaa",
+            "t.tar.gz\t1\tTrip/ Trip/a.txt\taaa",
+            "t.tar.bz2\t1\tTrip/ Trip/a.txt\taaa",
+            "false\tferry.new_zip makes ZIPs, not a tar.gz: name it .zip, or ferry.pack a folder into a tar.gz.",
+        ]
+    );
+}
+
+/// Paths are taken as they are, a name with `$`, `~` or `%` in it too; the script makes the
+/// system's own paths app paths, with `ferry.app_path` or `ferry.expand`, when it wants to.
+#[test]
+fn scripts_choose_how_the_computers_own_paths_are_read() {
+    let (_s, dir) = scratch("given");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let odd = device::join(&dir, "$HOME ~ %P%.txt");
+    dev.write(&odd, b"odd", None, true).unwrap();
+    let native = crate::platform::native(&odd).display().to_string();
+    let home = crate::platform::app_path(&dirs::home_dir().unwrap());
+    let code = format!(
+        r#"
+        print(ferry.read(ferry.list(ferry.dir)[1].path))
+        print(ferry.read(ferry.app_path({native:?})))
+        print(ferry.expand("~/x") == {home:?} .. "/x", ferry.app_path("~/x"))
+        print(ferry.os)
+        print(pcall(ferry.read, "~/x"))
+    "#
+    );
+    let stop = Box::leak(Box::new(AtomicBool::new(false)));
+    let r = run(dev, &dir, &[], "given", &code, stop);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output[..4],
+        ["odd", "odd", "true\t~/x", std::env::consts::OS]
+    );
+    assert!(r.output[4].starts_with("false\t"), "{:?}", r.output);
 }
 
 #[test]
@@ -672,7 +1137,7 @@ fn the_cbz_script_names_each_from_its_info_yaml() {
     cbz("d.cbz", None);
     cbz("e.cbz", Some(("info.yaml", "title: [broken\n")));
     cbz("f.cbz", Some(("info.yaml", "title: Alone\n")));
-    let code = include_str!("../../../../docs/scripts/rename cbz from info.yaml.lua");
+    let code = include_str!("../../../../scripts/lua/rename cbz.lua");
     // Tried first: the names it would give, and nothing renamed.
     let r = run_with(
         dev.clone(),
@@ -776,7 +1241,7 @@ fn the_zip_folders_script_packs_then_deletes_each_folder() {
         .unwrap();
     dev.write(&at("loose.txt"), b"not a folder", None, true)
         .unwrap();
-    let code = include_str!("../../../../docs/scripts/zip folders.lua");
+    let code = include_str!("../../../../scripts/lua/zip folders.lua");
     let items = [at("a"), at("b"), at("loose.txt")];
 
     // Tried: it asks the same, says what it would do, and changes nothing.
@@ -865,7 +1330,7 @@ fn zip_folders_keeps_the_folders_when_told_no() {
     let at = |p: &str| device::join(&dir, p);
     dev.mkdir(&at("a")).unwrap();
     dev.write(&at("a/one.txt"), b"1", None, true).unwrap();
-    let code = include_str!("../../../../docs/scripts/zip folders.lua");
+    let code = include_str!("../../../../scripts/lua/zip folders.lua");
     let ask = answering(&[None], Arc::new(Mutex::new(vec![])));
     let r = run_with(
         dev.clone(),
@@ -1343,7 +1808,7 @@ fn the_example_replaces_in_the_books_agreed_to() {
         &dir,
         &[],
         "t",
-        include_str!("../../../../docs/scripts/replace in books.lua"),
+        include_str!("../../../../scripts/lua/replace in books.lua"),
         &NEVER,
         false,
         &|_| {},
@@ -1405,7 +1870,7 @@ fn run_on_results(
         items: items.iter().map(|s| s.to_string()).collect(),
         searched,
     };
-    super::run(&on, "t", code, &NEVER, false, &|_| {}, quiet())
+    super::run(&on, "t", code, None, &NEVER, false, &|_| {}, quiet())
 }
 
 #[test]
@@ -1705,7 +2170,7 @@ fn the_duplicate_names_script_shows_a_folders_or_a_searchs() {
         std::fs::write(root.join(f), "x").unwrap();
     }
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
-    let code = include_str!("../../../../docs/scripts/list duplicate names.lua");
+    let code = include_str!("../../../../scripts/lua/list duplicate names.lua");
     let shown = |r: &ScriptReport| -> Vec<String> {
         assert_eq!(r.error, None);
         let of = r.shows.iter().flat_map(|s| &s.entries);
@@ -1745,4 +2210,101 @@ fn the_guides_search_examples_run() {
         let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
         assert_eq!(r.error, None, "{code}");
     }
+}
+
+/// Scripts in folders inside the scripts folder are listed with the folders they're in; a
+/// `lib` folder's and hidden ones aren't.
+#[test]
+fn scripts_in_folders_are_listed_with_their_folders() {
+    let (_s, dir) = scratch("folders");
+    let root = crate::platform::native(&dir);
+    let put = |rel: &str, text: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    put("b.lua", "-- B");
+    put("A.lua", "-- A");
+    put("comics/convert.lua", "-- Converts");
+    put("comics/old/fix.lua", "");
+    put("comics/lib/pages.lua", "return {}");
+    put("lib/util.lua", "return {}");
+    put(".git/hook.lua", "");
+    put("notes.txt", "");
+    let got = list(&[], Some(&dir)).unwrap();
+    let seen: Vec<_> = got
+        .iter()
+        .map(|s| format!("{}|{}|{}", s.folder, s.name, s.about))
+        .collect();
+    assert_eq!(
+        seen,
+        ["|A|A", "|b|B", "comics|convert|Converts", "comics/old|fix|"]
+    );
+    assert!(got.iter().all(|s| s.root == dir), "{got:?}");
+    assert_eq!(got[3].path, format!("{dir}/comics/old/fix.lua"));
+}
+
+/// `require` runs a module once, found beside the script, in a folder above it up to the
+/// scripts folder, or in a `lib` folder of one of them; and says plainly when it can't.
+#[test]
+fn scripts_require_modules_from_their_scripts_folder() {
+    let (_s, dir) = scratch("require");
+    let root = crate::platform::native(&dir).join("scripts");
+    let put = |rel: &str, text: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    put(
+        "lib/util.lua",
+        "print('util loads', ...)\nreturn { twice = function(x) return x * 2 end }",
+    );
+    put("comics/near.lua", "return 'near'");
+    put("lib/comics/pages/init.lua", "return 'pages'");
+    put("lib/broken.lua", "local x = 1\nerror('broken here')");
+    put("lib/a.lua", "return require('b')");
+    // A tail call: the error still names b.lua's line.
+    put("lib/b.lua", "return require('a')");
+    put("lib/none.lua", "local x = 1");
+    // Above the scripts folder: never looked in.
+    put("../outside.lua", "return 'outside'");
+    let script = root.join("comics/run.lua");
+    let code = r#"
+        local u = require("util")
+        print(u.twice(21), require("util") == u)
+        print(require("near"), require("comics.pages"), require("none"))
+        print(pcall(require, "outside"))
+        print(pcall(require, "../x"))
+        print(pcall(require, "broken"))
+        print(pcall(require, "a"))
+        local function tail() return require("gone") end
+        print(pcall(tail))
+        require("missing")
+    "#;
+    let on = On {
+        dev: Arc::new(Device::new(Box::new(crate::local::Local))),
+        dir: dir.clone(),
+        items: vec![],
+        searched: None,
+    };
+    let m = modules::Modules::of(&script, Some(&root));
+    let r = super::run(&on, "run", code, m, &NEVER, false, &|_| {}, quiet());
+    let util = crate::platform::app_path(&root.join("lib/util.lua"));
+    assert_eq!(
+        r.output,
+        [
+            format!("util loads\tutil\t{util}"),
+            "42\ttrue".into(),
+            "near\tpages\ttrue".into(),
+            "false\tThere's no module outside: put outside.lua beside the script, in a folder above it in the scripts folder, or in a lib folder of one of them.".into(),
+            "false\t“../x” isn't a module's name: give one like \"util\" (util.lua) or \"comics.pages\" (comics/pages.lua).".into(),
+            "false\tlib/broken.lua:2: broken here".into(),
+            "false\tlib/b.lua:1: a is required again while it loads: two modules require each other".into(),
+            "false\trun.lua:9: There's no module gone: put gone.lua beside the script, in a folder above it in the scripts folder, or in a lib folder of one of them.".into(),
+        ]
+    );
+    assert_eq!(
+        r.error.as_deref(),
+        Some("run.lua:11: There's no module missing: put missing.lua beside the script, in a folder above it in the scripts folder, or in a lib folder of one of them.")
+    );
 }

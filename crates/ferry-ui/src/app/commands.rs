@@ -328,9 +328,9 @@ impl Ferry {
             out.push(Choice {
                 group: "Script",
                 label: if s.about.is_empty() {
-                    s.name.clone()
+                    s.full_name()
                 } else {
-                    format!("{}: {}", s.name, s.about)
+                    format!("{}: {}", s.full_name(), s.about)
                 },
                 keys: "",
                 cmd: Cmd::Script(s.path.clone()),

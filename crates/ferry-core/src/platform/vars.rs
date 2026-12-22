@@ -12,6 +12,31 @@ pub fn expand(text: &str) -> String {
     })
 }
 
+/// A path of the computer's written as the system writes it, as an app path, with nothing
+/// expanded: `C:\\Users\\me\\a.jpg` is `/C:/Users/me/a.jpg` and `\\\\nas\\Photos` is `//nas/Photos` on
+/// Windows; elsewhere a path is the app's already. `$`, `%` and `~` stay as they are, as they
+/// can be in a name (`expand` fills them in). One starting with `/` is an app path already; on
+/// Windows its `\\`s are `/`s, as no name there can have one. A relative one stays relative,
+/// for `Device` to refuse, as does `\\Users` on Windows: its drive would be the app's own
+/// working folder's. Scripts' `ferry.app_path`.
+pub fn text_app_path(text: &str) -> String {
+    text_app_path_with(text, cfg!(windows))
+}
+
+pub(super) fn text_app_path_with(text: &str, windows: bool) -> String {
+    if text.starts_with('/') {
+        return if windows {
+            text.replace('\\', "/")
+        } else {
+            text.to_string()
+        };
+    }
+    if windows && text.starts_with('\\') && !text.starts_with(r"\\") {
+        return text.to_string();
+    }
+    expand_with(text, windows, None, |_| None)
+}
+
 pub(super) fn expand_with(
     text: &str,
     windows: bool,

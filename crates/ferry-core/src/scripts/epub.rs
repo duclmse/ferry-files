@@ -539,5 +539,5 @@ fn handle(lua: &Lua, cx: Arc<Ctx>, o: Arc<Open>) -> mlua::Result<Table> {
             Ok(())
         })?,
     )?;
-    lua.load(LIFT).set_name("ferry.epub").call(t)
+    lift(lua, t)
 }

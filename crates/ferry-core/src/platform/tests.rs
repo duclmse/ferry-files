@@ -172,6 +172,33 @@ fn typed_shorthand_is_filled_in_on_each_system() {
     assert_eq!(win(r"%P%\x"), "pics/x");
 }
 
+#[test]
+fn paths_written_as_the_system_does_are_app_paths_with_nothing_expanded() {
+    let unix = |t: &str| text_app_path_with(t, false);
+    assert_eq!(unix("/Users/me/a.jpg"), "/Users/me/a.jpg");
+    assert_eq!(unix("/a/$HOME/~/%P%"), "/a/$HOME/~/%P%");
+    assert_eq!(unix(r"/a/b\c"), r"/a/b\c");
+    assert_eq!(unix("~/Documents"), "~/Documents");
+    assert_eq!(unix("$HOME/a"), "$HOME/a");
+    assert_eq!(unix("a/b"), "a/b");
+
+    let win = |t: &str| text_app_path_with(t, true);
+    assert_eq!(win("/C:/Users/me/a.jpg"), "/C:/Users/me/a.jpg");
+    assert_eq!(win(r"/C:\Users\me"), "/C:/Users/me");
+    assert_eq!(win(r"C:\Users\me\a.jpg"), "/C:/Users/me/a.jpg");
+    assert_eq!(
+        win(r"C:\Users\me\$HOME ~ %P%.txt"),
+        "/C:/Users/me/$HOME ~ %P%.txt"
+    );
+    assert_eq!(win("C:/Users/me"), "/C:/Users/me");
+    assert_eq!(win(r"D:\"), "/D:");
+    assert_eq!(win(r"\\nas\Photos\a.jpg"), "//nas/Photos/a.jpg");
+    assert_eq!(win(r"%USERPROFILE%\a"), "%USERPROFILE%/a");
+    // Not whole: refused later, not guessed at.
+    assert_eq!(win(r"\Users\me"), r"\Users\me");
+    assert_eq!(win(r"a\b"), "a/b");
+}
+
 /// One item of getattrlistbulk's answer as the manual lays it out: a file's name, kind, time,
 /// flags and size, and a link marked to be asked for again.
 #[test]

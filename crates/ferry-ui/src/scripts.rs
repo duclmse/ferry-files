@@ -258,7 +258,7 @@ impl ScriptsView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(s.name.clone())
+                            .child(s.full_name())
                             .child(div().text_xs().text_color(t.muted).truncate().child(
                                 if s.about.is_empty() {
                                     s.path.clone()

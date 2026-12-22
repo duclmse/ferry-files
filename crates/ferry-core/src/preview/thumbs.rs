@@ -279,19 +279,24 @@ fn from_head(head: &[u8]) -> Option<DynamicImage> {
 /// weighted average of the ones it covers). fast_image_resize does it with SIMD on every core:
 /// a 4032×3024 photo took 0.31 s to shrink to 2560 with `image`'s filter, now 12 ms.
 pub(crate) fn shrunk(img: &DynamicImage, side: u32) -> DynamicImage {
-    use fast_image_resize::{FilterType as Filter, ResizeAlg, ResizeOptions, Resizer};
     let (w, h) = (img.width(), img.height());
     if w.max(h) <= side {
         return img.clone();
     }
     let k = side as f64 / w.max(h) as f64;
     let fit = |n: u32| ((n as f64 * k).round() as u32).clamp(1, side);
-    let mut out = DynamicImage::new(fit(w), fit(h), img.color());
+    scaled(img, fit(w), fit(h))
+}
+
+/// `img` made `w`×`h` pixels.
+pub(crate) fn scaled(img: &DynamicImage, w: u32, h: u32) -> DynamicImage {
+    use fast_image_resize::{FilterType as Filter, ResizeAlg, ResizeOptions, Resizer};
+    let mut out = DynamicImage::new(w, h, img.color());
     let how = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(Filter::Bilinear));
     match Resizer::new().resize(img, &mut out, &how) {
         Ok(()) => out,
         // A pixel type it doesn't take.
-        Err(_) => img.resize(side, side, FilterType::Triangle),
+        Err(_) => img.resize_exact(w, h, FilterType::Triangle),
     }
 }
 

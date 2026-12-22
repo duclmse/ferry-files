@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copies the example Lua scripts (docs/scripts/*.lua) into Ferry Files' scripts folder.
+"""Copies the example Lua scripts (scripts/lua/*.lua, and the modules in its lib folder) into Ferry Files' scripts folder.
 
 The folder is the app's own (platform::scripts_dir in crates/ferry-core/src/platform.rs):
   Windows  %APPDATA%\\ferry-files\\scripts
@@ -38,8 +38,8 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="say what would be copied, copy nothing")
     args = ap.parse_args()
 
-    src = Path(__file__).resolve().parent.parent / "docs" / "scripts"
-    scripts = sorted(src.glob("*.lua"))
+    src = Path(__file__).resolve().parent / "lua"
+    scripts = sorted(src.rglob("*.lua"))
     if not scripts:
         print(f"No scripts in {src}.", file=sys.stderr)
         return 1
@@ -53,13 +53,14 @@ def main() -> int:
     would = "Would copy" if args.dry_run else "Copied"
     copied = same = skipped = 0
     for s in scripts:
-        dest = to / s.name
+        name = s.relative_to(src).as_posix()
+        dest = to / s.relative_to(src)
         if dest.exists():
             if dest.read_bytes() == s.read_bytes():
                 same += 1
                 continue
             if not args.force:
-                print(f"Skipped {s.name}: the one there differs (yours?). --force replaces it, keeping a .bak.")
+                print(f"Skipped {name}: the one there differs (yours?). --force replaces it, keeping a .bak.")
                 skipped += 1
                 continue
             bak = dest.with_name(dest.name + ".bak")
@@ -67,8 +68,9 @@ def main() -> int:
                 shutil.copy2(dest, bak)
             print(f"{'Would keep' if args.dry_run else 'Kept'} the one there as {bak.name}")
         if not args.dry_run:
+            dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(s, dest)
-        print(f"{would} {s.name}")
+        print(f"{would} {name}")
         copied += 1
 
     print(f"{copied} {'to copy' if args.dry_run else 'copied'}, {same} already there, {skipped} skipped, in {to}")

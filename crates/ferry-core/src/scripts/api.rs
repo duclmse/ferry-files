@@ -84,6 +84,7 @@ pub(super) fn api(
     ask: Asker,
     dbs: Arc<db::Ctx>,
     books: Arc<epub::Ctx>,
+    zips: Arc<zipping::Ctx>,
     shows: &search::Shows,
 ) -> mlua::Result<Table> {
     let dev = on.dev.clone();
@@ -97,6 +98,7 @@ pub(super) fn api(
     t.set("trial", pretend.is_some())?;
     t.set("db", db::open_fn(lua, dbs)?)?;
     t.set("epub", epub::open_fn(lua, books)?)?;
+    t.set("new_zip", zipping::open_fn(lua, zips)?)?;
     search::add(lua, &t, on, stop, shows)?;
     let d = dev.clone();
     t.set(
@@ -209,6 +211,55 @@ pub(super) fn api(
     })?;
     t.set("colour", colour.clone())?;
     t.set("color", colour)?;
+    use crate::files::picture::Side;
+    // A picture's bytes made smaller, in memory: from `ferry.read` or `ferry.unzip`, for
+    // `ferry.write` or a ZIP's `add`. Changes nothing, so a trial does it too.
+    t.set(
+        "resize",
+        func(
+            lua,
+            |lua, (data, side, o): (mlua::LuaString, i64, Option<Table>)| {
+                let side = u32::try_from(side)
+                    .ok()
+                    .filter(|&s| s >= 1)
+                    .ok_or_else(|| fail("ferry.resize needs a size of at least 1 pixel."))?;
+                let (mut to, mut quality, mut by) = (None, 85, Side::Longer);
+                if let Some(o) = &o {
+                    only(o, &["format", "quality", "by"])?;
+                    if let Some(b) = o.get::<Option<String>>("by")? {
+                        by = Side::named(&b).ok_or_else(|| {
+                            fail(format!(
+                                "ferry.resize's by is \"longer\", \"shorter\", \"width\" or \"height\", not “{b}”."
+                            ))
+                        })?;
+                    }
+                    if let Some(f) = o.get::<Option<String>>("format")? {
+                        to = Some(crate::files::picture::Format::named(&f).ok_or_else(|| {
+                            fail(format!("ferry.resize makes \"jpg\" or \"png\", not “{f}”."))
+                        })?);
+                    }
+                    if let Some(q) = o.get::<Option<i64>>("quality")? {
+                        quality = u8::try_from(q)
+                            .ok()
+                            .filter(|q| (1..=100).contains(q))
+                            .ok_or_else(|| fail("The quality is from 1 to 100."))?;
+                    }
+                }
+                let Some(r) = crate::files::picture::shrink(&data.as_bytes(), side, by, to, quality)
+                    .map_err(fail)?
+                else {
+                    return Ok(mlua::MultiValue::from_iter([Value::Nil]));
+                };
+                (
+                    lua.create_string(&r.data)?,
+                    r.format.ext(),
+                    r.width,
+                    r.height,
+                )
+                    .into_lua_multi(lua)
+            },
+        )?,
+    )?;
     // A ZIP's directory and the files packed in it, read a range at a time: never the whole ZIP.
     // A RAR, 7z or tar is read the same way through `preview::packed`.
     let d = dev.clone();
@@ -425,6 +476,20 @@ pub(super) fn api(
         "dirname",
         func(lua, |_, path: String| Ok(device::dirname(&path)))?,
     )?;
+    // The computer's paths as its system writes them, made app paths when the script asks:
+    // the paths it gives the other functions are taken as they are, as a name can have `$`, `%`
+    // or `~` in it. What the system is, for the script to choose: `ferry.os`.
+    t.set("os", std::env::consts::OS)?;
+    t.set(
+        "app_path",
+        func(lua, |_, text: String| {
+            Ok(crate::platform::text_app_path(&text))
+        })?,
+    )?;
+    t.set(
+        "expand",
+        func(lua, |_, text: String| Ok(crate::platform::expand(&text)))?,
+    )?;
     // Config files: text in, tables out. A null inside is ferry.null.
     t.set("null", config::null())?;
     t.set(
@@ -457,9 +522,9 @@ pub(super) fn api(
             config::xml_lua(lua, d)
         })?,
     )?;
-    // Failures come back as (false, message), which LIFT turns into errors that are plain
+    // Failures come back as (false, message), which `lift` turns into errors that are plain
     // strings, raised where the script called: printable, and joinable with `..`.
-    let t: Table = lua.load(LIFT).set_name("ferry").call(t)?;
+    let t = lift(lua, t)?;
     if on.folder().is_none() {
         lua.load(NO_DIR).set_name("ferry").call::<()>(&t)?;
     }
@@ -476,27 +541,62 @@ setmetatable(..., {__index = function(_, k)
 end})
 "#;
 
-/// Wraps each function of the table it's given so that (true, ...) returns `...` and
-/// (false, message) raises `message` at the caller's line.
-pub(super) const LIFT: &str = r#"
-local raw = ...
-local t = {}
-for k, v in pairs(raw) do
-  if type(v) == "function" then
-    t[k] = function(...)
-      local r = table.pack(v(...))
-      if r[1] then return table.unpack(r, 2, r.n) end
-      error(r[2], 2)
-    end
-  else
-    t[k] = v
-  end
-end
-return t
-"#;
+/// A copy of `raw` with each of its functions `lifted`.
+pub(super) fn lift(lua: &Lua, raw: Table) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    for pair in raw.pairs::<Value, Value>() {
+        let (k, v) = pair?;
+        let v = match v {
+            Value::Function(f) => Value::Function(lifted(lua, f)?),
+            v => v,
+        };
+        t.raw_set(k, v)?;
+    }
+    Ok(t)
+}
+
+/// `f`, which gives (true, ...) or (false, message), as a function that returns `...` or raises
+/// `message` at the line that called it.
+pub(super) fn lifted(lua: &Lua, f: mlua::Function) -> mlua::Result<mlua::Function> {
+    // SAFETY: pops the one value exec_raw pushed (`f`) as the closure's upvalue and leaves the
+    // closure; nothing that can raise an error.
+    unsafe {
+        lua.exec_raw(f, |state| {
+            mlua::ffi::lua_pushcclosure(state, call_lifted, 1)
+        })
+    }
+}
+
+/// The function `lifted` makes: calls its upvalue with its arguments. It's a C function, not Lua,
+/// because Lua keeps the caller's frame under a C function called in a tail position
+/// (`return require("util")`, `return ferry.read(p)`) but replaces it with a Lua function there,
+/// and the error would then name no line of the script.
+unsafe extern "C-unwind" fn call_lifted(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int {
+    use mlua::ffi;
+    // SAFETY: Lua's C API as a C function uses it: the stack holds the arguments, a C function
+    // has LUA_MINSTACK free slots (this pushes two at most), and no Rust value needing a drop is
+    // live when lua_call or lua_error may jump out.
+    unsafe {
+        let n = ffi::lua_gettop(state);
+        ffi::lua_pushvalue(state, ffi::lua_upvalueindex(1));
+        ffi::lua_insert(state, 1);
+        ffi::lua_call(state, n, ffi::LUA_MULTRET);
+        if ffi::lua_toboolean(state, 1) != 0 {
+            return ffi::lua_gettop(state) - 1;
+        }
+        ffi::lua_settop(state, 2);
+        // As error(message, 2) does: a string gets the place it was called from.
+        if ffi::lua_type(state, 2) == ffi::LUA_TSTRING {
+            ffi::luaL_where(state, 1);
+            ffi::lua_insert(state, 2);
+            ffi::lua_concat(state, 2);
+        }
+        ffi::lua_error(state)
+    }
+}
 
 /// A function for `ferry`: its result as (true, value), or a failure (a runtime error, from
-/// `fail`) as (false, message), for LIFT.
+/// `fail`) as (false, message), for `lift`.
 pub(super) fn func<A: mlua::FromLuaMulti, R: mlua::IntoLuaMulti>(
     lua: &Lua,
     f: impl Fn(&Lua, A) -> mlua::Result<R> + 'static,

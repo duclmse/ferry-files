@@ -1409,7 +1409,7 @@ mod tests {
         )
         .unwrap();
         let ask: crate::scripts::Asker = std::sync::Arc::new(|_, _, _| Ok(None));
-        let r = crate::scripts::run_file(&on, &app_path(&lua), false, &|_| {}, ask).unwrap();
+        let r = crate::scripts::run_file(&on, &app_path(&lua), None, false, &|_| {}, ask).unwrap();
         assert_eq!(r.error, None);
         assert_eq!(r.output[..2], ["1\ttrue\tferry-real-fsd-a.txt\t1", "false"]);
         println!("a search fsd can't read: {}", r.output[2]);

@@ -30,7 +30,7 @@ impl Ferry {
             .iter()
             .map(|s| {
                 let key = keys.get(&s.path).map(|k| crate::keys::shown(k));
-                (s.name.clone(), s.path.clone(), key)
+                (s.full_name(), s.path.clone(), key)
             })
             .collect();
         let folded = crate::settings::prefs_ref(cx).side_folded.clone();

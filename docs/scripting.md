@@ -53,11 +53,43 @@ shortcut beside its name.
   folder button shows it in your file manager. A folder you pick is left as it
   is: the example and this guide stay in the app's folder.
 - **Files and folders you add** with **Add scripts…** and **Add a folder…**. A
-  folder's `.lua` files are taken, not those in folders inside it. × takes an
-  entry off the list; the files stay.
+  folder's `.lua` files are taken, and those in the folders inside it. × takes
+  an entry off the list; the files stay.
 
 A script is any `.lua` file. Its name is the file's name without `.lua`, and its
 first line, when it's a `--` comment, is what Settings says about it.
+
+Folders sort scripts: in **Run script ▸**, each folder inside the scripts folder
+is an item whose scripts and folders open beside it, and so on, up to 8 folders
+deep. Settings and the command palette name such a script with its folders,
+`comics/convert`. Folders called `lib`, and hidden ones (`.git`), aren't looked
+in: `lib` is for modules.
+
+### Sharing code between scripts
+
+`require("util")` runs `util.lua` once and gives what it returned, so code
+several scripts use can be kept in one file. It's looked for beside the script,
+then in each folder above it up to the scripts folder, and in a `lib` folder in
+each of those; `require("comics.pages")` is `comics/pages.lua`.
+
+```lua
+-- lib/sizes.lua: a module (in lib, so not listed as a script).
+local M = {}
+function M.shown(bytes)
+  if bytes < 1024 then return bytes .. " B" end
+  return string.format("%.1f KB", bytes / 1024)
+end
+return M
+```
+
+```lua
+-- Lists the files picked with their sizes.
+local sizes = require("sizes")
+for _, path in ipairs(ferry.items) do
+  local e = ferry.stat(path)
+  if e and not e.dir then print(e.name, sizes.shown(e.size)) end
+end
+```
 
 In Settings, **New script** makes a script in the scripts folder and opens it in
 the editor, and the edit button next to each script opens that one. **Reload**
@@ -81,6 +113,11 @@ Everything goes through the global table `ferry`. Paths are the app's:
 `/sdcard/DCIM/a.jpg` on a phone, `/C:/Users/me/a.jpg` for the computer on
 Windows, `/Users/me/a.jpg` on a Mac. Use `ferry.join` to build them rather than
 adding `/` by hand.
+
+Paths are taken as they are, as `$`, `%` and `~` can be in a name: for the
+computer's paths as its system writes them (`C:\Users\me`, `~/Documents`,
+`%USERPROFILE%`), `ferry.app_path` and `ferry.expand` make app paths, and
+`ferry.os` says which system it is.
 
 ### Where the script runs
 
@@ -114,7 +151,7 @@ for _, e in ipairs(ferry.list(ferry.dir)) do
 end
 ```
 
-`docs/scripts/move grayscale pictures.lua` in the app's source uses it to move
+`scripts/lua/move grayscale pictures.lua` in the app's source uses it to move
 the grayscale pictures in a folder, and in the folders inside it down to three
 levels, into a new folder.
 
@@ -182,7 +219,7 @@ Results from any folder have no folder of their own, so using `ferry.dir` there 
 the script stops rather than change a folder you don't see. A script isn't run while the search is
 still going, or when it found nothing.
 
-`docs/scripts/list duplicate names.lua` in the app's source works on a folder or on a search's
+`scripts/lua/list duplicate names.lua` in the app's source works on a folder or on a search's
 results, and shows the files that share a name. The tab a script's list is in can be sorted,
 filtered and picked from like any search's; it isn't kept when the app restarts.
 
@@ -364,7 +401,7 @@ for _, path in ipairs(ferry.items) do
 end
 ```
 
-`docs/scripts/replace in books.lua` in the app's source finds and replaces in many books at once,
+`scripts/lua/replace in books.lua` in the app's source finds and replaces in many books at once,
 showing what it found and asking before it saves each.
 
 In a trial the edits are made in memory, so `book:find` and the rest answer as in the real run, and
@@ -445,7 +482,7 @@ computer, not memory.
 
 | Function               | What it does |
 | ---------------------- | ------------ |
-| `ferry.pack(from, to)` | Packs `from`, a file or a folder with everything in it, into a new ZIP at `to`, and returns how many files went in. `from` can also be a list of paths. Each goes in under its own name: packing folder `Photos` gives `Photos/a.jpg`, `Photos/trip/b.jpg`… Fails when something is already at `to`. |
+| `ferry.pack(from, to)` | Packs `from`, a file or a folder with everything in it, into a new ZIP at `to` (a tar when `to` ends in `.tar`, `.tar.gz` or `.tar.bz2`), and returns how many files went in. `from` can also be a list of paths. Each goes in under its own name: packing folder `Photos` gives `Photos/a.jpg`, `Photos/trip/b.jpg`… Fails when something is already at `to`. |
 
 The ZIP is made in a file on the computer, a file at a time, then written to `to`, so it works
 the same on a phone or a server and big folders needn't fit in memory. Pictures, videos, sounds
@@ -453,6 +490,11 @@ and other ZIPs are stored as they are (packing them again saves next to nothing)
 compressed. Each file keeps the date it was last changed (as UTC). In a trial, `ferry.pack`
 checks that `from` is there and `to` isn't, says `Would pack Photos into Photos.zip`, and
 returns 0.
+
+`ferry.new_zip(path)` makes a ZIP the script fills itself: `zip:add(name, data)` puts bytes in,
+`zip:close()` writes it to `path` (one not closed isn't made). With `ferry.resize(data, side)`,
+which makes a picture fit in `side` × `side` pixels, that shrinks every picture in a RAR, a CBR
+or a ZIP into a new ZIP; [scripting-api.md](scripting-api.md) has the example.
 
 ### Asking
 
@@ -506,7 +548,8 @@ in **Backups** (in the sidebar), where they can be put back.
 ## What a script can't do
 
 So that every change goes through the app and is backed up, scripts don't get
-Lua's `io`, `os`, `package` (`require`) or `debug` libraries. They have
+Lua's `io`, `os`, `package` or `debug` libraries (`require` is the app's own,
+and reads only `.lua` files in the scripts folder). They have
 `string`, `table`, `math`, `utf8` and `coroutine`, and the basics (`pairs`,
 `ipairs`, `tostring`, `pcall` and so on).
 
@@ -581,7 +624,7 @@ print(#lines .. " items listed")
 The full version of this one, with settings at its top (the smallest size kept,
 whether sounds count, whether to go into folders inside, and a list-only mode,
 which trying it turns on),
-is in the app's source as `docs/scripts/delete non-media and small media.lua`.
+is in the app's source as `scripts/lua/delete non-media and small media.lua`.
 
 ```lua
 -- Deletes files that aren't media, and pictures and videos under 500×500.
@@ -599,7 +642,7 @@ end
 
 ### Pack folders into ZIPs, then delete them
 
-`docs/scripts/zip folders.lua` in the app's source packs each folder picked into a ZIP next to it.
+`scripts/lua/zip folders.lua` in the app's source packs each folder picked into a ZIP next to it.
 It asks once whether to delete the folders afterwards, asks for another name when a ZIP is
 already there, and deletes a folder only when its ZIP has as many files in it as were packed.
 In short:
@@ -611,6 +654,52 @@ for _, path in ipairs(ferry.items) do
   local n = ferry.pack(path, path .. ".zip")
   print("packed " .. ferry.basename(path) .. " (" .. n .. " files)")
   if delete then ferry.remove(path, true) end
+end
+```
+
+### Convert archives to ZIPs, making their pictures smaller
+
+`scripts/lua/convert archives to zip.lua` in the app's source turns each RAR, 7z, tar, tar.gz,
+tar.bz2 or .gz picked into a ZIP beside it (a .cbr, .cb7 or .cbt into a .cbz). It first asks how
+many pixels a picture may have: type one (1600, for the longer side; 1600 shorter, 1600 width or
+1600 height for another) and the JPEG, PNG, GIF, WebP and BMP pictures inside that are bigger are
+made smaller, ZIPs and CBZs picked included (into "name (smaller).zip"); leave it empty to copy
+everything as it is. The shrinking is the module `scripts/lua/lib/pictures.lua`, which
+`resize pictures.lua` shares (copy the `lib` folder too). It asks once whether to delete
+the originals, asks for another name when a ZIP is already there, and skips an archive of more
+than 5,000 files and folders, as a script lists only that many. The core of it:
+
+```lua
+local from = ferry.items[1]
+local zip = ferry.new_zip(from:gsub("%.rar$", "") .. ".zip")
+for _, e in ipairs(ferry.zip(from)) do
+  if not e.dir then
+    local data = ferry.unzip(from, e.name)
+    -- A JPEG stays a JPEG, so its name fits. The script also renames pictures that change format.
+    if e.name:lower():match("%.jpe?g$") then data = ferry.resize(data, 1600) or data end
+    zip:add(e.name, data)
+  end
+end
+print(zip:close() .. " files")
+```
+
+### Make pictures smaller
+
+`scripts/lua/resize pictures.lua` in the app's source makes the pictures picked smaller, or
+those in the folders picked, or in the pane's folder when nothing is picked. It asks for the size
+as the script above does (`1600`, `1600 shorter`, `1200 width`, `900 height`), then, when there
+are folders inside, whether to do their pictures too, and whether to replace the pictures (each
+backed up first) or put the smaller ones in a `resized` folder beside them. Pictures that fit
+already are left alone. It takes its resizing from `lib/pictures.lua` with
+`require("pictures")`:
+
+```lua
+local pictures = require("pictures")
+local size = pictures.parse("1200 width") -- {side = 1200, by = "width"}
+for _, path in ipairs(ferry.items) do
+  local name, data, smaller = pictures.shrink(ferry.basename(path), ferry.read(path), size)
+  -- A JPEG stays a JPEG, so its name doesn't change; the script handles those that do.
+  if smaller and name == ferry.basename(path) then ferry.write(path, data) end
 end
 ```
 

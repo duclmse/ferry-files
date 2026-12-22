@@ -349,6 +349,10 @@ impl Meter {
 
 /// Each submenu's item's place in the menu, and the window's width, by the submenu.
 type SubRoom = Rc<std::cell::RefCell<HashMap<&'static str, (gpui::Bounds<Pixels>, Pixels)>>>;
+/// For Run script ▸'s folders, by level (0: a folder in Run script's own submenu): where the
+/// open folder's item is and the window's width, or where its submenu is.
+type FolderRoom = Rc<std::cell::RefCell<HashMap<usize, (gpui::Bounds<Pixels>, Pixels)>>>;
+type FolderAt = Rc<std::cell::RefCell<HashMap<usize, gpui::Bounds<Pixels>>>>;
 
 pub struct Pane {
     /// The column heading or folder link under the pointer, drawn brighter.
@@ -529,9 +533,17 @@ pub struct Pane {
     /// The context menu's submenu open beside it: "script", "sort" or "group".
     sub: Option<&'static str>,
     sub_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
-    /// The open submenu as drawn this frame, set aside by `beside` for `context_menu` to put
-    /// beside the menu: GPUI can't draw a `deferred` inside another.
-    sub_drawn: std::cell::RefCell<Option<gpui::AnyElement>>,
+    /// The open submenus as drawn this frame (the one beside the menu, then Run script's
+    /// folders'), set aside by `beside` for `context_menu` to put beside the menu: GPUI can't
+    /// draw a `deferred` inside another.
+    sub_drawn: std::cell::RefCell<Vec<gpui::AnyElement>>,
+    /// The folders open in Run script ▸, each inside the one before: each shows its scripts and
+    /// folders in a submenu beside its item.
+    script_open: std::cell::RefCell<Vec<String>>,
+    /// Where each open folder's item is, by its submenu's level, for its submenu to open beside it.
+    folder_room: FolderRoom,
+    /// Where the folders' submenus are, by level, so a click in one isn't outside the menu.
+    folder_at: FolderAt,
     /// Where each submenu's item is in the menu, and the window's width, as last drawn: its
     /// submenu opens beside it, on the side with room.
     sub_room: SubRoom,
@@ -759,6 +771,9 @@ impl Pane {
             sub: None,
             sub_at: Rc::new(Cell::new(None)),
             sub_drawn: Default::default(),
+            script_open: Default::default(),
+            folder_room: Rc::default(),
+            folder_at: Rc::default(),
             sub_room: Rc::default(),
             stale: false,
             listed_of: (String::new(), String::new()),
