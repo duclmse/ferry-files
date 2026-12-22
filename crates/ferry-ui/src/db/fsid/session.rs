@@ -2,7 +2,7 @@
 //! statement, all reading the one index.
 
 use crate::db::fsid::index::Index;
-use crate::db::fsid::table::{self, connect};
+use crate::db::fsid::table::{self, connect, Source};
 use ferry_core::db::export::{Dialect, Format, Val, Writer};
 use ferry_core::db::{
     Applied, Cell, Column, ColumnInfo, Edit, Full, Node, Opened, Page, Query, Result, Session,
@@ -114,7 +114,7 @@ enum Ask {
 }
 
 pub struct FsidSession {
-    index: Arc<Index>,
+    source: Source,
     cursors: Mutex<HashMap<u32, mpsc::Sender<Ask>>>,
     next: AtomicU32,
     running: Running,
@@ -122,8 +122,18 @@ pub struct FsidSession {
 
 impl FsidSession {
     pub fn new(index: Index) -> FsidSession {
+        FsidSession::of(Source::File(Arc::new(index)))
+    }
+
+    /// The running fsd's index, read as it is at each query.
+    #[cfg(feature = "fsd")]
+    pub fn live() -> FsidSession {
+        FsidSession::of(Source::Live)
+    }
+
+    fn of(source: Source) -> FsidSession {
         FsidSession {
-            index: Arc::new(index),
+            source,
             cursors: Mutex::default(),
             next: AtomicU32::new(1),
             running: Running::default(),
@@ -156,14 +166,14 @@ type Started = (Vec<String>, Page);
 
 /// Runs `sql` and answers for its rows until its cursor is closed (`asks` ends).
 fn serve_rows(
-    index: &Arc<Index>,
+    source: &Source,
     sql: &str,
     rows: usize,
     (id, running): (u32, Running),
     started: &mpsc::Sender<Result<Started>>,
     asks: mpsc::Receiver<Ask>,
 ) -> Result<()> {
-    let c = connect(index).map_err(|e| e.to_string())?;
+    let c = connect(source).map_err(|e| e.to_string())?;
     let mut stmt = c.prepare(sql).map_err(|e| plain(e, sql))?;
     let names: Vec<String> = stmt.column_names().map(String::from).collect();
     if names.is_empty() {
@@ -270,11 +280,19 @@ impl Session for FsidSession {
 
     fn count(&self, t: &TableRef) -> Result<u64> {
         let (name, _, _) = find(t)?;
-        if name == "files" {
-            return Ok(self.index.live);
+        match &self.source {
+            Source::File(index) if name == "files" => return Ok(index.live),
+            // Counting by reading every row from fsd would take seconds: its own counts.
+            #[cfg(feature = "fsd")]
+            Source::Live if name == "files" => {
+                let stats = ferry_core::fsd::rows::Rows::connect().and_then(|mut f| f.stats())?;
+                let n = |k: &str| stats.iter().find(|s| s.0 == k).map_or(0, |s| s.1);
+                return Ok(n("files") + n("folders") + n("archive_entries"));
+            }
+            _ => {}
         }
         let sql = format!("SELECT count(*) FROM {name}");
-        let c = connect(&self.index).map_err(|e| e.to_string())?;
+        let c = connect(&self.source).map_err(|e| e.to_string())?;
         self.running
             .during(self.id(), &c, || {
                 c.query_row(&sql, [], |r| r.get::<_, i64>(0))
@@ -287,11 +305,11 @@ impl Session for FsidSession {
         let began = Instant::now();
         let (sql, columns) = sql_of(query)?;
         let id = self.id();
-        let (index, running) = (self.index.clone(), self.running.clone());
+        let (source, running) = (self.source.clone(), self.running.clone());
         let (ask, asks) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            if let Err(e) = serve_rows(&index, &sql, rows, (id, running), &tx, asks) {
+            if let Err(e) = serve_rows(&source, &sql, rows, (id, running), &tx, asks) {
                 let _ = tx.send(Err(e));
             }
         });
@@ -344,7 +362,7 @@ impl Session for FsidSession {
             Query::Sql { .. } => "result".into(),
         };
         let (sql, _) = sql_of(query)?;
-        let c = connect(&self.index).map_err(|e| e.to_string())?;
+        let c = connect(&self.source).map_err(|e| e.to_string())?;
         let mut stmt = c.prepare(&sql).map_err(|e| plain(e, &sql))?;
         let names: Vec<String> = stmt.column_names().map(String::from).collect();
         if names.is_empty() {
@@ -630,5 +648,49 @@ mod tests {
             text.lines().collect::<Vec<_>>(),
             ["name,size", "a.txt,10", "é.txt,30", "c.txt,7"]
         );
+    }
+
+    /// SQL on a running fsd's index (`FERRY_FSD_IPC`, a scratch one), whose watch path
+    /// `FERRY_FSD_DIR` holds `a.txt` and `inner/b.md` ("bb").
+    #[cfg(feature = "fsd")]
+    #[test]
+    #[ignore]
+    fn the_live_index_answers_sql() {
+        let dir = std::env::var("FERRY_FSD_DIR").expect("FERRY_FSD_DIR");
+        let s = FsidSession::live();
+        let inner = format!("{dir}/inner");
+        let q = |sql: &str| run(&s, sql).unwrap();
+        assert_eq!(
+            q(&format!(
+                "SELECT name, kind, size, extension FROM files WHERE folder = '{inner}'"
+            )),
+            [["b.md", "file", "2", "md"]]
+        );
+        assert_eq!(
+            q(&format!(
+                "SELECT name FROM files WHERE path LIKE '{dir}/%' AND kind = 'file' ORDER BY name"
+            )),
+            [["a.txt"], ["b.md"]]
+        );
+        // Conditions fsd can't take are SQLite's alone.
+        assert_eq!(
+            q(&format!(
+                "SELECT name FROM files WHERE path GLOB '{dir}/*' AND name GLOB '*.MD'"
+            )),
+            Vec::<Vec<String>>::new()
+        );
+        assert_eq!(
+            q(&format!(
+                "SELECT name FROM files WHERE path = '{dir}/inner/b.md' AND size >= 2"
+            )),
+            [["b.md"]]
+        );
+        assert_eq!(
+            q("SELECT count(*) FROM files WHERE name = 'b.md' AND extension = 'md'")[0][0],
+            "1"
+        );
+        assert_eq!(q("SELECT count(*) FROM files WHERE name = NULL"), [["0"]]);
+        assert!(s.count(&files()).unwrap() >= 3);
+        assert!(run(&s, "DELETE FROM files").is_err());
     }
 }

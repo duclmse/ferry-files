@@ -130,6 +130,40 @@ pub async fn execute_plan(
 ///
 /// Filters that run in Rust can reject most fetched rows (`!regex:x` on a
 /// large index), so fetching exactly `want` would return short pages.
+/// IPC's `Rows`: up to `limit` entries `plan` matches, in entry order from
+/// entry `from` on, and where the next page starts. Only a plan the store
+/// answers alone, in its own order, can be read so.
+pub fn rows_from(
+    plan: &QueryPlan,
+    store: &FileStore,
+    from: u32,
+    limit: usize,
+) -> Result<(Vec<FileRecord>, Option<u32>)> {
+    let refuse = |what: &str| {
+        Err(AppError::Query(format!(
+            "{what} can't be read a page at a time in the index's order"
+        )))
+    };
+    match plan.strategy {
+        EvalStrategy::IndexOnly => {}
+        EvalStrategy::ContentThenIndex => return refuse("`content:`"),
+        EvalStrategy::DupeSearch(_) => return refuse("`dupe:`"),
+        EvalStrategy::FuzzyFilter(_) => return refuse("`fuzzy:`"),
+    }
+    if plan.sort.is_some() {
+        return refuse("`sort:`");
+    }
+    if plan.limit.is_some() {
+        return refuse("`count:`");
+    }
+    // `keep` runs under the store's read lock, where `child:` can't ask it.
+    if plan.post_filters.iter().any(asks_store) {
+        return refuse("`child:`");
+    }
+    let keep = |r: &FileRecord| filter_match(&plan.post_filters, r, store);
+    store.rows_from(&plan.sql_conditions, from, limit, &keep)
+}
+
 pub(super) fn fetch_filtered(
     store: &FileStore,
     conds: &[Condition],

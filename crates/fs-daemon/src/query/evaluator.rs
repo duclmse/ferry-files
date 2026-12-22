@@ -9,7 +9,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-pub use execute::execute_plan;
+pub use execute::{execute_plan, rows_from};
 pub use plan::plan;
 pub use postfilter::apply_post_filters;
 pub use types::{EvalStrategy, PostFilter, QueryPlan, QueryResult};

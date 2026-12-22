@@ -28,7 +28,7 @@ use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
 
 use fs_protocol::ipc_protocol::{
     decode_payload, encode_frame, DecodeError, FolderSize, IpcEnvelope, IpcMessage, IpcRequest,
-    IpcResponse, NoticeKind, RootStatus, RootsResponse, SearchHitDto, SearchResponse,
+    IpcResponse, NoticeKind, RootStatus, RootsResponse, RowsResponse, SearchHitDto, SearchResponse,
     StatsResponse, MAX_FRAME_BYTES,
 };
 
@@ -495,6 +495,51 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
                 .changes_under(&path, limit.min(5_000) as usize, |p| hidden.shows(p));
             IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Changes(got)))
         }
+        IpcRequest::Rows { query, from, limit } => {
+            rows_handler(request_id, query, from, limit, ctx).await
+        }
+    }
+}
+
+/// The most entries a page of `Rows` holds, whatever is asked: a frame of
+/// them stays far below `MAX_FRAME_BYTES`.
+const ROWS_PAGE_MAX: u32 = 20_000;
+
+async fn rows_handler(
+    request_id: u128,
+    query: String,
+    from: u32,
+    limit: u32,
+    ctx: &ConnCtx,
+) -> IpcEnvelope {
+    let mut plan = if query.trim().is_empty() {
+        evaluator::QueryPlan::default()
+    } else {
+        let macros = ctx.cfg.read().await.macros.clone();
+        let expr = match parser::parse(&query, &macros) {
+            Ok(e) => e,
+            Err(e) => return error_response(request_id, "PARSE_ERROR", e.to_string()),
+        };
+        match evaluator::plan(&expr, &Default::default()) {
+            Ok(p) => p,
+            Err(e) => return error_response(request_id, "PLAN_ERROR", e.to_string()),
+        }
+    };
+    plan.sql_conditions.extend(hidden(ctx).await.conditions());
+    let store = Arc::clone(&ctx.store);
+    let limit = limit.min(ROWS_PAGE_MAX) as usize;
+    let read =
+        tokio::task::spawn_blocking(move || evaluator::rows_from(&plan, &store, from, limit));
+    match read.await {
+        Ok(Ok((records, next))) => IpcEnvelope::new(
+            request_id,
+            IpcMessage::Response(IpcResponse::Rows(RowsResponse {
+                hits: records.iter().map(file_record_to_dto).collect(),
+                next,
+            })),
+        ),
+        Ok(Err(e)) => error_response(request_id, "SEARCH_ERROR", e.to_string()),
+        Err(e) => error_response(request_id, "SEARCH_ERROR", e.to_string()),
     }
 }
 
@@ -1060,6 +1105,7 @@ fn file_record_to_dto(r: &FileRecord) -> SearchHitDto {
         attrib_bitmask: r.attrib_bitmask,
         archive_path: r.archive_path.clone(),
         snippet: None,
+        is_symlink: r.is_symlink,
     }
 }
 

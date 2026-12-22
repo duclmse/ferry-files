@@ -1801,3 +1801,56 @@ fn topmost_where_stops_at_what_it_takes() {
     let top = store.topmost_where(&|p, _, _| p.ends_with("/skip") || p.ends_with(".log"));
     assert_eq!(top, ["/other/c.log", "/r/keep/a.log", "/r/skip"]);
 }
+
+/// Every page of `rows_from` from where the last ended, as IPC's `Rows` reads them.
+fn all_pages(store: &MemoryStore, conds: &[Condition], page: usize) -> (Vec<String>, usize) {
+    let (mut got, mut pages, mut from) = (Vec::new(), 0, Some(0));
+    while let Some(at) = from {
+        let (rows, next) = store.rows_from(conds, at, page, &|_| true).unwrap();
+        assert!(rows.len() <= page);
+        got.extend(rows.into_iter().map(|r| r.path));
+        from = next;
+        pages += 1;
+    }
+    (got, pages)
+}
+
+#[test]
+fn rows_from_pages_through_entries_in_order() {
+    let store = make_store();
+    store.upsert_file(&dir("/a"));
+    store.upsert_file(&dir("/b"));
+    let mut want = Vec::new();
+    for i in 0..2_500 {
+        let p = format!("/{}/f{i}.rs", if i % 2 == 0 { "a" } else { "b" });
+        store.upsert_file(&sample(&p));
+        want.push(p);
+    }
+    store.remove_file("/a/f10.rs");
+    want.retain(|p| p != "/a/f10.rs");
+
+    let (got, pages) = all_pages(&store, &[], 100);
+    assert_eq!(got.len(), want.len() + 2);
+    assert_eq!(got[2..], want[..]);
+    assert_eq!(pages, 26);
+
+    // A folder reads its own entries alone.
+    let parent = [Condition::ParentIs("/b".into())];
+    let (got, _) = all_pages(&store, &parent, 333);
+    let odd: Vec<_> = want
+        .iter()
+        .filter(|p| p.starts_with("/b/"))
+        .cloned()
+        .collect();
+    assert_eq!(got, odd);
+
+    // Name filters skip blocks; a page still ends at the next match.
+    let rare = [Condition::NameLike("f2499.rs".into())];
+    assert_eq!(all_pages(&store, &rare, 1).0, ["/b/f2499.rs"]);
+    let (rows, next) = store.rows_from(&[], 0, 0, &|_| true).unwrap();
+    assert!(rows.is_empty() && next.is_none());
+    let (rows, _) = store
+        .rows_from(&[], 0, 50, &|r| r.path.ends_with("7.rs"))
+        .unwrap();
+    assert!(rows.iter().all(|r| r.path.ends_with("7.rs")) && rows.len() == 50);
+}

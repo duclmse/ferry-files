@@ -17,15 +17,7 @@ use super::types::{Branch, EvalStrategy, PostFilter, QueryPlan};
 // ---------------------------------------------------------------------------
 
 pub fn plan(expr: &Expr, default_mods: &Modifiers) -> Result<QueryPlan> {
-    let mut p = QueryPlan {
-        sql_conditions: Vec::new(),
-        tantivy_query: None,
-        post_filters: Vec::new(),
-        limit: None,
-        sort: None,
-        offset: 0,
-        strategy: EvalStrategy::IndexOnly,
-    };
+    let mut p = QueryPlan::default();
     walk(expr, default_mods, &mut p)?;
     Ok(p)
 }

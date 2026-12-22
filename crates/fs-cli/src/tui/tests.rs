@@ -17,6 +17,7 @@ fn make_hit(path: &str, archive_path: Option<&str>) -> SearchHitDto {
         attrib_bitmask: 0,
         archive_path: archive_path.map(str::to_string),
         snippet: None,
+        is_symlink: false,
     }
 }
 

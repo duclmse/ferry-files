@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 14;
+pub const PROTOCOL_VERSION: u16 = 15;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -122,6 +122,17 @@ pub enum IpcRequest {
         path: String,
         limit: u32,
     },
+    /// The entries `query` (the search syntax; empty for every entry)
+    /// matches, in the index's own order from entry number `from` on, at most
+    /// `limit`: reading the index a page after another, each page costing the
+    /// same, where `Search`'s offset finds every earlier match again. Sorts,
+    /// `count:` and content, fuzzy and duplicate searches are refused.
+    /// Answered with `Rows`.
+    Rows {
+        query: String,
+        from: u32,
+        limit: u32,
+    },
 }
 
 /// A change to the daemon's config.
@@ -172,6 +183,17 @@ pub enum IpcResponse {
     },
     FolderSize(FolderSize),
     Changes(Vec<Change>),
+    Rows(RowsResponse),
+}
+
+/// A page of `Rows`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RowsResponse {
+    pub hits: Vec<SearchHitDto>,
+    /// The entry number to ask for the next page from; None after the last.
+    /// The index may change between pages, so an entry moved meanwhile can
+    /// be missed or read twice.
+    pub next: Option<u32>,
 }
 
 /// A change the daemon applied from its watcher.
@@ -387,6 +409,7 @@ pub struct SearchHitDto {
     pub attrib_bitmask: u32,
     pub archive_path: Option<String>,
     pub snippet: Option<String>,
+    pub is_symlink: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -555,7 +578,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x0e\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x0f\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -563,7 +586,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x0e\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x0f\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -571,7 +594,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x0e\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x0f\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 
@@ -680,6 +703,7 @@ mod tests {
                 attrib_bitmask: 0,
                 archive_path: None,
                 snippet: Some("fn main".into()),
+                is_symlink: false,
             }],
             total_hits: 1,
             limit: 10,
@@ -744,8 +768,8 @@ mod tests {
     #[test]
     fn version_checked_before_message() {
         // A later version, with a message variant this version doesn't have.
-        let err = decode_payload(b"ZFS1\x0f\x01\x01\x7f").unwrap_err();
-        assert!(matches!(err, DecodeError::VersionMismatch(15)), "{err}");
+        let err = decode_payload(b"ZFS1\x10\x01\x01\x7f").unwrap_err();
+        assert!(matches!(err, DecodeError::VersionMismatch(16)), "{err}");
         let err = decode_payload(b"XXXX\x09").unwrap_err();
         assert!(matches!(err, DecodeError::BadMagic(_)), "{err}");
     }
@@ -764,6 +788,7 @@ mod tests {
                 attrib_bitmask: crate::attrib::ARCHIVE,
                 archive_path: None,
                 snippet: None,
+                is_symlink: false,
             })
             .collect();
 

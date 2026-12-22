@@ -512,6 +512,63 @@ impl MemoryStore {
         .collect())
     }
 
+    /// Up to `limit` entries that match `conds` and that `keep` passes, in
+    /// entry order from entry number `from` on, and the entry to go on from
+    /// when there may be more: a page that costs the same wherever it starts,
+    /// where an offset would read every earlier match again.
+    pub fn rows_from(
+        &self,
+        conds: &[Condition],
+        from: u32,
+        limit: usize,
+        keep: &RowKeep<'_>,
+    ) -> Result<(Vec<FileRecord>, Option<u32>)> {
+        let state = self.read_state();
+        let compiled = compile(conds, &state);
+        if limit == 0 || never(&compiled) {
+            return Ok((Vec::new(), None));
+        }
+        let need = Need::of(&compiled);
+        let mut memo = PathMemo::new();
+        let fits = |e: &EntryRef<'_>, memo: &mut PathMemo| {
+            if !all_match(&compiled, e, memo) {
+                return None;
+            }
+            let r = e.to_record();
+            keep(&r).then_some(r)
+        };
+        let mut out = Vec::new();
+        if let Some(within) = scope(conds, &state) {
+            let start = within.partition_point(|&i| i < from);
+            for &i in &within[start..] {
+                if out.len() == limit {
+                    return Ok((out, Some(i)));
+                }
+                out.extend(fits(&state.view(i), &mut memo));
+            }
+            return Ok((out, None));
+        }
+        let slots = state.slots();
+        let mut start = from as usize;
+        while start < slots {
+            let block = start / FILTER_BLOCK;
+            let end = ((block + 1) * FILTER_BLOCK).min(slots);
+            if need
+                .as_ref()
+                .is_none_or(|n| state.block_may_match(block, n))
+            {
+                for e in state.iter_range(start..end) {
+                    if out.len() == limit {
+                        return Ok((out, Some(e.index())));
+                    }
+                    out.extend(fits(&e, &mut memo));
+                }
+            }
+            start = end;
+        }
+        Ok((out, None))
+    }
+
     pub fn search_sorted(
         &self,
         conds: &[Condition],

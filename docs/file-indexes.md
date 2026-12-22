@@ -64,6 +64,29 @@ disk, and reading it 9 MB of memory, then 10 to 30 MB in queries; what's in one
 folder takes 3 to 15 ms, and reading every entry 0.2 to 1.5 s (on an M-series Mac).
 Sorting or grouping much takes SQLite's own memory on top.
 
+## The running fsd's index
+
+A connection of the kind "This computer's index (Ferry Service)" reads the
+running fsd's own index, as it is at each query, with nothing copied or
+unpacked (`db/fsid/live.rs`, ferry-core's `fsd/rows.rs`). It has the same
+tables; `files` is read through fsd's IPC (`Rows`), a page of 4,000 entries at
+a time in the index's order, so a query that stops early asks for no more.
+
+- Passed on to fsd, which reads only what they're about: `folder = …`, `path =
+  …`, `path` or `folder` `LIKE '/a/b/%'` or `GLOB '/a/b/*'` (up to the folder
+  before the first wildcard), `name = …`, `extension = …` (lowercase), `kind =
+  'file'` or `'folder'`, and `size` compared with a number. fsd may send rows
+  that don't match, never fewer; SQLite checks each again. A value fsd's syntax
+  can't say exactly (wildcards, quotes, `:` in a name) isn't passed on, and the
+  query reads every entry.
+- `id`, `content_indexed` and `generation` are NULL: fsd's entry numbers change
+  as it reuses them.
+- `header` holds fsd's counts (`Stats`), and the row count shown for `files` is
+  their sum, which its crawls counted, not an exact count this moment.
+- What it can't see, it doesn't: other users' home folders are left out for
+  anyone else, as in searches. It needs an fsd that speaks IPC version 15 or
+  later.
+
 ## The file's format
 
 It reads version 5 of the index's format
@@ -83,5 +106,6 @@ used, and can be deleted.
 ```sh
 cd crates/ferry-ui
 cargo test fsid
+FERRY_FSD_IPC=/scratch/fsd.sock FERRY_FSD_DIR=/scratch/files cargo test the_live_index_answers_sql -- --ignored   # a scratch fsd watching a.txt and inner/b.md ("bb")
 FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture
 ```

@@ -2,6 +2,10 @@
 //! that read it.
 
 use crate::db::fsid::index::{self, folder, Entry, Find, Index, Reader};
+#[cfg(feature = "fsd")]
+use crate::db::fsid::live::LiveFiles;
+#[cfg(feature = "fsd")]
+use ferry_core::fsd::rows::Rows as Fsd;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::{Null, Value};
 use rusqlite::vtab::{
@@ -49,20 +53,50 @@ pub fn create(name: &str, columns: &[(&str, &str)]) -> String {
     format!("CREATE TABLE {name}({})", columns.join(", "))
 }
 
+/// What a session reads: a saved index, or the running fsd's.
+#[derive(Clone)]
+pub enum Source {
+    File(Arc<Index>),
+    #[cfg(feature = "fsd")]
+    Live,
+}
+
 /// A connection of its own to the index: nothing in it can be changed, and it reaches no file.
-pub fn connect(index: &Arc<Index>) -> Result<Connection> {
-    const MODULE: Module<Files> = Module::read_only_module();
+pub fn connect(source: &Source) -> Result<Connection> {
     let mut c = Connection::open_in_memory()?;
-    c.create_module(c"fsid", &MODULE, Some(index.clone()))?;
+    let (meta, header) = match source {
+        Source::File(index) => {
+            const MODULE: Module<Files> = Module::read_only_module();
+            c.create_module(c"fsid", &MODULE, Some(index.clone()))?;
+            c.execute_batch("CREATE VIRTUAL TABLE files USING fsid;")?;
+            (index.meta.clone(), index.header.clone())
+        }
+        #[cfg(feature = "fsd")]
+        Source::Live => {
+            const MODULE: Module<LiveFiles> = Module::read_only_module();
+            c.create_module(c"fsd_live", &MODULE, None)?;
+            c.execute_batch("CREATE VIRTUAL TABLE files USING fsd_live;")?;
+            let header = Fsd::connect()
+                .and_then(|mut f| f.stats())
+                .map_err(Error::ModuleError)?;
+            (
+                vec![("source".into(), "Ferry Service (live)".into())],
+                header
+                    .into_iter()
+                    .map(|(k, v)| (k, i64::try_from(v).unwrap_or(i64::MAX)))
+                    .collect(),
+            )
+        }
+    };
     c.execute_batch(&format!(
-        "CREATE VIRTUAL TABLE files USING fsid; {EXTENSIONS_SQL}; {}; {};",
+        "{EXTENSIONS_SQL}; {}; {};",
         create("meta", &META),
         create("header", &HEADER)
     ))?;
-    for m in &index.meta {
+    for m in &meta {
         c.execute("INSERT INTO meta VALUES (?1, ?2)", (&m.0, &m.1))?;
     }
-    for h in &index.header {
+    for h in &header {
         c.execute("INSERT INTO header VALUES (?1, ?2)", (h.0, h.1))?;
     }
     c.authorizer(Some(may))?;
@@ -364,7 +398,7 @@ unsafe impl VTabCursor for FilesCursor<'_> {
 }
 
 /// A file's time, unless it's 0: fsd writes that for one it doesn't know.
-fn known(secs: i64) -> Option<String> {
+pub fn known(secs: i64) -> Option<String> {
     (secs != 0).then(|| utc(secs)).flatten()
 }
 

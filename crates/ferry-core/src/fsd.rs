@@ -3,6 +3,8 @@
 //! Ferry asks it over its local socket or named pipe with the fs-protocol crate's client. Built
 //! with the `fsd` feature.
 
+pub mod rows;
+
 use crate::device::Entry;
 use crate::platform::app_path;
 use fs_protocol::ipc_client::{IpcClient, IpcClientError};
@@ -1419,6 +1421,45 @@ mod tests {
         assert_eq!(index.roots, [app_path(&root)]);
         // The root, its folder and the two files, at least.
         assert!(index.entries >= 4, "{} entries", index.entries);
+
+        // Every row a page at a time, in the index's order, and the rows a query wants.
+        let mut rows = rows::Rows::connect().unwrap();
+        let (mut all, mut from) = (vec![], Some(0));
+        while let Some(at) = from {
+            let (page, next) = rows.page("", at, 1).unwrap();
+            assert!(page.len() <= 1);
+            all.extend(page);
+            from = next;
+        }
+        assert!(
+            all.len() as u64 >= index.entries.min(4),
+            "{} rows",
+            all.len()
+        );
+        let b = all
+            .iter()
+            .find(|r| r.name == "ferry-real-fsd-b.md")
+            .expect("b among every row");
+        assert_eq!(
+            (b.size, b.dir, b.extension.as_deref()),
+            (2, false, Some("md"))
+        );
+        assert_eq!(
+            b.path,
+            app_path(&root.join("inner").join("ferry-real-fsd-b.md"))
+        );
+        let q = rows::query(&[
+            rows::Cond::Folder(app_path(&root.join("inner"))),
+            rows::Cond::Kind("file".into()),
+        ]);
+        let (inner, next) = rows.page(&q, 0, 100).unwrap();
+        assert_eq!(next, None);
+        assert_eq!(
+            inner.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["ferry-real-fsd-b.md"]
+        );
+        assert!(rows.page("sort:name", 0, 10).is_err());
+        assert!(rows.stats().unwrap().iter().any(|s| s.0 == "files"));
 
         // Index again: fsd takes it, and its index answers as before meanwhile and after.
         assert!(reindex().unwrap(), "fsd didn't take the reindex");

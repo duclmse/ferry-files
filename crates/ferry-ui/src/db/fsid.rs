@@ -3,9 +3,12 @@
 //!
 //! The file is unpacked once into a temporary file ([`index`]), and SQLite reads the ranges a
 //! query needs of it, as a virtual table ([`table`]). The file itself never changes: SQLite never
-//! sees it, and refuses every statement that doesn't just read.
+//! sees it, and refuses every statement that doesn't just read. The running fsd's index is the
+//! same table read through fsd's IPC instead ([`live`]).
 
 mod index;
+#[cfg(feature = "fsd")]
+mod live;
 #[cfg(test)]
 mod real_index;
 mod session;
@@ -37,6 +40,29 @@ impl Driver for Fsid {
             .filter(|p| !p.trim().is_empty())
             .ok_or("Choose an index (.fsid) or a file list (.efu).")?;
         Ok(Box::new(open(&ferry_core::platform::native(path))?))
+    }
+}
+
+/// The running fsd's own index, read through its IPC as each query runs: nothing is copied.
+#[cfg(feature = "fsd")]
+pub struct FsdLive;
+
+#[cfg(feature = "fsd")]
+impl Driver for FsdLive {
+    fn info(&self) -> DriverInfo {
+        DriverInfo {
+            name: "fsd_live".into(),
+            title: "This computer's index (Ferry Service)".into(),
+            fields: vec![],
+        }
+    }
+
+    /// Always read-only, whatever is asked.
+    fn connect(&self, _: &HashMap<String, String>, _: Opts) -> Result<Box<dyn Session>> {
+        let s = FsidSession::live();
+        // Said now rather than at the first query.
+        ferry_core::fsd::rows::Rows::connect()?;
+        Ok(Box::new(s))
     }
 }
 

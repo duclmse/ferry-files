@@ -1241,6 +1241,7 @@ mod tests {
             attrib_bitmask: attrib::HIDDEN | attrib::ARCHIVE,
             archive_path: None,
             snippet: None,
+            is_symlink: false,
         }
     }
 

@@ -29,6 +29,21 @@ pub struct QueryPlan {
     pub strategy: EvalStrategy,
 }
 
+impl Default for QueryPlan {
+    /// Every entry, read by the store alone.
+    fn default() -> Self {
+        QueryPlan {
+            sql_conditions: Vec::new(),
+            tantivy_query: None,
+            post_filters: Vec::new(),
+            limit: None,
+            sort: None,
+            offset: 0,
+            strategy: EvalStrategy::IndexOnly,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum EvalStrategy {
     IndexOnly,

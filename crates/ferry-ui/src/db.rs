@@ -86,6 +86,8 @@ fn is_index(name: &str) -> bool {
 fn drivers() -> Vec<Box<dyn db::Driver>> {
     let mut d = db::drivers();
     d.push(Box::new(fsid::Fsid));
+    #[cfg(feature = "fsd")]
+    d.push(Box::new(fsid::FsdLive));
     d
 }
 

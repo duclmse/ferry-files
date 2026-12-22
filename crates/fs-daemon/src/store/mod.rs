@@ -513,6 +513,20 @@ impl FileStore {
         self.0.search_where(conds, sort, limit, keep)
     }
 
+    /// Up to `limit` entries matching `conds` that `keep` passes, in entry
+    /// order from entry number `from` on, and the entry number to ask for
+    /// next when there may be more (IPC's `Rows`). `keep` must not call the
+    /// store.
+    pub fn rows_from(
+        &self,
+        conds: &[Condition],
+        from: u32,
+        limit: usize,
+        keep: &RowKeep<'_>,
+    ) -> Result<(Vec<FileRecord>, Option<u32>)> {
+        self.0.rows_from(conds, from, limit, keep)
+    }
+
     /// Fuzzy search: `rank` scores the names of up to `cap` entries matching
     /// `conds` that `keep` passes; only the winners are materialized as
     /// `FileRecord`s.
