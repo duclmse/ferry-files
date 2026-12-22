@@ -12,6 +12,35 @@ use gpui::{div, prelude::*, px, Context, Entity, SharedString};
 
 gpui::actions!(requests, [RunRequests]);
 
+/// The request files in the requests folder, found last, for the Developer view; found again
+/// in the background each time it's shown.
+#[derive(Default)]
+pub struct Files(pub Vec<api::RequestFile>);
+
+impl gpui::Global for Files {}
+
+/// The request files found last.
+pub fn files(cx: &gpui::App) -> &[api::RequestFile] {
+    cx.try_global::<Files>().map_or(&[], |f| &f.0)
+}
+
+/// Finds the request files again, away from the UI thread; drawn again if they changed.
+pub fn find_again(cx: &mut gpui::App) {
+    cx.spawn(async move |cx| {
+        let list = cx
+            .background_executor()
+            .spawn(async move { api::files(&ferry_core::platform::requests_dir()) })
+            .await;
+        cx.update(|cx| {
+            if files(cx) != list.as_slice() {
+                cx.set_global(Files(list));
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
 /// Where Run requests works: in a file's editor.
 pub const KEYS_CONTEXT: &str = "Requests";
 /// Its other key: ⌘↩ beside ⌃↩ on a Mac; elsewhere both are Ctrl+Enter.

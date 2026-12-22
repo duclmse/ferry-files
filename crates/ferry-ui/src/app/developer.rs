@@ -14,6 +14,7 @@ impl Ferry {
             self.sidebar_on = true;
             self.panel = None;
             crate::scripts::find_again(cx);
+            crate::file_editor::requests::find_again(cx);
         }
         cx.notify();
     }
@@ -196,6 +197,52 @@ impl Ferry {
                 v = v.child(r);
             }
         }
+        // Requests: the request files in the requests folder; a click edits one, where ⌘↵
+        // sends the request at the cursor.
+        let requests_folded = folded.contains(REQUESTS);
+        v = v.child(self.dev_head(
+            REQUESTS,
+            "Requests",
+            requests_folded,
+            false,
+            icon_button(
+                "dev-requests-new",
+                Icon::Plus,
+                "New request file",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.new_request_file(cx)),
+            ),
+            cx,
+        ));
+        if !requests_folded {
+            let found = crate::file_editor::requests::files(cx).to_vec();
+            if found.is_empty() {
+                v = v.child(hint("No request files yet. + makes one.", t));
+            }
+            for (n, f) in found.into_iter().enumerate() {
+                let path = f.path.clone();
+                v = v.child(
+                    row(
+                        ("dev-request", n),
+                        Icon::FileText,
+                        f.name,
+                        Some(f.format.name().to_string()),
+                        t,
+                    )
+                    .tooltip(|_, cx| {
+                        crate::widgets::Tip::view(
+                            "Edit it; there ⌘↵ sends the request at the cursor".into(),
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let pane = this.files_pane(cx);
+                        pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                    })),
+                );
+            }
+        }
         // The menus go beside the list, not in it: in a list scrolled down GPUI moves what's
         // drawn over everything up by as much, so they opened at the window's top.
         let db_menus: Vec<gpui::AnyElement> = trees
@@ -209,6 +256,19 @@ impl Ferry {
             .children(self.db_menu(cx).map(IntoElement::into_any_element))
             .children(self.script_menu(cx).map(IntoElement::into_any_element))
             .into_any_element()
+    }
+
+    /// Makes a new request file in the requests folder and edits it.
+    fn new_request_file(&mut self, cx: &mut Context<Self>) {
+        match ferry_core::api::new_file(&ferry_core::platform::requests_dir()) {
+            Ok(path) => {
+                crate::file_editor::requests::find_again(cx);
+                let pane = self.files_pane(cx);
+                pane.update(cx, |p, cx| p.edit_file(path, cx));
+            }
+            Err(e) => self.active_pane().update(cx, |p, cx| p.tell(e, true, cx)),
+        }
+        cx.notify();
     }
 
     /// Shows the script at `path` in the Editor's preview tab (in place of the file previewed
@@ -706,6 +766,7 @@ impl Ferry {
 /// The sections' keys among the sidebar's folded ones.
 const DBS: &str = "dev-databases";
 const SCRIPTS: &str = "dev-scripts";
+const REQUESTS: &str = "dev-requests";
 
 fn hint(text: &'static str, t: Theme) -> impl IntoElement {
     div()

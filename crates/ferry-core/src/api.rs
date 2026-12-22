@@ -89,6 +89,132 @@ pub fn is_curl(text: &str) -> bool {
         .is_some_and(|r| r.starts_with(char::is_whitespace))
 }
 
+/// A request file the Developer view lists.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestFile {
+    /// Its app path.
+    pub path: String,
+    /// Its path in the folder listed: "users/make.http".
+    pub name: String,
+    pub format: Format,
+}
+
+/// Most request files listed, and how deep in the folder they're looked for.
+const FILES_MAX: usize = 500;
+const FILES_DEPTH: usize = 4;
+
+/// The request files in `dir` and the folders in it, by name. A JSON or YAML file is one when its
+/// start says it's a collection; hidden files and folders are left out.
+pub fn files(dir: &Path) -> Vec<RequestFile> {
+    let mut out = vec![];
+    let mut todo = vec![(dir.to_path_buf(), String::new(), 0)];
+    while let Some((d, rel, depth)) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || out.len() >= FILES_MAX {
+                continue;
+            }
+            let shown = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(kind) = e.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth + 1 < FILES_DEPTH {
+                    todo.push((e.path(), shown, depth + 1));
+                }
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            let sniffed = [".json", ".yaml", ".yml"]
+                .iter()
+                .any(|x| lower.ends_with(x));
+            let head = if sniffed {
+                head_of(&e.path())
+            } else {
+                String::new()
+            };
+            if let Some(format) = format(&name, &head) {
+                out.push(RequestFile {
+                    path: crate::platform::app_path(&e.path()),
+                    name: shown,
+                    format,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+/// The first 64 KB of a file, as text: enough to tell a collection by.
+fn head_of(path: &Path) -> String {
+    use std::io::Read;
+    let mut buf = vec![];
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.take(64 << 10).read_to_end(&mut buf);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// What a new request file starts with: a variable, and a request to run with ⌘↵.
+const NEW_FILE: &str = "\
+# Requests: put the cursor in one (or select several) and press ⌘↵ (Ctrl+Enter) to send it.
+# {{name}} is filled in from @name = value lines; ### starts the next request.
+
+@host = https://httpbin.org
+
+### @name Get something
+GET {{host}}/get?id={{$randomInt}}
+Accept: application/json
+
+### @name Send JSON
+POST {{host}}/post
+Content-Type: application/json
+
+{
+  \"id\": \"{{$guid}}\",
+  \"at\": \"{{$isoTimestamp}}\"
+}
+";
+
+/// Makes a new request file in `dir` ("requests.http", else "requests 2.http"...), made if it
+/// isn't there, and gives its app path. It never replaces a file.
+pub fn new_file(dir: &Path) -> Result<String, String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
+    for n in 1..1000 {
+        let name = match n {
+            1 => "requests.http".to_string(),
+            n => format!("requests {n}.http"),
+        };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                f.write_all(NEW_FILE.as_bytes())
+                    .map_err(|e| format!("Can't write {}: {e}", path.display()))?;
+                return Ok(crate::platform::app_path(&path));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Can't make {}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "{} has too many request files named requests.",
+        dir.display()
+    ))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
     Http,

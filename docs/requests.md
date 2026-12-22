@@ -5,6 +5,11 @@ too) sends the ones the selection touches, or the one the cursor is in, and show
 under the text. Each answer gets a tab with its status, and its body (JSON laid out) or its
 headers. Drag the strip's top edge to resize it; × closes it.
 
+The Developer view (⌘2) lists the request files in the requests folder (`requests` in Ferry's
+data folder, and the folders in it), each with its format; a click edits one. **+** makes a new
+`.http` file there, with two requests to start from. A request file anywhere else runs the same
+way when it's opened in the editor.
+
 The files are read with hello_api's parsers (`hello_core`, copied into `vendor/hello_core`),
 so they're read as hello_api's `http` reads them:
 

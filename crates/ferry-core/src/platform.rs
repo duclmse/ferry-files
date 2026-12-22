@@ -156,6 +156,14 @@ pub fn sql_dir() -> PathBuf {
         .join("sql")
 }
 
+/// Where the Developer view's request files are (`api::files`): with the app's data.
+pub fn requests_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ferry-files")
+        .join("requests")
+}
+
 /// Where the user's Lua scripts are (Run script… in the context menu): with the app's data.
 pub fn scripts_dir() -> PathBuf {
     dirs::data_dir()
