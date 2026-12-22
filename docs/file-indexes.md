@@ -82,9 +82,11 @@ path; its name is the path's hash.
 An index of 1,124,000 entries (18 MB) unpacks in 0.26 s; its kept copy (120 MB)
 takes 0.07 s to write and opens in 1.3 ms (release build, M-series Mac). What it
 costs is the disk: about 7 times the file. A version 6 index has no pin: it opens
-in 2 to 4 ms as it is. Reading every entry of it takes about 1.5 times as long as
-of an unpacked copy (1.2 s against 0.75 s for that index), as its blocks are
-decompressed on the way.
+in 2 to 4 ms as it is. A scan of every entry takes about 1.15 times as long as
+of an unpacked copy (0.93 s against 0.80 s for that index), and a random path
+2.5 times (45 µs against 17 µs), as its blocks are decompressed on the way;
+walks to folders are faster (0.33 s against 0.9 s for 1,115), as the entries
+with no folder are kept after the first.
 
 ## The running fsd's index
 

@@ -129,3 +129,60 @@ fn an_index_in_both_versions() {
         assert_eq!(a, b, "query {k}");
     }
 }
+
+/// What a query's reading costs, part by part, in each file given (`FERRY_TEST_FSID`, and
+/// `FERRY_TEST_FSID_AGAIN` if set): every record, every path, random paths, folders walked to.
+#[test]
+#[ignore = "needs an index: FERRY_TEST_FSID"]
+fn reading_costs() {
+    use super::index::{folder, Find, Index, Reader};
+    for var in ["FERRY_TEST_FSID", "FERRY_TEST_FSID_AGAIN"] {
+        let Ok(path) = std::env::var(var) else {
+            continue;
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let t = Instant::now();
+        let x = Index::open_in(Path::new(&path), cache.path()).unwrap();
+        let open = t.elapsed();
+        let n = x.len() as u32;
+        let time = |f: &mut dyn FnMut(&mut Reader)| {
+            let t = Instant::now();
+            f(&mut Reader::new());
+            t.elapsed()
+        };
+        let mut live = vec![];
+        let records = time(&mut |r| {
+            live = (0..n).filter(|&i| x.get(r, i).unwrap().is_some()).collect();
+        });
+        let mut folders = vec![];
+        let paths = time(&mut |r| {
+            for &i in &live {
+                let e = x.get(r, i).unwrap().unwrap();
+                let p = x.path(r, &e).unwrap();
+                if i % 1009 == 0 {
+                    folders.push(folder(&p).unwrap_or("").to_string());
+                }
+            }
+        });
+        // The same entries each time, in an order of no use to a cache.
+        let some: Vec<u32> = (0..10_000u64)
+            .map(|k| live[(k * 2_654_435_761 % live.len() as u64) as usize])
+            .collect();
+        let random = time(&mut |r| {
+            for &i in &some {
+                let e = x.get(r, i).unwrap().unwrap();
+                x.path(r, &e).unwrap();
+            }
+        });
+        let walks = time(&mut |r| {
+            for f in &folders {
+                x.find(r, f, Find::In).unwrap();
+            }
+        });
+        println!(
+            "{var}: {n} entries; open {open:?}; every record {records:?}; every path {paths:?}; \
+             10k random paths {random:?}; {} folders walked to {walks:?}",
+            folders.len()
+        );
+    }
+}

@@ -228,10 +228,12 @@ uncompressed version 4 the synthetic file went from 107.2 MiB to 28.5 MiB,
 saving from 248 ms to 555 ms and loading from 342 ms to 272 ms (two threads).
 Saving only runs at shutdown and every `store.snapshot_interval_secs`.
 
-Version 6 cuts the parts into 64 KiB blocks compressed alone, so the file can
-be read in place. A real 1,124,496-entry index went from 18.3 MB to 19.2 MB,
-loading from 135 ms to 93 ms (blocks decompressed in parallel), and saved in
-150 ms (`a_real_index_saves_as_version_6`, release build, M-series Mac).
+Version 6 cuts the parts into 16 KiB blocks compressed alone, so the file can
+be read in place, and numbers entries folder by folder, so a query touches
+fewer blocks. A real 1,124,496-entry index went from 18.3 MB to 17.5 MB,
+loading from 130 ms to 100 ms (blocks decompressed in parallel), and saved in
+125 ms (`a_real_index_saves_as_version_6`, release build, M-series Mac). Why
+16 KiB: [Choosing the blocks](reference/index-fsid-format.md#choosing-the-blocks).
 
 SQLite's `index.db` for the same real tree is 260 MB, 42× larger: the path is
 stored in full per row, plus six secondary indexes. Tantivy was empty in both

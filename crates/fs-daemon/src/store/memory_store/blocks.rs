@@ -19,11 +19,11 @@ use super::state::{Entry, Wide, WireEntry, NO_PARENT};
 
 pub(super) const VERSION: u16 = 6;
 pub(super) const HEADER: usize = 64;
-/// Each part's blocks hold this much before compression. Ferry's queries
-/// read a block for each entry or tail they look at: at 2M entries, 64 KB
-/// blocks were 6% larger than one frame and 16 KB ones 14%, while 256 KB
-/// ones took four times as long to find 10,000 random paths.
-const BLOCK: usize = 64 << 10;
+/// Each part's blocks hold this much before compression. A query decompresses a
+/// whole block for each value it reads that isn't cached: 16 KB blocks found
+/// 10,000 random paths in half the time 64 KB ones took, for a file 13% larger,
+/// still smaller than version 5's.
+const BLOCK: usize = 16 << 10;
 /// Shuffled records compress as well at 3 as one frame at 1.
 const LEVEL: i32 = 3;
 /// Blocks compressed or decompressed together.
@@ -166,6 +166,37 @@ impl<'a, W: Write> Blocks<'a, W> {
         Ok(())
     }
 
+    /// Blocks `0..count` of a part made whole, each by `make`, on rayon's threads: a record
+    /// costs more to pack than to compress.
+    fn push_made(
+        &mut self,
+        count: usize,
+        make: impl Fn(usize) -> io::Result<Vec<u8>> + Sync,
+    ) -> io::Result<()> {
+        debug_assert!(self.pending.is_empty());
+        let width = self.part.width();
+        for from in (0..count).step_by(BATCH) {
+            let packed: Vec<io::Result<(usize, Vec<u8>)>> = (from..(from + BATCH).min(count))
+                .into_par_iter()
+                .map(|k| {
+                    let raw = make(k)?;
+                    Ok((
+                        raw.len(),
+                        zstd::bulk::compress(&shuffle(&raw, width), LEVEL)?,
+                    ))
+                })
+                .collect();
+            for p in packed {
+                let (raw, p) = p?;
+                self.raw_len += raw as u64;
+                self.w.write_all(&p)?;
+                *self.at += p.len() as u64;
+                self.lens.push(p.len() as u64);
+            }
+        }
+        Ok(())
+    }
+
     /// Ends the part; its entry in the table.
     fn finish(mut self) -> io::Result<Vec<u8>> {
         self.flush(true)?;
@@ -240,15 +271,11 @@ fn unpack(b: &[u8]) -> WireEntry {
 /// removed, and where the table is and how long. Removed entries no other
 /// entry's path goes through are left out, as `snapshot::write` does.
 pub(super) fn write<W: Write>(w: &mut W, s: &SnapshotRef<'_>) -> io::Result<[u64; 4]> {
-    let renumber = |i: u32| match &s.renumber {
-        None => i,
-        Some(m) => m[i as usize],
-    };
+    let renumber = |i: u32| s.renumber[i as usize];
     let kept = || {
-        s.entries
+        s.order
             .iter()
-            .enumerate()
-            .filter(|(i, _)| renumber(*i as u32) != NO_PARENT)
+            .map(|&i| (i as usize, &s.entries[i as usize]))
     };
     let tail = |e: &Entry| {
         s.arena
@@ -280,18 +307,27 @@ pub(super) fn write<W: Write>(w: &mut W, s: &SnapshotRef<'_>) -> io::Result<[u64
     table.extend(b.finish()?);
 
     let mut b = Blocks::new(w, &mut at, Part::Records, 0);
-    let (mut off, mut live) = (0u64, 0u64);
-    for (j, (i, e)) in kept().enumerate() {
-        let t = tail(e)?;
-        let wire = e
-            .moved(off, parents[j])
-            .to_wire(s.extras.get(&(i as u32)), t);
-        off += t.len() as u64;
+    let (mut offs, mut off, mut live) = (Vec::with_capacity(n), 0u64, 0u64);
+    for (_, e) in kept() {
+        offs.push(off);
+        off += e.tail_range().len() as u64;
         live += u64::from(!e.dead());
-        b.push(&pack(&wire, next[j]))?;
     }
+    let per = b.block / RECORD;
+    b.push_made(n.div_ceil(per), |k| {
+        let mut raw = Vec::with_capacity(per * RECORD);
+        for j in k * per..((k + 1) * per).min(n) {
+            let i = s.order[j];
+            let e = &s.entries[i as usize];
+            let wire = e
+                .moved(offs[j], parents[j])
+                .to_wire(s.extras.get(&i), tail(e)?);
+            raw.extend_from_slice(&pack(&wire, next[j]));
+        }
+        Ok(raw)
+    })?;
     table.extend(b.finish()?);
-    drop((parents, next));
+    drop((parents, next, offs));
 
     let mut b = Blocks::new(w, &mut at, Part::Firsts, 0);
     for f in &first {

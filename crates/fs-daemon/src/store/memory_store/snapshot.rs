@@ -28,9 +28,10 @@ pub(super) struct SnapshotRef<'a> {
     pub(super) entries: &'a [Entry],
     /// Every entry's `Extra`, for the values its entry is too narrow for.
     pub(super) extras: &'a HashMap<u32, Extra>,
-    /// New entry numbers when dead entries are dropped on the way out
-    /// (`NO_PARENT` = dropped); `None` writes every entry as is.
-    pub(super) renumber: Option<Vec<u32>>,
+    /// Each entry's number in the file, `NO_PARENT` if it is dropped.
+    pub(super) renumber: Vec<u32>,
+    /// The entries kept, in the order they are written.
+    pub(super) order: Vec<u32>,
     pub(super) exts: &'a [String],
     pub(super) extra: Vec<(u32, &'a Extra)>,
     pub(super) meta: Vec<(&'a String, &'a String)>,
@@ -100,15 +101,11 @@ fn write_varint(w: &mut impl Write, mut v: u64) -> io::Result<()> {
 pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
     let mut w = Counting { inner: w, n: 0 };
     let arena = s.arena.as_bytes();
-    let renumber = |i: u32| match &s.renumber {
-        None => i,
-        Some(m) => m[i as usize],
-    };
+    let renumber = |i: u32| s.renumber[i as usize];
     let kept = || {
-        s.entries
+        s.order
             .iter()
-            .enumerate()
-            .filter(|(i, _)| renumber(*i as u32) != NO_PARENT)
+            .map(|&i| (i as usize, &s.entries[i as usize]))
     };
     let live: u64 = kept().map(|(_, e)| e.tail_range().len() as u64).sum();
     write_varint(&mut w, live)?;

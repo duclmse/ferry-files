@@ -8,9 +8,11 @@
 //! before it: it's unpacked once, as it's read, into a file that goes away with the session.
 
 use super::{Entry, NO_PARENT};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io;
+use std::rc::Rc;
 
 const RECORD: usize = 72;
 pub const RECORD_BYTES: u64 = RECORD as u64;
@@ -139,20 +141,6 @@ fn damaged(why: &str) -> String {
     super::damaged(why)
 }
 
-fn unshuffle(b: Vec<u8>, width: usize) -> Vec<u8> {
-    if width <= 1 {
-        return b;
-    }
-    let k = b.len() / width;
-    let mut out = vec![0; b.len()];
-    for (r, v) in out.chunks_exact_mut(width).enumerate() {
-        for (j, x) in v.iter_mut().enumerate() {
-            *x = b[j * k + r];
-        }
-    }
-    out
-}
-
 /// A `Disk` being written: all the tails first, then the entries.
 pub struct Build {
     file: File,
@@ -172,7 +160,7 @@ impl Build {
             arena: 0,
             first: vec![],
             count: 0,
-            cache: Cache::new(),
+            cache: Cache::new(CHECKED),
         })
     }
 
@@ -198,7 +186,7 @@ impl Build {
         let mut b = vec![0; e.tail_len as usize];
         let f = &self.file;
         let load = |n: u64, to: &mut Vec<u8>| read_flat(f, n * BLOCK as u64, to);
-        self.cache.read(BLOCK as u64, load, &mut b, e.tail_off)?;
+        self.cache.read(BLOCK as u64, 1, load, &mut b, e.tail_off)?;
         Ok(String::from_utf8(b).ok())
     }
 
@@ -243,6 +231,7 @@ impl Disk {
         if records.raw_len != u64::from(count) * RECORD_BYTES
             || firsts.raw_len != (u64::from(count) + 1) * 4
             || records.block % RECORD_BYTES != 0
+            || firsts.block % 4 != 0
         {
             return Err(damaged("its parts don't hold the entries it says"));
         }
@@ -253,15 +242,15 @@ impl Disk {
         })
     }
 
-    fn block(&self, r: Region) -> u64 {
+    fn block(&self, r: Region) -> (u64, usize) {
         match &self.space {
-            Space::Flat(_) => BLOCK as u64,
-            Space::Packed(_, parts) => parts[r as usize].block,
+            Space::Flat(_) => (BLOCK as u64, 1),
+            Space::Packed(_, parts) => (parts[r as usize].block, parts[r as usize].width),
         }
     }
 
-    /// Block `n` of region `r` into `to`.
-    fn load(&self, r: Region, n: u64, to: &mut Vec<u8>) -> Result<(), String> {
+    /// Block `n` of region `r` into `to`, as it's stored: still shuffled.
+    fn load(&self, r: Region, n: u64, to: &mut Vec<u8>, u: &mut Unpacker) -> Result<(), String> {
         match &self.space {
             Space::Flat(f) => {
                 let base = match r {
@@ -278,7 +267,8 @@ impl Disk {
                 else {
                     return Err(damaged("it ends too soon"));
                 };
-                let mut packed = vec![0; (end - from) as usize];
+                let packed = &mut u.packed;
+                packed.resize((end - from) as usize, 0);
                 let mut got = 0;
                 while got < packed.len() {
                     match read_at(f, &mut packed[got..], from + got as u64) {
@@ -289,12 +279,22 @@ impl Disk {
                     }
                 }
                 let want = p.block.min(p.raw_len - n * p.block) as usize;
-                let out = zstd::bulk::decompress(&packed, want)
+                let z = match &mut u.z {
+                    Some(z) => z,
+                    none => none.insert(
+                        zstd::bulk::Decompressor::new()
+                            .map_err(|e| format!("Can't read the index: {e}"))?,
+                    ),
+                };
+                to.clear();
+                // Its capacity bounds what a damaged block can unpack to.
+                to.reserve_exact(want);
+                let out = z
+                    .decompress_to_buffer(&packed[..], to)
                     .map_err(|_| damaged("a block of it doesn't unpack"))?;
-                if out.len() != want {
+                if out != want {
                     return Err(damaged("a block of it is shorter than it says"));
                 }
-                *to = unshuffle(out, p.width);
                 Ok(())
             }
         }
@@ -372,62 +372,186 @@ fn unpack(b: &[u8; RECORD]) -> (Entry, u32) {
 }
 
 const BLOCK: usize = 1 << 15;
-const BLOCKS: usize = 32;
+/// What a copy being unpacked keeps of its tails, to check entries against.
+const CHECKED: usize = 1 << 20;
+/// What a query keeps of each part.
+const KEPT: usize = 4 << 20;
 
-/// The blocks read last: 1 MB at most of a plain file, 2 MB of a version 6 file's 64 KB blocks.
-struct Cache {
-    blocks: Vec<(u64, Vec<u8>)>,
+/// What decompresses a version 6 file's blocks, kept between them: a zstd context costs more to
+/// make than a block to unpack.
+#[derive(Default)]
+struct Unpacker {
+    z: Option<zstd::bulk::Decompressor<'static>>,
+    packed: Vec<u8>,
 }
 
-impl Cache {
-    fn new() -> Cache {
-        Cache {
-            blocks: vec![(u64::MAX, vec![]); BLOCKS],
+/// The entries a walk has yet to look at. A version 6 file's lists all lead to higher numbers,
+/// so taking the lowest first reads its blocks in one pass, each once, however big the folder;
+/// an unpacked copy's lead down as well as up, and are followed a list at a time.
+enum Lists {
+    Stack(Vec<(u32, usize)>),
+    Rising(BinaryHeap<Reverse<(u32, usize)>>),
+}
+
+impl Lists {
+    fn new(forward: bool) -> Lists {
+        match forward {
+            true => Lists::Rising(BinaryHeap::new()),
+            false => Lists::Stack(vec![]),
         }
     }
 
-    /// Fills `to` from `at`, in blocks of `size` that `load` reads by number.
+    fn push(&mut self, i: u32, had: usize) {
+        if i == NONE {
+            return;
+        }
+        match self {
+            Lists::Stack(v) => v.push((i, had)),
+            Lists::Rising(h) => h.push(Reverse((i, had))),
+        }
+    }
+
+    fn pop(&mut self) -> Option<(u32, usize)> {
+        match self {
+            Lists::Stack(v) => v.pop(),
+            Lists::Rising(h) => h.pop().map(|Reverse(x)| x),
+        }
+    }
+}
+
+/// The blocks read last, given up in turn once not used since the last turn (the clock
+/// algorithm): a walk goes back to its folders' blocks between their children's.
+struct Cache {
+    slots: Vec<Slot>,
+    at: HashMap<u64, usize>,
+    hand: usize,
+    last: Option<usize>,
+    bytes: usize,
+}
+
+struct Slot {
+    number: u64,
+    bytes: Vec<u8>,
+    used: bool,
+}
+
+impl Cache {
+    fn new(bytes: usize) -> Cache {
+        Cache {
+            slots: vec![],
+            at: HashMap::new(),
+            hand: 0,
+            last: None,
+            bytes,
+        }
+    }
+
+    /// Fills `to` from `at`, in blocks of `size` that `load` reads by number. Values `width`
+    /// bytes wide are kept shuffled, as stored, and gathered here: a read wants a value or two
+    /// of a block, not all of it.
     fn read(
         &mut self,
         size: u64,
+        width: usize,
         mut load: impl FnMut(u64, &mut Vec<u8>) -> Result<(), String>,
         mut to: &mut [u8],
         mut at: u64,
     ) -> Result<(), String> {
         while !to.is_empty() {
             let (number, from) = (at / size, (at % size) as usize);
-            let slot = &mut self.blocks[number as usize % BLOCKS];
-            if slot.0 != number {
-                // Not this block until it's read whole.
-                slot.0 = u64::MAX;
-                load(number, &mut slot.1)?;
-                slot.0 = number;
-            }
-            let have = slot.1.get(from..).unwrap_or_default();
-            let n = have.len().min(to.len());
+            let most = (self.bytes / size as usize).max(4);
+            let s = self.slot(number, most, &mut load)?;
+            let have = &self.slots[s].bytes;
+            let n = have.len().saturating_sub(from).min(to.len());
             if n == 0 {
                 return Err(damaged("it ends too soon"));
             }
-            to[..n].copy_from_slice(&have[..n]);
+            if width <= 1 {
+                to[..n].copy_from_slice(&have[from..from + n]);
+            } else if !have.len().is_multiple_of(width) {
+                return Err(damaged("a value of it is cut between blocks"));
+            } else {
+                // Byte j of value v is at j * values + v.
+                let values = have.len() / width;
+                let (mut k, mut p) = (0, from);
+                while k < n {
+                    let (v, j) = (p / width, p % width);
+                    let take = (width - j).min(n - k);
+                    for (x, j) in to[k..k + take].iter_mut().zip(j..) {
+                        *x = have[j * values + v];
+                    }
+                    (k, p) = (k + take, p + take);
+                }
+            }
             to = &mut to[n..];
             at += n as u64;
         }
         Ok(())
+    }
+
+    fn slot(
+        &mut self,
+        number: u64,
+        most: usize,
+        load: &mut impl FnMut(u64, &mut Vec<u8>) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        // A query reads on in the block it read last.
+        if let Some(s) = self.last.filter(|&s| self.slots[s].number == number) {
+            self.slots[s].used = true;
+            return Ok(s);
+        }
+        if let Some(&s) = self.at.get(&number) {
+            self.last = Some(s);
+            self.slots[s].used = true;
+            return Ok(s);
+        }
+        let s = if self.slots.len() < most {
+            self.slots.push(Slot {
+                number: u64::MAX,
+                bytes: vec![],
+                used: false,
+            });
+            self.slots.len() - 1
+        } else {
+            loop {
+                let s = self.hand;
+                self.hand = (s + 1) % self.slots.len();
+                if !std::mem::take(&mut self.slots[s].used) {
+                    break s;
+                }
+            }
+        };
+        let slot = &mut self.slots[s];
+        self.at.remove(&slot.number);
+        // Not this block until it's read whole.
+        slot.number = u64::MAX;
+        load(number, &mut slot.bytes)?;
+        (slot.number, slot.used) = (number, true);
+        self.at.insert(number, s);
+        self.last = Some(s);
+        Ok(s)
     }
 }
 
 /// Folders whose paths are kept, and the most bytes of them, before starting again.
 const FOLDERS: usize = 4096;
 const FOLDER_BYTES: usize = 1 << 20;
+const ROOT_BYTES: usize = 16 << 20;
+/// Marks a walk's entry as a root matched on its own.
+const ALONE: usize = usize::MAX;
 
 /// What reads a `Disk`: each query has its own.
 pub struct Reader {
     tails: Cache,
     records: Cache,
     firsts: Cache,
+    unpacker: Unpacker,
     folders: HashMap<u32, String>,
     folder_bytes: usize,
+    roots: Option<Option<Rc<Roots>>>,
 }
+
+type Roots = Vec<(u32, Box<[u8]>)>;
 
 /// What a walk down the folders looks for.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -443,21 +567,31 @@ pub enum Find {
 impl Reader {
     pub fn new() -> Reader {
         Reader {
-            tails: Cache::new(),
-            records: Cache::new(),
-            firsts: Cache::new(),
+            tails: Cache::new(KEPT),
+            records: Cache::new(KEPT),
+            firsts: Cache::new(KEPT),
+            unpacker: Unpacker::default(),
             folders: HashMap::new(),
             folder_bytes: 0,
+            roots: None,
         }
     }
 
     fn read(&mut self, d: &Disk, r: Region, to: &mut [u8], at: u64) -> Result<(), String> {
+        let Reader {
+            tails,
+            records,
+            firsts,
+            unpacker,
+            ..
+        } = self;
         let cache = match r {
-            Region::Tails => &mut self.tails,
-            Region::Records => &mut self.records,
-            Region::Firsts => &mut self.firsts,
+            Region::Tails => tails,
+            Region::Records => records,
+            Region::Firsts => firsts,
         };
-        cache.read(d.block(r), |n, to| d.load(r, n, to), to, at)
+        let (size, width) = d.block(r);
+        cache.read(size, width, |n, to| d.load(r, n, to, unpacker), to, at)
     }
 
     fn record(&mut self, d: &Disk, i: u32) -> Result<(Entry, u32), String> {
@@ -480,20 +614,39 @@ impl Reader {
         Ok(u32::from_le_bytes(b))
     }
 
-    fn tail_bytes(&mut self, d: &Disk, e: &Entry) -> Result<Vec<u8>, String> {
+    /// What a walk needs of entry `i`: where its tail is, how long, and the next in its list.
+    /// A version 6 file's records are stored a byte of each at a time: these 16 of the 72 bytes
+    /// cost a quarter of the record.
+    fn link(&mut self, d: &Disk, i: u32) -> Result<(u64, u32, u32), String> {
+        if i >= d.count {
+            return Err(damaged("it links to an entry it doesn't have"));
+        }
+        let at = u64::from(i) * RECORD_BYTES;
+        let (mut off, mut len, mut next) = ([0; 8], [0; 4], [0; 4]);
+        self.read(d, Region::Records, &mut off, at)?;
+        self.read(d, Region::Records, &mut len, at + 32)?;
+        self.read(d, Region::Records, &mut next, at + 64)?;
+        Ok((
+            u64::from_le_bytes(off),
+            u32::from_le_bytes(len),
+            u32::from_le_bytes(next),
+        ))
+    }
+
+    fn tail_bytes(&mut self, d: &Disk, off: u64, len: u32) -> Result<Vec<u8>, String> {
         // A version 6 file isn't checked as a whole before it's read.
-        let end = e.tail_off.checked_add(u64::from(e.tail_len));
+        let end = off.checked_add(u64::from(len));
         if end.is_none_or(|end| end > d.arena) {
             return Err(damaged("an entry's path isn't in it"));
         }
-        let mut b = vec![0; e.tail_len as usize];
-        self.read(d, Region::Tails, &mut b, e.tail_off)?;
+        let mut b = vec![0; len as usize];
+        self.read(d, Region::Tails, &mut b, off)?;
         Ok(b)
     }
 
     pub fn tail(&mut self, d: &Disk, e: &Entry) -> Result<String, String> {
         // Checked as it was written.
-        String::from_utf8(self.tail_bytes(d, e)?).map_err(|e| e.to_string())
+        String::from_utf8(self.tail_bytes(d, e.tail_off, e.tail_len)?).map_err(|e| e.to_string())
     }
 
     pub fn path(&mut self, d: &Disk, e: &Entry) -> Result<String, String> {
@@ -531,6 +684,33 @@ impl Reader {
         Ok(whole)
     }
 
+    /// The entries with no folder, with their tails. Every entry fsd met before its folder keeps
+    /// its whole path there, so a crawl leaves tens of thousands, which every walk would
+    /// otherwise read again. None when there are too many to keep, or a walk looks at them all
+    /// anyway.
+    fn roots(&mut self, d: &Disk, all: bool) -> Result<Option<Rc<Roots>>, String> {
+        if all {
+            return Ok(None);
+        }
+        if self.roots.is_none() {
+            let (mut roots, mut bytes) = (vec![], 0);
+            let mut i = self.first(d, d.count)?;
+            let forward = matches!(d.space, Space::Packed(..));
+            while i != NONE && bytes <= ROOT_BYTES {
+                let (off, len, next) = self.link(d, i)?;
+                if next != NONE && (next == i || (next > i) != forward) {
+                    return Err(damaged("its folders' lists go round"));
+                }
+                let tail = self.tail_bytes(d, off, len)?.into_boxed_slice();
+                bytes += tail.len() + 24;
+                roots.push((i, tail));
+                i = next;
+            }
+            self.roots = Some((i == NONE).then(|| Rc::new(roots)));
+        }
+        Ok(self.roots.clone().flatten())
+    }
+
     /// The entries `find` is after, in order, removed ones too: from the top, only into folders
     /// on the way to `path`. None once it has met more than `cap`, when reading every entry in
     /// order is as quick.
@@ -549,47 +729,65 @@ impl Reader {
         let (mut out, mut met) = (vec![], 0);
         // fsd lists a folder's children in entry order; unpacking here lists them newest first.
         let forward = matches!(d.space, Space::Packed(..));
-        // Lists of children to look at, with how much of `path` their folder's path is.
-        let mut lists = vec![(self.first(d, d.count)?, 0)];
-        while let Some((mut i, had)) = lists.pop() {
-            while i != NONE {
-                met += 1;
-                if met > cap {
-                    return Ok(None);
-                }
-                let (e, next) = self.record(d, i)?;
-                // Each list goes one way, and down into higher numbers: a damaged file can't loop.
-                if next != NONE && (next == i || (next > i) != forward) {
-                    return Err(damaged("its folders' lists go round"));
-                }
-                let rest = &path[had..];
-                let len = e.tail_len as usize;
-                let tail = if rest.is_empty() {
-                    vec![]
-                } else {
-                    self.tail_bytes(d, &e)?
-                };
-                let n = rest.len().min(tail.len());
-                if same(&tail[..n], &rest[..n]) {
-                    let (reached, ends) = (len >= rest.len(), len == rest.len());
-                    if match find {
-                        Find::At => ends,
-                        Find::In | Find::Start { .. } => reached,
-                    } {
-                        out.push(i);
-                    }
-                    // Past `path`, only what starts with it is wanted further down.
-                    if !reached || ends || matches!(find, Find::Start { .. }) {
-                        let down = self.first(d, i)?;
-                        if down != NONE && down <= i {
-                            return Err(damaged("its folders' lists go round"));
-                        }
-                        if down != NONE && !(ends && find == Find::At) {
-                            lists.push((down, (had + len).min(path.len())));
-                        }
+        // Entries to look at, each with how much of `path` its folder's path is.
+        let mut lists = Lists::new(forward);
+        match self.roots(d, path.is_empty())? {
+            Some(roots) => {
+                met += roots.len();
+                for (i, tail) in roots.iter() {
+                    let k = path.len().min(tail.len());
+                    if same(&tail[..k], &path[..k]) {
+                        lists.push(*i, ALONE);
                     }
                 }
-                i = next;
+            }
+            None => lists.push(self.first(d, d.count)?, 0),
+        }
+        while let Some((i, had)) = lists.pop() {
+            // A root already matched, its list already looked at.
+            let (had, alone) = match had {
+                ALONE => (0, true),
+                had => (had, false),
+            };
+            met += 1;
+            if met > cap {
+                return Ok(None);
+            }
+            let rest = &path[had..];
+            let (len, next, matched) = if rest.is_empty() {
+                let (_, len, next) = self.link(d, i)?;
+                (len as usize, next, true)
+            } else {
+                let (off, len, next) = self.link(d, i)?;
+                let tail = self.tail_bytes(d, off, len)?;
+                let k = rest.len().min(tail.len());
+                (tail.len(), next, same(&tail[..k], &rest[..k]))
+            };
+            // Each list goes one way, and down into higher numbers: a damaged file can't loop.
+            if next != NONE && (next == i || (next > i) != forward) {
+                return Err(damaged("its folders' lists go round"));
+            }
+            if matched {
+                let (reached, ends) = (len >= rest.len(), len == rest.len());
+                if match find {
+                    Find::At => ends,
+                    Find::In | Find::Start { .. } => reached,
+                } {
+                    out.push(i);
+                }
+                // Past `path`, only what starts with it is wanted further down.
+                if !reached || ends || matches!(find, Find::Start { .. }) {
+                    let down = self.first(d, i)?;
+                    if down != NONE && down <= i {
+                        return Err(damaged("its folders' lists go round"));
+                    }
+                    if !(ends && find == Find::At) {
+                        lists.push(down, (had + len).min(path.len()));
+                    }
+                }
+            }
+            if !alone {
+                lists.push(next, had);
             }
         }
         out.sort_unstable();

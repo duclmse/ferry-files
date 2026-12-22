@@ -1,12 +1,11 @@
 # `index.fsid` file format
 
 `index.fsid` is the on-disk snapshot of the memory store, fsd's file index. It
-lives at `<data_dir>/index.fsid`. fsd writes **version 6**: the path tails,
-the entries and their links, each cut into blocks compressed on their own, so a
-reader can open the file in microseconds and read only the blocks it needs.
-fsd still loads [version 5](#version-5), one zstd frame, and saves it as
-version 6 the next time; a file of any other version is refused, and fsd crawls
-again.
+lives at `<data_dir>/index.fsid`. fsd writes **version 6**: the path tails, the
+entries and their links, each cut into blocks compressed on their own, so a
+reader can open the file in microseconds and read only the blocks it needs. fsd
+still loads [version 5](#version-5), one zstd frame, and saves it as version 6
+the next time; a file of any other version is refused, and fsd crawls again.
 
 Source of truth: `crates/fs-daemon/src/store/memory_store/` (`blocks.rs` for
 version 6, `crud.rs` for the header and version 5's, `snapshot.rs` for the small
@@ -52,17 +51,18 @@ last may be shorter), each compressed alone with zstd at level 3. Blocks follow
 each other with no gaps, the parts in order from offset 64, and the table
 follows the last block.
 
-| Part | Holds                                           | Block            | Width |
-| ---: | ----------------------------------------------- | ---------------- | ----: |
-|    0 | `tails`: every entry's tail, in entry order      | 64 KiB           |     1 |
-|    1 | `records`: one [72-byte record](#records) each   | 65,520 B (910)   |    72 |
-|    2 | `firsts`: `count + 1` u32 values                 | 64 KiB           |     4 |
-|    3 | `small`: the [small tables](#the-small-tables)   | its whole length |     1 |
+| Part | Holds                                          | Block            | Width |
+| ---: | ---------------------------------------------- | ---------------- | ----: |
+|    0 | `tails`: every entry's tail, in entry order    | 16 KiB           |     1 |
+|    1 | `records`: one [72-byte record](#records) each | 16,344 B (227)   |    72 |
+|    2 | `firsts`: `count + 1` u32 values               | 16 KiB           |     4 |
+|    3 | `small`: the [small tables](#the-small-tables) | its whole length |     1 |
 
-A block with a width above 1 is stored **shuffled**: byte 0 of every value,
-then byte 1 of every value, and so on, which compresses like columns. A reader
-unshuffles a block after decompressing it. A records block holds whole records,
-so record `i` is in block `i / 910`.
+A block with a width above 1 is stored **shuffled**: byte 0 of every value, then
+byte 1 of every value, and so on, which compresses like columns. Byte `j` of
+value `v` is at `j * values + v`, so a reader can take a field without
+unshuffling the block. Sizes are read from the table, not assumed: a records
+block holds whole records, so record `i` is in block `i / (block / 72)`.
 
 ### The table
 
@@ -83,22 +83,22 @@ A block's offset is 64 plus the compressed lengths before it, across parts.
 Little-endian, 72 bytes each, the [entry fields](#entry-fields) without
 `indexed_at` and with the entry's next sibling:
 
-| Offset | Size | Field                    |
-| -----: | ---: | ------------------------ |
-|      0 |    8 | `tail_off`               |
-|      8 |    8 | `size`                   |
-|     16 |    8 | `mtime` (i64)            |
-|     24 |    8 | `ctime` (i64)            |
-|     32 |    4 | `tail_len`               |
-|     36 |    4 | `parent`                 |
-|     40 |    4 | `name_off`               |
-|     44 |    4 | `archive_len`            |
-|     48 |    4 | `ext`                    |
-|     52 |    4 | `attrib`                 |
-|     56 |    4 | `generation`             |
+| Offset | Size | Field                     |
+| -----: | ---: | ------------------------- |
+|      0 |    8 | `tail_off`                |
+|      8 |    8 | `size`                    |
+|     16 |    8 | `mtime` (i64)             |
+|     24 |    8 | `ctime` (i64)             |
+|     32 |    4 | `tail_len`                |
+|     36 |    4 | `parent`                  |
+|     40 |    4 | `name_off`                |
+|     44 |    4 | `archive_len`             |
+|     48 |    4 | `ext`                     |
+|     52 |    4 | `attrib`                  |
+|     56 |    4 | `generation`              |
 |     60 |    4 | `flags` (in the low byte) |
-|     64 |    4 | `next`                   |
-|     68 |    4 | Zero                     |
+|     64 |    4 | `next`                    |
+|     68 |    4 | Zero                      |
 
 `tail_off` is the tail's offset in the `tails` part. fsd writes the tails in
 entry order with no gaps, but readers must use `tail_off`.
@@ -111,6 +111,12 @@ entry `i`'s first, and each entry's `next` the one after it, in entry order;
 entries with no parent. So a reader lists a folder, or walks down to a path,
 without an index of its own. fsd builds its own links again on load and doesn't
 read these.
+
+fsd numbers the entries it saves folder by folder: a folder's entries together,
+then the subtree of each in turn. A list and a subtree are then each one run of
+blocks, where numbering by creation spread one folder over a third of them, and
+a reader pays a decompression for each block it touches. Parents still come
+before their entries.
 
 ## Entry fields
 
@@ -177,7 +183,7 @@ Virtual archive paths use `!/` as the separator, for example
 When an entry is removed while others still extend it, it stays as a ghost with
 `flags == F_DEAD` and `generation == 0`. Its other fields are stale and it has
 no `extra` row. Saving drops every dead entry that no live entry extends and
-renumbers the rest, keeping their relative order. Ghosts must not be returned as
+numbers the rest [folder by folder](#links). Ghosts must not be returned as
 results, but their tails still count when rebuilding paths.
 
 ## The small tables
@@ -247,25 +253,25 @@ latest crawl.
 A reader must reject the file if any of these hold. `fsd` then logs a warning,
 starts with an empty index and crawls again.
 
-| Check                                                                     |
-| ------------------------------------------------------------------------- |
-| File shorter than the header, or `magic` is wrong                         |
-| `version` is not one the reader supports                                  |
-| `table_at + table_len` isn't the file's length                            |
-| The table's parts aren't 0 to 3 in order, or have another width           |
-| A block count isn't `ceil(raw_len / block)`, or a block is past the table |
-| The last block doesn't end where the table starts, or the table goes on   |
-| A block doesn't decompress to its length                                  |
+| Check                                                                          |
+| ------------------------------------------------------------------------------ |
+| File shorter than the header, or `magic` is wrong                              |
+| `version` is not one the reader supports                                       |
+| `table_at + table_len` isn't the file's length                                 |
+| The table's parts aren't 0 to 3 in order, or have another width                |
+| A block count isn't `ceil(raw_len / block)`, or a block is past the table      |
+| The last block doesn't end where the table starts, or the table goes on        |
+| A block doesn't decompress to its length                                       |
 | `records`' raw length isn't `count x 72`, or `firsts`' isn't `(count + 1) x 4` |
-| `tails` isn't valid UTF-8                                                 |
-| A tail runs past `tails`                                                  |
-| `parent != NO_PARENT` and `parent >= ` the entry's own number             |
-| `ext > exts.len`, or an `extra` key is not a valid entry number           |
+| `tails` isn't valid UTF-8                                                      |
+| A tail runs past `tails`                                                       |
+| `parent != NO_PARENT` and `parent >= ` the entry's own number                  |
+| `ext > exts.len`, or an `extra` key is not a valid entry number                |
 
 fsd reads the whole file when it loads it and checks all of these. Ferry reads
 blocks as queries need them, so it checks what it reads as it reads it: a tail
-inside `tails`, a parent before its entry, a list's `next` after the entry and
-a folder's first entry after the folder (so a damaged file can't make a walk go
+inside `tails`, a parent before its entry, a list's `next` after the entry and a
+folder's first entry after the folder (so a damaged file can't make a walk go
 round), and fails the query that meets the damage.
 
 The `parent` rule guarantees a walk terminates and that one pass in entry order
@@ -277,18 +283,20 @@ must bounds-check it.
 1. Copy the index's arrays in memory (about 100 bytes an entry, freed after the
    write), so searches and changes wait only for the copy.
 2. Number the entries to save: every ghost that no live entry extends is left
-   out, with its tail and `extra` row, and the rest keep their order. `extra`
-   keeps only the rows a file needs (`Extra::on_wire`); `meta` is sorted.
-3. Write `<data_dir>/index.fsid.tmp`: 64 zero bytes, then each part's blocks,
-   compressed 64 at a time in parallel, then the table.
+   out, with its tail and `extra` row, and the rest go
+   [folder by folder](#links). `extra` keeps only the rows a file needs
+   (`Extra::on_wire`); `meta` is sorted.
+3. Write `<data_dir>/index.fsid.tmp`: 64 zero bytes, then each part's blocks, 64
+   at a time made and compressed in parallel (packing records costs more than
+   compressing them), then the table.
 4. Seek back, write the header, and `fsync`.
 5. Rename over `index.fsid`.
 
 A crash at any point leaves the previous snapshot intact. `fsd` saves on clean
 shutdown and, when no crawl is running, every `store.snapshot_interval_secs`
 (default 300; 0 disables it) after 10,000 entries changed, or an hour after
-fewer. The change-log position is saved with it, so a crash before the next
-save is caught up from the log on the next start.
+fewer. The change-log position is saved with it, so a crash before the next save
+is caught up from the log on the next start.
 
 ## Versions
 
@@ -301,24 +309,30 @@ Any change to the bytes needs a new `version` and an update to this document.
 Over a real index of 1,124,496 entries on a Mac (fsd's
 `a_real_index_saves_as_version_6`, Ferry's `real_index`):
 
-|                           | Version 5 | Version 6 |
-| ------------------------- | --------: | --------: |
-| Size                      |   18.3 MB |   19.2 MB |
-| fsd loads it              |    135 ms |     93 ms |
-| fsd saves it              |         - |    150 ms |
-| Ferry opens it            |    250 ms |      3 ms |
-| Ferry: a scan of every row |    0.75 s |     1.2 s |
+|                               | Version 5 | Version 6 |
+| ----------------------------- | --------: | --------: |
+| Size                          |   18.3 MB |   17.5 MB |
+| fsd loads it                  |    130 ms |    100 ms |
+| fsd saves it                  |         - |    125 ms |
+| Ferry opens it                |    260 ms |      2 ms |
+| Ferry: a scan of every row    |    0.80 s |    0.93 s |
+| Ferry: every entry's path     |    0.25 s |    0.37 s |
+| Ferry: 10,000 random paths    |    0.17 s |    0.45 s |
+| Ferry: walks to 1,115 folders |    0.90 s |    0.33 s |
 
 Version 5 is unpacked whole into a scratch file (120 MB here) before Ferry's
-first query, which then reads that file; version 6 is read where it is, a
-block at a time (a 2 MB cache for each of tails, records and firsts), so a scan
-of every row pays for decompressing as it goes.
+first query, which then reads that file; version 6 is read where it is, a block
+at a time (4 MB kept of each of tails, records and firsts), so reading pays for
+decompressing as it goes. A random path costs a block or two per folder on its
+way; a block is about 35 µs to decompress, where version 5's copy reads from the
+page cache. Walks are where version 6 wins: Ferry keeps the entries with no
+folder after the first walk, which every walk would otherwise compare again.
 
 ### Version 5
 
 A 30-byte header, then the body compressed as one zstd frame at level 1. There
-are no per-section offsets, so nothing in it can be read before everything
-ahead of it is decompressed.
+are no per-section offsets, so nothing in it can be read before everything ahead
+of it is decompressed.
 
 ```
 offset  size       field
@@ -374,16 +388,16 @@ f8 01   tail_off 248
 ### Choosing the blocks
 
 `crates/fs-daemon/benches/fsid_v6.rs` measured the block sizes before version 6
-was chosen, with a layout close to it. Over 2,000,000 entries (a real 1.12M-entry index, copied under a second root;
-57 MB of path tails), on a Mac:
+was chosen, with a layout close to it. Over 2,000,000 entries (a real
+1.12M-entry index, copied under a second root; 57 MB of path tails), on a Mac:
 
-| Layout                    | Size    | Write  | Open  | 10k random paths | Load all |
-| ------------------------- | ------- | ------ | ----- | ---------------- | -------- |
-| version 5 (one frame)     | 31.9 MB | 154 ms | 173 ms (all of it) | -   | 173 ms   |
-| 16 KB, zstd 3, shuffled   | 36.5 MB | 132 ms | 63 µs | 1 s              | 63 ms    |
-| 64 KB, zstd 1             | 38.0 MB | 108 ms | 27 µs | 3 s              | 51 ms    |
-| 64 KB, zstd 3, shuffled   | 33.7 MB |  89 ms | 41 µs | 3 s              | 51 ms    |
-| 256 KB, zstd 3, shuffled  | 31.9 MB | 125 ms | 20 µs | 12 s             | 60 ms    |
+| Layout                   | Size    | Write  | Open               | 10k random paths | Load all |
+| ------------------------ | ------- | ------ | ------------------ | ---------------- | -------- |
+| version 5 (one frame)    | 31.9 MB | 154 ms | 173 ms (all of it) | -                | 173 ms   |
+| 16 KB, zstd 3, shuffled  | 36.5 MB | 132 ms | 63 µs              | 1 s              | 63 ms    |
+| 64 KB, zstd 1            | 38.0 MB | 108 ms | 27 µs              | 3 s              | 51 ms    |
+| 64 KB, zstd 3, shuffled  | 33.7 MB | 89 ms  | 41 µs              | 3 s              | 51 ms    |
+| 256 KB, zstd 3, shuffled | 31.9 MB | 125 ms | 20 µs              | 12 s             | 60 ms    |
 
 - Opening reads only the header and table, in microseconds, against Ferry's
   unpacking of the whole file (261 ms for the 1.12M-entry original).
@@ -395,9 +409,20 @@ was chosen, with a layout close to it. Over 2,000,000 entries (a real 1.12M-entr
 - Shuffling makes up most of what blocks cost in size: 64 KB blocks with zstd 3
   are 6% bigger than version 5, and 256 KB ones are the same size.
 
-Version 6 took 64 KB blocks, zstd 3, shuffled: about the size of version 5,
-the fastest write, and a block small enough for Ferry's queries. Ferry keeps
-32 blocks of each part (2 MB each). A version 5 file's unpacked copy, kept in
-Ferry's cache, opens in about a millisecond too, at 3.8 times the file's size on
-disk; a version 6 file needs none.
+Version 6 first took 64 KB blocks. Numbering [folder by folder](#links) made
+blocks compress better and queries touch fewer, and smaller blocks then cost
+little. Over the 1.12M-entry index (Ferry's `reading_costs`):
 
+| Blocks, numbering       | Size    | 10k random paths | Every path | Walks  |
+| ----------------------- | ------- | ---------------- | ---------- | ------ |
+| 64 KB, by creation      | 19.2 MB | 1.98 s           | 0.61 s     | 24.4 s |
+| 64 KB, folder by folder | 15.5 MB | 0.97 s           | 0.33 s     | 0.32 s |
+| 32 KB, folder by folder | 16.3 MB | 0.63 s           | 0.34 s     | 0.37 s |
+| 16 KB, folder by folder | 17.5 MB | 0.45 s           | 0.37 s     | 0.33 s |
+
+The creation-order row predates Ferry's other fixes (a reused zstd context, a
+clock cache, reading only the fields a walk needs, the kept entries with no
+folder); the rest have them. Version 6 takes 16 KB: a random path costs half of
+64 KB's, and the file stays smaller than version 5's. A version 5 file's
+unpacked copy, kept in Ferry's cache, opens in about a millisecond too, at 3.8
+times the file's size on disk; a version 6 file needs none.

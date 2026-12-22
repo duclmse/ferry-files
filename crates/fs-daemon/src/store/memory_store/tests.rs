@@ -1915,14 +1915,17 @@ fn a_real_index_saves_as_version_6() {
     let again = MemoryStore::new(dir.path()).unwrap();
     let reread = t.elapsed();
     assert_eq!(again.read_state().len(), n);
-    let a = store.read_state();
-    let b = again.read_state();
-    for i in (0..n as u32).step_by(997) {
-        assert_eq!(
-            format!("{:?}", a.view(i).to_record()),
-            format!("{:?}", b.view(i).to_record())
-        );
-    }
+    // Saving numbers entries folder by folder: the same entries, in another order.
+    let all = |s: &MemoryStore| {
+        let s = s.read_state();
+        let mut v: Vec<String> = (0..s.slots() as u32)
+            .filter(|&i| s.is_live(i))
+            .map(|i| format!("{:?}", s.view(i).to_record()))
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    assert!(all(&store) == all(&again));
     eprintln!(
         "{n} entries: {} bytes before, read in {read:?}; version 6 {len} bytes, written in {wrote:?}, read in {reread:?}",
         std::fs::metadata(&from).unwrap().len()

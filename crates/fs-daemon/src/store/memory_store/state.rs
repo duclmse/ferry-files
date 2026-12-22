@@ -401,11 +401,8 @@ pub(super) struct Saved {
 
 impl Saved {
     pub(super) fn to_snapshot(&self) -> SnapshotRef<'_> {
-        let map = self.any_dead.then(|| renumbering(&self.entries));
-        let renumber = |k: u32| match &map {
-            None => Some(k),
-            Some(m) => Some(m[k as usize]).filter(|&m| m != NO_PARENT),
-        };
+        let (map, order) = saving_order(&self.entries, self.any_dead);
+        let renumber = |k: u32| Some(map[k as usize]).filter(|&m| m != NO_PARENT);
         let mut extra: Vec<(u32, &Extra)> = self
             .extra
             .iter()
@@ -420,12 +417,53 @@ impl Saved {
             entries: &self.entries,
             extras: &self.extra,
             renumber: map,
+            order,
             exts: &self.exts,
             extra,
             meta,
             crawl_gen: self.crawl_gen,
         }
     }
+}
+
+/// Each entry's number in the file (`NO_PARENT` if `renumbering` drops it),
+/// and the entries in that order: folder by folder, so a folder's list and
+/// its subtree are each one run. A version 6 reader decompresses a block for
+/// every run it touches; numbered as they were made, one folder's entries
+/// spread over a third of the blocks. Parents still come before children.
+fn saving_order(entries: &[Entry], any_dead: bool) -> (Vec<u32>, Vec<u32>) {
+    let n = entries.len();
+    let kept = match any_dead {
+        true => renumbering(entries),
+        false => (0..n as u32).collect(),
+    };
+    // Each folder's kept children, in entry order.
+    let (mut first, mut next) = (vec![NO_PARENT; n + 1], vec![NO_PARENT; n]);
+    for i in (0..n).rev() {
+        if kept[i] == NO_PARENT {
+            continue;
+        }
+        let up = match entries[i].parent {
+            NO_PARENT => n,
+            p => p as usize,
+        };
+        next[i] = std::mem::replace(&mut first[up], i as u32);
+    }
+    let mut map = vec![NO_PARENT; n];
+    let mut order = Vec::with_capacity(n);
+    let mut todo = vec![n];
+    while let Some(up) = todo.pop() {
+        let from = order.len();
+        let mut i = first[up];
+        while i != NO_PARENT {
+            map[i as usize] = order.len() as u32;
+            order.push(i);
+            i = next[i as usize];
+        }
+        // The first child's subtree next, so each folder's is one run.
+        todo.extend(order[from..].iter().rev().map(|&i| i as usize));
+    }
+    (map, order)
 }
 
 /// For each entry, its number after dropping dead entries that no live
