@@ -1,19 +1,21 @@
 //! The files a database is read from: `index.fsid` here, and file lists in [`efu`].
 //!
-//! `index.fsid` is read as docs/fs/reference/index-fsid-format.md describes it (version 5).
+//! `index.fsid` is read as docs/fs/reference/index-fsid-format.md describes it: version 6 in
+//! place, version 5 (fsd before it) unpacked.
 //!
 //! fsd's own reader is in fs-daemon, which Ferry's crates don't depend on. Everything in the
 //! file is checked before it's used, as the document lists, but for two entries having the same
 //! path: that would take a set of every path, and here it only shows a row twice.
 //!
-//! Neither is held in memory: they're unpacked into a temporary file ([`disk`]), of which a query
-//! reads the ranges it needs.
+//! Neither is held in memory: a query reads the ranges it needs of a version 6 file, or of the
+//! temporary file the others are unpacked into ([`disk`]). Version 6 is checked as it's read, so
+//! a damaged one fails the query that meets the damage rather than the open.
 
 mod disk;
 mod efu;
 pub mod kept;
 
-use disk::{Build, Disk, RECORD_BYTES};
+use disk::{Build, Disk, Part, RECORD_BYTES};
 pub use disk::{Find, Reader};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -24,6 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const MAGIC: &[u8; 4] = b"FSID";
 const VERSION: u16 = 5;
 const HEADER: usize = 30;
+/// Read in place, with its own header.
+const IN_PLACE: u16 = 6;
+const IN_PLACE_HEADER: usize = 64;
 pub const NO_PARENT: u32 = u32::MAX;
 /// A size a list doesn't give.
 pub const UNKNOWN_SIZE: u64 = u64::MAX;
@@ -151,6 +156,83 @@ impl<R: BufRead> Body<R> {
     }
 }
 
+/// The exts, extra, meta and crawl count that follow the entries, in both versions. `with_extra`
+/// is which entries said they have an `extra` row, where they were read first.
+#[allow(clippy::type_complexity)]
+fn rest(
+    b: &mut Body<impl BufRead>,
+    count: u32,
+    with_extra: Option<&HashSet<u32>>,
+) -> Result<(Vec<String>, HashMap<u32, Extra>, Vec<(String, String)>, i64), String> {
+    let mut exts = vec![];
+    for _ in 0..b.u64()? {
+        exts.push(b.string()?);
+    }
+    let mut extra = HashMap::new();
+    for _ in 0..b.u64()? {
+        let i = b.u32()?;
+        b.option(Body::i64)?; // The record's id.
+        b.option(Body::string)?; // Its document in the full-text index.
+        let x = Extra {
+            name: b.option(Body::string)?,
+            archive: b.option(Body::string)?,
+        };
+        if i >= count {
+            return Err(damaged("it describes an entry it doesn't have"));
+        }
+        if with_extra.is_none_or(|w| w.contains(&i)) && (x.name.is_some() || x.archive.is_some()) {
+            extra.insert(i, x);
+        }
+    }
+    let mut meta = vec![];
+    for _ in 0..b.u64()? {
+        meta.push((b.string()?, b.string()?));
+    }
+    Ok((exts, extra, meta, b.i64()?))
+}
+
+/// Version 6's table of its parts (tails, records, firsts, the small tables), each block's place
+/// added up from the header. `table_at` is where the table starts, and the last block ends.
+fn parts(table: &[u8], table_at: u64) -> Result<Vec<Part>, String> {
+    const WIDTHS: [u64; 4] = [1, RECORD_BYTES, 4, 1];
+    const MOST_BLOCK: u64 = 16 << 20;
+    let mut b = Body { r: table };
+    if b.u64()? != WIDTHS.len() as u64 {
+        return Err(damaged("it has parts this driver doesn't know"));
+    }
+    let mut at = IN_PLACE_HEADER as u64;
+    let mut out = vec![];
+    for (id, width) in WIDTHS.into_iter().enumerate() {
+        let (part, raw_len, block, w, blocks) = (b.u64()?, b.u64()?, b.u64()?, b.u64()?, b.u64()?);
+        if part != id as u64 || w != width || block == 0 || block > MOST_BLOCK.max(raw_len) {
+            return Err(damaged("its table of parts is wrong"));
+        }
+        // The count bounds the allocation: each block takes at least a byte of the table.
+        if raw_len.div_ceil(block) != blocks || blocks > table.len() as u64 {
+            return Err(damaged("its table of parts is wrong"));
+        }
+        let mut offsets = Vec::with_capacity(blocks as usize + 1);
+        offsets.push(at);
+        for _ in 0..blocks {
+            at = at
+                .checked_add(b.u64()?)
+                .filter(|&a| a <= table_at)
+                .ok_or_else(|| damaged("a block of it is past its end"))?;
+            offsets.push(at);
+        }
+        out.push(Part {
+            raw_len,
+            block,
+            width: width as usize,
+            offsets,
+        });
+    }
+    if at != table_at || !b.r.is_empty() {
+        return Err(damaged("its table of parts is wrong"));
+    }
+    Ok(out)
+}
+
 impl Index {
     /// Reads the file at `path`, or the copy of it kept in Ferry's cache.
     pub fn open(path: &Path) -> Result<Index, String> {
@@ -161,7 +243,13 @@ impl Index {
     /// again from this one.
     pub fn open_in(path: &Path, dir: &Path) -> Result<Index, String> {
         let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
-        let file = File::open(path).map_err(cant)?;
+        let mut file = File::open(path).map_err(cant)?;
+        let mut head = [0; 6];
+        let got = file.read(&mut head).map_err(cant)?;
+        if got == 6 && head.starts_with(MAGIC) && head[4..6] == IN_PLACE.to_le_bytes() {
+            return Index::in_place(path, file);
+        }
+        file.rewind().map_err(cant)?;
         let source = kept::Source::of(path, &file).map_err(cant)?;
         if let Some(index) = kept::open(&source, dir)? {
             return Ok(index);
@@ -226,8 +314,8 @@ impl Index {
         let version = u16::from_le_bytes([head[4], head[5]]);
         if version != VERSION {
             return Err(format!(
-                "That index is version {version}, and this driver reads version {VERSION}. {}",
-                if version > VERSION {
+                "That index is version {version}, and this driver reads versions {VERSION} and {IN_PLACE}. {}",
+                if version > IN_PLACE {
                     "Update the driver."
                 } else {
                     "Let a newer Ferry save the index again."
@@ -304,34 +392,10 @@ impl Index {
             }
             out.entry(i, &e)?;
         }
-        let mut exts = vec![];
-        for _ in 0..b.u64()? {
-            exts.push(b.string()?);
-        }
+        let (exts, extra, meta, crawls) = rest(&mut b, count, Some(&with_extra))?;
         if most_ext as usize > exts.len() {
             return Err(damaged("an entry's extension isn't in it"));
         }
-        let mut extra = HashMap::new();
-        for _ in 0..b.u64()? {
-            let i = b.u32()?;
-            b.option(Body::i64)?; // The record's id.
-            b.option(Body::string)?; // Its document in the full-text index.
-            let x = Extra {
-                name: b.option(Body::string)?,
-                archive: b.option(Body::string)?,
-            };
-            if i >= count {
-                return Err(damaged("it describes an entry it doesn't have"));
-            }
-            if with_extra.contains(&i) && (x.name.is_some() || x.archive.is_some()) {
-                extra.insert(i, x);
-            }
-        }
-        let mut meta = vec![];
-        for _ in 0..b.u64()? {
-            meta.push((b.string()?, b.string()?));
-        }
-        let crawls = b.i64()?;
         Ok(Index {
             header: vec![
                 ("entries", live as i64),
@@ -339,6 +403,78 @@ impl Index {
                 ("crawl_generation", crawls),
             ],
             disk: out.finish()?,
+            count,
+            exts,
+            extra,
+            meta,
+            live,
+            source: None,
+            kept: AtomicBool::new(false),
+        })
+    }
+
+    /// A version 6 file, of which only the header, the table of its blocks and its small tables
+    /// are read now.
+    fn in_place(path: &Path, mut file: File) -> Result<Index, String> {
+        let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
+        let len = file.metadata().map_err(cant)?.len();
+        let mut head = [0; IN_PLACE_HEADER];
+        file.rewind().map_err(cant)?;
+        file.read_exact(&mut head)
+            .map_err(|_| damaged("it ends too soon"))?;
+        let field = |k: usize| le_u64(&head[8 + 8 * k..16 + 8 * k]);
+        let (checkpoint, count, live, table_at, table_len) =
+            (field(0), field(1), field(2), field(3), field(4));
+        if table_at.checked_add(table_len) != Some(len) || table_at < IN_PLACE_HEADER as u64 {
+            return Err(damaged("it ends too soon"));
+        }
+        if count >= u64::from(NO_PARENT) || live > count {
+            return Err(damaged("it says it has more entries than it can hold"));
+        }
+        let mut table = vec![0; table_len as usize];
+        file.seek(std::io::SeekFrom::Start(table_at))
+            .map_err(cant)?;
+        file.read_exact(&mut table).map_err(cant)?;
+        let mut parts = parts(&table, table_at)?;
+        let raw: u64 = parts.iter().map(|p| p.raw_len).sum();
+        let small = parts
+            .pop()
+            .ok_or_else(|| damaged("a part of it is missing"))?;
+        let count = count as u32;
+        // The small tables are one block, read now.
+        let (Some(&from), Some(&end), 1) = (
+            small.offsets.first(),
+            small.offsets.get(1),
+            small.offsets.len() - 1,
+        ) else {
+            return Err(damaged("its small tables aren't one block"));
+        };
+        let mut packed = vec![0; (end - from) as usize];
+        file.seek(std::io::SeekFrom::Start(from)).map_err(cant)?;
+        file.read_exact(&mut packed).map_err(cant)?;
+        let body = zstd::bulk::decompress(&packed, small.raw_len as usize)
+            .map_err(|_| damaged("its small tables don't unpack"))?;
+        if body.len() as u64 != small.raw_len {
+            return Err(damaged("its small tables are shorter than it says"));
+        }
+        let (exts, extra, meta, crawls) = rest(&mut Body { r: &body[..] }, count, None)?;
+        let [tails, records, firsts] =
+            <[Part; 3]>::try_from(parts).map_err(|_| damaged("a part of it is missing"))?;
+        Ok(Index {
+            header: vec![
+                ("version", i64::from(IN_PLACE)),
+                ("usn_checkpoint", checkpoint as i64),
+                ("file_bytes", len as i64),
+                ("raw_bytes", raw as i64),
+                (
+                    "compressed_bytes",
+                    (table_at - IN_PLACE_HEADER as u64) as i64,
+                ),
+                ("entries", live as i64),
+                ("removed_entries", (u64::from(count) - live) as i64),
+                ("crawl_generation", crawls),
+            ],
+            disk: Disk::packed(file, count, [tails, records, firsts])?,
             count,
             exts,
             extra,
@@ -509,6 +645,13 @@ pub mod tests {
             b.push(r.7);
             varint(&mut b, 3);
         }
+        b.extend(small_tables(rows));
+        b
+    }
+
+    /// What follows the entries.
+    fn small_tables(rows: &[Row]) -> Vec<u8> {
+        let mut b = vec![];
         varint(&mut b, 2);
         string(&mut b, "txt");
         string(&mut b, "zip");
@@ -534,6 +677,135 @@ pub mod tests {
         f.extend((data.len() as u64).to_le_bytes());
         f.extend(data);
         f
+    }
+
+    /// A version 6 file of what `x` unpacked, in blocks of `block` bytes (records' a multiple of
+    /// theirs), shuffled as fsd shuffles them.
+    fn in_place_file(x: &Index, rows: &[Row], block: u64) -> Vec<u8> {
+        let mut flat = vec![];
+        x.disk.copy_to(&mut flat).unwrap();
+        let count = u64::from(x.count);
+        let arena = flat.len() as u64 - count * RECORD_BYTES - (count + 1) * 4;
+        let (tails, rest) = flat.split_at(arena as usize);
+        let (records, _) = rest.split_at((count * RECORD_BYTES) as usize);
+        // Linked as fsd links them: each folder's children in entry order.
+        let mut records = records.to_vec();
+        let mut first = vec![u32::MAX; count as usize + 1];
+        for (i, r) in records
+            .as_chunks_mut::<{ RECORD_BYTES as usize }>()
+            .0
+            .iter_mut()
+            .enumerate()
+            .rev()
+        {
+            let parent = le_u64(&r[36..40]) as u32;
+            let slot = if parent == NO_PARENT {
+                count as usize
+            } else {
+                parent as usize
+            };
+            let next = std::mem::replace(&mut first[slot], i as u32);
+            r[64..68].copy_from_slice(&next.to_le_bytes());
+        }
+        let firsts: Vec<u8> = first.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let (records, firsts) = (&records[..], &firsts[..]);
+        let small = small_tables(rows);
+        let parts: [(&[u8], u64, usize); 4] = [
+            (tails, block, 1),
+            (records, block * RECORD_BYTES, RECORD_BYTES as usize),
+            (firsts, block * 4, 4),
+            (&small, small.len() as u64, 1),
+        ];
+        let mut out = vec![0; IN_PLACE_HEADER];
+        let mut table = vec![];
+        varint(&mut table, 4);
+        for (id, (raw, size, width)) in parts.into_iter().enumerate() {
+            let blocks: Vec<&[u8]> = raw.chunks(size as usize).collect();
+            for v in [
+                id as u64,
+                raw.len() as u64,
+                size,
+                width as u64,
+                blocks.len() as u64,
+            ] {
+                varint(&mut table, v);
+            }
+            for b in blocks {
+                let k = b.len() / width;
+                let mut shuffled = vec![0; b.len()];
+                for (r, v) in b.chunks_exact(width).enumerate() {
+                    for (j, x) in v.iter().enumerate() {
+                        shuffled[j * k + r] = *x;
+                    }
+                }
+                let packed = zstd::bulk::compress(&shuffled, 1).unwrap();
+                varint(&mut table, packed.len() as u64);
+                out.extend(packed);
+            }
+        }
+        let table_at = out.len() as u64;
+        out.extend(&table);
+        out[..4].copy_from_slice(MAGIC);
+        out[4..6].copy_from_slice(&IN_PLACE.to_le_bytes());
+        for (k, v) in [42, count, x.live, table_at, table.len() as u64]
+            .into_iter()
+            .enumerate()
+        {
+            out[8 + 8 * k..16 + 8 * k].copy_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn a_version_6_file_is_read_in_place_as_version_5_is_unpacked() {
+        let unpacked = sample();
+        for block in [1, 2, 3, 7, 1 << 16] {
+            let bytes = in_place_file(&unpacked, &ROWS, block);
+            let x = open(&bytes).unwrap();
+            assert_eq!(x.is_kept(), None, "nothing to keep: it's read where it is");
+            let (mut a, mut b) = (seen(&unpacked), seen(&x));
+            // The headers differ; the rest of the line is the same.
+            let (ha, hb) = (a.remove(x.len()), b.remove(x.len()));
+            assert_eq!(a, b, "blocks of {block}");
+            assert_eq!(ha.split(" [").next(), hb.split(" [").next());
+            for f in [
+                ("version", 6),
+                ("usn_checkpoint", 42),
+                ("entries", 6),
+                ("removed_entries", 1),
+                ("crawl_generation", 3),
+            ] {
+                assert!(x.header.contains(&f), "{f:?} in {:?}", x.header);
+            }
+            assert!(x.header.contains(&("file_bytes", bytes.len() as i64)));
+        }
+    }
+
+    #[test]
+    fn a_damaged_version_6_file_is_refused_or_fails_its_query() {
+        let unpacked = sample();
+        let good = in_place_file(&unpacked, &ROWS, 3);
+        // Cut short, or a byte of the table changed: refused at open.
+        assert!(open(&good[..good.len() - 1]).is_err());
+        let mut lie = good.clone();
+        let at = le_u64(&lie[32..40]) as usize;
+        lie[at + 1] = 1;
+        assert!(open(&lie).is_err());
+        // Any byte changed: the open or a query fails, or reads some answer, never panics or hangs.
+        for k in 0..good.len() {
+            let mut bad = good.clone();
+            bad[k] ^= 0x55;
+            if let Ok(x) = open(&bad) {
+                let r = &mut Reader::new();
+                for i in 0..x.count {
+                    if let Ok(Some(e)) = x.get(r, i) {
+                        let _ = x.path(r, &e);
+                    }
+                }
+                let _ = x.find(r, "/data", Find::In);
+                let _ = x.find(r, "/data", Find::Start { nocase: true });
+            }
+        }
     }
 
     pub fn open(bytes: &[u8]) -> Result<Index, String> {
@@ -730,7 +1002,7 @@ pub mod tests {
         let why = |b: &[u8]| open(b).err().unwrap();
         assert!(why(b"SQLite format 3\0").contains("isn't a Ferry index"));
         assert!(why(b"").contains("isn't a Ferry index"));
-        assert!(why(&file(6, &body(&ROWS))).contains("version 6"));
+        assert!(why(&file(7, &body(&ROWS))).contains("version 7"));
         assert!(why(&file(VERSION, &body(&ROWS))[..HEADER - 2]).contains("ends too soon"));
     }
 

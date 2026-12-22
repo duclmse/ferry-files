@@ -1,84 +1,121 @@
 # `index.fsid` file format
 
 `index.fsid` is the on-disk snapshot of the memory store, fsd's file index. It
-lives at `<data_dir>/index.fsid`. This document describes **version 5**, the
-only version `fsd` reads and writes: a header, then the body compressed as one
-zstd frame. A file of any other version is refused, and fsd crawls again.
+lives at `<data_dir>/index.fsid`. fsd writes **version 6**: the path tails,
+the entries and their links, each cut into blocks compressed on their own, so a
+reader can open the file in microseconds and read only the blocks it needs.
+fsd still loads [version 5](#version-5), one zstd frame, and saves it as
+version 6 the next time; a file of any other version is refused, and fsd crawls
+again.
 
-Source of truth: `crates/fs-daemon/src/store/memory_store/` (`crud.rs` for the
-header, `snapshot.rs` for the body, `state.rs` for entries). Ferry's database
-driver for it, `crates/ferry-ui/src/db/fsid/index.rs`, reads this format too:
-change it with them.
+Source of truth: `crates/fs-daemon/src/store/memory_store/` (`blocks.rs` for
+version 6, `crud.rs` for the header and version 5's, `snapshot.rs` for the small
+tables, `state.rs` for entries). Ferry's database driver for it,
+`crates/ferry-ui/src/db/fsid/index.rs` and `index/disk.rs`, reads both versions
+too: change it with them.
 
 ## Layout
 
 ```
-offset  size       field
-0       30         header
-30      data_len   body: one zstd frame that decompresses to raw_len bytes of
-  arena_len   varint
-  arena       arena_len bytes of UTF-8
-  entry_count varint
-  entries     entry_count x Entry
-  exts        seq<string>
-  extra       seq<(varuint32, Extra)>
-  meta        seq<(string, string)>
-  crawl_gen   zigzag i64
+offset   size   field
+0        64     header
+64              tails     part 0: blocks
+                records   part 1: blocks
+                firsts    part 2: blocks
+                small     part 3: one block
+table_at        table: where each part's blocks are
 ```
-
-There are no padding bytes, alignment or per-section offsets, so sections can
-only be reached by reading in order. There is no checksum.
 
 ## Header
 
 Fixed-width integers, little-endian.
 
-| Offset | Size | Field            | Type  | Value                                |
-| -----: | ---: | ---------------- | ----- | ------------------------------------ |
-|      0 |    4 | `magic`          | bytes | `FSID` (`46 53 49 44`)               |
-|      4 |    2 | `version`        | u16   | `5`                                  |
-|      6 |    8 | `usn_checkpoint` | u64   | Legacy, see below                    |
-|     14 |    8 | `raw_len`        | u64   | Body length, decompressed            |
-|     22 |    8 | `data_len`       | u64   | Body length in the file (compressed) |
+| Offset | Size | Field            | Type  | Value                                    |
+| -----: | ---: | ---------------- | ----- | ---------------------------------------- |
+|      0 |    4 | `magic`          | bytes | `FSID` (`46 53 49 44`)                   |
+|      4 |    2 | `version`        | u16   | `6`                                      |
+|      6 |    2 |                  | u16   | `0`                                      |
+|      8 |    8 | `usn_checkpoint` | u64   | Legacy, see below                        |
+|     16 |    8 | `count`          | u64   | Entries, ghosts included                 |
+|     24 |    8 | `live`           | u64   | Entries that aren't ghosts               |
+|     32 |    8 | `table_at`       | u64   | Where the table starts                   |
+|     40 |    8 | `table_len`      | u64   | Its length; `table_at + table_len` = end |
+|     48 |   16 |                  |       | Zero                                     |
 
 `usn_checkpoint` is still read and written, but nothing sets it, so it is `0` in
 practice. The real change-log position is the `journal_position` key in `meta`.
 
-## Encoding
+## Parts and blocks
 
-`fsd` compresses at zstd level 1: paths repeat their folders' words, so the
-fastest level gets most of the gain. Every offset and length below refers to the
-decompressed body.
+Each part is a run of bytes (its raw length), cut into blocks of one size (the
+last may be shorter), each compressed alone with zstd at level 3. Blocks follow
+each other with no gaps, the parts in order from offset 64, and the table
+follows the last block.
 
-The decompressed body is the
-[postcard](https://postcard.jamesmunns.com/wire-format) encoding of the
-snapshot:
+| Part | Holds                                           | Block            | Width |
+| ---: | ----------------------------------------------- | ---------------- | ----: |
+|    0 | `tails`: every entry's tail, in entry order      | 64 KiB           |     1 |
+|    1 | `records`: one [72-byte record](#records) each   | 65,520 B (910)   |    72 |
+|    2 | `firsts`: `count + 1` u32 values                 | 64 KiB           |     4 |
+|    3 | `small`: the [small tables](#the-small-tables)   | its whole length |     1 |
 
-| Type          | Encoding                                                  |
-| ------------- | --------------------------------------------------------- |
-| `u8`          | One raw byte                                              |
-| `u32`, `u64`  | Unsigned LEB128 varint (at most 5 and 10 bytes)           |
-| `i64`         | Zigzag `(n << 1) ^ (n >> 63)`, then as an unsigned varint |
-| `string`      | varint byte length, then UTF-8 bytes                      |
-| `seq<T>`      | varint element count, then the elements                   |
-| `Option<T>`   | `00` for none; `01` followed by `T` for some              |
-| tuple, struct | Fields in order, with no framing                          |
+A block with a width above 1 is stored **shuffled**: byte 0 of every value,
+then byte 1 of every value, and so on, which compresses like columns. A reader
+unshuffles a block after decompressing it. A records block holds whole records,
+so record `i` is in block `i / 910`.
 
-`arena` has the same bytes as a postcard `string`.
+### The table
 
-## Arena
+Unsigned LEB128 varints:
 
-All path tails concatenated. `fsd` writes them in entry order with no gaps and
-no dead bytes, so each `tail_off` equals the sum of the preceding `tail_len`s.
-Readers must use `tail_off` and not assume this.
+```
+part count (4)
+for each part, in order:
+  id  raw_len  block  width  block_count
+  block_count x compressed length
+```
 
-## Entry
+A block's offset is 64 plus the compressed lengths before it, across parts.
+`block_count` is `ceil(raw_len / block)`.
+
+## Records
+
+Little-endian, 72 bytes each, the [entry fields](#entry-fields) without
+`indexed_at` and with the entry's next sibling:
+
+| Offset | Size | Field                    |
+| -----: | ---: | ------------------------ |
+|      0 |    8 | `tail_off`               |
+|      8 |    8 | `size`                   |
+|     16 |    8 | `mtime` (i64)            |
+|     24 |    8 | `ctime` (i64)            |
+|     32 |    4 | `tail_len`               |
+|     36 |    4 | `parent`                 |
+|     40 |    4 | `name_off`               |
+|     44 |    4 | `archive_len`            |
+|     48 |    4 | `ext`                    |
+|     52 |    4 | `attrib`                 |
+|     56 |    4 | `generation`             |
+|     60 |    4 | `flags` (in the low byte) |
+|     64 |    4 | `next`                   |
+|     68 |    4 | Zero                     |
+
+`tail_off` is the tail's offset in the `tails` part. fsd writes the tails in
+entry order with no gaps, but readers must use `tail_off`.
+
+### Links
+
+A folder's entries (those whose `parent` is it) form a list: `firsts[i]` is
+entry `i`'s first, and each entry's `next` the one after it, in entry order;
+`0xFFFFFFFF` ends a list and means none. `firsts[count]` starts the list of the
+entries with no parent. So a reader lists a folder, or walks down to a path,
+without an index of its own. fsd builds its own links again on load and doesn't
+read these.
+
+## Entry fields
 
 One entry per indexed file, directory, archive member or ghost. An entry's
-**number** is its zero-based position in `entries`. Each encoded entry takes at
-most 86 bytes (the reader buffers 96).
-
-Fields, in order:
+**number** is its zero-based position among the records.
 
 |   # | Field         | Type | Meaning                                                                  |
 | --: | ------------- | ---- | ------------------------------------------------------------------------ |
@@ -143,7 +180,20 @@ no `extra` row. Saving drops every dead entry that no live entry extends and
 renumbers the rest, keeping their relative order. Ghosts must not be returned as
 results, but their tails still count when rebuilding paths.
 
-## Tables after the entries
+## The small tables
+
+The `small` part is the [postcard](https://postcard.jamesmunns.com/wire-format)
+encoding of the tables below, in order: `exts`, `extra`, `meta`, `crawl_gen`.
+
+| Type          | Encoding                                                  |
+| ------------- | --------------------------------------------------------- |
+| `u8`          | One raw byte                                              |
+| `u32`, `u64`  | Unsigned LEB128 varint (at most 5 and 10 bytes)           |
+| `i64`         | Zigzag `(n << 1) ^ (n >> 63)`, then as an unsigned varint |
+| `string`      | varint byte length, then UTF-8 bytes                      |
+| `seq<T>`      | varint element count, then the elements                   |
+| `Option<T>`   | `00` for none; `01` followed by `T` for some              |
+| tuple, struct | Fields in order, with no framing                          |
 
 ### `exts`
 
@@ -197,35 +247,42 @@ latest crawl.
 A reader must reject the file if any of these hold. `fsd` then logs a warning,
 starts with an empty index and crawls again.
 
-| Check                                                                 |
-| --------------------------------------------------------------------- |
-| File shorter than the header, or `magic` is wrong                     |
-| `version` is not one the reader supports                              |
-| `30 + data_len` is past the end of the file                           |
-| The body is not a valid zstd frame, or ends before `raw_len` bytes    |
-| `arena_len > raw_len`, or `arena` is not valid UTF-8                  |
-| `entry_count` exceeds `(raw_len - arena_len) / 12`                    |
-| A tail runs past `arena`                                              |
-| `tail_off`, its end, or `tail_off + name_off` is not a UTF-8 boundary |
-| `name_off > tail_len`                                                 |
-| `parent != NO_PARENT` and `parent >= ` the entry's own number         |
-| `ext > exts.len`                                                      |
-| An `extra` key is not a valid entry number                            |
-| Two entries rebuild to the same path, ghosts included                 |
+| Check                                                                     |
+| ------------------------------------------------------------------------- |
+| File shorter than the header, or `magic` is wrong                         |
+| `version` is not one the reader supports                                  |
+| `table_at + table_len` isn't the file's length                            |
+| The table's parts aren't 0 to 3 in order, or have another width           |
+| A block count isn't `ceil(raw_len / block)`, or a block is past the table |
+| The last block doesn't end where the table starts, or the table goes on   |
+| A block doesn't decompress to its length                                  |
+| `records`' raw length isn't `count x 72`, or `firsts`' isn't `(count + 1) x 4` |
+| `tails` isn't valid UTF-8                                                 |
+| A tail runs past `tails`                                                  |
+| `parent != NO_PARENT` and `parent >= ` the entry's own number             |
+| `ext > exts.len`, or an `extra` key is not a valid entry number           |
+
+fsd reads the whole file when it loads it and checks all of these. Ferry reads
+blocks as queries need them, so it checks what it reads as it reads it: a tail
+inside `tails`, a parent before its entry, a list's `next` after the entry and
+a folder's first entry after the folder (so a damaged file can't make a walk go
+round), and fails the query that meets the damage.
 
 The `parent` rule guarantees a walk terminates and that one pass in entry order
-can resolve every parent. Bytes after `30 + data_len` are ignored, and `fsd`
-writes none. `archive_len` is not validated on load, so readers must
-bounds-check it.
+can resolve every parent. `archive_len` is not validated on load, so readers
+must bounds-check it.
 
 ## Writing
 
 1. Copy the index's arrays in memory (about 100 bytes an entry, freed after the
    write), so searches and changes wait only for the copy.
-2. Write the whole snapshot to `<data_dir>/index.fsid.tmp`, streaming the body
-   through the zstd encoder, with `raw_len` and `data_len` as 0.
-3. Seek back, patch in `raw_len` and `data_len`, and `fsync`.
-4. Rename over `index.fsid`.
+2. Number the entries to save: every ghost that no live entry extends is left
+   out, with its tail and `extra` row, and the rest keep their order. `extra`
+   keeps only the rows a file needs (`Extra::on_wire`); `meta` is sorted.
+3. Write `<data_dir>/index.fsid.tmp`: 64 zero bytes, then each part's blocks,
+   compressed 64 at a time in parallel, then the table.
+4. Seek back, write the header, and `fsync`.
+5. Rename over `index.fsid`.
 
 A crash at any point leaves the previous snapshot intact. `fsd` saves on clean
 shutdown and, when no crawl is running, every `store.snapshot_interval_secs`
@@ -235,55 +292,65 @@ save is caught up from the log on the next start.
 
 ## Versions
 
-Only version 5 exists. Over the 1.43M entries of C: on a CI runner, the body
-uncompressed took 78 MB. Any change to the bytes needs a new `version` and an
-update to this document; fsd reads only the version it writes, so an index of
-another version is crawled again.
+Any change to the bytes needs a new `version` and an update to this document.
 
-### A version 6 prototype
+- **6**: blocks, read in place.
+- **5**: one zstd frame. fsd and Ferry still read it.
+- Older ones are refused, and fsd crawls again.
 
-Version 5 is one zstd frame, so nothing in it can be read before everything
-ahead of it is decompressed: Ferry unpacks a whole index before its first query
-(`crates/ferry-ui/src/db/fsid/index.rs`). `crates/fs-daemon/benches/fsid_v6.rs`
-tries a layout that can be read where it is. fsd doesn't write it.
+Over a real index of 1,124,496 entries on a Mac (fsd's
+`a_real_index_saves_as_version_6`, Ferry's `real_index`):
 
-- A 64-byte header (`FSID`, 6, section count, where the section table is, entry
-  count).
-- Three sections: the arena, the entries and the small tables. Each is cut
-  into blocks compressed on their own, then the table lists each section's raw
-  length, block length and record width, and each block's compressed length.
-- Entries are 72 bytes wide, without `indexed_at`, and carry each folder's first
-  child and each entry's next sibling, so a folder lists itself without an
-  index of its own. A block of entries holds whole entries. With "shuffled",
-  it is stored byte-transposed (byte k of every entry together), which
-  compresses like columns.
+|                           | Version 5 | Version 6 |
+| ------------------------- | --------: | --------: |
+| Size                      |   18.3 MB |   19.2 MB |
+| fsd loads it              |    135 ms |     93 ms |
+| fsd saves it              |         - |    150 ms |
+| Ferry opens it            |    250 ms |      3 ms |
+| Ferry: a scan of every row |    0.75 s |     1.2 s |
 
-Over 2,000,000 entries (a real 1.12M-entry index, copied under a second root;
-57 MB of path tails), on a Mac:
+Version 5 is unpacked whole into a scratch file (120 MB here) before Ferry's
+first query, which then reads that file; version 6 is read where it is, a
+block at a time (a 2 MB cache for each of tails, records and firsts), so a scan
+of every row pays for decompressing as it goes.
 
-| Layout                    | Size    | Write  | Open  | 10k random paths | Load all |
-| ------------------------- | ------- | ------ | ----- | ---------------- | -------- |
-| version 5 (one frame)     | 31.9 MB | 154 ms | 173 ms (all of it) | -   | 173 ms   |
-| 16 KB, zstd 3, shuffled   | 36.5 MB | 132 ms | 63 µs | 1 s              | 63 ms    |
-| 64 KB, zstd 1             | 38.0 MB | 108 ms | 27 µs | 3 s              | 51 ms    |
-| 64 KB, zstd 3, shuffled   | 33.7 MB |  89 ms | 41 µs | 3 s              | 51 ms    |
-| 256 KB, zstd 3, shuffled  | 31.9 MB | 125 ms | 20 µs | 12 s             | 60 ms    |
+### Version 5
 
-- Opening reads only the header and table, in microseconds, against Ferry's
-  unpacking of the whole file (261 ms for the 1.12M-entry original).
-- Loading everything decompresses the blocks in parallel: 3 times faster than
-  version 5's single frame, which is how fsd would load it.
-- Random lookups cost one block decompression each, about 4 to 6 blocks a path
-  through a 64-block cache. Small blocks win there, big blocks on size. Listing
-  1000 random folders took 151 ms with 16 KB blocks and 1 s with 256 KB ones.
-- Shuffling makes up most of what blocks cost in size: 64 KB blocks with zstd 3
-  are 6% bigger than version 5, and 256 KB ones are the same size.
+A 30-byte header, then the body compressed as one zstd frame at level 1. There
+are no per-section offsets, so nothing in it can be read before everything
+ahead of it is decompressed.
 
-A reader for queries would want blocks of 16 to 64 KB and a bigger cache than
-the benchmark's 64 blocks. Kept unpacked copies (Ferry's "Keep the unpacked
-copy") already open in about a millisecond, at 3.8 times the file's size on disk.
+```
+offset  size       field
+0       30         header
+30      data_len   body: one zstd frame that decompresses to raw_len bytes of
+  arena_len   varint
+  arena       arena_len bytes of UTF-8: the tails
+  entry_count varint
+  entries     entry_count x Entry
+  exts        seq<string>
+  extra       seq<(varuint32, Extra)>
+  meta        seq<(string, string)>
+  crawl_gen   zigzag i64
+```
 
-## Example
+| Offset | Size | Field            | Type  | Value                                |
+| -----: | ---: | ---------------- | ----- | ------------------------------------ |
+|      0 |    4 | `magic`          | bytes | `FSID` (`46 53 49 44`)               |
+|      4 |    2 | `version`        | u16   | `5`                                  |
+|      6 |    8 | `usn_checkpoint` | u64   | Legacy                               |
+|     14 |    8 | `raw_len`        | u64   | Body length, decompressed            |
+|     22 |    8 | `data_len`       | u64   | Body length in the file (compressed) |
+
+The body is postcard, as the small tables are. An entry is its 13 fields in the
+order of [the table above](#entry-fields), `indexed_at` included, each a varint
+(zigzag for the i64s) and `flags` one byte: at most 86 bytes.
+
+A version 5 file is also rejected when `30 + data_len` is past the end of the
+file, the body ends before `raw_len` bytes, `arena_len > raw_len`, or
+`entry_count` exceeds `(raw_len - arena_len) / 12`.
+
+#### Example
 
 The first bytes of a real 771-byte body with a 288-byte arena, as the zstd frame
 decompresses to them:
@@ -303,3 +370,34 @@ f8 01   tail_off 248
 00      archive_len 0
 01      ext 1, so exts[0] = "txt"
 ```
+
+### Choosing the blocks
+
+`crates/fs-daemon/benches/fsid_v6.rs` measured the block sizes before version 6
+was chosen, with a layout close to it. Over 2,000,000 entries (a real 1.12M-entry index, copied under a second root;
+57 MB of path tails), on a Mac:
+
+| Layout                    | Size    | Write  | Open  | 10k random paths | Load all |
+| ------------------------- | ------- | ------ | ----- | ---------------- | -------- |
+| version 5 (one frame)     | 31.9 MB | 154 ms | 173 ms (all of it) | -   | 173 ms   |
+| 16 KB, zstd 3, shuffled   | 36.5 MB | 132 ms | 63 µs | 1 s              | 63 ms    |
+| 64 KB, zstd 1             | 38.0 MB | 108 ms | 27 µs | 3 s              | 51 ms    |
+| 64 KB, zstd 3, shuffled   | 33.7 MB |  89 ms | 41 µs | 3 s              | 51 ms    |
+| 256 KB, zstd 3, shuffled  | 31.9 MB | 125 ms | 20 µs | 12 s             | 60 ms    |
+
+- Opening reads only the header and table, in microseconds, against Ferry's
+  unpacking of the whole file (261 ms for the 1.12M-entry original).
+- Loading everything decompresses the blocks in parallel: 3 times faster than
+  version 5's single frame. fsd loads it so.
+- Random lookups cost one block decompression each, about 4 to 6 blocks a path
+  through a 64-block cache. Small blocks win there, big blocks on size. Listing
+  1000 random folders took 151 ms with 16 KB blocks and 1 s with 256 KB ones.
+- Shuffling makes up most of what blocks cost in size: 64 KB blocks with zstd 3
+  are 6% bigger than version 5, and 256 KB ones are the same size.
+
+Version 6 took 64 KB blocks, zstd 3, shuffled: about the size of version 5,
+the fastest write, and a block small enough for Ferry's queries. Ferry keeps
+32 blocks of each part (2 MB each). A version 5 file's unpacked copy, kept in
+Ferry's cache, opens in about a millisecond too, at 3.8 times the file's size on
+disk; a version 6 file needs none.
+

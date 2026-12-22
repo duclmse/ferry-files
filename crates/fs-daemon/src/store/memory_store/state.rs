@@ -91,19 +91,19 @@ fn name_start(tail: &str, parent: u32) -> u32 {
 /// An entry as `index.fsid` (v4 and v5) stores it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) struct WireEntry {
-    tail_off: u64,
-    tail_len: u32,
-    parent: u32,
-    name_off: u32,
-    archive_len: u32,
-    ext: u32,
-    size: u64,
-    mtime: i64,
-    ctime: i64,
-    indexed_at: i64,
-    attrib: u32,
-    flags: u8,
-    generation: u32,
+    pub(super) tail_off: u64,
+    pub(super) tail_len: u32,
+    pub(super) parent: u32,
+    pub(super) name_off: u32,
+    pub(super) archive_len: u32,
+    pub(super) ext: u32,
+    pub(super) size: u64,
+    pub(super) mtime: i64,
+    pub(super) ctime: i64,
+    pub(super) indexed_at: i64,
+    pub(super) attrib: u32,
+    pub(super) flags: u8,
+    pub(super) generation: u32,
 }
 
 /// The values of an entry too wide for its narrow fields, and a name that
@@ -310,7 +310,7 @@ impl Entry {
         self
     }
 
-    fn dead(&self) -> bool {
+    pub(super) fn dead(&self) -> bool {
         self.flags & F_DEAD != 0
     }
 }

@@ -43,13 +43,17 @@ again to see what fsd has saved since (every 5 minutes, unless set otherwise).
 
 ## How it's read
 
-Neither kind of file can be searched where it is: an index is one compressed
-stream, which only reads from its start. So it's unpacked once, as it's read, into
-a temporary file with no name, gone when the connection closes
-(`db/fsid/index/disk.rs`). Each query then reads the ranges of it that it needs, with
-a few MB of them kept in memory. The copy has a record of one size for each entry
-and links from a folder to what's in it, as fsd has in memory, so a query walks
-down from the top only into the folders on its way.
+An index fsd saved as version 6 is read where it is: it's cut into blocks
+compressed on their own, and opening it reads only its table of them, in a few
+milliseconds. Each query then decompresses the blocks it needs, with a few MB of
+them kept in memory (`db/fsid/index/disk.rs`). It has a record of one size for
+each entry and links from a folder to what's in it, as fsd has in memory, so a
+query walks down from the top only into the folders on its way.
+
+An index of version 5 (an older fsd) and a list can't be searched where they
+are: one is a single compressed stream, which only reads from its start, the
+other text. So they're unpacked once, as they're read, into a temporary file
+with no name, laid out the same way and gone when the connection closes.
 
 - Read only what they're about: `folder = …`, `path = …`, `id = …`, and `path` or
   `folder` `LIKE '/a/b/%'` or `GLOB '/a/b/*'` (up to the first wildcard, when
@@ -66,7 +70,7 @@ Sorting or grouping much takes SQLite's own memory on top.
 
 ### Keeping the unpacked copy
 
-The pin over an index or list on the computer keeps its unpacked copy in Ferry's
+The pin over a version 5 index or a list on the computer keeps its unpacked copy in Ferry's
 cache (`indexes/` in the system's cache folder, `db/fsid/index/kept.rs`), so
 the next open reads it where it is instead of unpacking the file again. The pin
 again deletes it. The copy names the file it came from, with its size and
@@ -77,7 +81,10 @@ path; its name is the path's hash.
 
 An index of 1,124,000 entries (18 MB) unpacks in 0.26 s; its kept copy (120 MB)
 takes 0.07 s to write and opens in 1.3 ms (release build, M-series Mac). What it
-costs is the disk: about 7 times the file.
+costs is the disk: about 7 times the file. A version 6 index has no pin: it opens
+in 2 to 4 ms as it is. Reading every entry of it takes about 1.5 times as long as
+of an unpacked copy (1.2 s against 0.75 s for that index), as its blocks are
+decompressed on the way.
 
 ## The running fsd's index
 
@@ -130,7 +137,7 @@ A CSV of 2,000,000 records (100 MB) opens in 3 ms; counting its rows takes
 
 ## The file's format
 
-It reads version 5 of the index's format
+It reads versions 6 and 5 of the index's format
 ([index-fsid-format.md](fs/reference/index-fsid-format.md)). A change
 to the format there needs one in `db/fsid/index.rs`.
 

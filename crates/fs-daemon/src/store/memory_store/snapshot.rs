@@ -1,4 +1,6 @@
-//! Streaming encode and decode of the `index.fsid` body (zstd-compressed in the file).
+//! Streaming encode and decode of the version 5 `index.fsid` body
+//! (zstd-compressed in the file), which fsd still loads; it saves version 6
+//! (`blocks`). Encoding is kept for tests that make version 5 files.
 //!
 //! The body is the postcard encoding of [`Snapshot`]. Decoding it with
 //! `postcard::from_bytes` needed the whole file in memory next to the decoded
@@ -10,12 +12,16 @@
 //! saving never needs to compact the index first.
 
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+#[cfg(test)]
+use std::io::Write;
+use std::io::{self, Read};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::state::{Entry, Extra, Wide, WireEntry, NO_PARENT};
+#[cfg(test)]
+use super::state::NO_PARENT;
+use super::state::{Entry, Extra, Wide, WireEntry};
 
 pub(super) struct SnapshotRef<'a> {
     pub(super) arena: &'a str,
@@ -43,19 +49,19 @@ pub(super) struct Snapshot<E> {
 /// The fields after `entries`. Postcard encodes a struct as its fields in
 /// order, so these are the same bytes as the tail of the whole snapshot.
 #[derive(Serialize)]
-struct TailRef<'a> {
-    exts: &'a [String],
-    extra: &'a [(u32, &'a Extra)],
-    meta: &'a [(&'a String, &'a String)],
-    crawl_gen: i64,
+pub(super) struct TailRef<'a> {
+    pub(super) exts: &'a [String],
+    pub(super) extra: &'a [(u32, &'a Extra)],
+    pub(super) meta: &'a [(&'a String, &'a String)],
+    pub(super) crawl_gen: i64,
 }
 
 #[derive(Deserialize)]
-struct Tail {
-    exts: Vec<String>,
-    extra: Vec<(u32, Extra)>,
-    meta: Vec<(String, String)>,
-    crawl_gen: i64,
+pub(super) struct Tail {
+    pub(super) exts: Vec<String>,
+    pub(super) extra: Vec<(u32, Extra)>,
+    pub(super) meta: Vec<(String, String)>,
+    pub(super) crawl_gen: i64,
 }
 
 /// Longest postcard encoding of one `WireEntry`: five 64-bit varints (10 bytes),
@@ -69,6 +75,7 @@ fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
+#[cfg(test)]
 fn write_varint(w: &mut impl Write, mut v: u64) -> io::Result<()> {
     let mut buf = [0u8; 10];
     let mut n = 0;
@@ -86,6 +93,7 @@ fn write_varint(w: &mut impl Write, mut v: u64) -> io::Result<()> {
     w.write_all(&buf[..n])
 }
 
+#[cfg(test)]
 /// Writes the body; returns its length in bytes. The arena is written as
 /// the kept entries' tails in entry order, and entry offsets and parent
 /// numbers are rewritten to match.
@@ -141,11 +149,13 @@ pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
     Ok(w.n)
 }
 
+#[cfg(test)]
 struct Counting<W> {
     inner: W,
     n: u64,
 }
 
+#[cfg(test)]
 impl<W: Write> Write for Counting<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let n = self.inner.write(buf)?;

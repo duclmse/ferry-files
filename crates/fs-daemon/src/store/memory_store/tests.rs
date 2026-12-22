@@ -1358,6 +1358,37 @@ fn a_snapshot_of_another_version_is_refused() {
 }
 
 #[test]
+fn a_version_5_snapshot_still_loads() {
+    let dir = TempDir::new().unwrap();
+    let store = make_store();
+    for p in ["/a/b.rs", "/a/c/d.txt", "/e"] {
+        store.upsert_file(&sample(p));
+    }
+    let mut body = Vec::new();
+    super::snapshot::write(&mut body, &store.read_state().copy_for_save().to_snapshot()).unwrap();
+    let data = zstd::encode_all(&body[..], 1).unwrap();
+    let mut file = b"FSID".to_vec();
+    file.extend_from_slice(&5u16.to_le_bytes());
+    file.extend_from_slice(&42u64.to_le_bytes());
+    file.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    file.extend_from_slice(&(data.len() as u64).to_le_bytes());
+    file.extend_from_slice(&data);
+    std::fs::write(dir.path().join("index.fsid"), file).unwrap();
+    let loaded = MemoryStore::new(dir.path()).unwrap();
+    assert_eq!(loaded.get_usn_checkpoint(), 42);
+    for p in ["/a/b.rs", "/a/c/d.txt", "/e"] {
+        assert!(loaded.get_by_path(p).unwrap().is_some(), "{p}");
+    }
+    // Saved again as version 6.
+    loaded.flush_to_disk(dir.path()).unwrap();
+    let bytes = std::fs::read(dir.path().join("index.fsid")).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 6);
+    let again = MemoryStore::new(dir.path()).unwrap();
+    assert_eq!(again.get_usn_checkpoint(), 42);
+    assert!(again.get_by_path("/a/c/d.txt").unwrap().is_some());
+}
+
+#[test]
 fn a_snapshot_of_many_decompressed_chunks_loads_whole() {
     let dir = TempDir::new().unwrap();
     let store = MemoryStore::new(dir.path()).unwrap();
@@ -1853,4 +1884,47 @@ fn rows_from_pages_through_entries_in_order() {
         .rows_from(&[], 0, 50, &|r| r.path.ends_with("7.rs"))
         .unwrap();
     assert!(rows.iter().all(|r| r.path.ends_with("7.rs")) && rows.len() == 50);
+}
+
+/// `FSD_TEST_FSID=/path/index.fsid`: a real index (only read) saved again as
+/// version 6, and loaded back the same. `FSD_TEST_FSID_OUT=/path` keeps the
+/// version 6 file there, for Ferry's reader to be tried on.
+#[test]
+#[ignore]
+fn a_real_index_saves_as_version_6() {
+    let Some(from) = std::env::var_os("FSD_TEST_FSID") else {
+        return;
+    };
+    let dir = TempDir::new().unwrap();
+    std::fs::copy(&from, dir.path().join("index.fsid")).unwrap();
+    let t = Instant::now();
+    let store = MemoryStore::new(dir.path()).unwrap();
+    let read = t.elapsed();
+    let n = store.read_state().len();
+    assert!(n > 0);
+    let t = Instant::now();
+    store.flush_to_disk(dir.path()).unwrap();
+    let wrote = t.elapsed();
+    let len = std::fs::metadata(dir.path().join("index.fsid"))
+        .unwrap()
+        .len();
+    if let Some(out) = std::env::var_os("FSD_TEST_FSID_OUT") {
+        std::fs::copy(dir.path().join("index.fsid"), out).unwrap();
+    }
+    let t = Instant::now();
+    let again = MemoryStore::new(dir.path()).unwrap();
+    let reread = t.elapsed();
+    assert_eq!(again.read_state().len(), n);
+    let a = store.read_state();
+    let b = again.read_state();
+    for i in (0..n as u32).step_by(997) {
+        assert_eq!(
+            format!("{:?}", a.view(i).to_record()),
+            format!("{:?}", b.view(i).to_record())
+        );
+    }
+    eprintln!(
+        "{n} entries: {} bytes before, read in {read:?}; version 6 {len} bytes, written in {wrote:?}, read in {reread:?}",
+        std::fs::metadata(&from).unwrap().len()
+    );
 }

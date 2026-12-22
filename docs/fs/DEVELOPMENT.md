@@ -129,7 +129,7 @@ user.
 | ------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `fs-protocol/src/ipc_protocol.rs`           | bump `PROTOCOL_VERSION`; client and daemon must match                                  |
 | Tantivy schema (`tantivy_store.rs`)         | migrate existing indices; never just add a field                                       |
-| `index.fsid` layout (`store/memory_store/`) | bump the header version; update [index-fsid-format.md](reference/index-fsid-format.md) |
+| `index.fsid` layout (`store/memory_store/`, `blocks.rs`) | bump the header version, keep loading the one before; update [index-fsid-format.md](reference/index-fsid-format.md) and Ferry's reader (`crates/ferry-ui/src/db/fsid/index.rs`) |
 | sftpd `exec.rs` quoting                     | keep it shell-style: uploaders quote paths that way                                    |
 | a new `/fs/*` route that writes             | put it in the `mutating` router; call `ensure_unprotected`                             |
 | watcher event handling                      | keep subtree walk/remove for directory renames and moves                               |

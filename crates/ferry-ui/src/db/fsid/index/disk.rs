@@ -1,10 +1,11 @@
-//! The index unpacked into a temporary file, read a range at a time.
+//! The index's parts, read a range at a time: the path tails, then a record of one size for each
+//! entry, so entry `i` is at a known place, then each entry's first child. Children are linked as
+//! fsd links them in memory (`memory_store/state.rs`): a folder names its first, and each names
+//! the next.
 //!
-//! `index.fsid` is one compressed stream, so nothing in it can be read without all before it. It's
-//! unpacked once, as it's read, into a file that goes away with the session: the path tails, then
-//! a record of one size for each entry, so entry `i` is at a known place, then each entry's first
-//! child. Children are linked as fsd links them in memory (`memory_store/state.rs`): a folder
-//! names its first, and each names the next.
+//! Version 6 of `index.fsid` holds these parts itself, in blocks compressed on their own, and is
+//! read where it is. Version 5 is one compressed stream, of which nothing can be read without all
+//! before it: it's unpacked once, as it's read, into a file that goes away with the session.
 
 use super::{Entry, NO_PARENT};
 use std::collections::HashMap;
@@ -89,9 +90,67 @@ impl Out {
 }
 
 pub struct Disk {
-    file: File,
+    space: Space,
     arena: u64,
     count: u32,
+}
+
+enum Space {
+    /// One part after the other, as they are.
+    Flat(File),
+    /// A version 6 file: the tails', records' and firsts' blocks.
+    Packed(File, [Part; 3]),
+}
+
+/// One part of a version 6 file.
+pub struct Part {
+    pub raw_len: u64,
+    pub block: u64,
+    /// Bytes of a block stored together, byte k of every value then byte k + 1; 1 for as they are.
+    pub width: usize,
+    /// Where each block starts, and one past the last.
+    pub offsets: Vec<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum Region {
+    Tails = 0,
+    Records = 1,
+    Firsts = 2,
+}
+
+/// Reads up to `BLOCK` bytes of a plain file from `at` into `to`; fewer at its end.
+fn read_flat(f: &File, at: u64, to: &mut Vec<u8>) -> Result<(), String> {
+    to.resize(BLOCK, 0);
+    let mut got = 0;
+    while got < BLOCK {
+        match read_at(f, &mut to[got..], at + got as u64) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(cant(e)),
+        }
+    }
+    to.truncate(got);
+    Ok(())
+}
+
+fn damaged(why: &str) -> String {
+    super::damaged(why)
+}
+
+fn unshuffle(b: Vec<u8>, width: usize) -> Vec<u8> {
+    if width <= 1 {
+        return b;
+    }
+    let k = b.len() / width;
+    let mut out = vec![0; b.len()];
+    for (r, v) in out.chunks_exact_mut(width).enumerate() {
+        for (j, x) in v.iter_mut().enumerate() {
+            *x = b[j * k + r];
+        }
+    }
+    out
 }
 
 /// A `Disk` being written: all the tails first, then the entries.
@@ -137,7 +196,9 @@ impl Build {
             return Ok(None);
         }
         let mut b = vec![0; e.tail_len as usize];
-        self.cache.read(&self.file, &mut b, e.tail_off)?;
+        let f = &self.file;
+        let load = |n: u64, to: &mut Vec<u8>| read_flat(f, n * BLOCK as u64, to);
+        self.cache.read(BLOCK as u64, load, &mut b, e.tail_off)?;
         Ok(String::from_utf8(b).ok())
     }
 
@@ -157,7 +218,7 @@ impl Build {
         }
         self.out.flush(&self.file)?;
         Ok(Disk {
-            file: self.file,
+            space: Space::Flat(self.file),
             arena: self.arena,
             count: self.count,
         })
@@ -168,21 +229,92 @@ impl Disk {
     /// A copy written before by `copy_to`, of which `count` entries and the tails are `arena`
     /// long; `kept::read` checked that its parts end where the file says.
     pub fn kept(file: File, arena: u64, count: u32) -> Disk {
-        Disk { file, arena, count }
+        Disk {
+            space: Space::Flat(file),
+            arena,
+            count,
+        }
+    }
+
+    /// A version 6 file with `count` entries, read where it is; `parts` are its tails', records'
+    /// and firsts', whose lengths and blocks the caller checked against each other.
+    pub fn packed(file: File, count: u32, parts: [Part; 3]) -> Result<Disk, String> {
+        let [tails, records, firsts] = &parts;
+        if records.raw_len != u64::from(count) * RECORD_BYTES
+            || firsts.raw_len != (u64::from(count) + 1) * 4
+            || records.block % RECORD_BYTES != 0
+        {
+            return Err(damaged("its parts don't hold the entries it says"));
+        }
+        Ok(Disk {
+            arena: tails.raw_len,
+            space: Space::Packed(file, parts),
+            count,
+        })
+    }
+
+    fn block(&self, r: Region) -> u64 {
+        match &self.space {
+            Space::Flat(_) => BLOCK as u64,
+            Space::Packed(_, parts) => parts[r as usize].block,
+        }
+    }
+
+    /// Block `n` of region `r` into `to`.
+    fn load(&self, r: Region, n: u64, to: &mut Vec<u8>) -> Result<(), String> {
+        match &self.space {
+            Space::Flat(f) => {
+                let base = match r {
+                    Region::Tails => 0,
+                    Region::Records => self.arena,
+                    Region::Firsts => self.arena + u64::from(self.count) * RECORD_BYTES,
+                };
+                read_flat(f, base + n * BLOCK as u64, to)
+            }
+            Space::Packed(f, parts) => {
+                let p = &parts[r as usize];
+                let (Some(&from), Some(&end)) =
+                    (p.offsets.get(n as usize), p.offsets.get(n as usize + 1))
+                else {
+                    return Err(damaged("it ends too soon"));
+                };
+                let mut packed = vec![0; (end - from) as usize];
+                let mut got = 0;
+                while got < packed.len() {
+                    match read_at(f, &mut packed[got..], from + got as u64) {
+                        Ok(0) => return Err(damaged("it ends too soon")),
+                        Ok(k) => got += k,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(e) => return Err(format!("Can't read the index: {e}")),
+                    }
+                }
+                let want = p.block.min(p.raw_len - n * p.block) as usize;
+                let out = zstd::bulk::decompress(&packed, want)
+                    .map_err(|_| damaged("a block of it doesn't unpack"))?;
+                if out.len() != want {
+                    return Err(damaged("a block of it is shorter than it says"));
+                }
+                *to = unshuffle(out, p.width);
+                Ok(())
+            }
+        }
     }
 
     pub fn arena(&self) -> u64 {
         self.arena
     }
 
-    /// Writes the whole of it to `w`; returns how many bytes.
+    /// Writes the whole of it to `w`; returns how many bytes. Only an unpacked copy can.
     pub fn copy_to(&self, w: &mut impl io::Write) -> io::Result<u64> {
+        let Space::Flat(file) = &self.space else {
+            return Err(io::Error::other("a version 6 index is read in place"));
+        };
         let len = self.arena + u64::from(self.count) * (RECORD as u64 + 4) + 4;
         let mut buf = vec![0; 1 << 20];
         let mut at = 0;
         while at < len {
             let want = (len - at).min(buf.len() as u64) as usize;
-            let n = match read_at(&self.file, &mut buf[..want], at) {
+            let n = match read_at(file, &mut buf[..want], at) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -242,7 +374,7 @@ fn unpack(b: &[u8; RECORD]) -> (Entry, u32) {
 const BLOCK: usize = 1 << 15;
 const BLOCKS: usize = 32;
 
-/// The ranges read last: 1 MB at most.
+/// The blocks read last: 1 MB at most of a plain file, 2 MB of a version 6 file's 64 KB blocks.
 struct Cache {
     blocks: Vec<(u64, Vec<u8>)>,
 }
@@ -254,30 +386,27 @@ impl Cache {
         }
     }
 
-    fn read(&mut self, f: &File, mut to: &mut [u8], mut at: u64) -> Result<(), String> {
+    /// Fills `to` from `at`, in blocks of `size` that `load` reads by number.
+    fn read(
+        &mut self,
+        size: u64,
+        mut load: impl FnMut(u64, &mut Vec<u8>) -> Result<(), String>,
+        mut to: &mut [u8],
+        mut at: u64,
+    ) -> Result<(), String> {
         while !to.is_empty() {
-            let (number, from) = (at / BLOCK as u64, (at % BLOCK as u64) as usize);
+            let (number, from) = (at / size, (at % size) as usize);
             let slot = &mut self.blocks[number as usize % BLOCKS];
             if slot.0 != number {
                 // Not this block until it's read whole.
                 slot.0 = u64::MAX;
-                slot.1.resize(BLOCK, 0);
-                let mut got = 0;
-                while got < BLOCK {
-                    match read_at(f, &mut slot.1[got..], number * BLOCK as u64 + got as u64) {
-                        Ok(0) => break,
-                        Ok(n) => got += n,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                        Err(e) => return Err(cant(e)),
-                    }
-                }
-                slot.1.truncate(got);
+                load(number, &mut slot.1)?;
                 slot.0 = number;
             }
             let have = slot.1.get(from..).unwrap_or_default();
             let n = have.len().min(to.len());
             if n == 0 {
-                return Err(cant(io::ErrorKind::UnexpectedEof.into()));
+                return Err(damaged("it ends too soon"));
             }
             to[..n].copy_from_slice(&have[..n]);
             to = &mut to[n..];
@@ -322,10 +451,21 @@ impl Reader {
         }
     }
 
+    fn read(&mut self, d: &Disk, r: Region, to: &mut [u8], at: u64) -> Result<(), String> {
+        let cache = match r {
+            Region::Tails => &mut self.tails,
+            Region::Records => &mut self.records,
+            Region::Firsts => &mut self.firsts,
+        };
+        cache.read(d.block(r), |n, to| d.load(r, n, to), to, at)
+    }
+
     fn record(&mut self, d: &Disk, i: u32) -> Result<(Entry, u32), String> {
+        if i >= d.count {
+            return Err(damaged("it links to an entry it doesn't have"));
+        }
         let mut b = [0; RECORD];
-        let at = d.arena + u64::from(i) * RECORD as u64;
-        self.records.read(&d.file, &mut b, at)?;
+        self.read(d, Region::Records, &mut b, u64::from(i) * RECORD_BYTES)?;
         Ok(unpack(&b))
     }
 
@@ -336,14 +476,18 @@ impl Reader {
     /// The first child of `i`, or with `d.count` the first entry with no parent.
     fn first(&mut self, d: &Disk, i: u32) -> Result<u32, String> {
         let mut b = [0; 4];
-        let at = d.arena + u64::from(d.count) * RECORD as u64 + u64::from(i) * 4;
-        self.firsts.read(&d.file, &mut b, at)?;
+        self.read(d, Region::Firsts, &mut b, u64::from(i) * 4)?;
         Ok(u32::from_le_bytes(b))
     }
 
     fn tail_bytes(&mut self, d: &Disk, e: &Entry) -> Result<Vec<u8>, String> {
+        // A version 6 file isn't checked as a whole before it's read.
+        let end = e.tail_off.checked_add(u64::from(e.tail_len));
+        if end.is_none_or(|end| end > d.arena) {
+            return Err(damaged("an entry's path isn't in it"));
+        }
         let mut b = vec![0; e.tail_len as usize];
-        self.tails.read(&d.file, &mut b, e.tail_off)?;
+        self.read(d, Region::Tails, &mut b, e.tail_off)?;
         Ok(b)
     }
 
@@ -370,6 +514,10 @@ impl Reader {
             }
             let p = self.entry(d, at)?;
             tails.push(self.tail(d, &p)?);
+            // Each step goes to a lower number, so a damaged file can't make this go round.
+            if p.parent != NO_PARENT && p.parent >= at {
+                return Err(damaged("an entry comes before the folder it's in"));
+            }
             at = p.parent;
         }
         path.extend(tails.into_iter().rev());
@@ -399,6 +547,8 @@ impl Reader {
             _ => a == b,
         };
         let (mut out, mut met) = (vec![], 0);
+        // fsd lists a folder's children in entry order; unpacking here lists them newest first.
+        let forward = matches!(d.space, Space::Packed(..));
         // Lists of children to look at, with how much of `path` their folder's path is.
         let mut lists = vec![(self.first(d, d.count)?, 0)];
         while let Some((mut i, had)) = lists.pop() {
@@ -408,6 +558,10 @@ impl Reader {
                     return Ok(None);
                 }
                 let (e, next) = self.record(d, i)?;
+                // Each list goes one way, and down into higher numbers: a damaged file can't loop.
+                if next != NONE && (next == i || (next > i) != forward) {
+                    return Err(damaged("its folders' lists go round"));
+                }
                 let rest = &path[had..];
                 let len = e.tail_len as usize;
                 let tail = if rest.is_empty() {
@@ -427,6 +581,9 @@ impl Reader {
                     // Past `path`, only what starts with it is wanted further down.
                     if !reached || ends || matches!(find, Find::Start { .. }) {
                         let down = self.first(d, i)?;
+                        if down != NONE && down <= i {
+                            return Err(damaged("its folders' lists go round"));
+                        }
                         if down != NONE && !(ends && find == Find::At) {
                             lists.push((down, (had + len).min(path.len())));
                         }

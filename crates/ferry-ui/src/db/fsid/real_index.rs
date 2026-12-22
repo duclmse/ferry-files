@@ -5,6 +5,9 @@
 //! ```sh
 //! FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture
 //! ```
+//!
+//! With `FERRY_TEST_FSID_AGAIN` too, the same index in the other version (fsd's
+//! `a_real_index_saves_as_version_6` writes one), both answer the same.
 
 use ferry_core::db::{Query, Session, TableRef};
 use std::path::Path;
@@ -74,6 +77,10 @@ fn kept_copy_of_an_index_fsd_wrote() {
     let cache = tempfile::tempdir().unwrap();
     let began = Instant::now();
     let x = super::index::Index::open_in(Path::new(&path), cache.path()).unwrap();
+    if x.is_kept().is_none() {
+        println!("version 6, read in place: opened in {:?}", began.elapsed());
+        return;
+    }
     println!("unpacked {} entries in {:?}", x.len(), began.elapsed());
     let began = Instant::now();
     let len = x.keep_in(cache.path()).unwrap();
@@ -83,4 +90,42 @@ fn kept_copy_of_an_index_fsd_wrote() {
     println!("opened the kept copy in {:?}", began.elapsed());
     assert_eq!(y.is_kept(), Some(true));
     assert_eq!((y.len(), y.live, &y.header), (x.len(), x.live, &x.header));
+}
+
+/// The same index as version 5 and as version 6 (`FERRY_TEST_FSID_AGAIN`) answers the same, and
+/// how long each takes.
+#[test]
+#[ignore = "needs an index in both versions: FERRY_TEST_FSID, FERRY_TEST_FSID_AGAIN"]
+fn an_index_in_both_versions() {
+    let answers = |var: &str| {
+        let path = std::env::var(var).unwrap_or_else(|_| panic!("{var}=/path/to/index.fsid"));
+        let began = Instant::now();
+        let s = super::open(Path::new(&path)).unwrap();
+        println!("{var}: opened in {:?}", began.elapsed());
+        [
+            "SELECT count(*), sum(size), max(modified), sum(length(path)), sum(unicode(name)), sum(attributes), sum(hidden) FROM files",
+            "SELECT path, size, kind FROM files ORDER BY path LIMIT 20 OFFSET 1000",
+            "SELECT path, size FROM files WHERE path LIKE '%.txt' ORDER BY path LIMIT 50",
+            "SELECT folder, count(*) FROM files GROUP BY folder ORDER BY 2 DESC, 1 LIMIT 20",
+            "SELECT * FROM extensions",
+        ]
+        .map(|sql| {
+            let o = s
+                .open(
+                    Query::Sql {
+                        sql: sql.into(),
+                        confirmed: false,
+                    },
+                    100_000,
+                )
+                .unwrap();
+            println!("{var}: {sql}: {} ms", o.ms);
+            format!("{:?}", o.page.rows)
+        })
+    };
+    let (a, b) = (answers("FERRY_TEST_FSID"), answers("FERRY_TEST_FSID_AGAIN"));
+    // Ids aren't asked for: a save drops removed entries and numbers the rest again.
+    for (k, (a, b)) in a.iter().zip(&b).enumerate() {
+        assert_eq!(a, b, "query {k}");
+    }
 }

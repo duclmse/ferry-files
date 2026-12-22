@@ -18,6 +18,7 @@ use super::{
     Sort, SortKey,
 };
 
+mod blocks;
 mod crud;
 mod matching;
 mod name_filter;

@@ -4,32 +4,34 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
-use super::snapshot;
 use super::state::{IndexState, MemoryPart};
+use super::{blocks, snapshot};
 use super::{FileRecord, MemoryStore, RecordView};
 use crate::error::{AppError, Result};
 
 // ---------------------------------------------------------------------------
-// Binary snapshot format, version 5 (docs/fs/reference/index-fsid-format.md):
+// Binary snapshot format (docs/fs/reference/index-fsid-format.md). Saved as
+// version 6 (`blocks`):
 //   [4 bytes]  magic:          b"FSID"
-//   [2 bytes]  version:        5u16 LE
+//   [2 bytes]  version:        6u16 LE
+//   [2 bytes]  0
 //   [8 bytes]  usn_checkpoint: u64 LE
-//   [8 bytes]  raw_len:        u64 LE, the body's uncompressed length
-//   [8 bytes]  data_len:       u64 LE, its compressed length
-//   [data_len] one zstd frame holding `snapshot::Snapshot` (path tails, each
-//              entry naming its parent entry, see `state::Entry`)
+//   [8 bytes]  entries:        u64 LE
+//   [8 bytes]  live entries:   u64 LE, those not removed
+//   [8 bytes]  table offset:   u64 LE
+//   [8 bytes]  table length:   u64 LE
+//   [16 bytes] 0
+//   then each part's blocks, then the table of them.
+// Version 5 still loads:
+//   [4 bytes]  magic, [2 bytes] 5u16, [8 bytes] usn_checkpoint,
+//   [8 bytes]  raw_len, [8 bytes] data_len,
+//   [data_len] one zstd frame holding `snapshot::Snapshot`.
 // Another version is refused, and the index is crawled again.
 // ---------------------------------------------------------------------------
 
 const MAGIC: &[u8; 4] = b"FSID";
-const VERSION: u16 = 5;
-const HEADER: usize = 4 + 2 + 8 + 8 + 8; // magic + version + checkpoint + raw_len + data_len
-/// Paths repeat their folders' words, so the fastest level already gets most
-/// of the gain.
-const ZSTD_LEVEL: i32 = 1;
-/// Threads compressing a save beside the one encoding the entries: a save
-/// of 3.7 million entries took 0.85 s on one, 0.5 s on two.
-const ZSTD_WORKERS: u32 = 2;
+const V5: u16 = 5;
+const V5_HEADER: usize = 4 + 2 + 8 + 8 + 8; // magic + version + checkpoint + raw_len + data_len
 /// `compact_if_worth`: removed entries are dropped past one in this many.
 const COMPACT_SHARE: usize = 50;
 const COMPACT_AT_LEAST: usize = 4096;
@@ -150,33 +152,43 @@ impl MemoryStore {
     fn load_snapshot(path: &Path) -> Result<IndexState> {
         let mut file = File::open(path).map_err(AppError::Io)?;
         let file_len = file.metadata().map_err(AppError::Io)?.len();
-        let mut header = [0u8; HEADER];
+        let mut header = [0u8; blocks::HEADER];
         let got = read_up_to(&mut file, &mut header).map_err(AppError::Io)?;
         if got < 6 || &header[..4] != MAGIC {
             return Err(AppError::Index("corrupt snapshot: bad magic".into()));
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
-        if version != VERSION {
+        let corrupt = |e: String| AppError::Index(format!("corrupt snapshot: {e}"));
+        let decode = |e: std::io::Error| AppError::Index(format!("snapshot decode: {e}"));
+        if version == blocks::VERSION {
+            if got < blocks::HEADER {
+                return Err(AppError::Index("corrupt snapshot: header too short".into()));
+            }
+            let usn_checkpoint = le_u64(&header[8..16]);
+            let (snap, wides) = blocks::read(&mut file, &header).map_err(decode)?;
+            return IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt);
+        }
+        if version != V5 {
             return Err(AppError::Index(format!(
                 "unsupported index version {version}"
             )));
         }
-        if got < HEADER {
+        if got < V5_HEADER {
             return Err(AppError::Index("corrupt snapshot: header too short".into()));
         }
         let usn_checkpoint = le_u64(&header[6..14]);
-        let raw_len = le_u64(&header[HEADER - 16..HEADER - 8]);
-        let data_len = le_u64(&header[HEADER - 8..HEADER]);
-        if file_len - (HEADER as u64) < data_len {
+        let raw_len = le_u64(&header[V5_HEADER - 16..V5_HEADER - 8]);
+        let data_len = le_u64(&header[V5_HEADER - 8..V5_HEADER]);
+        if file_len - (V5_HEADER as u64) < data_len {
             return Err(AppError::Index("corrupt snapshot: truncated data".into()));
         }
-        let decode = |e: std::io::Error| AppError::Index(format!("snapshot decode: {e}"));
-        let corrupt = |e: String| AppError::Index(format!("corrupt snapshot: {e}"));
+        file.seek(SeekFrom::Start(V5_HEADER as u64))
+            .map_err(AppError::Io)?;
         let (snap, wides) = read_compressed(file.take(data_len), raw_len).map_err(decode)?;
         IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt)
     }
 
-    /// Serialize the index to `data_dir/index.fsid` in v5 format.
+    /// Serialize the index to `data_dir/index.fsid` in version 6.
     pub fn flush_to_disk(&self, data_dir: &Path) -> Result<()> {
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         // Write-then-rename so a crash mid-write keeps the previous snapshot.
@@ -193,32 +205,28 @@ impl MemoryStore {
                 state.usn_checkpoint,
             )
         };
-        let encode = || -> std::io::Result<(File, u64)> {
+        let encode = || -> std::io::Result<()> {
             let mut w = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
-            w.write_all(MAGIC)?;
-            w.write_all(&VERSION.to_le_bytes())?;
-            w.write_all(&checkpoint.to_le_bytes())?;
-            // raw_len and data_len are patched in once the body is out.
-            w.write_all(&[0u8; 16])?;
-            let mut z = zstd::Encoder::new(&mut w, ZSTD_LEVEL)?;
-            // Past two workers the encoding, on this thread, is what waits.
-            let _ = z.multithread(ZSTD_WORKERS);
-            let raw_len = snapshot::write(&mut z, &saved.to_snapshot())?;
-            z.finish()?;
-            let file = w.into_inner().map_err(|e| e.into_error())?;
-            Ok((file, raw_len))
-        };
-        let (file, raw_len) = encode().map_err(AppError::Io)?;
-        // As large as the index, so not kept through the fsync.
-        drop(saved);
-        let finish = |mut file: File| -> std::io::Result<()> {
-            let data_len = file.stream_position()? - HEADER as u64;
-            file.seek(SeekFrom::Start((HEADER - 16) as u64))?;
-            file.write_all(&raw_len.to_le_bytes())?;
-            file.write_all(&data_len.to_le_bytes())?;
+            // Patched once the parts are out.
+            w.write_all(&[0u8; blocks::HEADER])?;
+            let [count, live, table_at, table_len] = blocks::write(&mut w, &saved.to_snapshot())?;
+            let mut file = w.into_inner().map_err(|e| e.into_error())?;
+            let mut head = [0u8; blocks::HEADER];
+            head[..4].copy_from_slice(MAGIC);
+            head[4..6].copy_from_slice(&blocks::VERSION.to_le_bytes());
+            for (k, v) in [checkpoint, count, live, table_at, table_len]
+                .iter()
+                .enumerate()
+            {
+                head[8 + 8 * k..16 + 8 * k].copy_from_slice(&v.to_le_bytes());
+            }
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&head)?;
+            // As large as the index, so not kept through the fsync.
+            drop(saved);
             file.sync_all()
         };
-        finish(file).map_err(AppError::Io)?;
+        encode().map_err(AppError::Io)?;
         std::fs::rename(&tmp, &path).map_err(AppError::Io)?;
         self.saved_revision.store(revision, Ordering::Release);
         tracing::info!(

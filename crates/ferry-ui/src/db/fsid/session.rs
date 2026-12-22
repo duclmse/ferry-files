@@ -135,7 +135,7 @@ impl FsidSession {
     }
 
     /// Whether the index's unpacked copy is kept in Ferry's cache; None for what isn't an index
-    /// file.
+    /// file, or one read in place (version 6), which has no copy.
     pub fn kept(&self) -> Option<bool> {
         match &self.source {
             Source::File(index) => index.is_kept(),
