@@ -515,6 +515,24 @@ if not prefix then return end
 
 A trial asks too, so it goes the way the real run would.
 
+### Keeping values and telling
+
+| Function                    | What it does |
+| --------------------------- | ------------ |
+| `ferry.state.get(key)`      | What the script kept under `key` in an earlier run, or `nil`. |
+| `ferry.state.set(key, v)`   | Keeps `v` (text, a number, `true`/`false` or a table of them) for later runs; `nil` forgets it. A trial keeps it only until it ends. |
+| `ferry.state.keys()`        | The keys kept. |
+| `ferry.notify(text)`        | Tells `text` as a notice of its own when the script ends: what a rule says to whoever is there. At most 20 a run. In a trial it's a line of output, `Would tell: …`. |
+
+Each script keeps its own values, up to 1 MB, in a file with the app's data (not in the scripts
+folder): the last photo imported, a count, a setting asked for once.
+
+```lua
+local n = (ferry.state.get("runs") or 0) + 1
+ferry.state.set("runs", n)
+ferry.notify("Sorted the downloads, " .. n .. " times so far.")
+```
+
 ### Paths
 
 | Function                | What it does                           |
@@ -528,6 +546,138 @@ A trial asks too, so it goes the way the real run would.
 `print(...)` adds a line to what the notice shows when the script ends, its
 values separated by tabs. The last 2,000 lines are kept. They show in the notice
 as the script runs, a few times a second.
+
+## The script's header
+
+`--@` lines among the comments a script starts with say more of it. They're read until the first
+line that isn't a comment.
+
+```lua
+-- Files new comic books.
+--@on added "~/Downloads" *.cbz
+--@menu *.cbz folders
+--@column "Pages"
+```
+
+- `--@menu` says what **Run script ▸** offers it for: `files`, `folders`, `nothing` (no pick,
+  on the folder) and name patterns (`*.cbz`, `IMG_*`). Every item picked must fit one; a script
+  with no `--@menu` is offered for anything.
+- `--@column NAME` gives the panes' list a column. Right-click the list's header and pick
+  `NAME (script …)` to show it, and again to take it away. The script's `function column(item)`
+  is called for each item listed (the table `ferry.stat` gives: `name`, `path`, `size`…), and what it returns is shown
+  (`nil`: nothing). It runs as a trial, so it changes nothing, and at most 20 seconds for a
+  folder's items; the column stays empty after an error, which a notice tells.
+- `--@on …` makes the script a rule (below). A script may have several.
+
+```lua
+-- Shows how many chapters each EPUB has.
+--@column Chapters
+function column(item)
+  if item.name:lower():match("%.epub$") then
+    local ok, book = pcall(ferry.epub, item.path)
+    if ok then return #book:chapters() end
+  end
+end
+```
+
+## Rules: scripts that run by themselves
+
+A rule runs a script when something happens: files arrive in a folder, a phone connects, a time
+comes. Each `--@on` line is a rule:
+
+| Line | Runs |
+| ---- | ---- |
+| `--@on added FOLDER [PATTERN]` | When files fitting `PATTERN` (`*.pdf`; all when left out) appear in `FOLDER` or the folders in it, once they stop growing (2 seconds unchanged, so a download is finished). A folder moved in counts for its files. |
+| `--@on changed FOLDER [PATTERN]` | The same, and also when such a file changes. |
+| `--@on device [NAME]` | When a phone or server whose name fits `NAME` connects (any, when left out). |
+| `--@on daily 09:30` | Every day at 09:30, or later that day when nothing ran rules at 09:30. |
+| `--@on every 30m` | Every 30 minutes (`2h`: every 2 hours). |
+| `--@on start` | When the app starts. |
+| `--@on search "QUERY" [every 10m]` | When the search finds what it didn't find before, looked at every 10 minutes unless it says. Needs fsd. What's already there at the first look doesn't count. |
+| `--@on copied [FOLDER]` | After a copy or move into `FOLDER` (anywhere, when left out) ends. |
+| `--@on deleting [FOLDER]` | Before files in `FOLDER` (anywhere, when left out) are deleted: the script can refuse. |
+| `--@on conflict` | When a file copied or moved in has a name that's taken: the script can name the copy. |
+
+Folders are whole (`/Users/me/Downloads`) or start with `~`, your home folder. Quote one with
+spaces: `"~/My Books"`.
+
+### What a rule's run gets
+
+`ferry.event` says why it runs:
+
+| Field | What it is |
+| ----- | ---------- |
+| `kind`   | The rule's word: `added`, `device`, `daily`… |
+| `rule`   | The `--@on` line, after `--@on`. |
+| `paths`  | The files it's about: new, copied, found, or about to be deleted. |
+| `folder` | The rule's folder, or the device's top folder. |
+| `device` | The device's name. |
+| `query`  | A search rule's search. |
+| `name`, `from` | For `conflict`: the name that's taken, and the file being copied. |
+
+`ferry.items` are `ferry.event.paths`, on the device they're on (the computer for schedules, with
+`ferry.dir` your home folder). Outside a rule, `ferry.event` is `nil`.
+
+Two functions answer the hooks:
+
+| Function | What it does |
+| -------- | ------------ |
+| `ferry.refuse(why)` | In a `deleting` rule: nothing is deleted, and `why` is said. |
+| `ferry.rename_to(name)` | In a `conflict` rule: both files stay, the one copied in named `name` (or `name (2)` if that's taken too). Without it, the app asks as usual. |
+
+```lua
+-- Keeps the thesis from being deleted.
+--@on deleting "~/Documents/Thesis"
+for _, p in ipairs(ferry.event.paths) do
+  if p:match("%.tex$") then ferry.refuse("The thesis's .tex files stay.") end
+end
+```
+
+```lua
+-- Names the copy after the folder it came from, instead of asking.
+--@on conflict
+local from = ferry.basename(ferry.dirname(ferry.event.from))
+local stem, ext = ferry.event.name:match("^(.-)(%.[^.]*)$")
+ferry.rename_to((stem or ferry.event.name) .. " from " .. from .. (ext or ""))
+```
+
+### Turning a rule on
+
+**Settings > Scripts** lists the rules under the scripts. A rule is off until you turn it on, and
+turns on only after a trial:
+
+1. The eye button tries it: it runs as a trial, with an event made up for it (a folder rule
+   gets up to three of its folder's files), and shows what it would do.
+2. The check box turns it on. A script edited after its trial stops running until it's tried
+   again, as what was tried isn't what would run.
+
+**All rules off** holds every rule at once, and stops one running; the command palette has it
+too.
+
+### What keeps rules safe
+
+- A rule never asks (nobody may be there): `ferry.confirm` and `ferry.ask` raise an error. Keep
+  settings in `ferry.state`.
+- Rules run one at a time. A rule runs at most 30 times an hour; after that it's held, and a
+  notice says so, until the hour's runs are fewer. A rule stops after 10 minutes.
+- A rule's own changes don't start rules: what it made in a folder isn't new to `added`.
+- `deleting` and `conflict` rules run as trials, at most 10 seconds, while the delete or copy
+  waits: they can't change anything (nor keep `ferry.state`). One that fails stops the delete,
+  and says which rule to fix or turn off.
+- Every change goes through the app and is backed up, as with any script.
+- The rules' last runs are listed in **Settings > Scripts**: when, why, what each changed and
+  any error. Notices tell what a run said with `ferry.notify`, an error, or how many files it
+  changed.
+
+### Rules without the app
+
+While the app runs, it runs the rules. `ferry-rules` (built with ferry-core:
+`cargo build -p ferry-core --features fsd --bin ferry-rules`) runs them while it doesn't, from a
+login item or a service; `ferry-rules --list` says which rules would run. It finds scripts where
+the app last said they are, so open **Settings > Scripts** once first. Only one runner runs the
+rules: started beside the app, it waits until the app quits, and the app's waits for it. It
+prints what each run tells. Device rules don't run there, as only the app sees phones connect;
+folder rules notice changes through fsd, and every minute without it.
 
 ## When something goes wrong
 

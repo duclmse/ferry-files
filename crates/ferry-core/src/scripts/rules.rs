@@ -525,6 +525,9 @@ struct Kept {
     all_off: bool,
     #[serde(default)]
     rules: Vec<KeptRule>,
+    /// Where scripts are, as the app last said: for `ferry-rules`, which has no settings of its own.
+    #[serde(default)]
+    places: Option<(Vec<String>, Option<String>)>,
 }
 
 #[derive(Serialize, serde::Deserialize, Clone, Debug, Default)]
@@ -593,8 +596,46 @@ static ACTIVE: Mutex<Vec<Rule>> = Mutex::new(vec![]);
 
 /// Tells the rules where scripts are (Settings > Scripts), and finds them again.
 pub fn set_places(places: Vec<String>, folder: Option<String>) {
-    *PLACES.lock().unwrap_or_else(|e| e.into_inner()) = Some((places, folder));
+    let now = Some((places, folder));
+    if read_kept().places != now {
+        let kept = now.clone();
+        if let Err(e) = change_kept(|k| {
+            k.places = kept;
+            Ok(())
+        }) {
+            eprintln!("{e}");
+        }
+    }
+    *PLACES.lock().unwrap_or_else(|e| e.into_inner()) = now;
     refresh();
+}
+
+/// Where scripts are, as the app last said (`set_places`), and finds the rules there: for a
+/// runner without the app. False when the app never said.
+pub fn use_kept_places() -> bool {
+    let Some(at) = read_kept().places else {
+        return false;
+    };
+    *PLACES.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+    refresh();
+    true
+}
+
+/// While held, this program runs the rules: one runner at a time, the app's or `ferry-rules`,
+/// or each would run every rule. The OS lets go of it when the program ends, however it ends.
+fn hold_runner() -> Option<std::fs::File> {
+    let file = crate::platform::rules_dir().join("runner.lock");
+    if let Some(d) = file.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&file)
+        .ok()?;
+    f.try_lock().ok()?;
+    Some(f)
 }
 
 /// Every script's rules, with what Settings says of each; whether they're all held off.
@@ -781,6 +822,32 @@ pub struct Ran {
     /// What it asked to tell.
     #[serde(skip)]
     pub notices: Vec<Notice>,
+}
+
+impl Ran {
+    /// What to tell of the run: its notices, else its error, else how many files it changed.
+    pub fn notes(&self) -> Vec<(String, bool)> {
+        let mut v: Vec<(String, bool)> = self
+            .notices
+            .iter()
+            .map(|n| (format!("{}: {}", self.script, n.text), false))
+            .collect();
+        if let Some(e) = &self.error {
+            v.push((format!("Rule {} ({}): {e}", self.script, self.why), true));
+        } else if self.changed > 0 && v.is_empty() {
+            let n = self.changed;
+            v.push((
+                format!(
+                    "Rule {} ({}) changed {n} {}.",
+                    self.script,
+                    self.why,
+                    if n == 1 { "file" } else { "files" }
+                ),
+                false,
+            ));
+        }
+        v
+    }
 }
 
 fn log_file() -> PathBuf {
@@ -1092,6 +1159,16 @@ impl Work {
     }
 
     fn run(mut self, rx: Receiver<Input>) {
+        let _held = loop {
+            if let Some(f) = hold_runner() {
+                break f;
+            }
+            // Another runs them: what's told meanwhile is its to see, as it lists the same folders.
+            match rx.recv_timeout(Duration::from_secs(15)) {
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        };
         self.refresh();
         for rule in self.rules.clone() {
             if matches!(rule.trigger, Ok(Trigger::Start)) {
@@ -1554,6 +1631,50 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ran(error: Option<&str>, changed: u32, notices: &[&str]) -> Ran {
+        Ran {
+            at: 0,
+            script: "Tidy".into(),
+            on: "start".into(),
+            why: "at start".into(),
+            changed,
+            error: error.map(String::from),
+            output: vec![],
+            notices: notices
+                .iter()
+                .map(|t| super::super::Notice {
+                    text: t.to_string(),
+                    paths: vec![],
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_run_is_told_by_what_it_said_or_did() {
+        assert!(ran(None, 0, &[]).notes().is_empty());
+        assert_eq!(
+            ran(None, 2, &[]).notes(),
+            [("Rule Tidy (at start) changed 2 files.".to_string(), false)]
+        );
+        assert_eq!(
+            ran(None, 2, &["Done"]).notes(),
+            [("Tidy: Done".to_string(), false)]
+        );
+        assert!(ran(Some("boom"), 0, &[]).notes()[0].1);
+    }
+
+    #[test]
+    fn one_runner_holds_the_rules_at_a_time() {
+        let first = hold_runner().expect("the first holds them");
+        assert!(hold_runner().is_none(), "a second waits");
+        drop(first);
+        assert!(
+            hold_runner().is_some(),
+            "and holds them once the first lets go"
+        );
+    }
 
     fn scratch(name: &str) -> (PathBuf, String) {
         let dir = std::env::temp_dir().join(format!("ferry-rules-{name}-{}", std::process::id()));

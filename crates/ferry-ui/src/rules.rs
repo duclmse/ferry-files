@@ -47,32 +47,8 @@ pub fn start(pc: Arc<Device>, cx: &mut App) {
     .detach();
 }
 
-/// The notes of a rule's run: what it told, its error, or what it changed.
-pub fn notes(ran: &Ran) -> Vec<(String, bool)> {
-    let mut v: Vec<(String, bool)> = ran
-        .notices
-        .iter()
-        .map(|n| (format!("{}: {}", ran.script, n.text), false))
-        .collect();
-    if let Some(e) = &ran.error {
-        v.push((format!("Rule {} ({}): {e}", ran.script, ran.why), true));
-    } else if ran.changed > 0 && v.is_empty() {
-        let n = ran.changed;
-        v.push((
-            format!(
-                "Rule {} ({}) changed {n} {}.",
-                ran.script,
-                ran.why,
-                if n == 1 { "file" } else { "files" }
-            ),
-            false,
-        ));
-    }
-    v
-}
-
 fn tell(ran: Ran, cx: &mut App) {
-    let notes = notes(&ran);
+    let notes = ran.notes();
     if notes.is_empty() {
         return;
     }
@@ -131,42 +107,4 @@ pub fn copied(dev: Arc<Device>, dir: String, made: Vec<String>, cx: &App) {
             searched: None,
         })
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ran(error: Option<&str>, changed: u32, notices: &[&str]) -> Ran {
-        Ran {
-            at: 0,
-            script: "Tidy".into(),
-            on: "start".into(),
-            why: "at start".into(),
-            changed,
-            error: error.map(String::from),
-            output: vec![],
-            notices: notices
-                .iter()
-                .map(|t| ferry_core::scripts::Notice {
-                    text: t.to_string(),
-                    paths: vec![],
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn a_run_is_told_by_what_it_said_or_did() {
-        assert!(notes(&ran(None, 0, &[])).is_empty());
-        assert_eq!(
-            notes(&ran(None, 2, &[])),
-            [("Rule Tidy (at start) changed 2 files.".to_string(), false)]
-        );
-        assert_eq!(
-            notes(&ran(None, 2, &["Done"])),
-            [("Tidy: Done".to_string(), false)]
-        );
-        assert!(notes(&ran(Some("boom"), 0, &[]))[0].1);
-    }
 }
