@@ -10,12 +10,7 @@
 --
 -- What this makes doesn't start it again: a rule's own changes aren't new to `added`.
 
---@on added "~/Downloads" "*.zip"
---@on added "~/Downloads" "*.cbz"
---@on added "~/Downloads" "*.rar"
---@on added "~/Downloads" "*.cbr"
---@on added "~/Downloads" "*.7z"
---@on added "~/Downloads" "*.cb7"
+--@on added "~/Downloads" *.zip *.cbz *.rar *.cbr *.7z *.cb7
 
 local pictures = require("pictures")
 

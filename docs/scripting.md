@@ -587,36 +587,40 @@ comes. Each `--@on` line is a rule:
 
 | Line | Runs |
 | ---- | ---- |
-| `--@on added FOLDER [PATTERN]` | When files fitting `PATTERN` (`*.pdf`; all when left out) appear in `FOLDER` or the folders in it, once they stop growing (2 seconds unchanged, so a download is finished). A folder moved in counts for its files. |
-| `--@on changed FOLDER [PATTERN]` | The same, and also when such a file changes. |
+| `--@on added FOLDER [PATTERN...]` | When files fitting a `PATTERN` (`*.pdf`; several, as `*.zip *.rar` or `"*.zip;*.rar"`; all when left out) appear in `FOLDER` or the folders in it, once they stop growing (2 seconds unchanged, so a download is finished). A folder moved in counts for its files. |
+| `--@on changed FOLDER [PATTERN...]` | The same, and also when such a file changes. |
 | `--@on device [NAME]` | When a phone or server whose name fits `NAME` connects (any, when left out). |
-| `--@on daily 09:30` | Every day at 09:30, or later that day when nothing ran rules at 09:30. |
+| `--@on daily [TIME]` | Every day at `TIME` (`09:30`, `9am`, `9:30pm`, `noon`; midnight when left out), or later that day when nothing ran rules then. |
+| `--@on hourly [:MM]`, `weekdays [TIME]`, `weekends [TIME]`, `weekly [DAYS] [TIME]`, `monthly [DAY] [TIME]`, `yearly` | Shorthands for `cron`: `weekly mon,thu 6pm`, `monthly 15th 9am`. Left out, the day is Sunday or the 1st and the time midnight. |
 | `--@on cron "0 9 * * mon-fri"` | At the minutes a crontab schedule names, the computer's time: minute, hour, day, month and weekday, each `*`, a number, a range (`1-5`), a list (`1,15`) or a step (`*/15`); months and weekdays also by name. `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` too. A day and a weekday both given mean either, as in crontab. One missed while nothing ran rules runs once later, if it was in the last day; a rule turned on waits for its next time. |
-| `--@on every 30m` | Every 30 minutes (`2h`: every 2 hours). |
+| `--@on every 30m` | Every 30 minutes (`2h`, `1h30m`, `hour`, `2 hours`; a plain number is minutes). |
 | `--@on start` | When the app starts. |
 | `--@on search "QUERY" [every 10m]` | When the search finds what it didn't find before, looked at every 10 minutes unless it says. Needs fsd. What's already there at the first look doesn't count. |
 | `--@on copied [FOLDER]` | After a copy or move into `FOLDER` (anywhere, when left out) ends. |
 | `--@on deleting [FOLDER]` | Before files in `FOLDER` (anywhere, when left out) are deleted: the script can refuse. |
 | `--@on conflict` | When a file copied or moved in has a name that's taken: the script can name the copy. |
-| `--@on removed FOLDER [PATTERN]` | When files fitting `PATTERN` go from `FOLDER`, whoever deleted them. |
-| `--@on renamed FOLDER [PATTERN]` | When a file or folder in `FOLDER` is renamed or moved within it. |
+| `--@on removed FOLDER [PATTERN...]` | When files fitting a `PATTERN` go from `FOLDER`, whoever deleted them. |
+| `--@on renamed FOLDER [PATTERN...]` | When a file or folder in `FOLDER` is renamed or moved within it. |
 | `--@on grown FOLDER 20GB` | When `FOLDER` comes to hold more than that. |
-| `--@on stale FOLDER 30d [PATTERN]` | Once a day, with the files not changed for that long. |
-| `--@on disk [NAME]` | When a disk is mounted or ejected. |
-| `--@on low-space [FOLDER] 10%` | When the disk of `FOLDER` (your home folder's, when left out) gets that little free (`20GB` too). |
-| `--@on idle 10m` | When nobody has used the computer for 10 minutes. |
+| `--@on stale FOLDER [30d] [PATTERN...]` | Once a day, with the files not changed for that long (30 days when left out). |
+| `--@on disk [mounted\|ejected] [NAME]` | When a disk is mounted or ejected (only that one, when given; `mounted [NAME]` and `ejected [NAME]` for short). |
+| `--@on low-space [FOLDER] [10%]` | When the disk of `FOLDER` (your home folder's, when left out) gets that little free (`20GB` too; 10% when left out). |
+| `--@on idle [10m]` | When nobody has used the computer for 10 minutes (10 minutes when left out). |
 | `--@on wake` | When the computer wakes from sleep. |
-| `--@on power [battery\|plugged]` | When it's plugged in or goes on battery. |
-| `--@on network [NAME]` | When it joins or leaves a network. |
+| `--@on power [battery\|plugged]` | When it's plugged in or goes on battery (`battery` and `plugged` alone for short). |
+| `--@on network [joined\|left] [NAME]` | When it joins or leaves a network (only that one, when given). |
 | `--@on transfer-failed` | When a copy or move fails or skips files. |
 | `--@on indexed` | When Ferry Service finishes indexing. |
 | `--@on after SCRIPT` | After the script `SCRIPT` ran as a rule. |
-| `--@on opened [PATTERN]` | When the preview shows a file fitting `PATTERN` for a moment. |
+| `--@on opened [PATTERN...]` | When the preview shows a file fitting a `PATTERN` for a moment. |
 | `--@on quit` | As the app quits (10 seconds for all of them). |
 
 A `--@if` line holds a script's rules until it holds: `--@if power` (plugged in) or
 `--@if idle 5m` (nobody using the computer for 5 minutes). Their events wait meanwhile, and run
 once, together, when it does.
+
+[Rule events](rule-events.md) tells each kind in detail: what its run gets, how often it's looked
+at, and where it runs.
 
 Folders are whole (`/Users/me/Downloads`) or start with `~`, your home folder. Quote one with
 spaces: `"~/My Books"`.

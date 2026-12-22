@@ -136,8 +136,11 @@ pub enum Trigger {
         secs: u64,
         pattern: String,
     },
-    /// A disk mounted or ejected, whose name fits `name`.
-    Disk { name: String },
+    /// A disk mounted or ejected, whose name fits `name`; `only` "mounted" or "ejected" for one.
+    Disk {
+        name: String,
+        only: Option<&'static str>,
+    },
     /// When the disk holding `folder` comes to have less free than `free`.
     LowSpace { folder: String, free: Free },
     /// When nobody has used the computer for `secs`.
@@ -146,8 +149,12 @@ pub enum Trigger {
     Wake,
     /// When it goes on battery (`Some(true)`), is plugged in (`Some(false)`), or either.
     Power { battery: Option<bool> },
-    /// When it joins or leaves a network whose name fits `name` (`platform::network`).
-    Network { name: String },
+    /// When it joins or leaves a network whose name fits `name` (`platform::network`); `only`
+    /// "joined" or "left" for one.
+    Network {
+        name: String,
+        only: Option<&'static str>,
+    },
     /// After a copy or move in the app failed or skipped files.
     TransferFailed,
     /// After fsd finished crawling its folders.
@@ -193,8 +200,18 @@ impl Condition {
         let w = words(line);
         match w.first().map(String::as_str) {
             Some("power") if w.len() == 1 => Ok(Condition::Power),
-            Some("idle") if w.len() == 2 => Ok(Condition::Idle {
-                secs: duration(w.get(1).map(String::as_str), line)?,
+            Some("idle") if w.len() <= 3 => Ok(Condition::Idle {
+                secs: match w.get(1) {
+                    None => 600,
+                    Some(_) => {
+                        let mut w = w.clone();
+                        join_units(&mut w);
+                        if w.len() > 2 {
+                            return Err(format!("“--@if {line}”: give how long as idle 5m."));
+                        }
+                        duration(w.get(1).map(String::as_str), line)?
+                    }
+                },
             }),
             _ => Err(format!(
                 "“--@if {line}”: a rule can wait for power (plugged in) or idle 10m."
@@ -215,12 +232,31 @@ impl Condition {
 impl Trigger {
     /// The trigger an `--@on` line says.
     pub fn parse(line: &str) -> Result<Trigger, String> {
-        let w = words(line);
+        let mut w = words(line);
+        if w.first().is_some_and(|k| AMOUNTS.contains(&k.as_str())) {
+            join_units(&mut w);
+        }
         let arg = |i: usize| w.get(i).map(String::as_str);
         let folder = |i: usize| -> Result<String, String> {
             match arg(i) {
                 Some(f) => expand(f),
                 None => Err(format!("“{line}” needs a folder.")),
+            }
+        };
+        // File name templates: the words from `i` on, each one or several split by `;`
+        // (`*.zip *.rar`, `"*.zip;*.rar"`), kept as one, split by `;`; all files when none.
+        let templates = |i: usize| {
+            let t: Vec<&str> = w
+                .iter()
+                .skip(i)
+                .flat_map(|t| t.split(';'))
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .collect();
+            if t.is_empty() {
+                "*".to_string()
+            } else {
+                t.join(";")
             }
         };
         let optional = |i: usize| {
@@ -232,20 +268,32 @@ impl Trigger {
         match arg(0).unwrap_or("") {
             kind @ ("added" | "changed") => Ok(Trigger::Files {
                 folder: folder(1)?,
-                pattern: arg(2).unwrap_or("*").to_string(),
+                pattern: templates(2),
                 changed: kind == "changed",
             }),
             "device" => Ok(Trigger::Device {
                 name: arg(1).unwrap_or("*").to_string(),
             }),
-            "daily" => {
-                let at = arg(1).and_then(|t| {
-                    let (h, m) = t.split_once(':')?;
-                    let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
-                    (h < 24 && m < 60).then_some(h * 60 + m)
-                });
-                at.map(|at| Trigger::Daily { at })
-                    .ok_or_else(|| format!("“{line}”: give the time as 09:30."))
+            "daily" => match arg(1) {
+                None => Ok(Trigger::Daily { at: 0 }),
+                Some(t) => clock(t, true)
+                    .filter(|_| w.len() == 2)
+                    .map(|at| Trigger::Daily { at })
+                    .ok_or_else(|| format!("“{line}”: give the time as 09:30, 9am or 9:30pm.")),
+            },
+            kind @ ("hourly" | "weekly" | "weekdays" | "weekends" | "monthly" | "yearly") => {
+                let cron = calendar(kind, &w[1..]).map_err(|e| format!("“{line}”: {e}"))?;
+                Ok(Trigger::Cron {
+                    text: line.trim().to_string(),
+                    cron,
+                })
+            }
+            at if at.starts_with('@') && w.len() == 1 => {
+                let cron = crate::cron::Cron::parse(at).map_err(|e| format!("“{line}”: {e}."))?;
+                Ok(Trigger::Cron {
+                    text: at.to_string(),
+                    cron,
+                })
             }
             "every" => Ok(Trigger::Every {
                 minutes: minutes(arg(1), line)?,
@@ -285,7 +333,7 @@ impl Trigger {
             }),
             "conflict" => Ok(Trigger::Conflict),
             kind @ ("removed" | "renamed") => {
-                let (folder, pattern) = (folder(1)?, arg(2).unwrap_or("*").to_string());
+                let (folder, pattern) = (folder(1)?, templates(2));
                 Ok(if kind == "removed" {
                     Trigger::Removed { folder, pattern }
                 } else {
@@ -296,19 +344,40 @@ impl Trigger {
                 folder: folder(1)?,
                 bytes: size(arg(2), line)?,
             }),
-            "stale" => Ok(Trigger::Stale {
-                folder: folder(1)?,
-                secs: duration(arg(2), line)?,
-                pattern: arg(3).unwrap_or("*").to_string(),
-            }),
-            "disk" => Ok(Trigger::Disk {
-                name: arg(1).unwrap_or("*").to_string(),
-            }),
+            "stale" => {
+                // The age may be left out: 30 days.
+                let (secs, from) = match arg(2).map(|a| duration(Some(a), line)) {
+                    Some(Ok(s)) => (s, 3),
+                    Some(Err(e)) if arg(2).is_some_and(looks_like_amount) => return Err(e),
+                    _ => (30 * 86_400, 2),
+                };
+                Ok(Trigger::Stale {
+                    folder: folder(1)?,
+                    secs,
+                    pattern: templates(from),
+                })
+            }
+            kind @ ("disk" | "mounted" | "ejected") => {
+                let (only, at) = match (kind, arg(1)) {
+                    ("disk", Some(c @ ("mounted" | "ejected"))) => {
+                        (Some(if c == "mounted" { "mounted" } else { "ejected" }), 2)
+                    }
+                    ("disk", _) => (None, 1),
+                    ("mounted", _) => (Some("mounted"), 1),
+                    _ => (Some("ejected"), 1),
+                };
+                Ok(Trigger::Disk {
+                    name: arg(at).unwrap_or("*").to_string(),
+                    only,
+                })
+            }
             "low-space" => {
+                // The folder and the amount may each be left out: your home folder's disk, 10%.
                 let (at, amount) = match (arg(1), arg(2)) {
                     (Some(f), Some(a)) => (expand(f)?, a),
-                    (Some(a), None) => (expand("~")?, a),
-                    _ => return Err(format!("“{line}”: give how little, as 10% or 20GB.")),
+                    (Some(a), None) if looks_like_amount(a) => (expand("~")?, a),
+                    (Some(f), None) => (expand(f)?, "10%"),
+                    (None, _) => (expand("~")?, "10%"),
                 };
                 let free = match amount.strip_suffix('%') {
                     Some(p) => match p.parse::<u8>() {
@@ -320,7 +389,11 @@ impl Trigger {
                 Ok(Trigger::LowSpace { folder: at, free })
             }
             "idle" => Ok(Trigger::Idle {
-                secs: duration(arg(1), line)?,
+                // Left out: 10 minutes.
+                secs: match arg(1) {
+                    None => 600,
+                    a => duration(a, line)?,
+                },
             }),
             "wake" => Ok(Trigger::Wake),
             "power" => Ok(Trigger::Power {
@@ -328,12 +401,28 @@ impl Trigger {
                     None => None,
                     Some("battery") => Some(true),
                     Some("plugged") => Some(false),
-                    Some(_) => return Err(format!("“{line}”: power, power battery or power plugged.")),
+                    Some(_) => {
+                        return Err(format!("“{line}”: power, power battery or power plugged."))
+                    }
                 },
             }),
-            "network" => Ok(Trigger::Network {
-                name: arg(1).unwrap_or("*").to_string(),
+            "battery" if w.len() == 1 => Ok(Trigger::Power {
+                battery: Some(true),
             }),
+            "plugged" if w.len() == 1 => Ok(Trigger::Power {
+                battery: Some(false),
+            }),
+            "network" => {
+                let (only, at) = match arg(1) {
+                    Some("joined") => (Some("joined"), 2),
+                    Some("left") => (Some("left"), 2),
+                    _ => (None, 1),
+                };
+                Ok(Trigger::Network {
+                    name: arg(at).unwrap_or("*").to_string(),
+                    only,
+                })
+            }
             "transfer-failed" => Ok(Trigger::TransferFailed),
             "indexed" => Ok(Trigger::Indexed),
             "after" => Ok(Trigger::After {
@@ -344,12 +433,14 @@ impl Trigger {
             }),
             "quit" => Ok(Trigger::Quit),
             "opened" => Ok(Trigger::Opened {
-                pattern: arg(1).unwrap_or("*").to_string(),
+                pattern: templates(1),
             }),
             other => Err(format!(
                 "There's no rule “{other}”: added, changed, removed, renamed, grown, stale, \
-                 device, disk, low-space, daily, every, cron, start, idle, wake, power, network, \
-                 search, indexed, copied, transfer-failed, deleting, conflict, after, opened or quit."
+                 device, disk, mounted, ejected, low-space, daily, hourly, weekly, weekdays, \
+                 weekends, monthly, yearly, every, cron, start, idle, wake, power, battery, \
+                 plugged, network, search, indexed, copied, transfer-failed, deleting, conflict, \
+                 after, opened or quit."
             )),
         }
     }
@@ -436,39 +527,197 @@ fn cron_due(cron: &crate::cron::Cron, now: chrono::DateTime<chrono::Local>) -> O
 
 /// "30m", "2h" as minutes: at least one.
 fn minutes(w: Option<&str>, line: &str) -> Result<u32, String> {
-    let bad = || format!("“{line}”: give how often as 30m or 2h.");
+    let bad = || format!("“{line}”: give how often as 30m, 2h, 1h30m or hour.");
     let w = w.ok_or_else(bad)?;
-    let (n, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len()));
-    let n: u32 = n.parse().map_err(|_| bad())?;
-    let m = match unit {
-        "m" | "" => n,
-        "h" => n.saturating_mul(60),
-        _ => return Err(bad()),
-    };
-    if m == 0 {
-        return Err(bad());
+    // A plain number is minutes.
+    if let Ok(n) = w.parse::<u32>() {
+        return if n == 0 { Err(bad()) } else { Ok(n) };
     }
-    Ok(m)
+    let secs = duration(Some(w), line).map_err(|_| bad())?;
+    if secs < 60 || secs % 60 != 0 {
+        return Err(format!(
+            "“{line}”: give how often in whole minutes: 1m at least."
+        ));
+    }
+    u32::try_from(secs / 60).map_err(|_| bad())
 }
 
-/// "90s", "10m", "2h", "30d", "2w" as seconds: at least one.
-fn duration(w: Option<&str>, line: &str) -> Result<u64, String> {
-    let bad = || format!("“{line}”: give how long as 10m, 2h, 30d or 2w.");
-    let w = w.ok_or_else(bad)?;
-    let (n, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len()));
-    let n: u64 = n.parse().map_err(|_| bad())?;
-    let each = match unit {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
-        "w" => 7 * 86_400,
-        _ => return Err(bad()),
-    };
-    match n.saturating_mul(each) {
-        0 => Err(bad()),
-        s => Ok(s),
+/// The kinds whose amounts may be written apart from their units: `30 days`, `20 GB`, `10 %`.
+const AMOUNTS: [&str; 11] = [
+    "every",
+    "idle",
+    "stale",
+    "grown",
+    "low-space",
+    "search",
+    "daily",
+    "weekly",
+    "weekdays",
+    "weekends",
+    "monthly",
+];
+
+/// Words a number's unit may be, written apart from it.
+const UNITS: [&str; 39] = [
+    "s", "sec", "secs", "second", "seconds", "m", "min", "mins", "minute", "minutes", "h", "hr",
+    "hrs", "hour", "hours", "d", "day", "days", "w", "wk", "wks", "week", "weeks", "b", "kb", "mb",
+    "gb", "tb", "kib", "mib", "gib", "tib", "k", "g", "t", "%", "bytes", "am", "pm",
+];
+
+/// Joins a number and the unit after it: "30" "days" is "30days".
+fn join_units(w: &mut Vec<String>) {
+    let mut i = 1;
+    while i + 1 < w.len() {
+        let number = !w[i].is_empty() && w[i].chars().all(|c| c.is_ascii_digit() || c == '.');
+        if number && UNITS.contains(&w[i + 1].to_ascii_lowercase().as_str()) {
+            let unit = w.remove(i + 1);
+            w[i].push_str(&unit);
+        }
+        i += 1;
     }
+}
+
+/// Whether `w` looks like an amount (starts with a number), not a folder or a name template
+/// (`2024*.pdf`).
+fn looks_like_amount(w: &str) -> bool {
+    w.starts_with(|c: char| c.is_ascii_digit()) && !w.contains(['*', '?', '/', ';'])
+}
+
+/// "90s", "10m", "2h", "1h30m", "30d", "2w", "1.5h", "30days", "hour" as seconds: at least one.
+fn duration(w: Option<&str>, line: &str) -> Result<u64, String> {
+    let bad = || format!("“{line}”: give how long as 10m, 2h, 1h30m, 30d or 2w.");
+    let w = w.ok_or_else(bad)?.to_ascii_lowercase();
+    // A unit alone is one of it: "hour".
+    let w = if w.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        format!("1{w}")
+    } else {
+        w
+    };
+    let mut rest = w.as_str();
+    let mut secs = 0f64;
+    while !rest.is_empty() {
+        let n_end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let (n, more) = rest.split_at(n_end);
+        let u_end = more
+            .find(|c: char| c.is_ascii_digit() || c == '.')
+            .unwrap_or(more.len());
+        let (unit, more) = more.split_at(u_end);
+        let n: f64 = n.parse().map_err(|_| bad())?;
+        let each = match unit {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+            "d" | "day" | "days" => 86_400.0,
+            "w" | "wk" | "wks" | "week" | "weeks" => 7.0 * 86_400.0,
+            _ => return Err(bad()),
+        };
+        secs += n * each;
+        rest = more;
+    }
+    if !(secs >= 1.0 && secs < u64::MAX as f64) {
+        return Err(bad());
+    }
+    Ok(secs.round() as u64)
+}
+
+/// A time of day as minutes after midnight: "09:30", "21:30", "9am", "9:30pm", "noon",
+/// "midnight", and (`bare`) "9", an hour alone.
+fn clock(t: &str, bare: bool) -> Option<u32> {
+    let t = t.to_ascii_lowercase();
+    match t.as_str() {
+        "noon" => return Some(720),
+        "midnight" => return Some(0),
+        _ => {}
+    }
+    let (t, half) = match (t.strip_suffix("am"), t.strip_suffix("pm")) {
+        (Some(t), _) => (t, Some(false)),
+        (_, Some(t)) => (t, Some(true)),
+        _ => (t.as_str(), None),
+    };
+    let (h, m) = match t.split_once(':') {
+        Some((h, m)) if m.len() == 2 => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        Some(_) => return None,
+        None if bare || half.is_some() => (t.parse::<u32>().ok()?, 0),
+        None => return None,
+    };
+    if m >= 60 {
+        return None;
+    }
+    let h = match half {
+        None if h < 24 => h,
+        Some(pm) if (1..=12).contains(&h) => h % 12 + if pm { 12 } else { 0 },
+        _ => return None,
+    };
+    Some(h * 60 + m)
+}
+
+/// The schedule `hourly [MM]`, `weekly [DAYS] [TIME]`, `weekdays [TIME]`, `weekends [TIME]`,
+/// `monthly [DAY] [TIME]` or `yearly` says, as cron's.
+fn calendar(kind: &str, args: &[String]) -> Result<crate::cron::Cron, String> {
+    let at = |a: Option<&String>| -> Result<u32, String> {
+        match a {
+            None => Ok(0),
+            Some(t) => {
+                clock(t, false).ok_or_else(|| format!("give the time as 09:30 or 9am, not “{t}”."))
+            }
+        }
+    };
+    let text = match (kind, args) {
+        ("hourly", []) => "0 * * * *".to_string(),
+        ("hourly", [m]) => {
+            let m: u32 = m
+                .trim_start_matches(':')
+                .parse()
+                .ok()
+                .filter(|m| *m < 60)
+                .ok_or_else(|| format!("give the minute past the hour as :15, not “{m}”."))?;
+            format!("{m} * * * *")
+        }
+        ("weekdays" | "weekends", [] | [_]) => {
+            let t = at(args.first())?;
+            let days = if kind == "weekdays" {
+                "mon-fri"
+            } else {
+                "sat,sun"
+            };
+            format!("{} {} * * {days}", t % 60, t / 60)
+        }
+        ("weekly", [] | [_] | [_, _]) => {
+            // The days, then the time; either may be left out (Sunday, midnight).
+            let (days, t) = match args {
+                [d, t] => (d.as_str(), at(Some(t))?),
+                [one] if clock(one, false).is_some() => ("sun", at(Some(one))?),
+                [d] => (d.as_str(), 0),
+                _ => ("sun", 0),
+            };
+            if days.chars().any(|c| c.is_ascii_digit()) {
+                return Err(format!("name the days, as mon or mon,thu, not “{days}”."));
+            }
+            format!("{} {} * * {days}", t % 60, t / 60)
+        }
+        ("monthly", [] | [_] | [_, _]) => {
+            // The day of the month, then the time; either may be left out (the 1st, midnight).
+            let day = |d: &str| -> Result<u32, String> {
+                d.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                    .parse()
+                    .ok()
+                    .filter(|d| (1..=31).contains(d))
+                    .ok_or_else(|| format!("give the day of the month as 1 to 31, not “{d}”."))
+            };
+            let (d, t) = match args {
+                [d, t] => (day(d)?, at(Some(t))?),
+                [one] if clock(one, false).is_some() => (1, at(Some(one))?),
+                [d] => (day(d)?, 0),
+                _ => (1, 0),
+            };
+            format!("{} {} {d} * *", t % 60, t / 60)
+        }
+        ("yearly", []) => "0 0 1 1 *".to_string(),
+        _ => return Err(format!("too many words after {kind}.")),
+    };
+    crate::cron::Cron::parse(&text).map_err(|e| format!("{e}."))
 }
 
 /// "20GB", "500MB", "1.5TB" (1000s, as the Finder counts), "4GiB" (1024s) as bytes.
@@ -547,10 +796,13 @@ fn under(path: &str, folder: &str) -> bool {
             .is_some_and(|r| r.starts_with('/'))
 }
 
+/// Whether `name` fits `pattern`, or one of its templates split by `;` (`*.zip;*.rar`).
 fn fits(pattern: &str, name: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
     let n: Vec<char> = name.to_lowercase().chars().collect();
-    crate::find::glob(&p, &n)
+    pattern.split(';').any(|t| {
+        let p: Vec<char> = t.trim().to_lowercase().chars().collect();
+        !p.is_empty() && crate::find::glob(&p, &n)
+    })
 }
 
 /// Names that are files still being made: a browser's download, an editor's spare copy.
@@ -1187,14 +1439,14 @@ pub fn try_rule(rule: &Rule, pc: Arc<Device>) -> Result<ScriptReport, String> {
             event.folder = Some(folder.clone());
             dir = folder.clone();
         }
-        Trigger::Disk { .. } => {
+        Trigger::Disk { only, .. } => {
             let (name, at) = crate::platform::drives()
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| ("Example disk".into(), home.clone()));
             event.device = Some(name);
             event.folder = Some(at.clone());
-            event.change = Some("mounted".into());
+            event.change = Some(only.unwrap_or("mounted").into());
             dir = at;
         }
         Trigger::LowSpace { folder, .. } => {
@@ -1206,9 +1458,9 @@ pub fn try_rule(rule: &Rule, pc: Arc<Device>) -> Result<ScriptReport, String> {
             let now = battery.or(crate::platform::on_battery()).unwrap_or(false);
             event.change = Some(if now { "battery" } else { "plugged" }.into());
         }
-        Trigger::Network { .. } => {
+        Trigger::Network { only, .. } => {
             event.name = crate::platform::network().filter(|n| !n.is_empty());
-            event.change = Some("joined".into());
+            event.change = Some(only.unwrap_or("joined").into());
         }
         Trigger::TransferFailed => {
             event.paths = vec![device::join(&home, "example.txt")];
@@ -2510,10 +2762,14 @@ impl Work {
             .collect();
         for (change, (name, at)) in changes {
             for rule in self.rules.clone() {
-                let Ok(Trigger::Disk { name: pattern }) = &rule.trigger else {
+                let Ok(Trigger::Disk {
+                    name: pattern,
+                    only,
+                }) = &rule.trigger
+                else {
                     continue;
                 };
-                if !fits(pattern, &name) {
+                if !fits(pattern, &name) || only.is_some_and(|o| o != change) {
                     continue;
                 }
                 let event = Event {
@@ -2578,10 +2834,14 @@ impl Work {
         }
         for (change, name) in changes {
             for rule in self.rules.clone() {
-                let Ok(Trigger::Network { name: pattern }) = &rule.trigger else {
+                let Ok(Trigger::Network {
+                    name: pattern,
+                    only,
+                }) = &rule.trigger
+                else {
                     continue;
                 };
-                if !fits(pattern, &name) {
+                if !fits(pattern, &name) || only.is_some_and(|o| o != change) {
                     continue;
                 }
                 let event = Event {
@@ -3009,10 +3269,15 @@ mod tests {
         let first = hold_runner().expect("the first holds them");
         assert!(hold_runner().is_none(), "a second waits");
         drop(first);
-        assert!(
-            hold_runner().is_some(),
-            "and holds them once the first lets go"
-        );
+        // A program another test starts holds a copy of the lock between its fork and exec: it
+        // lets go within moments (the runner itself tries again every 15 seconds).
+        let again = (0..50).any(|_| {
+            hold_runner().is_some() || {
+                std::thread::sleep(Duration::from_millis(20));
+                false
+            }
+        });
+        assert!(again, "and holds them once the first lets go");
     }
 
     fn scratch(name: &str) -> (PathBuf, String) {
@@ -3370,7 +3635,7 @@ print(pcall(ferry.ask, "?"))
             "low-space 0%",
             "low-space ~ 100%",
             "stale ~ 30x",
-            "idle",
+            "idle soon",
             "power soon",
             "after",
             "removed",
@@ -3387,13 +3652,198 @@ print(pcall(ferry.ask, "?"))
     }
 
     #[test]
+    fn a_folder_rule_takes_several_templates() {
+        let home = crate::platform::app_path(&dirs::home_dir().unwrap());
+        let added = |l: &str| match Trigger::parse(l) {
+            Ok(Trigger::Files { pattern, .. }) => pattern,
+            t => panic!("{t:?}"),
+        };
+        assert_eq!(added("added ~/Downloads"), "*");
+        assert_eq!(added("added ~/Downloads *.zip *.RAR"), "*.zip;*.RAR");
+        assert_eq!(
+            added(r#"added ~/Downloads "*.zip; *.7z;" "My *.pdf""#),
+            "*.zip;*.7z;My *.pdf"
+        );
+        let p = added("added ~/Downloads *.zip *.rar");
+        assert!(fits(&p, "a.zip") && fits(&p, "B.RAR") && !fits(&p, "a.7z"));
+        assert!(fits("*", "anything") && !fits(";", "a"));
+        assert_eq!(
+            Trigger::parse("stale ~/Downloads 30d *.dmg *.pkg"),
+            Ok(Trigger::Stale {
+                folder: format!("{home}/Downloads"),
+                secs: 30 * 86_400,
+                pattern: "*.dmg;*.pkg".into()
+            })
+        );
+        assert_eq!(
+            Trigger::parse("opened *.epub *.pdf"),
+            Ok(Trigger::Opened {
+                pattern: "*.epub;*.pdf".into()
+            })
+        );
+    }
+
+    #[test]
+    fn shorthands_say_the_same() {
+        let home = crate::platform::app_path(&dirs::home_dir().unwrap());
+        let ok = |l: &str| Trigger::parse(l).unwrap_or_else(|e| panic!("{l}: {e}"));
+        let cron = |l: &str, c: &str| match ok(l) {
+            Trigger::Cron { cron, text } => {
+                assert_eq!(text, l);
+                assert_eq!(cron, crate::cron::Cron::parse(c).unwrap(), "{l}");
+            }
+            t => panic!("{l}: {t:?}"),
+        };
+        // Times of day.
+        for (l, at) in [
+            ("daily", 0),
+            ("daily 9", 540),
+            ("daily 9am", 540),
+            ("daily 9 am", 540),
+            ("daily 9:30pm", 1290),
+            ("daily 12am", 0),
+            ("daily 12pm", 720),
+            ("daily noon", 720),
+            ("daily 21:05", 1265),
+        ] {
+            assert_eq!(ok(l), Trigger::Daily { at }, "{l}");
+        }
+        for bad in ["daily 25:00", "daily 13pm", "daily 9:5", "daily 9 30"] {
+            assert!(Trigger::parse(bad).is_err(), "{bad}");
+        }
+        // Calendars, as cron's.
+        cron("hourly", "0 * * * *");
+        cron("hourly :15", "15 * * * *");
+        cron("weekdays 9am", "0 9 * * mon-fri");
+        cron("weekends 10:30", "30 10 * * sat,sun");
+        cron("weekly", "@weekly");
+        cron("weekly mon", "0 0 * * mon");
+        cron("weekly mon,thu 18:00", "0 18 * * mon,thu");
+        cron("weekly 9pm", "0 21 * * sun");
+        cron("monthly", "@monthly");
+        cron("monthly 15th 9am", "0 9 15 * *");
+        cron("monthly 8:00", "0 8 1 * *");
+        cron("yearly", "@yearly");
+        cron("@daily", "0 0 * * *");
+        for bad in [
+            "hourly 75",
+            "weekly 1 9am",
+            "monthly 32",
+            "weekly mon 9am extra",
+            "@often",
+        ] {
+            assert!(Trigger::parse(bad).is_err(), "{bad}");
+        }
+        // Amounts: units apart, joined, long or several.
+        assert_eq!(ok("every hour"), Trigger::Every { minutes: 60 });
+        assert_eq!(ok("every 1h30m"), Trigger::Every { minutes: 90 });
+        assert_eq!(ok("every 2 hours"), Trigger::Every { minutes: 120 });
+        assert_eq!(ok("every 45"), Trigger::Every { minutes: 45 });
+        assert!(Trigger::parse("every 90s").is_err());
+        assert_eq!(ok("idle"), Trigger::Idle { secs: 600 });
+        assert_eq!(ok("idle 1.5h"), Trigger::Idle { secs: 5400 });
+        assert_eq!(ok("idle 10 min"), Trigger::Idle { secs: 600 });
+        assert_eq!(
+            ok("grown ~/Downloads 20 GB"),
+            Trigger::Grown {
+                folder: format!("{home}/Downloads"),
+                bytes: 20_000_000_000
+            }
+        );
+        assert_eq!(
+            ok("stale ~/Downloads 30 days *.dmg"),
+            Trigger::Stale {
+                folder: format!("{home}/Downloads"),
+                secs: 30 * 86_400,
+                pattern: "*.dmg".into()
+            }
+        );
+        assert_eq!(
+            ok("stale ~/Downloads 2024*.pdf"),
+            Trigger::Stale {
+                folder: format!("{home}/Downloads"),
+                secs: 30 * 86_400,
+                pattern: "2024*.pdf".into()
+            }
+        );
+        assert!(Trigger::parse("stale ~/Downloads 30x").is_err());
+        assert_eq!(
+            ok("low-space"),
+            Trigger::LowSpace {
+                folder: home.clone(),
+                free: Free::Percent(10)
+            }
+        );
+        assert_eq!(
+            ok("low-space /Volumes/Backup"),
+            Trigger::LowSpace {
+                folder: "/Volumes/Backup".into(),
+                free: Free::Percent(10)
+            }
+        );
+        assert_eq!(
+            ok("low-space 5 %"),
+            Trigger::LowSpace {
+                folder: home,
+                free: Free::Percent(5)
+            }
+        );
+        // Which way.
+        assert_eq!(
+            ok("mounted Backup*"),
+            Trigger::Disk {
+                name: "Backup*".into(),
+                only: Some("mounted")
+            }
+        );
+        assert_eq!(
+            ok("disk ejected"),
+            Trigger::Disk {
+                name: "*".into(),
+                only: Some("ejected")
+            }
+        );
+        assert_eq!(
+            ok("disk"),
+            Trigger::Disk {
+                name: "*".into(),
+                only: None
+            }
+        );
+        assert_eq!(
+            ok("network left \"Wi-Fi Office\""),
+            Trigger::Network {
+                name: "Wi-Fi Office".into(),
+                only: Some("left")
+            }
+        );
+        assert_eq!(
+            ok("battery"),
+            Trigger::Power {
+                battery: Some(true)
+            }
+        );
+        assert_eq!(
+            ok("plugged"),
+            Trigger::Power {
+                battery: Some(false)
+            }
+        );
+        assert_eq!(Condition::parse("idle"), Ok(Condition::Idle { secs: 600 }));
+        assert_eq!(
+            Condition::parse("idle 5 min"),
+            Ok(Condition::Idle { secs: 300 })
+        );
+    }
+
+    #[test]
     fn if_lines_say_what_a_rule_waits_for() {
         assert_eq!(Condition::parse("power"), Ok(Condition::Power));
         assert_eq!(
             Condition::parse("idle 5m"),
             Ok(Condition::Idle { secs: 300 })
         );
-        assert!(Condition::parse("idle").is_err());
+        assert!(Condition::parse("idle 5m later").is_err());
         assert!(Condition::parse("raining").is_err());
         // Nobody can be idle for no time at all, plugged in or not: it holds.
         assert!(Condition::Idle { secs: 0 }.holds());
