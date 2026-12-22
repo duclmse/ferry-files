@@ -1344,3 +1344,61 @@ fn esc_cancels_a_drag(cx: &mut gpui::TestAppContext) {
     assert!(!got.get(), "nothing dropped");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Shift-click selects every item from the one clicked before to the one clicked.
+#[gpui::test]
+fn shift_click_selects_everything_between(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-shift-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for c in ["a", "b", "c", "d", "e", "f"] {
+        std::fs::write(dir.join(format!("{c}.txt")), c).unwrap();
+    }
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), top.clone(), cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(700.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    draw(cx);
+    let row = |cx: &mut gpui::VisualTestContext, i: usize| {
+        let id: &'static str = Box::leak(format!("row-{i}").into_boxed_str());
+        cx.debug_bounds(id).unwrap().center()
+    };
+    let picked = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| p.selected.iter().copied().collect::<Vec<_>>())
+    };
+    let at = row(cx, 1);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(picked(cx), [1]);
+    let at = row(cx, 4);
+    cx.simulate_click(at, gpui::Modifiers::shift());
+    draw(cx);
+    assert_eq!(picked(cx), [1, 2, 3, 4]);
+    // Again from the same start, the other way.
+    let at = row(cx, 0);
+    cx.simulate_click(at, gpui::Modifiers::shift());
+    draw(cx);
+    assert_eq!(picked(cx), [0, 1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

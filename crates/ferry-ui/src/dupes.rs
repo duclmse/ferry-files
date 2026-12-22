@@ -327,6 +327,8 @@ pub struct DupesView {
     keep_by: KeepBy,
     /// The file last clicked (folder index, path): the preview's keys preview it.
     cursor: Option<(usize, String)>,
+    /// The file last clicked or checked without shift: a shift-click chooses from it.
+    anchor: Option<(usize, String)>,
     /// A choice's dropdown open: where it was asked for, and which.
     drop: Option<(gpui::Point<gpui::Pixels>, Choice)>,
     /// A group's menu: where it was asked for, and the group.
@@ -713,6 +715,7 @@ impl DupesView {
             group_menu: None,
             drop: None,
             cursor: None,
+            anchor: None,
             keep_by: KeepBy::Best,
         }
     }
@@ -1698,6 +1701,7 @@ impl DupesView {
         cx: &mut Context<Self>,
     ) {
         self.cursor = Some(key.clone());
+        self.anchor = Some(key.clone());
         if self.peek.is_some() {
             self.peek_at(gi, fi, cx);
             return;
@@ -1717,11 +1721,53 @@ impl DupesView {
             )))
             .flex_none()
             .child(check_box(on, theme(cx)))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.flip(key.clone(), cx)
+                if ev.modifiers().shift {
+                    this.choose_to(key.clone(), cx);
+                } else {
+                    this.anchor = Some(key.clone());
+                    this.flip(key.clone(), cx)
+                }
             }))
             .into_any_element()
+    }
+
+    /// The files on the page shown, in the order they're listed.
+    fn page_files(&self) -> Vec<(usize, String)> {
+        let Some(gs) = self.listed_groups() else {
+            return vec![];
+        };
+        self.page_groups()
+            .into_iter()
+            .filter_map(|gi| gs.get(gi))
+            .flatten()
+            .map(|x| (x.at, x.path.clone()))
+            .collect()
+    }
+
+    /// A shift-click on a file: every file from the one clicked before to this one is chosen,
+    /// across groups. With nothing clicked before on the page, it's picked alone as a click
+    /// picks it.
+    fn choose_to(&mut self, key: (usize, String), cx: &mut Context<Self>) {
+        if self.listed == Listed::Gone {
+            return;
+        }
+        let files = self.page_files();
+        let at = |k: &(usize, String)| files.iter().position(|f| f == k);
+        let from = self.anchor.as_ref().and_then(at);
+        self.cursor = Some(key.clone());
+        match (from, at(&key)) {
+            (Some(a), Some(b)) => {
+                let (a, b) = (a.min(b), a.max(b));
+                self.chosen.extend(files[a..=b].iter().cloned());
+                cx.notify();
+            }
+            _ => {
+                self.anchor = Some(key.clone());
+                self.flip(key, cx);
+            }
+        }
     }
 
     fn flip(&mut self, key: (usize, String), cx: &mut Context<Self>) {
@@ -2642,7 +2688,11 @@ impl DupesView {
                                 ),
                             )
                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                this.click_file(key.clone(), gi, fi, ev.click_count(), cx)
+                                if ev.modifiers().shift {
+                                    this.choose_to(key.clone(), cx);
+                                } else {
+                                    this.click_file(key.clone(), gi, fi, ev.click_count(), cx)
+                                }
                             }))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -3225,13 +3275,17 @@ impl Render for DupesView {
                                         )
                                         .on_click(cx.listener(
                                             move |this, ev: &gpui::ClickEvent, _, cx| {
-                                                this.click_file(
-                                                    key.clone(),
-                                                    gi,
-                                                    fi,
-                                                    ev.click_count(),
-                                                    cx,
-                                                )
+                                                if ev.modifiers().shift {
+                                                    this.choose_to(key.clone(), cx);
+                                                } else {
+                                                    this.click_file(
+                                                        key.clone(),
+                                                        gi,
+                                                        fi,
+                                                        ev.click_count(),
+                                                        cx,
+                                                    )
+                                                }
                                             },
                                         ))
                                         .on_mouse_down(
@@ -3783,6 +3837,26 @@ mod tests {
             v.click_file((0, "/p/c.png".into()), 0, 2, 1, cx);
             assert_eq!(v.peek_place(), Some((0, 2)));
             assert!(v.chosen.is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn a_shift_click_chooses_every_file_between(cx: &mut gpui::TestAppContext) {
+        let view = panel(cx);
+        view.update(cx, |v, cx| {
+            let files = v.page_files();
+            assert_eq!(files.len(), 3, "{files:?}");
+            // Nothing clicked before: it's picked alone.
+            v.choose_to(files[1].clone(), cx);
+            assert_eq!(v.chosen, HashSet::from([files[1].clone()]));
+            v.chosen.clear();
+            v.click_file(files[1].clone(), 0, 0, 1, cx);
+            v.choose_to(files[0].clone(), cx);
+            let want: HashSet<_> = files[..=1].iter().cloned().collect();
+            assert_eq!(v.chosen, want);
+            // From the same file again, the other way: those chosen stay chosen.
+            v.choose_to(files[files.len() - 1].clone(), cx);
+            assert_eq!(v.chosen, files.iter().cloned().collect::<HashSet<_>>());
         });
     }
 

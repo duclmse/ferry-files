@@ -312,6 +312,7 @@ impl Pane {
         };
         let inner = div()
             .id(i)
+            .debug_selector(|| format!("row-{i}"))
             .size_full()
             .min_w(px(room))
             .flex()
