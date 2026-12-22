@@ -222,15 +222,29 @@ fn sends_a_request() {
 }
 
 #[test]
-fn grpc_is_listed_not_sent() {
+fn grpc_reads_its_params() {
+    let dir = std::path::Path::new("/some/dir");
     let r = read(
         Format::Http,
-        "GRPC grpc://h.test:1/pkg.Svc/Call\n\n{}\n",
-        None,
+        "### @grpc-proto-file p/a.proto\n### @grpc-service pkg.Other\n### @grpc-metadata-x-id 7\nGRPC grpc://h.test:1/pkg.Svc/Call\nauthorization: t\n\n{}\n",
+        Some(dir),
     )
     .unwrap();
-    assert_eq!(r.list[0].protocol, Protocol::Grpc);
-    assert!(send(&r.list[0]).unwrap_err().contains("gRPC"));
+    let g = &r.list[0];
+    assert_eq!(g.protocol, Protocol::Grpc);
+    assert_eq!(g.url, "grpc://h.test:1/pkg.Other/Call");
+    assert_eq!(g.proto.as_deref(), Some("/some/dir/p/a.proto"));
+    assert_eq!(
+        g.headers,
+        [
+            ("x-id".to_string(), "7".to_string()),
+            ("authorization".into(), "t".into())
+        ]
+    );
+    // Without the feature it can't go; with it, a .proto that isn't there says so.
+    assert!(send(g).unwrap_err().contains("a.proto") || cfg!(not(feature = "grpc")));
+    #[cfg(not(feature = "grpc"))]
+    assert!(send(g).unwrap_err().contains("without gRPC"));
 }
 
 #[test]

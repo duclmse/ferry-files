@@ -20,6 +20,9 @@ grpc = [
     "dep:tower",
     "dep:tonic-prost-build",
     "dep:protoc-bin-vendored",
+    "dep:prost-reflect",
+    "dep:protox",
+    "dep:bytes",
     "tokio/rt-multi-thread",
 ]
 # RAR, 7z and tar archives shown and read by scripts as a ZIP is, and made ZIPs
@@ -162,6 +165,11 @@ tonic = { version = "0.14", optional = true, default-features = false, features 
 ] }
 tonic-prost = { version = "0.14", optional = true }
 prost = { version = "0.14", optional = true }
+# The editor's gRPC requests (`api::grpc`): their .proto files compiled at runtime (protox, Rust
+# only) and their JSON bodies turned into messages and back (prost-reflect).
+prost-reflect = { version = "0.16", optional = true, features = ["serde"] }
+protox = { version = "0.10", optional = true }
+bytes = { version = "1", optional = true }
 tokio-rustls = { version = "0.26", optional = true, default-features = false, features = [
     "ring",
     "tls12",
@@ -234,6 +242,9 @@ lopdf = { version = "0.47.0", default-features = false }
 tempfile = "3"
 # The fsd service test reads back the settings it writes for fsd.
 toml = "0.8"
+# The gRPC request test answers on its own HTTP/2 server.
+h2 = "0.4"
+http = "1"
 
 [[example]]
 name = "similar_pair"

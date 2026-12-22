@@ -3,10 +3,13 @@
 //! vendored). `read` lists a file's requests with where each is written, `picked` the ones a
 //! selection covers, `send` sends one (blocking: off the UI thread), and `run` sends one with its
 //! Lua scripts (`lua.rs`). JavaScript scripts (Postman's, Bruno's, `> {% … %}`) need hello_api's
-//! V8 and aren't run; gRPC isn't sent. hello_api's `.flow` files (`flow.rs`) run requests of
-//! other files in order, passing values of one's answer to the next.
+//! V8 and aren't run. gRPC requests are sent with the `grpc` feature (`grpc.rs`). hello_api's
+//! `.flow` files (`flow.rs`) run requests of other files in order, passing values of one's answer
+//! to the next.
 
 pub mod flow;
+#[cfg(feature = "grpc")]
+mod grpc;
 mod lua;
 pub use lua::{Ran, Script};
 
@@ -229,7 +232,7 @@ pub fn new_file(dir: &Path) -> Result<String, String> {
 pub enum Protocol {
     Http,
     GraphQl,
-    /// Listed, not sent: gRPC needs hello_api's runner.
+    /// gRPC, sent by `grpc.rs` (feature `grpc`).
     Grpc,
 }
 
@@ -249,6 +252,8 @@ pub struct Request {
     pub post: Option<Script>,
     /// A flow's step: the variables its answer sets.
     pub capture: Vec<(String, flow::Capture)>,
+    /// A gRPC request's `.proto` file, on the computer.
+    pub proto: Option<String>,
 }
 
 impl Request {
@@ -445,7 +450,7 @@ fn from_case(t: &TestCase) -> Request {
         ProtocolRequest::Grpc(g) => (
             "GRPC".into(),
             format!("{}/{}/{}", g.endpoint, g.service, g.method),
-            vec![],
+            g.metadata.clone(),
             Some(g.message_json.clone()),
             Protocol::Grpc,
         ),
@@ -462,6 +467,10 @@ fn from_case(t: &TestCase) -> Request {
         pre: t.pre_script.as_ref().map(|_| Script::Js),
         post: t.post_script.as_ref().map(|_| Script::Js),
         capture: vec![],
+        proto: match &t.request {
+            ProtocolRequest::Grpc(g) => g.proto_file.clone(),
+            _ => None,
+        },
     }
 }
 
@@ -664,6 +673,15 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
         script(&entry.pre_script, "pre-script"),
         script(&entry.post_script, "post-script"),
     );
+    // `### @grpc-service` names the service instead of the address; the .proto is beside the file.
+    let url = match params.get("grpc-service") {
+        Some(svc) if method == "GRPC" => with_service(&url, svc.trim()),
+        _ => url,
+    };
+    let proto = params.get("grpc-proto-file").map(|p| match dir {
+        Some(d) => d.join(p.trim()).to_string_lossy().into_owned(),
+        None => p.trim().to_string(),
+    });
     let (protocol, method, headers, body) = match method.as_str() {
         "GRAPHQL" | "GQL" => {
             let query = match params.get("graphql-file") {
@@ -688,7 +706,21 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
                 Some(Body::Raw(s)) => Some(s.clone()),
                 _ => None,
             };
-            (Protocol::Grpc, method, vec![], body)
+            // Metadata from `### @grpc-metadata-NAME value` lines and from header lines.
+            let mut headers: Vec<(String, String)> = params
+                .iter()
+                .filter_map(|(k, v)| {
+                    Some((k.strip_prefix("grpc-metadata-")?.to_string(), v.to_string()))
+                })
+                .collect();
+            headers.extend(
+                entry
+                    .request
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string())),
+            );
+            (Protocol::Grpc, method, headers, body)
         }
         _ => {
             let mut headers: Vec<(String, String)> = entry
@@ -786,7 +818,21 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
         pre,
         post,
         capture: vec![],
+        proto,
     })
+}
+
+/// gRPC address `url` (`grpc://host/package.Service/Method`) with service `svc` in place of its
+/// own, as `### @grpc-service` asks.
+fn with_service(url: &str, svc: &str) -> String {
+    let host_at = url.find("://").map_or(0, |i| i + 3);
+    let Some(path_at) = url[host_at..].find('/').map(|i| host_at + i) else {
+        return url.to_string();
+    };
+    match url[path_at..].rsplit_once('/') {
+        Some((_, call)) if path_at + 1 < url.len() => format!("{}/{svc}/{call}", &url[..path_at]),
+        _ => url.to_string(),
+    }
 }
 
 enum Part {
@@ -1209,11 +1255,6 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
 
 /// Sends request `r` (after `filled`), blocking until it's answered. Redirects are followed.
 pub fn send(r: &Request) -> Result<Response, String> {
-    if r.protocol == Protocol::Grpc {
-        return Err(
-            "gRPC requests can't be sent from Ferry yet. Run them with hello_api's http.".into(),
-        );
-    }
     if let Some(name) = [r.url.as_str()]
         .into_iter()
         .chain(r.headers.iter().map(|(_, v)| v.as_str()))
@@ -1223,6 +1264,12 @@ pub fn send(r: &Request) -> Result<Response, String> {
         return Err(format!(
             "{{{{{name}}}}} has no value. Set it in the file (@{name} = …) and run again."
         ));
+    }
+    if r.protocol == Protocol::Grpc {
+        #[cfg(feature = "grpc")]
+        return grpc::send(r, TIMEOUT);
+        #[cfg(not(feature = "grpc"))]
+        return Err("This Ferry was built without gRPC, so it can't send gRPC requests.".into());
     }
     let url = if r.url.contains("://") {
         r.url.clone()

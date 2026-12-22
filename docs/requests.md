@@ -113,6 +113,13 @@ network (no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only tex
   a form or a known file kind.
 - `GRAPHQL url` (or `GQL`) posts `{"query", "variables", "operationName"}` as JSON, the query
   being the body or `### @graphql-file`, with `@graphql-variables` and `@graphql-operation`.
+- `GRPC grpc://host:port/package.Service/Method` (`grpcs://` for TLS) makes a single call. Its
+  body is the message as JSON, made into protobuf by the `.proto` file
+  `### @grpc-proto-file` names (beside the request file, imports from its folder), and the
+  answer comes back as JSON. `### @grpc-service` names the service instead of the address, and
+  `### @grpc-metadata-NAME value` lines and header lines are its metadata. A gRPC error is
+  shown with the HTTP status it means (NOT_FOUND as 404, UNAVAILABLE as 503) and its code and
+  message as the body. Ferry built without its `grpc` feature says it can't send them.
 - Redirects are followed; an error status is an answer like any other. A request may take up
   to 60 s, and the first 16 MB of an answer are kept.
 - TLS is rustls with the usual root certificates, as for WebDAV and S3.
@@ -172,7 +179,8 @@ computer's files, as its steps are files beside it.
   run: the status line says so. hello_api runs them in V8 (`hello_sandbox`), too big a piece to
   put in Ferry. Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
   syntax (types, `+=`, `continue`) isn't understood.
-- gRPC requests are listed but not sent.
+- gRPC streams (from either side) aren't sent, nor calls found by the server's reflection
+  rather than a `.proto` file.
 - A `parallel` group's steps run one after another, not at once as hello_api runs them.
 - hello_api's `-c` config file (defaults, timeout, collection scripts) isn't read, nor
   JetBrains' `$shared` environment.
@@ -181,7 +189,8 @@ computer's files, as its steps are files beside it.
 
 `ferry_core::api` reads a file (`format`, `read`), picks requests by a selection's byte range
 (`picked`), fills in variables (`filled`) and sends one (`send`, blocking, with ureq), or runs
-one with its scripts (`run`, the scripts in `api/lua.rs`), and reads flows (`api/flow.rs`, its
+one with its scripts (`run`, the scripts in `api/lua.rs`; gRPC in `api/grpc.rs`, with protox
+and prost-reflect), and reads flows (`api/flow.rs`, its
 own reader, as hello_api's knows no places in the text); its tests send to a server on
 127.0.0.1. The assertions are hello_api's `assert_framework.lua`, copied into
 `vendor/hello_client`. The editor side is `ferry-ui/src/file_editor/requests.rs`.
