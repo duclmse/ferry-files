@@ -213,3 +213,7 @@ harness = false
 [[bench]]
 name    = "mft_memory"
 harness = false
+
+[[bench]]
+name    = "fsid_v6"
+harness = false

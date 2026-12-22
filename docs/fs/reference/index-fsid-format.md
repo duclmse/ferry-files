@@ -240,6 +240,49 @@ uncompressed took 78 MB. Any change to the bytes needs a new `version` and an
 update to this document; fsd reads only the version it writes, so an index of
 another version is crawled again.
 
+### A version 6 prototype
+
+Version 5 is one zstd frame, so nothing in it can be read before everything
+ahead of it is decompressed: Ferry unpacks a whole index before its first query
+(`crates/ferry-ui/src/db/fsid/index.rs`). `crates/fs-daemon/benches/fsid_v6.rs`
+tries a layout that can be read where it is. fsd doesn't write it.
+
+- A 64-byte header (`FSID`, 6, section count, where the section table is, entry
+  count).
+- Three sections: the arena, the entries and the small tables. Each is cut
+  into blocks compressed on their own, then the table lists each section's raw
+  length, block length and record width, and each block's compressed length.
+- Entries are 72 bytes wide, without `indexed_at`, and carry each folder's first
+  child and each entry's next sibling, so a folder lists itself without an
+  index of its own. A block of entries holds whole entries. With "shuffled",
+  it is stored byte-transposed (byte k of every entry together), which
+  compresses like columns.
+
+Over 2,000,000 entries (a real 1.12M-entry index, copied under a second root;
+57 MB of path tails), on a Mac:
+
+| Layout                    | Size    | Write  | Open  | 10k random paths | Load all |
+| ------------------------- | ------- | ------ | ----- | ---------------- | -------- |
+| version 5 (one frame)     | 31.9 MB | 154 ms | 173 ms (all of it) | -   | 173 ms   |
+| 16 KB, zstd 3, shuffled   | 36.5 MB | 132 ms | 63 µs | 1 s              | 63 ms    |
+| 64 KB, zstd 1             | 38.0 MB | 108 ms | 27 µs | 3 s              | 51 ms    |
+| 64 KB, zstd 3, shuffled   | 33.7 MB |  89 ms | 41 µs | 3 s              | 51 ms    |
+| 256 KB, zstd 3, shuffled  | 31.9 MB | 125 ms | 20 µs | 12 s             | 60 ms    |
+
+- Opening reads only the header and table, in microseconds, against Ferry's
+  unpacking of the whole file (261 ms for the 1.12M-entry original).
+- Loading everything decompresses the blocks in parallel: 3 times faster than
+  version 5's single frame, which is how fsd would load it.
+- Random lookups cost one block decompression each, about 4 to 6 blocks a path
+  through a 64-block cache. Small blocks win there, big blocks on size. Listing
+  1000 random folders took 151 ms with 16 KB blocks and 1 s with 256 KB ones.
+- Shuffling makes up most of what blocks cost in size: 64 KB blocks with zstd 3
+  are 6% bigger than version 5, and 256 KB ones are the same size.
+
+A reader for queries would want blocks of 16 to 64 KB and a bigger cache than
+the benchmark's 64 blocks. Kept unpacked copies (Ferry's "Keep the unpacked
+copy") already open in about a millisecond, at 3.8 times the file's size on disk.
+
 ## Example
 
 The first bytes of a real 771-byte body with a 288-byte arena, as the zstd frame
