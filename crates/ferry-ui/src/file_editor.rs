@@ -16,6 +16,8 @@ use gpui::{
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub mod requests;
+
 /// Bigger files open in their own app instead.
 pub const TEXT_MAX: u64 = 5 * 1024 * 1024;
 
@@ -35,6 +37,8 @@ pub struct FileEditor {
     version: String,
     /// Writing it, or reading it again.
     busy: bool,
+    /// A request file's answers, under the text, once its requests were run.
+    answers: Option<requests::Answers>,
     _sub: Subscription,
 }
 
@@ -89,6 +93,7 @@ impl FileEditor {
             path,
             version,
             busy: false,
+            answers: None,
             _sub: sub,
         }
     }
@@ -288,8 +293,8 @@ impl FileEditor {
 }
 
 impl Render for FileEditor {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.text.clone()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.with_answers(cx)
     }
 }
 
@@ -372,5 +377,68 @@ mod tests {
         assert_eq!(state(cx), (false, false));
         let text = ed.read_with(cx, |e, _| e.text.clone());
         assert_eq!(text.read_with(cx, |t, _| t.all_text()), "theirs, longer");
+    }
+
+    /// ⌘↵ in a `.http` file sends the request the cursor is in, its variable filled in, and
+    /// shows the answer under the text.
+    #[gpui::test]
+    fn a_request_is_sent_from_the_editor(cx: &mut gpui::TestAppContext) {
+        use std::io::{BufRead, BufReader, Write};
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                local_history: false,
+                ..Default::default()
+            });
+        });
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut first = String::new();
+            BufReader::new(s.try_clone().unwrap())
+                .read_line(&mut first)
+                .unwrap();
+            let body = first.trim().to_string();
+            let mut s = s;
+            write!(
+                s,
+                "HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let text = format!(
+            "@port = {port}\n\n### @name made\nPOST http://127.0.0.1:{{{{port}}}}/things\n"
+        );
+        let path = ferry_core::platform::app_path(&std::env::temp_dir().join("ferry-run.http"));
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let ed = cx.update(|cx| cx.new(|cx| FileEditor::new(dev, path, text, "v".into(), cx)));
+        ed.update(cx, |e, cx| e.run_requests(cx));
+        for _ in 0..200 {
+            cx.run_until_parked();
+            let done = ed.read_with(cx, |e, _| {
+                e.answers
+                    .as_ref()
+                    .is_some_and(|a| a.list.iter().all(|a| a.got.is_some()))
+            });
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        server.join().unwrap();
+        ed.read_with(cx, |e, _| {
+            let a = e.answers.as_ref().unwrap();
+            assert_eq!(a.list.len(), 1);
+            assert_eq!(a.list[0].name, "made");
+            let r = a.list[0].got.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(r.status, 201);
+            assert_eq!(r.body, "POST /things HTTP/1.1");
+        });
     }
 }

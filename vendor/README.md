@@ -16,3 +16,12 @@ runs the AI model on the CPU there (`fs_protocol::pictures::dino::device`):
 Builds without `cuda` compile the same code as the crates.io release. To move to a new candle,
 copy its two crates here from `~/.cargo/registry/src` (and the `.crate` of candle-kernels, which
 only a `cuda` build downloads) and make the changes again.
+
+## hello_core
+
+`hello_core` is hello_api's parser crate (`crate/hello_core` there, commit `9edad7c`), copied
+whole: its `src` as it is, and a `Cargo.toml` with hello_api's workspace dependencies written
+out. ferry-core's `api` feature links it, for the request files it reads (`.http`, Postman,
+Bruno, OpenCollection, OpenAPI, HAR and curl). Only it, of hello_api's crates: the runner
+(`hello_client`) links its own SQLite and Luau, which clash with Ferry's. To move to a newer
+one, copy its `src` here again (`cargo test` in `vendor/hello_core` runs its tests).

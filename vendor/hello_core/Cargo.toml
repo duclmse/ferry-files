@@ -1,0 +1,18 @@
+[package]
+name = "hello_core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# hello_api's workspace dependencies, written out.
+[dependencies]
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+nom = "8.0.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+serde_yaml = "0.9"
+thiserror = "1"

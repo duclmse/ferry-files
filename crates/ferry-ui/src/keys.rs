@@ -407,6 +407,14 @@ pub const COMMANDS: &[Command] = &[
         crate::db::RUN_KEYS,
     ),
     ce(
+        "run_requests",
+        "Send the requests selected, or the one the cursor is in (request files)",
+        "requests::RunRequests",
+        crate::file_editor::requests::KEYS_CONTEXT,
+        "ctrl-enter",
+        crate::file_editor::requests::RUN_KEYS,
+    ),
+    ce(
         "dupes_delete",
         "Find duplicates: Delete the files chosen",
         "dupes::DeleteChosen",
@@ -530,6 +538,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     crate::player::bind_keys(cx);
     crate::browse::bind_keys(cx);
     crate::db::bind_keys(cx);
+    crate::file_editor::requests::bind_keys(cx);
     crate::dupes::bind_keys(cx);
     crate::dupes::bind_preview_keys(&keys_of(p, "preview"), cx);
     let mut extra = vec![];

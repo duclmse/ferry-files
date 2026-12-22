@@ -77,6 +77,9 @@ large files 1.16 s (`cp -R`: 1.75 s).
 - **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
   PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and, when allowed, change data
   ([docs/databases.md](docs/databases.md)).
+- **Requests**: in a `.http`, `.bru`, `.har` or `.curl` file, or a Postman, OpenCollection or
+  OpenAPI file, ⌘↵ sends the requests selected and shows their answers under the text
+  ([docs/requests.md](docs/requests.md)).
 - **Terminal** on this computer, an adb phone or an SFTP server.
 - **Books**: read, check and edit EPUBs; the editor changes only what
   you edit and keeps every other byte.

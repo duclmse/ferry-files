@@ -439,6 +439,13 @@ impl Editor {
         e
     }
 
+    /// A box of `text` to read, select and copy, coloured as `lang`: an answer's body.
+    pub fn read_box(text: String, lang: Option<&'static str>, cx: &mut Context<Self>) -> Self {
+        let mut e = Self::text_box(text, lang, cx);
+        e.read_only = true;
+        e
+    }
+
     /// Adds `more` lines at the end (each may hold line breaks). The cursor follows them while
     /// it's on the last line with nothing selected, so the newest stay in view; else it's left
     /// where it is, with what's selected.
@@ -478,6 +485,15 @@ impl Editor {
     /// All of the text, lines joined with LF.
     pub fn all_text(&self) -> String {
         self.text()
+    }
+
+    /// The selection as byte offsets in `all_text`; with nothing selected, the cursor's (empty).
+    pub fn selected_range(&self) -> std::ops::Range<usize> {
+        let at = |(l, b): Pos| self.lines[..l].iter().map(|s| s.len() + 1).sum::<usize>() + b;
+        match self.selection() {
+            Some((a, b)) => at(a)..at(b),
+            None => at(self.cursor)..at(self.cursor),
+        }
     }
 
     /// What Run runs in an SQL script: the selection, else all of the text.

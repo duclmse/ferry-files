@@ -1,0 +1,46 @@
+{
+  "opencollection": "1.0.0",
+  "info": { "name": "Test Collection" },
+  "config": {
+    "environments": [
+      {
+        "name": "default",
+        "selected": true,
+        "variables": [
+          { "name": "base_url", "value": "https://httpbin.org" },
+          { "name": "token", "value": "secret" }
+        ]
+      }
+    ]
+  },
+  "items": [
+    {
+      "info": { "name": "get anything", "sequence": 1 },
+      "http": {
+        "method": "GET",
+        "url": "{{base_url}}/anything",
+        "headers": [{ "name": "Accept", "value": "application/json" }]
+      }
+    },
+    {
+      "info": { "name": "post json", "sequence": 2 },
+      "http": {
+        "method": "POST",
+        "url": "{{base_url}}/post",
+        "body": {
+          "type": "raw",
+          "body": "{\"name\": \"Alice\"}",
+          "contentType": "application/json"
+        }
+      },
+      "runtime": {
+        "scripts": [
+          {
+            "type": "tests",
+            "code": "pm.test(\"ok\", function () { expect(pm.response.code).to.equal(200); });"
+          }
+        ]
+      }
+    }
+  ]
+}

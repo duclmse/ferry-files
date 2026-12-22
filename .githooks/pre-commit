@@ -6,6 +6,7 @@
 # Each file is formatted on its own, through stdin: rustfmt given a path would also format the
 # modules it declares, files that may not be part of this commit. A file with changes that
 # aren't staged is only checked: formatting and re-staging it would commit those changes too.
+# vendor/ is left alone: its crates are other projects' code, kept as they wrote it.
 
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
@@ -15,7 +16,7 @@ status=0
 tmp=$(mktemp) || exit 1
 trap 'rm -f "$tmp"' EXIT
 
-git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs' | while IFS= read -r -d '' f; do
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs' ':!vendor/' | while IFS= read -r -d '' f; do
     if ! "$fmt" < "$f" > "$tmp"; then
         echo "pre-commit: couldn't format $f; fix it, or commit with --no-verify." >&2
         exit 1

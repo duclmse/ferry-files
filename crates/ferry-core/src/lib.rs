@@ -4,6 +4,7 @@
 //! computer through fsd (`fsd`). Nothing here knows the UI: its commands wrap these functions, run
 //! the slow ones off its UI thread and pass progress on as it likes.
 
+pub mod api;
 pub mod books;
 pub use ferry_logic::cron;
 pub mod db;
