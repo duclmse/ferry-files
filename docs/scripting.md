@@ -703,6 +703,25 @@ for _, path in ipairs(ferry.items) do
 end
 ```
 
+### Index ZIPs and CBZs into a database
+
+`scripts/lua/index cbz.lua` in the app's source puts every ZIP and CBZ in the folders
+picked (and the folders inside them), or in the pane's folder, into an SQLite database, which it
+asks for (`archives.sqlite` there unless another is typed) and makes when it isn't there. Each
+archive is a row of `archives`: its size, date, how many files and pictures it holds, their size
+unpacked, and the title, author, series and number its ComicInfo.xml or info.yaml gives. Each file
+in it is a row of `entries` (an archive's first 5,000). Run again, it reads only the archives that
+are new or changed and takes out the ones gone. Open the database in the Databases view to search
+it:
+
+```sql
+SELECT a.path, e.name, e.size FROM entries e JOIN archives a ON a.id = e.archive_id
+WHERE e.name LIKE '%.pdf' ORDER BY e.size DESC;
+```
+
+It reads ComicInfo.xml and info.yaml with `lib/comics.lua`, which `rename cbz.lua` shares:
+`require("comics").info(path)` gives `{title, author, series, number, from}`, or `nil` and why.
+
 ### Clear out empty folders
 
 ```lua

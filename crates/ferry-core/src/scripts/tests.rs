@@ -1159,22 +1159,11 @@ fn the_cbz_script_names_each_from_its_comicinfo_xml_or_info_yaml() {
         ],
     );
     cbz("i.cbz", &[("ComicInfo.xml", "<ComicInfo><Title>Open")]);
-    let code = include_str!("../../../../scripts/lua/rename cbz.lua");
     // Tried first: the names it would give, and nothing renamed.
-    let r = run_with(
-        dev.clone(),
-        &dir,
-        &[],
-        "t",
-        code,
-        &NEVER,
-        true,
-        &|_| {},
-        quiet(),
-    );
+    let r = run_example(dev.clone(), &dir, &[], "rename cbz.lua", true, quiet());
     assert_eq!(r.error, None, "{:?}", r.output);
     assert!(dev.stat(&device::join(&dir, "a.cbz")).unwrap().is_some());
-    let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
+    let r = run_example(dev.clone(), &dir, &[], "rename cbz.lua", false, quiet());
     assert_eq!(r.error, None, "{:?}", r.output);
     let mut names: Vec<String> = dev
         .listdir(&dir)
@@ -1214,6 +1203,180 @@ fn the_cbz_script_names_each_from_its_comicinfo_xml_or_info_yaml() {
         out.ends_with("Renamed 5 of 9 CBZs, 4 kept as they are."),
         "{out}"
     );
+}
+
+#[test]
+fn the_index_script_puts_each_zip_and_cbz_in_a_database_and_follows_changes() {
+    use std::io::Write;
+    let (_s, dir) = scratch("index-archives");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let at = |p: &str| device::join(&dir, p);
+    std::fs::create_dir_all(crate::platform::native(&at("a/sub"))).unwrap();
+    let zip_of = |p: &str, files: &[(&str, &str)]| {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            z.add_directory("pages/", o).unwrap();
+            for (name, text) in files {
+                z.start_file(*name, o).unwrap();
+                z.write_all(text.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        std::fs::write(crate::platform::native(&at(p)), buf.get_ref()).unwrap();
+    };
+    zip_of(
+        "a/one.cbz",
+        &[
+            ("pages/001.jpg", "xx"),
+            ("pages/002.png", "yyy"),
+            (
+                "ComicInfo.xml",
+                "<ComicInfo><Series>Night</Series><Number>2</Number><Writer>Kim</Writer></ComicInfo>",
+            ),
+        ],
+    );
+    zip_of("a/sub/two.zip", &[("notes.txt", "hello")]);
+    dev.write(&at("a/bad.zip"), b"not a zip", None, true)
+        .unwrap();
+    dev.write(&at("a/note.txt"), b"text", None, true).unwrap();
+    let name = format!("archives-{}.sqlite", std::process::id());
+    let db = crate::platform::native(&at(&format!("a/{name}")));
+    let index = |trial: bool| {
+        let asked = Arc::new(Mutex::new(vec![]));
+        let ask = answering(&[Some(name.as_str())], asked.clone());
+        let r = run_example(dev.clone(), &at("a"), &[], "index cbz.lua", trial, ask);
+        assert_eq!(r.error, None, "{:?}", r.output);
+        let asked = asked.lock().unwrap().clone();
+        assert!(
+            asked[0].ends_with(&format!("[{}]", at("a/archives.sqlite"))),
+            "{asked:?}"
+        );
+        r.output
+    };
+
+    // Tried: nothing made.
+    let out = index(true);
+    assert!(!db.exists());
+    assert_eq!(
+        out.last().unwrap(),
+        &format!(
+            "Would index 3 archives into {}: 3 added, 0 updated, 0 taken out, 0 unchanged.",
+            at(&format!("a/{name}"))
+        )
+    );
+
+    let out = index(false);
+    assert!(
+        out.last()
+            .unwrap()
+            .ends_with(": 3 added, 0 updated, 0 taken out, 0 unchanged, 1 couldn't be read."),
+        "{out:?}"
+    );
+    let c = rusqlite::Connection::open(&db).unwrap();
+    let row = |path: &str| -> (
+        i64,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) {
+        c.query_row(
+            "SELECT files, pictures, unpacked, partial, title, author, info_from FROM archives \
+             WHERE path = ?1",
+            [at(path)],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let (files, pictures, unpacked, partial, title, author, from) = row("a/one.cbz");
+    assert_eq!((files, pictures, partial), (3, 2, 0));
+    assert!(unpacked > 5);
+    assert_eq!(title.as_deref(), Some("Night #2"));
+    assert_eq!(author.as_deref(), Some("Kim"));
+    assert_eq!(from.as_deref(), Some("ComicInfo.xml"));
+    assert_eq!(row("a/sub/two.zip").4, None);
+    let error: Option<String> = c
+        .query_row(
+            "SELECT error FROM archives WHERE path = ?1",
+            [at("a/bad.zip")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(error.is_some_and(|e| !e.is_empty()));
+    let entries = |c: &rusqlite::Connection| -> Vec<String> {
+        let mut s = c
+            .prepare(
+                "SELECT a.name || ':' || e.name FROM entries e JOIN archives a \
+                 ON a.id = e.archive_id ORDER BY 1",
+            )
+            .unwrap();
+        s.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    assert_eq!(
+        entries(&c),
+        [
+            "one.cbz:ComicInfo.xml",
+            "one.cbz:pages/",
+            "one.cbz:pages/001.jpg",
+            "one.cbz:pages/002.png",
+            "two.zip:notes.txt",
+            "two.zip:pages/",
+        ]
+    );
+    drop(c);
+
+    // Run again: one changed (its size), one gone, one new; the rest left as they are.
+    zip_of(
+        "a/sub/two.zip",
+        &[("notes.txt", "hello again"), ("more.txt", "x")],
+    );
+    std::fs::remove_file(crate::platform::native(&at("a/bad.zip"))).unwrap();
+    zip_of("a/three.cbz", &[("p.webp", "z")]);
+    let out = index(false);
+    assert!(
+        out.last()
+            .unwrap()
+            .ends_with(": 1 added, 1 updated, 1 taken out, 1 unchanged."),
+        "{out:?}"
+    );
+    let c = rusqlite::Connection::open(&db).unwrap();
+    assert_eq!(
+        entries(&c),
+        [
+            "one.cbz:ComicInfo.xml",
+            "one.cbz:pages/",
+            "one.cbz:pages/001.jpg",
+            "one.cbz:pages/002.png",
+            "three.cbz:p.webp",
+            "three.cbz:pages/",
+            "two.zip:more.txt",
+            "two.zip:notes.txt",
+            "two.zip:pages/",
+        ]
+    );
+    let archives: i64 = c
+        .query_row("SELECT count(*) FROM archives", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(archives, 3);
+    drop(c);
+    drop_backups(&name);
 }
 
 #[test]
