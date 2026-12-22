@@ -1,4 +1,4 @@
-//! Asking for the name of a file about to be made (Archive as ZIP), in a dialog over the window, as
+//! Asking for the name of a file about to be made (an archive), in a dialog over the window, as
 //! `password_ask` asks for a password. A name that can't be used is said in the dialog, which
 //! stays to type another.
 

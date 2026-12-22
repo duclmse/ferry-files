@@ -66,6 +66,10 @@ percent-encoding = "2"
 # Opening files and addresses in their default apps.
 open = { version = "5", features = ["shellexecute-on-windows"] }
 zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
+# Archives made as tar, tar.gz and tar.bz2 (`files::pack`), all pure Rust.
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.6"
 # Photos shrunk for previews and thumbnails: SIMD on every core, 10–25× `image`'s resize.
 fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
 # A folder's size, its entries looked at on every core.

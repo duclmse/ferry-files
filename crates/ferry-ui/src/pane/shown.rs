@@ -243,7 +243,7 @@ impl Pane {
         self.counting(doing, meter, cx);
     }
 
-    /// Whether Archive as ZIP is offered: for one folder, or several items of a folder. Not for
+    /// Whether Archive is offered: for one folder, or several items of a folder. Not for
     /// several a search found, which can be from anywhere, nor in an archive.
     pub(super) fn can_archive(&self) -> bool {
         let picked = self.chosen();
@@ -257,8 +257,9 @@ impl Pane {
             .any(|e| ferry_core::inside::is_inside(&e.path))
     }
 
-    /// Archive as ZIP: asks for the ZIP's name, offering that of the folder the items are in (or
-    /// the picked folder's own, when it's one), then packs them (`archive_into`).
+    /// Archive: asks for the archive's name, offering a ZIP named as the folder the items are in
+    /// (or the picked folder's own, when it's one), then packs them (`archive_into`): a tar when
+    /// the name typed ends in a tar's extension (`pack::Kind::of`).
     pub(super) fn archive_as_zip(
         &mut self,
         _: &ArchiveAsZip,
@@ -291,13 +292,16 @@ impl Pane {
         let pane = cx.entity().downgrade();
         crate::name_ask::ask_for(
             (
-                format!("Archive {what} as ZIP"),
-                format!("The ZIP goes in {place}. What's packed stays where it is."),
+                format!("Archive {what}"),
+                format!(
+                    "The archive goes in {place}. What's packed stays where it is. End the name \
+                     in .tar, .tar.gz or .tar.bz2 for a tar instead of a ZIP."
+                ),
                 "Archive",
             ),
             name,
             move |typed| {
-                let name = pack::zip_called(typed)?;
+                let name = pack::archive_called(typed)?;
                 if there.contains(&name.to_lowercase()) {
                     return Err(format!("{name} is already there. Type another name."));
                 }
@@ -311,7 +315,7 @@ impl Pane {
         );
     }
 
-    /// Packs `paths` (`what`, in words) into the ZIP `name` beside them, off the UI thread.
+    /// Packs `paths` (`what`, in words) into the archive `name` beside them, off the UI thread.
     fn archive_into(
         &mut self,
         name: String,
@@ -320,17 +324,18 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         let dev = self.dev.clone();
-        let doing = format!("Archiving {what} as a ZIP");
+        let kind = ferry_core::files::pack::Kind::of(&name).label();
+        let doing = format!("Archiving {what} as a {kind}");
         let meter = Meter::percent();
         let m = meter.clone();
         self.work(
             doing.clone(),
             move || {
-                let got = ferry_core::files::pack::to_zip(&dev, &paths, &name, &m.stop, &|far| {
+                let got = ferry_core::files::pack::archive(&dev, &paths, &name, &m.stop, &|far| {
                     m.far(far)
                 });
                 if m.stopped() && got.is_err() {
-                    return Ok(Some(format!("Stopped: no ZIP was made from {what}.")));
+                    return Ok(Some(format!("Stopped: no {kind} was made from {what}.")));
                 }
                 let (made, n) = got?;
                 let files = if n == 1 { "file" } else { "files" };

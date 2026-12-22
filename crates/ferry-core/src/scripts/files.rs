@@ -1,7 +1,7 @@
 //! Copying, moving, deleting and making folders for scripts, a file at a time through `Device`.
 
 use super::*;
-use crate::files::pack::made;
+use crate::files::pack::{made, Kind};
 
 /// Counts what a script changed.
 pub(super) type Changed = Arc<std::sync::atomic::AtomicU32>;
@@ -222,8 +222,9 @@ pub(super) fn make_dirs(
 }
 
 /// Packs each of `from` (files, and folders with everything in them, each under its own name)
-/// into a new ZIP at `to` on `d`. The ZIP is made in a file on this computer, a file at a time,
-/// then written to `to`, which must be free. Returns how many files went in.
+/// into a new archive at `to` on `d`: a ZIP, or the tar its name asks for (`Kind::of`). It's
+/// made in a file on this computer, a file at a time, then written to `to`, which must be free.
+/// Returns how many files went in.
 pub(super) fn pack(
     d: &Device,
     from: &[String],
@@ -246,7 +247,7 @@ pub(super) fn pack(
         let name = e.name.clone();
         items.push((e, name));
     }
-    let r = made(d, &items, stop, &|_| {}, |tmp| {
+    let r = made(d, &items, Kind::of(to), stop, &|_| {}, |tmp| {
         d.write_from(to, tmp, None, true)
             .map(|_| ())
             .map_err(|e| e.to_string())
