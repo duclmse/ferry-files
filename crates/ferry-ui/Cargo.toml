@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Ferry, a file browser drawn with GPUI (Zed's GPU UI framework) on ferry-core"
+# src/bin/ferry-rules.rs is the other program: the script rules without the app.
+default-run = "Ferry"
 
 [[bin]]
 name = "Ferry"

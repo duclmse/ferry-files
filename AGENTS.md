@@ -76,7 +76,9 @@ load its other libraries when the model first runs, and `dino::device` uses the
 CPU where NVIDIA's driver or one of those libraries is missing. Keep that patch
 when moving to another candle.
 
-`scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
+`scripts/ferry.sh build` bundles the app with `ferry-rules` (ferry-ui's second
+program, `src/bin/ferry-rules.rs`: the script rules while the app is closed) and
+fsd as `ferry-fsd`:
 
 - fsd is built from `crates/fs-daemon` into `libs/fsd` only when it's missing,
   older than its crates, or built with other features. `FERRY_FSD=path` bundles

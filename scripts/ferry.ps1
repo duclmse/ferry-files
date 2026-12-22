@@ -64,10 +64,11 @@ COMMAND -Help for options; write them -Name or --name.
     'build' = @'
 usage: scripts\ferry.ps1 build [app] [-Debug] [-Cuda] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
 
-Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with fsd (as ferry-fsd.exe),
-PDFium and ffmpeg; what's missing from libs\ is built or fetched first. PDFium and ffmpeg are hard
-links to libs\, which take no more disk. When Ferry Service runs the bundle's ferry-fsd.exe and
-fsd changed, it's stopped, given the new one and started again (Windows asks for an administrator).
+Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with ferry-rules.exe (its
+script rules without the app), fsd (as ferry-fsd.exe), PDFium and ffmpeg; what's missing from
+libs\ is built or fetched first. PDFium and ffmpeg are hard links to libs\, which take no more
+disk. When Ferry Service runs the bundle's ferry-fsd.exe and fsd changed, it's stopped, given the
+new one and started again (Windows asks for an administrator).
   -Debug             debug build
   -Cuda              Find similar pictures' AI model on an NVIDIA GPU: needs NVIDIA's CUDA toolkit
                      to build; where CUDA or the GPU is missing, the model runs on the CPU
@@ -419,6 +420,7 @@ function Build-App([string[]]$list) {
     }
 
     $files['Ferry.exe'] = "$out\Ferry.exe"
+    $files['ferry-rules.exe'] = "$out\ferry-rules.exe"
     $files['ferry-fsd.exe'] = $fsd
     Get-ChildItem (Join-Path $libs 'pdfium') -Recurse -Filter 'pdfium.dll' | Select-Object -First 1 |
         ForEach-Object { $files['pdfium.dll'] = $_.FullName }

@@ -39,11 +39,11 @@ usage_build() {
   cat <<'EOF'
 usage: scripts/ferry.sh build [app] [--debug] [--cuda] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 
-Builds the app into crates/ferry-ui/target/<profile>/bundle, with fsd (as ferry-fsd), PDFium,
-ffmpeg and, on macOS, libmtp; what's missing from libs/ is built or fetched first. On Linux,
-PDFium and ffmpeg are hard links to libs/, which take no more disk (macOS signs its copies). When
-Ferry Service runs the bundle's ferry-fsd and fsd changed, it's restarted on the new one (sudo
-asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build.
+Builds the app into crates/ferry-ui/target/<profile>/bundle, with ferry-rules (its script rules
+without the app), fsd (as ferry-fsd), PDFium, ffmpeg and, on macOS, libmtp; what's missing from
+libs/ is built or fetched first. On Linux, PDFium and ffmpeg are hard links to libs/, which take
+no more disk (macOS signs its copies). When Ferry Service runs the bundle's ferry-fsd and fsd
+changed, it's restarted on the new one (sudo asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build.
   --debug             debug build
   --cuda              Find similar pictures' AI model on an NVIDIA GPU (Linux): needs NVIDIA's CUDA
                       toolkit to build; where CUDA or the GPU is missing, the model runs on the CPU
@@ -488,6 +488,7 @@ put_licenses() {
 if [ "$os" = Darwin ]; then
   app="$bundle/Ferry.app"
   put "$out/Ferry" "$app/Contents/MacOS/Ferry"
+  put "$out/ferry-rules" "$app/Contents/MacOS/ferry-rules"
   put_fsd "$app/Contents/MacOS/ferry-fsd"
   put "$libs/pdfium/libpdfium.dylib" "$app/Contents/Frameworks/libpdfium.dylib"
   for lib in libmtp.9.dylib libusb-1.0.0.dylib; do
@@ -553,6 +554,7 @@ EOF
     ! codesign --verify --strict "$app" 2>/dev/null; then
     for lib in "$app/Contents/Frameworks/"*.dylib; do "${sign[@]}" "$lib"; done
     "${fsd_sign[@]}" "$app/Contents/MacOS/ferry-fsd"
+    "${sign[@]}" "$app/Contents/MacOS/ferry-rules"
     "${sign[@]}" "$app"
     codesign --verify --strict "$app"
   fi
@@ -561,6 +563,7 @@ EOF
 else
   dir="$bundle/Ferry"
   put "$out/Ferry$ext" "$dir/Ferry$ext"
+  put "$out/ferry-rules$ext" "$dir/ferry-rules$ext"
   put_fsd "$dir/ferry-fsd$ext"
   pdfium="$(find "$libs/pdfium" -maxdepth 2 \( -name 'libpdfium.so' -o -name 'pdfium.dll' \) |
     head -1)"

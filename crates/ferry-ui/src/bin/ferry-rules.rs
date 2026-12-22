@@ -1,6 +1,7 @@
 //! Runs the script rules turned on in Ferry's Settings > Scripts while the app isn't open, for a
 //! login item or a service. Only one runner runs them at a time: started beside the app, this
-//! one waits until the app quits, and the app's waits for this one.
+//! one waits until the app quits, and the app's waits for this one. It's built with the app, so
+//! it has the same ferry-core (its features: what scripts can open), and goes in the bundle.
 
 use std::sync::Arc;
 use std::time::Duration;

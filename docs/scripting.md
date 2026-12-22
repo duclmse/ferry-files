@@ -671,9 +671,8 @@ too.
 
 ### Rules without the app
 
-While the app runs, it runs the rules. `ferry-rules` (built with ferry-core:
-`cargo build -p ferry-core --features fsd --bin ferry-rules`) runs them while it doesn't, from a
-login item or a service; `ferry-rules --list` says which rules would run. It finds scripts where
+While the app runs, it runs the rules. `ferry-rules`, beside the app's program (in
+`Ferry.app/Contents/MacOS` on a Mac), runs them while it doesn't, from a login item or a service; `ferry-rules --list` says which rules would run. It finds scripts where
 the app last said they are, so open **Settings > Scripts** once first. Only one runner runs the
 rules: started beside the app, it waits until the app quits, and the app's waits for it. It
 prints what each run tells. Device rules don't run there, as only the app sees phones connect;
