@@ -95,7 +95,8 @@ an hour; a line for each is a rule for each.
 When files fitting a `PATTERN` appear in `FOLDER` or the folders in it, once they've stayed the same
 for 2 seconds (so a download is finished). `changed` also runs when such a file changes. Unfinished
 downloads (`.crdownload`, `.part`, `.download`, `.tmp`...) and Office's `~$` files wait until
-they're renamed.
+they're renamed. A file renamed, or moved from one folder in `FOLDER` to another, isn't new: the
+`renamed` rule has it. One moved in from outside `FOLDER` is.
 
 | Field | |
 | ----- | - |

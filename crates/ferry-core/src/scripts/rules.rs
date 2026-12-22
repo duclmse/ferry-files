@@ -2330,6 +2330,8 @@ impl Work {
         }
         let dirs = dirs.unwrap_or_else(|| self.seen.keys().cloned().collect());
         let (mut new, mut gone): (Vec<Entry>, Vec<Gone>) = (vec![], vec![]);
+        // The files seen new or changed, with the rules whose folders hold them.
+        let mut files: Vec<(Entry, bool, Vec<&Rule>)> = vec![];
         for dir in dirs {
             let for_dir: Vec<&Rule> = watching
                 .iter()
@@ -2362,25 +2364,45 @@ impl Work {
                     .filter(|(_, changed)| !changed)
                     .map(|(e, _)| e.clone()),
             );
-            for (e, changed) in found
-                .into_iter()
-                .filter(|(e, _)| !e.dir && !unfinished(&e.name))
+            files.extend(
+                found
+                    .into_iter()
+                    .filter(|(e, _)| !e.dir && !unfinished(&e.name))
+                    .map(|(e, changed)| (e, changed, for_dir.clone())),
+            );
+        }
+        // Renames are paired first: a file renamed or moved within a rule's folder isn't new
+        // to it (its `renamed` rule has it), though one moved in from elsewhere is.
+        let pairs = if gone.is_empty() {
+            vec![]
+        } else {
+            pair_renames(&mut gone, &mut new)
+        };
+        for (e, changed, for_dir) in files {
+            let was = pairs
+                .iter()
+                .find(|(_, now)| *now == e.path)
+                .map(|(old, _)| old.as_str());
+            let keys: Vec<(String, String)> = for_dir
+                .iter()
+                .filter(|r| match &r.trigger {
+                    Ok(Trigger::Files {
+                        folder,
+                        pattern,
+                        changed: also,
+                    }) => {
+                        (*also || !changed)
+                            && fits(pattern, &e.name)
+                            && !was.is_some_and(|old| under(old, folder))
+                    }
+                    _ => false,
+                })
+                .map(|r| r.key())
+                .collect();
+            if keys.is_empty() {
+                continue;
+            }
             {
-                let keys: Vec<(String, String)> = for_dir
-                    .iter()
-                    .filter(|r| match &r.trigger {
-                        Ok(Trigger::Files {
-                            pattern,
-                            changed: also,
-                            ..
-                        }) => (*also || !changed) && fits(pattern, &e.name),
-                        _ => false,
-                    })
-                    .map(|r| r.key())
-                    .collect();
-                if keys.is_empty() {
-                    continue;
-                }
                 let w = self.waiting.entry(e.path.clone()).or_insert(Waiting {
                     size: e.size,
                     mtime: e.mtime,
@@ -2395,15 +2417,14 @@ impl Work {
                 }
             }
         }
-        if !gone.is_empty() {
-            self.gone(gone, new);
+        if !gone.is_empty() || !pairs.is_empty() {
+            self.gone(gone, pairs);
         }
     }
 
-    /// Runs the `renamed` rules on what was gone and new in the same look, alike, and the
-    /// `removed` ones on the rest of what's gone.
-    fn gone(&mut self, mut gone: Vec<Gone>, mut new: Vec<Entry>) {
-        let pairs = pair_renames(&mut gone, &mut new);
+    /// Runs the `renamed` rules on `pairs` (what was gone and new in the same look, alike:
+    /// `pair_renames`), and the `removed` ones on what's `gone` besides.
+    fn gone(&mut self, gone: Vec<Gone>, pairs: Vec<(String, String)>) {
         for rule in self.rules.clone() {
             match &rule.trigger {
                 Ok(Trigger::Removed { folder, pattern }) => {
@@ -3925,13 +3946,24 @@ print(pcall(ferry.ask, "?"))
         w.rules = vec![
             rule_of(&script, &app, &format!(r#"removed "{app}/in" *.txt"#)),
             rule_of(&script, &app, &format!(r#"renamed "{app}/in""#)),
+            rule_of(&script, &app, &format!(r#"added "{app}/in""#)),
         ];
         let inside = format!("{app}/in");
+        let outside = dir.join("out");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("d.txt"), "d").unwrap();
+        let out = format!("{app}/out");
         w.relist(&inside);
+        w.relist(&out);
         std::fs::rename(watched.join("a.txt"), watched.join("a2.txt")).unwrap();
         std::fs::remove_file(watched.join("b.txt")).unwrap();
         std::fs::remove_file(watched.join("c.pdf")).unwrap();
-        w.folders(Some(vec![inside]));
+        // Moved in from a folder no rule watches: renamed, and new to the folder it came to.
+        std::fs::rename(outside.join("d.txt"), watched.join("d.txt")).unwrap();
+        w.folders(Some(vec![inside.clone(), out]));
+        // The renamed file waits for no `added` rule; the one moved in does.
+        let waiting: Vec<&str> = w.waiting.keys().map(|p| device::basename(p)).collect();
+        assert_eq!(waiting, ["d.txt"]);
         let ran = ran.lock().unwrap();
         let said: Vec<String> = ran.iter().flat_map(|r| r.output.clone()).collect();
         assert_eq!(said, ["removed b.txt -", "renamed a2.txt a.txt"], "{ran:?}");
