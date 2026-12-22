@@ -66,6 +66,8 @@ impl SettingsView {
             self.scripts.name = Some((f, sub));
         }
         let p = prefs(cx);
+        crate::rules::places_changed(p.script_places.clone(), p.script_folder.clone(), cx);
+        self.load_rules(cx);
         cx.spawn(async move |this, cx| {
             let (found, own) = cx
                 .background_executor()
@@ -512,6 +514,8 @@ impl SettingsView {
                         ))
                 })),
         };
-        list.child(body).into_any_element()
+        list.child(body)
+            .child(self.rules_part(cx))
+            .into_any_element()
     }
 }

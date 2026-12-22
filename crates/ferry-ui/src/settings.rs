@@ -18,6 +18,7 @@ mod databases;
 mod fonts;
 mod keyboard;
 mod records;
+mod rules;
 mod scripts;
 mod search;
 mod sidebar;
@@ -440,6 +441,7 @@ pub struct SettingsView {
         gpui::Subscription,
     )>,
     scripts: scripts::Scripts,
+    rules: rules::RulesPart,
     servers: Servers,
     conns: connections::Conns,
     drivers: databases::Drivers,
@@ -476,6 +478,7 @@ impl SettingsView {
             keyboard: Default::default(),
             langs: None,
             scripts: Default::default(),
+            rules: Default::default(),
             servers: std::rc::Rc::new(|_| vec![]),
             conns: Default::default(),
             drivers: Default::default(),

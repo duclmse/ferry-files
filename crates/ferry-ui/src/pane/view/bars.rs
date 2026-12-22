@@ -136,6 +136,7 @@ impl Pane {
             .into_iter()
             .chain(list_order(&p.list_cols))
             .filter(|k| !p.hide_cols.contains(*k))
+            .chain(self.script_col.is_some().then_some(SCRIPT_COL))
             .filter(|_| self.view != View::Columns)
             .map(|k| (k, col_w(&self.list_w, list_widths(cx), k)))
             .collect()
@@ -144,12 +145,12 @@ impl Pane {
     pub(in crate::pane) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         // A column sorted by when clicked; a search's Folder column isn't.
-        let column = |key: Option<SortKey>, label: &'static str, cx: &mut Context<Self>| {
+        let column = |key: Option<SortKey>, label: SharedString, cx: &mut Context<Self>| {
             // The sorted column's chevron points the way it goes: up from the smallest.
             let mark = key
                 .is_some_and(|k| self.sort.key == k)
                 .then_some(if self.sort.down { Icon::Down } else { Icon::Up });
-            let id = gpui::ElementId::from(label);
+            let id = gpui::ElementId::from(label.clone());
             div()
                 .id(id.clone())
                 .px_2()
@@ -181,7 +182,7 @@ impl Pane {
             .text_xs()
             .text_color(t.subtle)
             .child(
-                column(Some(SortKey::Name), "Name", cx)
+                column(Some(SortKey::Name), "Name".into(), cx)
                     .flex_1()
                     .min_w(px(list_widths(cx).name))
                     .pl(px(32.))
@@ -197,6 +198,7 @@ impl Pane {
             let dragging = self.resizing.is_some_and(|r| r.0 == key);
             let (sort, label) = match key {
                 "folder" => (None, "Folder"),
+                SCRIPT_COL => (None, "Script"),
                 "kind" => (Some(SortKey::Kind), "Kind"),
                 "date" => (Some(SortKey::Date), "Modified"),
                 _ => (Some(SortKey::Size), "Size"),
@@ -206,7 +208,17 @@ impl Pane {
                     .relative()
                     .w(px(w))
                     .flex_none()
-                    .child(column(sort, label, cx).w_full())
+                    .child(
+                        column(
+                            sort,
+                            match (&self.script_col, key) {
+                                (Some(c), SCRIPT_COL) => c.name.clone().into(),
+                                _ => label.into(),
+                            },
+                            cx,
+                        )
+                        .w_full(),
+                    )
                     // Its left edge, dragged, makes it wider or narrower.
                     .child(
                         div()
@@ -293,8 +305,12 @@ impl Pane {
 
     /// Puts column `key` where `to` is (it moves aside), or first when `to` is the name.
     fn move_col(&mut self, key: &'static str, to: Option<&'static str>, cx: &mut Context<Self>) {
-        // A search's Folder column stays first.
-        if key == FOLDER_COL || to == Some(FOLDER_COL) {
+        // A search's Folder column stays first, and a script's last.
+        if key == FOLDER_COL
+            || to == Some(FOLDER_COL)
+            || key == SCRIPT_COL
+            || to == Some(SCRIPT_COL)
+        {
             return;
         }
         let mut p = crate::settings::prefs(cx);
@@ -357,6 +373,35 @@ impl Pane {
                     cx.notify();
                 }),
             ));
+        }
+        // Scripts with a `--@column` line: one of them shows after the others.
+        let scripts: Vec<ferry_core::scripts::ScriptInfo> = crate::scripts::found(cx)
+            .iter()
+            .filter(|s| s.column.is_some())
+            .cloned()
+            .collect();
+        if !scripts.is_empty() {
+            m = m.child(separator(t));
+            for (i, s) in scripts.into_iter().enumerate() {
+                let on = self.script_col.as_ref().is_some_and(|c| c.path == s.path);
+                let label = format!(
+                    "{} (script {})",
+                    s.column.clone().unwrap_or_default(),
+                    s.name
+                );
+                m = m.child(menu_item(
+                    ("c-script", i),
+                    if on { Icon::Check } else { Icon::Blank },
+                    label,
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.col_menu = None;
+                        this.set_script_col((!on).then_some(&s), cx);
+                    }),
+                ));
+            }
         }
         m = m.child(separator(t)).child(menu_item(
             "c-default",

@@ -599,6 +599,8 @@ pub struct Pane {
     can_paste: bool,
     /// The header's menu, for choosing the columns, where it was opened.
     col_menu: Option<Point<Pixels>>,
+    /// A script's column (`--@column`), shown after the others, and its values so far.
+    script_col: Option<ScriptCol>,
     /// The filter's menu of kind, size and time choices, where it was opened.
     narrow_menu: Option<Point<Pixels>>,
     /// A column being made wider or narrower: its key, and where the pointer and its width were
@@ -802,6 +804,7 @@ impl Pane {
             paste_label: "Paste".into(),
             can_paste: false,
             col_menu: None,
+            script_col: None,
             narrow_menu: None,
             resizing: None,
             active: false,
@@ -1361,6 +1364,7 @@ impl Render for Pane {
             cx.drop_image(old, Some(window));
         }
         measure_list(window, cx);
+        self.fill_script_col(cx);
         // The path gets about what's left of half the window after the toolbar's buttons.
         self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);
         // What a sidebar folder's menu asked for, once the folder is picked (only that one).

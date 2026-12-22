@@ -48,6 +48,13 @@ impl Ferry {
                 };
                 let Some(changed) = due else { continue };
                 let alive = this.update(cx, |this, cx| {
+                    crate::rules::folders(
+                        match &changed {
+                            Changed::All => None,
+                            Changed::Some(dirs) => Some(dirs.iter().cloned().collect()),
+                        },
+                        cx,
+                    );
                     let shown = this.panes.clone();
                     for p in this.every() {
                         let shown = shown.contains(&p);
@@ -227,6 +234,14 @@ impl Ferry {
                 .any(|f| retry_key(f.transport, &f.which, f.serial.as_deref()) == *k)
         });
         self.devices = devices;
+        // Devices connected since the last look start the rules for them.
+        for c in conns.iter().filter(|c| c.id != "pc") {
+            if !self.conns.iter().any(|o| o.id == c.id) {
+                if let Ok(dev) = self.st.source(Some(&c.id)) {
+                    crate::rules::device(dev, c.default_dir.clone(), cx);
+                }
+            }
+        }
         self.conns = conns;
         self.auto_connect(cx);
         self.note_known(cx);

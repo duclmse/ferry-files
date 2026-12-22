@@ -308,7 +308,11 @@ fn search(
 
 /// What fsd finds on the computer, a page at a time, as it answers only so many at once.
 #[cfg(feature = "fsd")]
-fn everywhere(query: &str, max: usize, stop: &AtomicBool) -> Result<(Vec<Entry>, bool), String> {
+pub(super) fn everywhere(
+    query: &str,
+    max: usize,
+    stop: &AtomicBool,
+) -> Result<(Vec<Entry>, bool), String> {
     const PAGE: usize = 1000;
     let (mut out, mut seen, mut offset) = (vec![], HashSet::new(), 0);
     loop {
@@ -333,7 +337,7 @@ fn everywhere(query: &str, max: usize, stop: &AtomicBool) -> Result<(Vec<Entry>,
 }
 
 #[cfg(not(feature = "fsd"))]
-fn everywhere(_: &str, _: usize, _: &AtomicBool) -> Result<(Vec<Entry>, bool), String> {
+pub(super) fn everywhere(_: &str, _: usize, _: &AtomicBool) -> Result<(Vec<Entry>, bool), String> {
     Err("This build of Ferry can't search the whole computer. Use ferry.find(folder, name).".into())
 }
 

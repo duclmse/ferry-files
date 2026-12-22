@@ -1193,6 +1193,7 @@ fn script_folders_open_as_submenus(cx: &mut gpui::TestAppContext) {
         about: String::new(),
         folder: folder.into(),
         root: "/scripts".into(),
+        ..Default::default()
     };
     cx.update(|cx| {
         cx.set_global(crate::theme::Theme::new(

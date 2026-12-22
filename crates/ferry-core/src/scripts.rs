@@ -25,7 +25,9 @@ mod db;
 mod epub;
 mod files;
 mod modules;
+pub mod rules;
 mod search;
+mod state;
 #[cfg(test)]
 mod tests;
 mod trial;
@@ -114,7 +116,7 @@ pub fn guide() -> Result<String, String> {
     Ok(crate::platform::app_path(&dir()?.join(GUIDE_NAME)))
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct ScriptInfo {
     /// The file's name without ".lua".
     pub name: String,
@@ -129,6 +131,12 @@ pub struct ScriptInfo {
     /// The scripts folder or place it was found in, as an app path: `require` looks for modules
     /// up to there.
     pub root: String,
+    /// What its `--@menu` lines say it's for: Run script offers it only for those (`fits`).
+    pub menu: Vec<String>,
+    /// Its `--@on` lines, as written: the rules it can be (`rules`).
+    pub on: Vec<String>,
+    /// Its `--@column` line's name: a column of the panes, filled in by its `column` function.
+    pub column: Option<String>,
 }
 
 impl ScriptInfo {
@@ -140,6 +148,66 @@ impl ScriptInfo {
             format!("{}/{}", self.folder, self.name)
         }
     }
+
+    /// Whether Run script offers it for `picked` (names, and whether each is a folder): always,
+    /// unless its `--@menu` lines name what it's for. `nothing` is for no pick, `folders` and
+    /// `files` for either kind, a pattern (`*.cbz`) for files by name; every item picked must
+    /// fit one of them.
+    pub fn fits(&self, picked: &[(String, bool)]) -> bool {
+        if self.menu.is_empty() {
+            return true;
+        }
+        if picked.is_empty() {
+            return self.menu.iter().any(|m| m == "nothing");
+        }
+        let globs: Vec<Vec<char>> = self
+            .menu
+            .iter()
+            .filter(|m| !matches!(m.as_str(), "nothing" | "folders" | "files"))
+            .map(|m| m.to_lowercase().chars().collect())
+            .collect();
+        picked.iter().all(|(name, dir)| {
+            let name: Vec<char> = name.to_lowercase().chars().collect();
+            if *dir {
+                self.menu.iter().any(|m| m == "folders")
+            } else {
+                self.menu.iter().any(|m| m == "files")
+                    || globs.iter().any(|g| crate::find::glob(g, &name))
+            }
+        })
+    }
+}
+
+/// What a script's header says of it: the `--@` lines of the comments it starts with.
+#[derive(Default, Debug, PartialEq)]
+struct Header {
+    menu: Vec<String>,
+    on: Vec<String>,
+    column: Option<String>,
+}
+
+fn header(src: &str) -> Header {
+    let mut h = Header::default();
+    for line in src.lines().map(str::trim) {
+        if line.is_empty() {
+            continue;
+        }
+        let Some(c) = line.strip_prefix("--") else {
+            break;
+        };
+        let Some(c) = c.trim().strip_prefix('@') else {
+            continue;
+        };
+        let (key, rest) = c.split_once(char::is_whitespace).unwrap_or((c, ""));
+        let rest = rest.trim();
+        match key {
+            "menu" => h.menu.extend(rules::words(rest)),
+            "on" if !rest.is_empty() => h.on.push(rest.to_string()),
+            "column" => h.column = rules::words(rest).into_iter().next(),
+            _ => {}
+        }
+    }
+    h
 }
 
 /// How many folders deep scripts are looked for in a scripts folder.
@@ -165,12 +233,16 @@ fn info(path: &std::path::Path, folder: &str, root: &std::path::Path) -> Option<
         return None;
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
+    let h = header(&text);
     Some(ScriptInfo {
         name: stem,
         path: crate::platform::app_path(path),
         about: about(&text),
         folder: folder.to_string(),
         root: crate::platform::app_path(root),
+        menu: h.menu,
+        on: h.on,
+        column: h.column,
     })
 }
 
@@ -273,6 +345,43 @@ pub struct ScriptReport {
     pub changed: u32,
     /// The lists it asked to show (`ferry.show`), each for a tab of its own.
     pub shows: Vec<Shown>,
+    /// What it asked to tell (`ferry.notify`).
+    pub notices: Vec<Notice>,
+    /// Its answer to the rule that ran it before a delete or on a name taken.
+    pub reply: Option<Reply>,
+}
+
+/// A note a script asked the app to tell, and the files it's about (to open from it).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    pub paths: Vec<String>,
+}
+
+/// What a script run by a rule answered.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// Don't delete (`ferry.refuse`), and why.
+    Refuse(String),
+    /// Give the file this name instead (`ferry.rename_to`).
+    RenameTo(String),
+}
+
+/// How a run differs from Run script's: what started it and where it keeps what it saves.
+#[derive(Default, Clone)]
+struct Extra {
+    /// The rule's event, `ferry.event`.
+    event: Option<rules::Event>,
+    /// For `column`: the items to call the script's `column` function on.
+    column: Option<Vec<Entry>>,
+}
+
+/// What a run told beside its output.
+#[derive(Default)]
+struct Said {
+    notices: Mutex<Vec<Notice>>,
+    reply: Mutex<Option<Reply>>,
+    column: Mutex<Vec<String>>,
 }
 
 /// What a script runs on.
@@ -396,9 +505,21 @@ pub fn run_file(
     STOP.store(false, Ordering::SeqCst);
     let root = root.map(crate::platform::native);
     let modules = modules::Modules::of(&path, root.as_deref());
-    let r = run(on, &name, &code, modules, &STOP, trial, tick, ask);
+    let saved = state::Saved::of(&path);
+    let r = run_ext(
+        on,
+        &name,
+        &code,
+        modules,
+        &STOP,
+        trial,
+        tick,
+        ask,
+        &Extra::default(),
+        &saved,
+    );
     RUNNING.store(false, Ordering::SeqCst);
-    Ok(r)
+    Ok(r.0)
 }
 
 /// Stops the script running, if any.
@@ -434,6 +555,7 @@ impl Out {
 
 /// Runs `code` with `ferry` set up for `on`, until it ends or `stop` is set; with `trial`,
 /// without changing anything. `tick` gets what it prints as it goes, every TICK.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn run(
     on: &On,
@@ -445,6 +567,30 @@ fn run(
     tick: &(dyn Fn(ScriptProgress) + Sync),
     ask: Asker,
 ) -> ScriptReport {
+    let none = state::Saved::none();
+    let extra = Extra::default();
+    run_ext(
+        on, name, code, modules, stop, trial, tick, ask, &extra, &none,
+    )
+    .0
+}
+
+/// `run`, for a rule's event or a column, keeping what it saves in `saved`; also what its
+/// `column` function gave.
+#[allow(clippy::too_many_arguments)]
+fn run_ext(
+    on: &On,
+    name: &str,
+    code: &str,
+    modules: Option<modules::Modules>,
+    stop: &'static AtomicBool,
+    trial: bool,
+    tick: &(dyn Fn(ScriptProgress) + Sync),
+    ask: Asker,
+    extra: &Extra,
+    saved: &state::Saved,
+) -> (ScriptReport, Vec<String>) {
+    let said = Arc::new(Said::default());
     let output = Arc::new(Out::default());
     let changed = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let shows = search::Shows::default();
@@ -467,19 +613,26 @@ fn run(
             }
         });
         let r = lua_run(
-            on, name, code, modules, stop, trial, &output, &changed, ask, &shows,
+            on, name, code, modules, stop, trial, &output, &changed, ask, &shows, extra, saved,
+            &said,
         );
         done.store(true, Ordering::Relaxed);
         r
     });
     let output = std::mem::take(&mut *output.lines.lock().unwrap_or_else(|e| e.into_inner()));
     let shows = std::mem::take(&mut *shows.lock().unwrap_or_else(|e| e.into_inner()));
-    ScriptReport {
+    let notices = std::mem::take(&mut *said.notices.lock().unwrap_or_else(|e| e.into_inner()));
+    let column = std::mem::take(&mut *said.column.lock().unwrap_or_else(|e| e.into_inner()));
+    let reply = said.reply.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let report = ScriptReport {
         output: output.into(),
         error: result.err().map(|e| plain_error(&e)),
         changed: changed.load(Ordering::Relaxed),
         shows,
-    }
+        notices,
+        reply,
+    };
+    (report, column)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -494,6 +647,9 @@ fn lua_run(
     changed: &Changed,
     ask: Asker,
     shows: &search::Shows,
+    extra: &Extra,
+    saved: &state::Saved,
+    said: &Arc<Said>,
 ) -> mlua::Result<()> {
     {
         let dev = &on.dev;
@@ -551,6 +707,8 @@ fn lua_run(
             zips.clone(),
             shows,
         )?;
+        state::add(&lua, &ferry, saved, trial, output)?;
+        rules::add(&lua, &ferry, extra.event.as_ref(), said, trial, output)?;
         let g = lua.globals();
         g.set("ferry", ferry)?;
         modules::install(&lua, modules)?;
@@ -563,7 +721,13 @@ fn lua_run(
             })?,
         )?;
         // "@": named as a file, so errors say "name.lua:3:".
-        let ran = lua.load(code).set_name(format!("@{name}.lua")).exec();
+        let mut ran = lua.load(code).set_name(format!("@{name}.lua")).exec();
+        if let (Ok(()), Some(items)) = (&ran, &extra.column) {
+            ran = rules::column_of(&lua, items, said);
+        }
+        if ran.is_ok() && !trial {
+            saved.save().map_err(mlua::Error::runtime)?;
+        }
         for line in epub::unsaved(&books)
             .into_iter()
             .chain(zipping::unclosed(&zips))

@@ -921,7 +921,10 @@ fn taken_names_are_listed_and_done_as_chosen() {
     choices.insert(s(&src.join("a.txt")), Choice::Replace);
     choices.insert(s(&src.join("b.txt")), Choice::KeepBoth);
     choices.insert(s(&src.join("c.txt")), Choice::Skip);
-    choices.insert(s(&src.join("book/d.txt")), Choice::KeepBoth);
+    choices.insert(
+        s(&src.join("book/d.txt")),
+        Choice::Named("d copy.txt".into()),
+    );
     let r = super::run_transfer_choosing(
         &mac,
         &mac,
@@ -950,7 +953,7 @@ fn taken_names_are_listed_and_done_as_chosen() {
         b"new c",
         "left where it was"
     );
-    assert_eq!(fs::read(dst.join("book/d (2).txt")).unwrap(), b"new d");
+    assert_eq!(fs::read(dst.join("book/d copy.txt")).unwrap(), b"new d");
     assert_eq!(fs::read(dst.join("fresh.txt")).unwrap(), b"fresh");
     assert!(!src.join("a.txt").exists() && !src.join("book").exists());
     assert!(r.made.contains(&s(&dst.join("b (2).txt"))));

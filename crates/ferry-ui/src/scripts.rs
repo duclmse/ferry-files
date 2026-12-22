@@ -29,6 +29,7 @@ pub fn found(cx: &gpui::App) -> &[ScriptInfo] {
 pub fn find_again(cx: &mut gpui::App) {
     let p = crate::settings::prefs_ref(cx);
     let (places, folder) = (p.script_places.clone(), p.script_folder.clone());
+    crate::rules::places_changed(places.clone(), folder.clone(), cx);
     cx.spawn(async move |cx| {
         let list = cx
             .background_executor()

@@ -160,6 +160,23 @@ pub fn scripts_dir() -> PathBuf {
         .join("scripts")
 }
 
+/// What scripts keep from run to run (`ferry.state`), and the rules (scripts run by themselves)
+/// with what they did: with the app's data, beside the scripts folder.
+pub fn rules_dir() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join("ferry-test-rules");
+    }
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ferry-files")
+        .join("rules")
+}
+
+/// Each script's `ferry.state`.
+pub fn script_state_dir() -> PathBuf {
+    rules_dir().join("state")
+}
+
 /// Where the settings, index and logs of the fsd service Ferry installs are: with the app's
 /// local data, since an index is big and made again from the files.
 pub fn fsd_dir() -> PathBuf {

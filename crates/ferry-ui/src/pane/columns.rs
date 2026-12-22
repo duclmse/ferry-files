@@ -5,6 +5,8 @@ use super::*;
 /// The list's columns besides Name, as the header's menu lists them.
 pub(super) const LIST_COLS: [(&str, &str); 3] =
     [("kind", "Kind"), ("date", "Modified"), ("size", "Size")];
+/// A script's column, after those (`ScriptCol`).
+pub(super) const SCRIPT_COL: &str = "script";
 /// A search's results' column before those: the folder each is in, under the folder searched.
 pub(super) const FOLDER_COL: &str = "folder";
 
@@ -345,3 +347,114 @@ pub(super) fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
 
 /// The sort chevron beside a header's name, and the gap before it (`header` in `view/bars.rs`).
 pub(in crate::pane) const SORT_MARK: f32 = 4. + 10.;
+
+/// The items a script's column is worked out for at once: those listed, up to this many.
+const SCRIPT_COL_ITEMS: usize = 2000;
+
+/// A script's column: its values by path, for the folder they were worked out in.
+pub(super) struct ScriptCol {
+    pub(super) path: String,
+    pub(super) root: String,
+    pub(super) name: String,
+    pub(super) values: std::collections::HashMap<String, String>,
+    /// Where it was worked out, and whether it's being worked out now.
+    for_dir: Option<String>,
+    busy: bool,
+    pub(super) error: Option<String>,
+}
+
+impl Pane {
+    /// Shows script `s`'s column (None: none).
+    pub(super) fn set_script_col(
+        &mut self,
+        s: Option<&ferry_core::scripts::ScriptInfo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.script_col = s.and_then(|s| {
+            s.column.as_ref().map(|name| ScriptCol {
+                path: s.path.clone(),
+                root: s.root.clone(),
+                name: name.clone(),
+                values: Default::default(),
+                for_dir: None,
+                busy: false,
+                error: None,
+            })
+        });
+        cx.notify();
+    }
+
+    /// The script column's value of the item at `path`.
+    pub(super) fn script_value(&self, path: &str) -> String {
+        self.script_col
+            .as_ref()
+            .and_then(|c| c.values.get(path).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Works the script's column out for the items listed, off the UI thread, when it hasn't
+    /// been for this folder, or items came that it has no value for.
+    pub(super) fn fill_script_col(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = &self.script_col else {
+            return;
+        };
+        if c.busy || c.error.is_some() || self.view == View::Columns {
+            return;
+        }
+        let same_dir = c.for_dir.as_deref() == Some(self.path.as_str());
+        let missing: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|e| !c.values.contains_key(&e.path))
+            .take(SCRIPT_COL_ITEMS)
+            .cloned()
+            .collect();
+        if same_dir && missing.is_empty() {
+            return;
+        }
+        let (script, root, dev, dir) = (
+            c.path.clone(),
+            c.root.clone(),
+            self.dev.clone(),
+            self.path.clone(),
+        );
+        if let Some(c) = &mut self.script_col {
+            c.busy = true;
+            if !same_dir {
+                c.values.clear();
+            }
+            c.for_dir = Some(dir.clone());
+        }
+        if missing.is_empty() {
+            if let Some(c) = &mut self.script_col {
+                c.busy = false;
+            }
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let paths: Vec<String> = missing.iter().map(|e| e.path.clone()).collect();
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    ferry_core::scripts::rules::column(&script, &root, dev, &dir, missing)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(c) = &mut this.script_col else {
+                    return;
+                };
+                c.busy = false;
+                match got {
+                    Ok(v) => c.values.extend(paths.into_iter().zip(v)),
+                    Err(e) => {
+                        c.error = Some(e.clone());
+                        let words = format!("{}'s column: {e}", c.name);
+                        this.tell(words, true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

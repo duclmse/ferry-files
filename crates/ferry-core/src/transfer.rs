@@ -268,7 +268,7 @@ pub fn run_transfer(
 }
 
 /// What's done with a file whose name is taken where it goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     /// The one coming goes over the one there, which is backed up first.
     Replace,
@@ -276,6 +276,9 @@ pub enum Choice {
     KeepBoth,
     /// It isn't copied or moved, and the one there stays.
     Skip,
+    /// Both stay: the one coming takes this name (a `conflict` rule's), or a free name beside
+    /// it when that's taken too.
+    Named(String),
 }
 
 /// The choice for each file whose name is taken, by the path it comes from. A file not in it is
@@ -432,6 +435,19 @@ pub fn run_transfer_choosing(
                 Some(Choice::KeepBoth) => {
                     let dir = device::dirname(&it.to);
                     let name = free_name(b, &dir, device::basename(&it.to))?;
+                    it.to = device::join(&dir, &name);
+                    if k == from {
+                        new.push(it.to.clone());
+                    }
+                }
+                Some(Choice::Named(n)) => {
+                    let dir = device::dirname(&it.to);
+                    let taken = b.stat(&device::join(&dir, n)).map_err(msg)?.is_some();
+                    let name = if taken {
+                        free_name(b, &dir, n)?
+                    } else {
+                        n.clone()
+                    };
                     it.to = device::join(&dir, &name);
                     if k == from {
                         new.push(it.to.clone());

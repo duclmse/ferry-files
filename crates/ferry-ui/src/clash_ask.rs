@@ -83,7 +83,7 @@ pub fn choose(i: Option<usize>, c: Choice, window: &mut Window, cx: &mut App) {
                     *x = c;
                 }
             }
-            None => s.chosen.iter_mut().for_each(|x| *x = c),
+            None => s.chosen.iter_mut().for_each(|x| *x = c.clone()),
         }
     }
     window.refresh();
@@ -112,7 +112,7 @@ pub fn answer(window: &mut Window, cx: &mut App) {
         .clashes
         .iter()
         .zip(&s.chosen)
-        .map(|(c, x)| (c.from.path.clone(), *x))
+        .map(|(c, x)| (c.from.path.clone(), x.clone()))
         .collect();
     let done = s.done.clone();
     close(window, cx);
@@ -167,7 +167,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
     let all = s
         .chosen
         .first()
-        .copied()
+        .cloned()
         .filter(|c| s.chosen.iter().all(|x| x == c));
     let rows = s
         .clashes
@@ -238,7 +238,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
                                 words,
                                 *on == x,
                                 t,
-                                move |_, window, cx| choose(Some(i), x, window, cx),
+                                move |_, window, cx| choose(Some(i), x.clone(), window, cx),
                             )
                         })),
                 )
@@ -287,9 +287,9 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
                                 word_toggle(
                                     SharedString::from(format!("clash-all-{words}")),
                                     words,
-                                    all == Some(x),
+                                    all.as_ref() == Some(&x),
                                     t,
-                                    move |_, window, cx| choose(None, x, window, cx),
+                                    move |_, window, cx| choose(None, x.clone(), window, cx),
                                 )
                             })),
                     )

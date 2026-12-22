@@ -524,6 +524,8 @@ impl Pane {
         self.work_then(
             format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
             move || {
+                let paths: Vec<String> = items.iter().map(|e| e.path.clone()).collect();
+                ferry_core::scripts::rules::before_delete(&dev, &paths)?;
                 let mut trashed = 0;
                 // What went to the Trash, for Undo to take back out.
                 let mut binned: Vec<String> = vec![];
@@ -764,6 +766,8 @@ impl Pane {
         self.work(
             format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
             move || {
+                let paths: Vec<String> = items.iter().map(|e| e.path.clone()).collect();
+                ferry_core::scripts::rules::before_delete(&dev, &paths)?;
                 for e in &items {
                     if m.stopped() {
                         let done = m.done();

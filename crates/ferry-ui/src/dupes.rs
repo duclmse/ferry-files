@@ -1963,6 +1963,23 @@ impl DupesView {
                     let mut undo: HashMap<String, Vec<(String, bool, Option<String>)>> =
                         HashMap::new();
                     let mut error = None;
+                    // The rules that run before a delete see each device's files at once.
+                    let mut by_src: Vec<(String, Vec<String>)> = vec![];
+                    for (at, path) in &picked {
+                        let src = &folders[*at].0;
+                        match by_src.iter_mut().find(|(s, _)| s == src) {
+                            Some((_, ps)) => ps.push(path.clone()),
+                            None => by_src.push((src.clone(), vec![path.clone()])),
+                        }
+                    }
+                    for (src, paths) in &by_src {
+                        let refused = st
+                            .source(Some(src))
+                            .and_then(|d| ferry_core::scripts::rules::before_delete(&d, paths));
+                        if let Err(e) = refused {
+                            return (gone, undo, Some(e));
+                        }
+                    }
                     for (at, path) in picked {
                         let src = &folders[at].0;
                         let done = st.source(Some(src)).and_then(|d| {

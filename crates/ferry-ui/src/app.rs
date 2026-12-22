@@ -932,6 +932,7 @@ impl Ferry {
             });
         })
         .detach();
+        crate::rules::start(this.st.pc.clone(), cx);
         this.keep_looking(cx);
         this.reconnect_wifi(cx);
         #[cfg(feature = "fsd")]

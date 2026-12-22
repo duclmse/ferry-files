@@ -366,6 +366,7 @@ impl Pane {
                         .into_any_element();
                 }
                 let text = match key {
+                    SCRIPT_COL => self.script_value(&e.path),
                     "kind" => folder::kind(e),
                     "date" => folder::date(e.mtime),
                     _ if e.dir => String::new(),

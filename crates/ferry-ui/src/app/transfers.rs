@@ -130,7 +130,26 @@ impl Ferry {
             let (a2, b2, paths2, to_dir2) = (a.clone(), b.clone(), paths.clone(), to_dir.clone());
             let checked = cx.background_executor().spawn(async move {
                 let stop = AtomicBool::new(false);
-                transfer::clashes(&a2, &b2, same, &paths2, &to_dir2, &stop)
+                let found =
+                    transfer::clashes(&a2, &b2, same, &paths2, &to_dir2, &stop).unwrap_or_default();
+                // A `conflict` rule names some of them; the rest are asked about.
+                let mut named = transfer::Choices::new();
+                let mut asked = vec![];
+                for c in found {
+                    let dir = dirname(&c.there.path);
+                    match ferry_core::scripts::rules::rename_for(
+                        &b2,
+                        &dir,
+                        &c.there.name,
+                        &c.from.path,
+                    ) {
+                        Some(n) => {
+                            named.insert(c.from.path.clone(), transfer::Choice::Named(n));
+                        }
+                        None => asked.push(c),
+                    }
+                }
+                (asked, named)
             });
             let go = Go {
                 src,
@@ -143,13 +162,13 @@ impl Ferry {
                 then_remove,
             };
             cx.spawn(async move |_, cx| {
-                let found = checked.await.unwrap_or_default();
+                let (found, named) = checked.await;
                 cx.update(|cx| {
                     if found.is_empty() {
                         let _ = me.update(cx, |this, cx| {
                             this.transfer_go(
                                 Go {
-                                    choices: Some(Default::default()),
+                                    choices: Some(named),
                                     ..go
                                 },
                                 to,
@@ -175,10 +194,11 @@ impl Ferry {
                         title,
                         verb,
                         found,
-                        move |choices, _, cx| {
+                        move |mut choices, _, cx| {
                             let Some(go) = go.borrow_mut().take() else {
                                 return;
                             };
+                            choices.extend(named.clone());
                             let to = to.clone();
                             let _ = me.update(cx, |this, cx| {
                                 this.transfer_go(
@@ -289,6 +309,9 @@ impl Ferry {
                 // Finished, stopped or failed: no longer kept for the next launch.
                 this.remember(cx);
                 if let Ok(r) = &done {
+                    if let Ok(dev) = this.st.source(Some(&to_src)) {
+                        crate::rules::copied(dev, to_dir.clone(), r.made.clone(), cx);
+                    }
                     let what = report_words(&done, moving).0;
                     if !moving && !r.made.is_empty() {
                         this.undos.push((

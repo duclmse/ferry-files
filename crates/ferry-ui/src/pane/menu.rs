@@ -430,7 +430,16 @@ impl Pane {
             self.script_open.borrow_mut().clear();
             return trigger.into_any_element();
         }
-        let all = crate::scripts::found(cx).to_vec();
+        // Scripts whose `--@menu` lines name what they're for show only for that.
+        let picked: Vec<(String, bool)> = match &at {
+            Some(dir) => vec![(ferry_core::device::basename(dir).to_string(), true)],
+            None => self.chosen().into_iter().map(|e| (e.name, e.dir)).collect(),
+        };
+        let all: Vec<_> = crate::scripts::found(cx)
+            .iter()
+            .filter(|s| s.fits(&picked))
+            .cloned()
+            .collect();
         // A folder no longer there (the scripts were found again) closes, with those in it.
         let open = {
             let mut open = self.script_open.borrow_mut();
