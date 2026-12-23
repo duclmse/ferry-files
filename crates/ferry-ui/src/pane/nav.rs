@@ -347,20 +347,27 @@ impl Pane {
 
     pub(super) fn select_only(&mut self, i: usize, cx: &mut Context<Self>) {
         self.selected = BTreeSet::from([i]);
-        self.cursor = Some(i);
+        (self.cursor, self.anchor) = (Some(i), Some(i));
         self.show_preview(cx);
         cx.notify();
     }
 
+    /// The items from the anchor to `i`, where the cursor goes; `i` alone, the anchor from now
+    /// on, when there's none.
+    fn range_to(&mut self, i: usize) -> std::ops::RangeInclusive<usize> {
+        let from = *self.anchor.get_or_insert(i);
+        self.cursor = Some(i);
+        from.min(i)..=from.max(i)
+    }
+
     /// Moves the cursor `by` items (a row of tiles for ↑ ↓ in thumbnails), picking it, or with
-    /// `extend` adding it to what's picked.
+    /// `extend` all from the anchor to it.
     fn step(&mut self, by: isize, extend: bool, cx: &mut Context<Self>) {
         let Some(i) = stepped(self.cursor, by, self.entries.len()) else {
             return;
         };
         if extend {
-            self.selected.insert(i);
-            self.cursor = Some(i);
+            self.selected = self.range_to(i).collect();
             self.show_preview(cx);
             cx.notify();
         } else {
@@ -424,12 +431,18 @@ impl Pane {
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         self.selected = (0..self.entries.len()).collect();
+        // ⇧↑ then takes the last away.
+        (self.anchor, self.cursor) = (
+            self.selected.first().copied(),
+            self.selected.last().copied(),
+        );
         self.show_preview(cx);
         cx.notify();
     }
 
-    /// A click on row `i`: selects it, adds or takes it away (⌘ or Ctrl), or selects up to it
-    /// (shift); a double click opens it.
+    /// A click on row `i`: selects it, adds or takes it away (⌘ or Ctrl), or selects from the
+    /// anchor to it (shift; with ⌘ or Ctrl too, adding those). A double click opens it, unless
+    /// one of those keys is held: then it's two clicks.
     pub(super) fn click_row(&mut self, i: usize, ev: &ClickEvent, cx: &mut Context<Self>) {
         cx.emit(PaneEvent::Activated);
         // The end of a rectangle drawn from this item's row: what it touched is selected.
@@ -437,22 +450,24 @@ impl Pane {
             return;
         }
         let m = ev.modifiers();
-        if ev.click_count() >= 2 {
+        if ev.click_count() >= 2 && !m.shift && !m.secondary(cx) {
             self.open_entry(i, cx);
             return;
         }
         if m.shift {
-            let from = self.cursor.unwrap_or(i);
-            let (a, b) = (from.min(i), from.max(i));
-            self.selected = (a..=b).collect();
+            let range = self.range_to(i);
+            if !m.secondary(cx) {
+                self.selected.clear();
+            }
+            self.selected.extend(range);
         } else if m.secondary(cx) {
             if !self.selected.remove(&i) {
                 self.selected.insert(i);
             }
-            self.cursor = Some(i);
+            (self.cursor, self.anchor) = (Some(i), Some(i));
         } else {
-            self.selected = BTreeSet::from([i]);
-            self.cursor = Some(i);
+            self.select_only(i, cx);
+            return;
         }
         self.show_preview(cx);
         cx.notify();
@@ -502,7 +517,7 @@ impl Pane {
                             offset + page.read
                         };
                         this.total = page.total;
-                        let chosen = this.chosen_set();
+                        let picked = this.picked();
                         // The server sends pages in order, each sorted in the background, so
                         // they follow on; only an odd one out sorts the whole list again.
                         let follows = match (this.all.last(), page.entries.first()) {
@@ -517,8 +532,7 @@ impl Pane {
                             folder::sort(&mut this.all, this.sort);
                         }
                         this.refilter();
-                        this.selected = folder::restore_selection(&this.entries, &chosen);
-                        this.cursor = this.selected.iter().next().copied();
+                        this.pick_again(picked);
                     }
                     Err(e) => this.notice = Some(Notice::Error(e)),
                 }
@@ -578,9 +592,7 @@ impl Pane {
         for es in self.kids.values_mut().flatten() {
             folder::sort(es, self.sort);
         }
-        if self.found.is_some() {
-            folder::sort(&mut self.entries, self.sort);
-        }
+        // What a search found is sorted as it's laid out, once what's picked is known by path.
         self.rearrange();
         cx.notify();
     }

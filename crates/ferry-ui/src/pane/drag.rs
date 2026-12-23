@@ -5,20 +5,13 @@ use super::*;
 impl Pane {
     /// What dragging item `i` takes: the items picked, when it's one of them, else it alone.
     pub(super) fn dragged(&self, i: usize) -> Dragged {
-        let paths = if self.selected.contains(&i) {
-            self.chosen_paths()
+        let items = if self.selected.contains(&i) {
+            self.chosen_whole()
         } else {
-            self.entries
-                .get(i)
-                .map(|e| vec![e.path.clone()])
-                .unwrap_or_default()
+            self.entries.get(i).cloned().into_iter().collect()
         };
-        let folders = if self.selected.contains(&i) {
-            let chosen = self.chosen();
-            !chosen.is_empty() && chosen.iter().all(|e| e.dir)
-        } else {
-            self.entries.get(i).is_some_and(|e| e.dir)
-        };
+        let folders = !items.is_empty() && items.iter().all(|e| e.dir);
+        let paths = items.into_iter().map(|e| e.path).collect();
         Dragged {
             src: self.src.clone(),
             paths,

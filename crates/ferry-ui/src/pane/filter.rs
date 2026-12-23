@@ -210,7 +210,7 @@ impl Pane {
         // Rows too, or the list would index past a shorter result.
         self.found_all = found;
         self.place_found();
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         self.say_found();
     }
@@ -260,15 +260,7 @@ impl Pane {
                 match got {
                     Ok(((more, next), took)) => {
                         this.found_took = this.found_took.map(|t| t + took);
-                        // Seen already when the index changed between the pages.
-                        let had: std::collections::HashSet<String> =
-                            this.found_all.iter().map(|e| e.path.clone()).collect();
-                        this.found_all
-                            .extend(more.into_iter().filter(|e| !had.contains(&e.path)));
-                        this.found_next = next;
-                        this.found = Some((q, next.is_none()));
-                        this.place_found();
-                        this.say_found();
+                        this.put_more_found(q, more, next);
                     }
                     Err(e) => this.notice = Some(Notice::Error(format!("Couldn't load more: {e}"))),
                 }
@@ -276,6 +268,20 @@ impl Pane {
             });
         })
         .detach();
+    }
+
+    /// The next page of the results for `q`, sorted in among those listed: the same files stay
+    /// picked.
+    pub(super) fn put_more_found(&mut self, q: String, more: Vec<Entry>, next: Option<u32>) {
+        // Seen already when the index changed between the pages.
+        let had: std::collections::HashSet<String> =
+            self.found_all.iter().map(|e| e.path.clone()).collect();
+        self.found_all
+            .extend(more.into_iter().filter(|e| !had.contains(&e.path)));
+        self.found_next = next;
+        self.found = Some((q, next.is_none()));
+        self.rearrange();
+        self.say_found();
     }
 
     /// Under a Search tab's results while fsd has more: Load more, the list's width.
@@ -323,7 +329,7 @@ impl Pane {
         });
         self.found_all = list.entries;
         self.place_found();
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         cx.emit(PaneEvent::Moved);
         cx.notify();
@@ -475,11 +481,7 @@ impl Pane {
     /// Lays the items out again (a folder opened or closed, grouped, sorted), keeping the same
     /// ones picked where they still are.
     pub(super) fn rearrange(&mut self) {
-        let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
-        let at = self
-            .cursor
-            .and_then(|i| self.entries.get(i))
-            .map(|e| e.path.clone());
+        let picked = self.picked();
         // From what the search found, not the rows shown: in the tree those have the open
         // folders' items among them.
         if self.found.is_some() {
@@ -487,19 +489,7 @@ impl Pane {
         } else {
             self.refilter();
         }
-        let index: HashMap<&str, usize> = self
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (e.path.as_str(), i))
-            .collect();
-        self.selected = chosen
-            .iter()
-            .filter_map(|p| index.get(p.as_str()).copied())
-            .collect();
-        self.cursor = at
-            .and_then(|p| index.get(p.as_str()).copied())
-            .or_else(|| self.selected.iter().next().copied());
+        self.pick_again(picked);
     }
 
     /// Shows the list as a tree, or not.
@@ -717,7 +707,7 @@ impl Pane {
     /// Shows what the filter box's text matches in the folder, from the top.
     pub(super) fn apply_filter(&mut self, cx: &mut Context<Self>) {
         self.filter_results_or_folder();
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.show_preview(cx);
@@ -745,7 +735,7 @@ impl Pane {
         self.filter_text.clear();
         self.bad_filter = None;
         self.filter_results_or_folder();
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         cx.notify();
     }
@@ -857,7 +847,7 @@ impl Pane {
                         this.found = Some((text, complete));
                         this.found_all = entries;
                         this.place_found();
-                        this.selected.clear();
+                        this.pick_none();
                         this.cursor = None;
                         this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                     }
@@ -1178,7 +1168,7 @@ impl Pane {
         } else {
             self.refilter();
         }
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         cx.notify();
     }

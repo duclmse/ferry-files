@@ -79,12 +79,10 @@ impl Pane {
         cx.emit(PaneEvent::Activated);
         if let Some(i) = i {
             if !self.selected.contains(&i) {
-                self.selected = BTreeSet::from([i]);
-                self.cursor = Some(i);
-                self.show_preview(cx);
+                self.select_only(i, cx);
             }
         } else {
-            self.selected.clear();
+            self.pick_none();
             self.show_preview(cx);
         }
         self.open_menu(ev.position, i.is_some(), cx);
@@ -117,7 +115,7 @@ impl Pane {
     ) {
         cx.emit(PaneEvent::Activated);
         if dir == self.path {
-            self.selected.clear();
+            self.pick_none();
             self.show_preview(cx);
             self.open_menu(at, false, cx);
             return;

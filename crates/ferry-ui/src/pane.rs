@@ -354,6 +354,13 @@ type SubRoom = Rc<std::cell::RefCell<HashMap<&'static str, (gpui::Bounds<Pixels>
 type FolderRoom = Rc<std::cell::RefCell<HashMap<usize, (gpui::Bounds<Pixels>, Pixels)>>>;
 type FolderAt = Rc<std::cell::RefCell<HashMap<usize, gpui::Bounds<Pixels>>>>;
 
+/// What's picked in a pane, by path (`Pane::picked`).
+struct Picked {
+    chosen: std::collections::HashSet<String>,
+    cursor: Option<String>,
+    anchor: Option<String>,
+}
+
 pub struct Pane {
     /// The column heading or folder link under the pointer, drawn brighter.
     pub(crate) hot: crate::widgets::Hot,
@@ -521,8 +528,11 @@ pub struct Pane {
     /// What's been typed to go to a name, and when the last key was: a pause starts again.
     typed: String,
     typed_at: Option<std::time::Instant>,
-    /// Where the keyboard's selection is, and where a shift-click extends from.
+    /// Where the keyboard's selection is: the item last clicked or stepped to.
     cursor: Option<usize>,
+    /// Where a shift-click or ⇧ with an arrow selects from, up to the cursor: the item last
+    /// picked without shift.
+    anchor: Option<usize>,
     loading: bool,
     /// The thumbnails were let go for another folder that isn't listed yet: the old tiles still
     /// shown ask for none, as they'd be for the folder before.
@@ -770,6 +780,7 @@ impl Pane {
             typed: String::new(),
             typed_at: None,
             cursor: None,
+            anchor: None,
             loading: false,
             thumbs_hold: false,
             tiles_seen: None,
@@ -1096,6 +1107,41 @@ impl Pane {
             .collect()
     }
 
+    /// The items picked, without those in a folder (or archive) that is picked too, as they go
+    /// with it: what's deleted, copied, moved or archived. An open folder of the tree and its
+    /// items are picked together by a shift-click.
+    fn chosen_whole(&self) -> Vec<Entry> {
+        folder::outermost(self.chosen())
+    }
+
+    /// Nothing picked any more, and nowhere for a shift-click to select from.
+    fn pick_none(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+    }
+
+    /// What's picked, by path, to pick again (`pick_again`) once the list is laid out anew.
+    fn picked(&self) -> Picked {
+        let path = |i: Option<usize>| i.and_then(|i| self.entries.get(i)).map(|e| e.path.clone());
+        Picked {
+            chosen: self.chosen_set(),
+            cursor: path(self.cursor),
+            anchor: path(self.anchor),
+        }
+    }
+
+    /// Picks the items `p` names, where they still are; for a cursor or an anchor that's gone,
+    /// the first of them.
+    fn pick_again(&mut self, p: Picked) {
+        self.selected = folder::restore_selection(&self.entries, &p.chosen);
+        let first = self.selected.first().copied();
+        let at = |path: Option<String>| {
+            path.and_then(|p| self.entries.iter().position(|e| e.path == p))
+                .or(first)
+        };
+        (self.cursor, self.anchor) = (at(p.cursor), at(p.anchor));
+    }
+
     /// How many items are picked, and the bytes of the files among them, counted in place.
     fn chosen_totals(&self) -> (usize, u64) {
         self.selected
@@ -1375,7 +1421,7 @@ impl Render for Pane {
         if let Some(act) = self.act_now.take() {
             match act {
                 FolderAct::FolderMenu(at) => {
-                    self.selected.clear();
+                    self.pick_none();
                     self.open_menu(at, false, cx)
                 }
                 _ if self.selected.len() != 1 => {}

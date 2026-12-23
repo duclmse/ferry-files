@@ -1466,7 +1466,215 @@ fn shift_click_in_a_left_column_picks_from_the_folder_on_the_way(cx: &mut gpui::
             .map(|&i| p.entries[i].name.as_str())
             .collect();
         assert_eq!(names, ["b", "c", "d"]);
-        assert_eq!(p.cursor.map(|i| p.entries[i].name.as_str()), Some("b"));
+        // The next shift-click selects from b, and the arrows go on from d.
+        assert_eq!(p.anchor.map(|i| p.entries[i].name.as_str()), Some("b"));
+        assert_eq!(p.cursor.map(|i| p.entries[i].name.as_str()), Some("d"));
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A pane listing a scratch folder: the folder "a" with x.txt and y.txt in it, and the files
+/// b.txt to g.txt. The folder goes when the `Scratch` does.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn picking<'a>(
+    name: &str,
+    cx: &'a mut gpui::TestAppContext,
+) -> (
+    Scratch,
+    gpui::Entity<super::Pane>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let dir = std::env::temp_dir().join(format!("ferry-pick-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    for f in ["a/x", "a/y", "b", "c", "d", "e", "f", "g"] {
+        std::fs::write(dir.join(format!("{f}.txt")), f).unwrap();
+    }
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), top, cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert_eq!(p.entries.len(), 7));
+    (Scratch(dir), pane, cx)
+}
+
+/// A click on row `i`, the `count`th in a row, with the keys `m` held.
+fn click(
+    pane: &gpui::Entity<super::Pane>,
+    i: usize,
+    count: usize,
+    m: gpui::Modifiers,
+    cx: &mut gpui::VisualTestContext,
+) {
+    let ev = gpui::ClickEvent::Mouse(gpui::MouseClickEvent {
+        down: gpui::MouseDownEvent {
+            modifiers: m,
+            click_count: count,
+            ..Default::default()
+        },
+        up: gpui::MouseUpEvent {
+            modifiers: m,
+            click_count: count,
+            ..Default::default()
+        },
+    });
+    pane.update(cx, |p, cx| p.click_row(i, &ev, cx));
+}
+
+fn picked_rows(pane: &gpui::Entity<super::Pane>, cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+    pane.read_with(cx, |p, _| p.selected.iter().copied().collect())
+}
+
+/// Shift with the arrows and shift-click share the start of the range, which grows and shrinks.
+#[gpui::test]
+fn a_range_keeps_its_start(cx: &mut gpui::TestAppContext) {
+    use super::{ExtendNext, ExtendPrev};
+    let none = gpui::Modifiers::none();
+    let shift = gpui::Modifiers::shift();
+    let (_dir, pane, cx) = picking("start", cx);
+    let down = |cx: &mut gpui::VisualTestContext| {
+        pane.update_in(cx, |p, w, cx| p.extend_next(&ExtendNext, w, cx))
+    };
+    let up = |cx: &mut gpui::VisualTestContext| {
+        pane.update_in(cx, |p, w, cx| p.extend_prev(&ExtendPrev, w, cx))
+    };
+    click(&pane, 2, 1, none, cx);
+    down(cx);
+    down(cx);
+    assert_eq!(picked_rows(&pane, cx), [2, 3, 4]);
+    up(cx);
+    assert_eq!(picked_rows(&pane, cx), [2, 3], "it shrinks");
+    up(cx);
+    up(cx);
+    assert_eq!(picked_rows(&pane, cx), [1, 2], "past the start");
+    // A shift-click after the arrows is from the first row still, and the arrows go on from it.
+    click(&pane, 5, 1, shift, cx);
+    assert_eq!(picked_rows(&pane, cx), [2, 3, 4, 5]);
+    down(cx);
+    assert_eq!(picked_rows(&pane, cx), [2, 3, 4, 5, 6]);
+    // Everything picked: shift with an arrow keeps it, less the last going back.
+    pane.update_in(cx, |p, w, cx| p.select_all(&super::SelectAll, w, cx));
+    down(cx);
+    assert_eq!(picked_rows(&pane, cx).len(), 7);
+    up(cx);
+    assert_eq!(picked_rows(&pane, cx), [0, 1, 2, 3, 4, 5]);
+    // Nothing picked: a shift-click has nowhere to start from.
+    pane.update_in(cx, |p, w, cx| {
+        p.clear_selection(&super::ClearSelection, w, cx)
+    });
+    click(&pane, 3, 1, shift, cx);
+    assert_eq!(picked_rows(&pane, cx), [3]);
+}
+
+/// Listed again, with a file more above it, the range goes on from where it began.
+#[gpui::test]
+fn a_range_keeps_its_start_when_listed_again(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("again", cx);
+    click(&pane, 4, 1, gpui::Modifiers::none(), cx);
+    click(&pane, 2, 1, gpui::Modifiers::shift(), cx);
+    std::fs::write(dir.0.join("aa.txt"), "new").unwrap();
+    pane.update(cx, |p, cx| p.load(cx));
+    cx.run_until_parked();
+    assert_eq!(picked_rows(&pane, cx), [3, 4, 5]);
+    click(&pane, 7, 1, gpui::Modifiers::shift(), cx);
+    assert_eq!(picked_rows(&pane, cx), [5, 6, 7]);
+}
+
+/// With ⌘ (Ctrl) a shift-click adds its range, and with either key two quick clicks aren't a
+/// double click.
+#[gpui::test]
+fn keys_held_with_a_click(cx: &mut gpui::TestAppContext) {
+    let none = gpui::Modifiers::none();
+    let add = cx.update(|cx| gpui::Modifiers::secondary_key(cx));
+    let shift = gpui::Modifiers::shift();
+    let (_dir, pane, cx) = picking("keys", cx);
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    click(&pane, 1, 1, none, cx);
+    click(&pane, 4, 1, add, cx);
+    click(&pane, 6, 1, add | shift, cx);
+    assert_eq!(picked_rows(&pane, cx), [1, 4, 5, 6]);
+    // Row 0 is a folder: opened, the pane would go there.
+    click(&pane, 0, 1, add, cx);
+    click(&pane, 0, 2, add, cx);
+    assert_eq!(picked_rows(&pane, cx), [1, 4, 5, 6], "on, then off");
+    click(&pane, 0, 2, shift, cx);
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert_eq!(p.path, top));
+    click(&pane, 0, 2, none, cx);
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert_eq!(p.path, format!("{top}/a")));
+}
+
+/// More results, or another order, move the rows of a Search tab: the same files stay picked.
+#[gpui::test]
+fn found_files_stay_picked_as_rows_move(cx: &mut gpui::TestAppContext) {
+    let (_dir, pane, cx) = picking("found", cx);
+    let entry = |name: &str| ferry_core::device::Entry {
+        name: name.into(),
+        path: format!("/found/{name}"),
+        ..Default::default()
+    };
+    pane.update(cx, |p, _| {
+        let found = ["m.txt", "n.txt", "o.txt"].map(entry).to_vec();
+        p.put_found("txt".into(), found, Some(3), None);
+    });
+    click(&pane, 0, 1, gpui::Modifiers::none(), cx);
+    click(&pane, 1, 1, gpui::Modifiers::shift(), cx);
+    let paths = ["/found/m.txt", "/found/n.txt"];
+    pane.update(cx, |p, cx| {
+        assert_eq!(p.chosen_paths(), paths);
+        p.put_more_found("txt".into(), ["a.txt", "b.txt"].map(entry).to_vec(), None);
+        assert_eq!(p.entries[0].name, "a.txt", "sorted in above");
+        assert_eq!(p.chosen_paths(), paths);
+        p.sort_by(super::SortKey::Name, cx);
+        assert_eq!(p.entries[0].name, "o.txt", "the other way round");
+        let mut now = p.chosen_paths();
+        now.sort();
+        assert_eq!(now, paths);
+    });
+}
+
+/// A range over an open folder of the tree takes the folder whole, so deleting it doesn't stop
+/// at the files that went with it, and a copy has them once.
+#[gpui::test]
+fn a_range_in_the_tree_takes_an_open_folder_whole(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("tree", cx);
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    pane.update(cx, |p, cx| {
+        p.set_tree(true, cx);
+        p.toggle_kids(format!("{top}/a"), cx);
+    });
+    cx.run_until_parked();
+    click(&pane, 0, 1, gpui::Modifiers::none(), cx);
+    click(&pane, 3, 1, gpui::Modifiers::shift(), cx);
+    let whole = [format!("{top}/a"), format!("{top}/b.txt")];
+    pane.update(cx, |p, cx| {
+        assert_eq!(p.chosen().len(), 4, "a, x, y and b are marked");
+        assert_eq!(p.paths(), whole);
+        assert_eq!(p.dragged(1).paths, whole);
+        let items = p.chosen_whole();
+        p.delete_forever_now(items, cx);
+    });
+    cx.run_until_parked();
+    assert!(!dir.0.join("a").exists() && !dir.0.join("b.txt").exists());
+    assert!(dir.0.join("c.txt").exists());
 }

@@ -143,17 +143,21 @@ impl Pane {
                 }
                 let pending = this.pending_select.is_some();
                 let also = std::mem::take(&mut this.pending_also);
-                let anchor = this.pending_select.clone();
-                let chosen: std::collections::HashSet<String> = match this.pending_select.take() {
+                let picked = match this.pending_select.take() {
                     Some(p) => {
                         this.act_now = this.pending_act.take();
-                        std::iter::once(p).chain(also).collect()
+                        // The last of a range is the one clicked.
+                        Picked {
+                            cursor: also.last().or(Some(&p)).cloned(),
+                            anchor: Some(p.clone()),
+                            chosen: std::iter::once(p).chain(also).collect(),
+                        }
                     }
                     None => {
                         if matches!(this.pending_act, Some(FolderAct::FolderMenu(_))) {
                             this.act_now = this.pending_act.take();
                         }
-                        this.chosen_set()
+                        this.picked()
                     }
                 };
                 let listed_of = (this.src.clone(), this.path.clone());
@@ -215,18 +219,14 @@ impl Pane {
                     }
                 }
                 // What was selected stays selected, where it still is.
-                this.selected = folder::restore_selection(&this.entries, &chosen);
-                this.cursor = anchor
-                    .and_then(|a| this.entries.iter().position(|e| e.path == a))
-                    .filter(|i| this.selected.contains(i))
-                    .or_else(|| this.selected.iter().next().copied());
+                this.pick_again(picked);
                 // A menu on what was picked closes once that's gone.
                 if this.menu.is_some_and(|m| m.1) && this.selected.is_empty() {
                     this.menu = None;
                 }
                 // Listed again with nothing picked, the same folder (a change followed, or a
                 // refresh): the list stays where it is. Another folder starts at the top.
-                match this.cursor {
+                match this.cursor.filter(|_| !this.selected.is_empty()) {
                     Some(i) if !same_folder || pending => this.scroll_to(i, ScrollStrategy::Center),
                     Some(_) => {}
                     None if !same_folder => this.scroll.scroll_to_item(0, ScrollStrategy::Top),

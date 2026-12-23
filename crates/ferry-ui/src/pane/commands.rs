@@ -104,7 +104,7 @@ impl Pane {
                     Err(e) => Some(Notice::Error(e)),
                 };
                 if let Some(p) = select.filter(|_| worked) {
-                    this.selected.clear();
+                    this.pick_none();
                     this.pending_select = Some(p);
                 }
                 after(this, worked, cx);
@@ -351,7 +351,7 @@ impl Pane {
                                 folder: false,
                             };
                             cx.emit(PaneEvent::Did(format!("New file {name}"), u));
-                            this.selected.clear();
+                            this.pick_none();
                             this.pending_select = Some(at.clone());
                             this.changed(cx);
                             this.open_editor(at, cx);
@@ -465,7 +465,7 @@ impl Pane {
     }
 
     pub(super) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        let items = self.chosen();
+        let items = self.chosen_whole();
         if items.is_empty() {
             return;
         }
@@ -629,7 +629,7 @@ impl Pane {
     }
 
     pub(super) fn paths(&self) -> Vec<String> {
-        self.chosen().into_iter().map(|e| e.path).collect()
+        self.chosen_whole().into_iter().map(|e| e.path).collect()
     }
 
     /// What Copy takes: the item picked in an archive's columns, else the items picked.
@@ -724,7 +724,7 @@ impl Pane {
             );
             return;
         }
-        let items = self.chosen();
+        let items = self.chosen_whole();
         if items.is_empty() {
             return;
         }
@@ -947,7 +947,7 @@ impl Pane {
             return;
         }
         if !self.selected.is_empty() {
-            self.selected.clear();
+            self.pick_none();
             self.show_preview(cx);
             cx.notify();
         } else if self.preview_on {

@@ -246,7 +246,7 @@ impl Pane {
     /// Whether Archive is offered: for one folder, or several items of a folder. Not for
     /// several a search found, which can be from anywhere, nor in an archive.
     pub(super) fn can_archive(&self) -> bool {
-        let picked = self.chosen();
+        let picked = self.chosen_whole();
         let fits = match picked.as_slice() {
             [] => false,
             [e] => e.dir,
@@ -270,7 +270,7 @@ impl Pane {
         if !self.can_archive() {
             return;
         }
-        let picked = self.chosen();
+        let picked = self.chosen_whole();
         let what = match picked.as_slice() {
             [e] => e.name.clone(),
             many => format!("{} items", many.len()),

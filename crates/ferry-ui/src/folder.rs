@@ -119,6 +119,20 @@ pub fn restore_selection(
         .collect()
 }
 
+/// `es` without the items in a folder, or an open archive, that is among them too.
+pub fn outermost(es: Vec<Entry>) -> Vec<Entry> {
+    let folders: std::collections::HashSet<String> = es.iter().filter_map(opens_as).collect();
+    let inside = |path: &str| {
+        path.match_indices('/')
+            .any(|(k, _)| folders.contains(&path[..k]))
+    };
+    let keep: Vec<bool> = es.iter().map(|e| !inside(&e.path)).collect();
+    es.into_iter()
+        .zip(keep)
+        .filter_map(|(e, keep)| keep.then_some(e))
+        .collect()
+}
+
 /// What one file is compared by, worked out once: sorting compares each file many times, and
 /// lowercasing the name or writing out the kind each time was most of its cost.
 struct SortKeyed {
@@ -493,6 +507,27 @@ mod tests {
 
     fn names(es: &[Entry]) -> Vec<&str> {
         es.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn what_is_in_a_picked_folder_or_archive_goes_with_it() {
+        let at = |path: &str, dir: bool| Entry {
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+            dir,
+            ..file("", 0, 0)
+        };
+        let es = vec![
+            at("/a", true),
+            at("/a/b", true),
+            at("/a/b/c.txt", false),
+            at("/ab/c.txt", false),
+            at("/z.zip", false),
+            at("/z.zip!/d.txt", false),
+            at("/y.zip!/d.txt", false),
+        ];
+        let left: Vec<String> = outermost(es).into_iter().map(|e| e.path).collect();
+        assert_eq!(left, ["/a", "/ab/c.txt", "/z.zip", "/y.zip!/d.txt"]);
     }
 
     #[test]

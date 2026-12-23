@@ -18,7 +18,7 @@ impl Pane {
         }
         self.refilter();
         // The rows may be others now (differences only, other marks): the picked ones are stale.
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         cx.notify();
     }
@@ -52,7 +52,7 @@ impl Pane {
     pub fn set_diff_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.diff_only = on;
         self.refilter();
-        self.selected.clear();
+        self.pick_none();
         self.cursor = None;
         cx.notify();
     }

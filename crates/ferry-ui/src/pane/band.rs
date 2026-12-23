@@ -134,7 +134,11 @@ impl Pane {
         } else {
             hit.iter().copied().collect()
         };
-        self.cursor = hit.first().copied().or(self.cursor);
+        if let (Some(&a), Some(&b)) = (hit.first(), hit.last()) {
+            (self.anchor, self.cursor) = (Some(a), Some(b));
+        } else if self.selected.is_empty() {
+            self.anchor = None;
+        }
         self.band = Some(Band { from, to, base });
         cx.notify();
     }
@@ -151,7 +155,7 @@ impl Pane {
             return;
         };
         if !mods.shift && !mods.secondary(cx) && self.bands() && self.on_nothing(at) {
-            self.selected.clear();
+            self.pick_none();
             self.show_preview(cx);
             cx.notify();
         }
