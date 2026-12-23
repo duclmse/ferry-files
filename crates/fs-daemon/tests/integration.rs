@@ -407,7 +407,7 @@ async fn test_full_crawl_and_search() {
     let resp = daemon.search("dm:today").await;
     assert!(resp.total >= 10, "dm:today should return all files");
 
-    // ── query: size:tiny → all 10 files are < 10 KB ──────────────────────
+    // ── query: size:tiny → all 10 files are < 100 KB ─────────────────────
     let resp = daemon.search("size:tiny").await;
     assert!(resp.total >= 10);
 }

@@ -64,15 +64,16 @@ export function sortedItems(items, sort = "name", asc = true) {
 // fsd's words for sizes and dates (`size:large`, `dm:today`), with the same bounds as fsd's.
 
 const KB = 1024,
-  MB = 1024 * KB;
+  MB = 1024 * KB,
+  GB = 1024 * MB;
 export const SIZE_RANGES = {
   empty: [0, 0],
-  tiny: [1, 10 * KB],
-  small: [10 * KB + 1, 100 * KB],
-  medium: [100 * KB + 1, MB],
-  large: [MB + 1, 16 * MB],
-  huge: [16 * MB + 1, 128 * MB],
-  gigantic: [128 * MB + 1, Infinity],
+  tiny: [1, 100 * KB],
+  small: [100 * KB + 1, MB],
+  medium: [MB + 1, 100 * MB],
+  large: [100 * MB + 1, GB],
+  huge: [GB + 1, 10 * GB],
+  gigantic: [10 * GB + 1, Infinity],
 };
 
 export const DATE_WORDS = ["today", "yesterday", "thisweek", "lastweek", "thismonth", "lastmonth", "thisyear", "lastyear"];

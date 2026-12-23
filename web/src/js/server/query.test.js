@@ -51,7 +51,7 @@ describe("size and date", () => {
     expect(nextMon - mon).toBe(7 * 864e5);
     const at = (d) => d.getTime() * 100000;
     const file = { type: "file", size: 2 * 1024 * 1024, date_modified: at(new Date(2026, 11, 11, 9)) };
-    expect(ofSizeAndDate(file, { size: "large", date: "today" }, now)).toBe(true);
+    expect(ofSizeAndDate(file, { size: "medium", date: "today" }, now)).toBe(true);
     expect(ofSizeAndDate(file, { size: "small" }, now)).toBe(false);
     expect(ofSizeAndDate(file, { date: "yesterday" }, now)).toBe(false);
     expect(ofSizeAndDate({ type: "folder", date_modified: file.date_modified }, { size: "tiny" }, now)).toBe(false);

@@ -23,12 +23,12 @@ type Values = &'static [(&'static str, &'static str)];
 
 const SIZES: Values = &[
     ("empty", "0 bytes"),
-    ("tiny", "up to 10 KB"),
-    ("small", "10 to 100 KB"),
-    ("medium", "100 KB to 1 MB"),
-    ("large", "1 to 16 MB"),
-    ("huge", "16 to 128 MB"),
-    ("gigantic", "over 128 MB"),
+    ("tiny", "up to 100 KB"),
+    ("small", "100 KB to 1 MB"),
+    ("medium", "1 to 100 MB"),
+    ("large", "100 MB to 1 GB"),
+    ("huge", "1 to 10 GB"),
+    ("gigantic", "over 10 GB"),
 ];
 
 const DATES: Values = &[

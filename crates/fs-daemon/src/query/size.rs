@@ -1,16 +1,20 @@
 use super::ast::RangeExpr;
 use crate::error::{AppError, Result};
 
+const KB: u64 = 1024;
+const MB: u64 = 1024 * KB;
+const GB: u64 = 1024 * MB;
+
 pub fn parse_size_value(s: &str) -> Result<RangeExpr<u64>> {
     let s = s.trim();
     match s.to_ascii_lowercase().as_str() {
         "empty" => return Ok(RangeExpr::Eq(0)),
-        "tiny" => return Ok(RangeExpr::Between(1, 10 * 1024)),
-        "small" => return Ok(RangeExpr::Between(10 * 1024 + 1, 100 * 1024)),
-        "medium" => return Ok(RangeExpr::Between(100 * 1024 + 1, 1024 * 1024)),
-        "large" => return Ok(RangeExpr::Between(1024 * 1024 + 1, 16 * 1024 * 1024)),
-        "huge" => return Ok(RangeExpr::Between(16 * 1024 * 1024 + 1, 128 * 1024 * 1024)),
-        "gigantic" => return Ok(RangeExpr::Gte(128 * 1024 * 1024 + 1)),
+        "tiny" => return Ok(RangeExpr::Between(1, 100 * KB)),
+        "small" => return Ok(RangeExpr::Between(100 * KB + 1, MB)),
+        "medium" => return Ok(RangeExpr::Between(MB + 1, 100 * MB)),
+        "large" => return Ok(RangeExpr::Between(100 * MB + 1, GB)),
+        "huge" => return Ok(RangeExpr::Between(GB + 1, 10 * GB)),
+        "gigantic" => return Ok(RangeExpr::Gte(10 * GB + 1)),
         _ => {}
     }
     // Range: 1mb..10mb or 1mb-10mb
@@ -74,9 +78,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn named_large() {
-        let r = parse_size_value("large").unwrap();
-        assert!(matches!(r, RangeExpr::Between(lo, hi) if lo == 1024*1024+1 && hi == 16*1024*1024));
+    fn named_sizes_follow_one_another() {
+        let mut next = 1;
+        for (name, most) in [
+            ("tiny", 100 * KB),
+            ("small", MB),
+            ("medium", 100 * MB),
+            ("large", GB),
+            ("huge", 10 * GB),
+        ] {
+            let r = parse_size_value(name).unwrap();
+            assert!(
+                matches!(r, RangeExpr::Between(lo, hi) if lo == next && hi == most),
+                "{name}: {r:?}"
+            );
+            next = most + 1;
+        }
+        let r = parse_size_value("gigantic").unwrap();
+        assert!(matches!(r, RangeExpr::Gte(v) if v == next));
+        assert!(matches!(
+            parse_size_value("empty").unwrap(),
+            RangeExpr::Eq(0)
+        ));
     }
 
     #[test]
@@ -90,11 +113,5 @@ mod tests {
         let r = parse_size_value("2mb..10mb").unwrap();
         assert!(matches!(r, RangeExpr::Between(lo, hi)
             if lo == 2*1024*1024 && hi == 10*1024*1024));
-    }
-
-    #[test]
-    fn gigantic_lower_bound() {
-        let r = parse_size_value("gigantic").unwrap();
-        assert!(matches!(r, RangeExpr::Gte(v) if v == 128*1024*1024 + 1));
     }
 }

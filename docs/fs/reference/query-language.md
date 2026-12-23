@@ -1,6 +1,7 @@
 # Query language
 
-fsd reads voidtools Everything's search syntax, plus `fuzzy:` and the archive scopes.
+fsd reads voidtools Everything's search syntax, plus `fuzzy:` and the archive
+scopes.
 
 ## 1. Everything Syntax - Complete Reference
 
@@ -45,9 +46,9 @@ Quotes inside a word do the same and are dropped, as in Everything:
 
 A term containing `/` or `\` searches full paths, as if `path:` were given
 (`nopath:` turns this off), and finds them wherever the text appears. With an
-explicit `path:`, a term that starts at a root (`/`, `\`, `C:`) is read from
-the start of the path: `path:/zzqx` is what sits in `/zzqx`, while `path:zzqx`
-and `path:*/zzqx*` find it anywhere.
+explicit `path:`, a term that starts at a root (`/`, `\`, `C:`) is read from the
+start of the path: `path:/zzqx` is what sits in `/zzqx`, while `path:zzqx` and
+`path:*/zzqx*` find it anywhere.
 
 The clients (`fs`, its TUI and Ferry) fill in path shorthand before sending a
 search, from the user's own environment rather than that of the account fsd runs
@@ -58,8 +59,8 @@ Windows and `$NAME` or `${NAME}` elsewhere. Only paths are touched: the value of
 containing `/` or `\`, so `parent:~/Documents`, `~/src/*.rs` and
 `%APPDATA%\Code` work, while `~notes`, `$HOME` alone, `regex:` patterns and
 `content:` text stay as typed. Variables that aren't set stay as typed too. A
-home folder with a space in it is quoted for fsd. fsd itself expands nothing,
-so other IPC, REST or gRPC clients send whole paths.
+home folder with a space in it is quoted for fsd. fsd itself expands nothing, so
+other IPC, REST or gRPC clients send whole paths.
 
 Wildcards match the **whole filename** by default (controlled by `wfn:`
 modifier). With `path:` they match the whole path, so `path: */src/*.rs` finds
@@ -68,34 +69,34 @@ modifier). With `path:` they match the whole path, so `path: */src/*.rs` finds
 ### 1.3 Modifiers
 
 Keywords, modifiers and functions alike, ignore case and hyphens, as
-Everything's do: `no-path:` is `nopath:`, `parent-count:` is `parentcount:`.
-A word whose keyword is none of them is searched as typed (`a-b:c`).
+Everything's do: `no-path:` is `nopath:`, `parent-count:` is `parentcount:`. A
+word whose keyword is none of them is searched as typed (`a-b:c`).
 
 A modifier applies to the term after it (`case: Foo`) or to a value attached to
 it (`case:Foo`, `archive:*.rs`). `dir:` and `regex:` with an attached value are
 functions instead (`dir:` is then `parent:`), and a single letter with a value
 (`i:\data`) is a drive.
 
-| Modifier       | Aliases                    | Effect                                                                                                 |
-| -------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `case:`        | `cs:`                      | Case-sensitive matching                                                                                |
-| `nocase:`      | `i:`                       | Case-insensitive (default), for any letter with upper and lower case (`CAFÉ` finds `café`)             |
-| `path:`        |                            | Match against full path + filename. `path:src` (or `path: src`): the path contains `src`; `path:/src`: it starts with `/src`|
-| `nopath:`      |                            | Match filename only (default)                                                                          |
-| `file:`        | `files:`                   | Files only                                                                                             |
-| `folder:`      | `folders:`, `dir:`         | Folders only                                                                                           |
-| `regex:`       |                            | Treat term as regex (`regex: a.b` or `regex:a.b`); matches the filename, or the full path with `path:` |
-| `noregex:`     |                            | Disable regex                                                                                          |
-| `wildcards:`   |                            | Enable wildcard matching                                                                               |
-| `nowildcards:` |                            | Disable wildcard matching                                                                              |
-| `wfn:`         | `wholefilename:`           | Match whole filename                                                                                   |
-| `nowfn:`       | `nowholefilename:`         | Match anywhere in filename                                                                             |
-| `wholeword:`   | `ww:`, `w:`, `wholewords:` | Match whole words only                                                                                 |
-| `nowholeword:` | `noww:`, `nowholewords:`   | Match anywhere (default)                                                                               |
-| `ascii:`       | `utf8:`, `noascii:`        | Accepted for compatibility; no effect                                                                  |
-| `diacritics:`  | `nodiacritics:`            | Accepted for compatibility; accents always match exactly                                               |
-| `archive:`     |                            | Inner archive entries only (`archive_path IS NOT NULL`); `archive:*.rs` is `archive: *.rs`             |
-| `noarchive:`   |                            | Real filesystem files only (`archive_path IS NULL`)                                                    |
+| Modifier       | Aliases                    | Effect                                                                                                                       |
+| -------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `case:`        | `cs:`                      | Case-sensitive matching                                                                                                      |
+| `nocase:`      | `i:`                       | Case-insensitive (default), for any letter with upper and lower case (`CAFÉ` finds `café`)                                   |
+| `path:`        |                            | Match against full path + filename. `path:src` (or `path: src`): the path contains `src`; `path:/src`: it starts with `/src` |
+| `nopath:`      |                            | Match filename only (default)                                                                                                |
+| `file:`        | `files:`                   | Files only                                                                                                                   |
+| `folder:`      | `folders:`, `dir:`         | Folders only                                                                                                                 |
+| `regex:`       |                            | Treat term as regex (`regex: a.b` or `regex:a.b`); matches the filename, or the full path with `path:`                       |
+| `noregex:`     |                            | Disable regex                                                                                                                |
+| `wildcards:`   |                            | Enable wildcard matching                                                                                                     |
+| `nowildcards:` |                            | Disable wildcard matching                                                                                                    |
+| `wfn:`         | `wholefilename:`           | Match whole filename                                                                                                         |
+| `nowfn:`       | `nowholefilename:`         | Match anywhere in filename                                                                                                   |
+| `wholeword:`   | `ww:`, `w:`, `wholewords:` | Match whole words only                                                                                                       |
+| `nowholeword:` | `noww:`, `nowholewords:`   | Match anywhere (default)                                                                                                     |
+| `ascii:`       | `utf8:`, `noascii:`        | Accepted for compatibility; no effect                                                                                        |
+| `diacritics:`  | `nodiacritics:`            | Accepted for compatibility; accents always match exactly                                                                     |
+| `archive:`     |                            | Inner archive entries only (`archive_path IS NOT NULL`); `archive:*.rs` is `archive: *.rs`                                   |
+| `noarchive:`   |                            | Real filesystem files only (`archive_path IS NULL`)                                                                          |
 
 ### 1.4 Functions
 
@@ -117,17 +118,17 @@ functions instead (`dir:` is then `parent:`), and a single letter with a value
 
 #### Name/Path Functions
 
-| Function           | Aliases                              | Description                                                                                                                 |
-| ------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `ext:<list>`       |                                      | Extension, semicolon-delimited: `ext:jpg;png;gif`                                                                           |
-| `parent:<path>`    | `dir:`                               | Files in exactly this folder, not its subfolders. Ignores ASCII case, so `parent:c:\windows` finds `C:\Windows\notepad.exe` |
-| `under:<path>`     | `ancestor:`                          | Everything inside this folder and its subfolders, not the folder itself: a path prefix ending in a separator, ignoring ASCII case. Everything 1.5 calls it `ancestor:` |
-| `child:<name>`     |                                      | Folders containing a child with this name                                                                                   |
-| `startwith:<text>` | `startswith:`                        | Filename starts with text (ignores case unless `case:`)                                                                     |
-| `endwith:<text>`   | `endswith:`                          | Filename ends with text (ignores case unless `case:`)                                                                       |
-| `len:<n>`          | `length:`                            | Filename length in characters; `len:5..10` for a range                                                                      |
-| `depth:<n>`        | `parents:`, `parent-count:`          | Folder depth from root; `depth:1..2` for a range                                                                            |
-| `root:`            |                                      | Top-level entries (one level below the filesystem root)                                                                     |
+| Function           | Aliases                     | Description                                                                                                                                                            |
+| ------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ext:<list>`       |                             | Extension, semicolon-delimited: `ext:jpg;png;gif`                                                                                                                      |
+| `parent:<path>`    | `dir:`                      | Files in exactly this folder, not its subfolders. Ignores ASCII case, so `parent:c:\windows` finds `C:\Windows\notepad.exe`                                            |
+| `under:<path>`     | `ancestor:`                 | Everything inside this folder and its subfolders, not the folder itself: a path prefix ending in a separator, ignoring ASCII case. Everything 1.5 calls it `ancestor:` |
+| `child:<name>`     |                             | Folders containing a child with this name                                                                                                                              |
+| `startwith:<text>` | `startswith:`               | Filename starts with text (ignores case unless `case:`)                                                                                                                |
+| `endwith:<text>`   | `endswith:`                 | Filename ends with text (ignores case unless `case:`)                                                                                                                  |
+| `len:<n>`          | `length:`                   | Filename length in characters; `len:5..10` for a range                                                                                                                 |
+| `depth:<n>`        | `parents:`, `parent-count:` | Folder depth from root; `depth:1..2` for a range                                                                                                                       |
+| `root:`            |                             | Top-level entries (one level below the filesystem root)                                                                                                                |
 
 #### Attribute Functions
 
@@ -209,8 +210,8 @@ the direction (`sort:date-created-ascending`).
 The first six are Everything's built-in filters, except that `pic:` also has
 what phones and cameras save now (HEIC, AVIF, JPEG XL, camera raw) and SVG,
 which Everything's list predates. `svg` is in `doc:` as well, as in Everything.
-`source:` and `font:` are fs additions. `archive:` is not an alias of `zip:`:
-it is the modifier for files inside archives (§1.3).
+`source:` and `font:` are fs additions. `archive:` is not an alias of `zip:`: it
+is the modifier for files inside archives (§1.3).
 
 ### 1.6 Function Value Syntax
 
@@ -241,12 +242,12 @@ it is the modifier for files inside archives (§1.3).
 Size constants:
 
 - `empty` = 0 bytes
-- `tiny` = 0 < size ≤ 10 KB → `Between(1, 10240)`
-- `small` = 10 KB < size ≤ 100 KB → `Between(10241, 102400)`
-- `medium` = 100 KB < size ≤ 1 MB → `Between(102401, 1048576)`
-- `large` = 1 MB < size ≤ 16 MB → `Between(1048577, 16777216)`
-- `huge` = 16 MB < size ≤ 128 MB → `Between(16777217, 134217728)`
-- `gigantic` = size > 128 MB → `Gte(134217729)`
+- `tiny` = 0 < size ≤ 100 KB
+- `small` = 100 KB < size ≤ 1 MB
+- `medium` = 1 MB < size ≤ 100 MB
+- `large` = 100 MB < size ≤ 1 GB
+- `huge` = 1 GB < size ≤ 10 GB
+- `gigantic` = size > 10 GB
 
 #### Date Values
 
@@ -274,29 +275,39 @@ Relative constants: `today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`,
 #### Attribute Constants
 
 | Letter | Attribute                          |
-| ------ | ---------------------------------- | --- | ---------- | --- | --------------------------- | --- | --------- |
-| `A`    | Archive                            | `C` | Compressed | `D` | Directory                   |
-| `E`    | Encrypted                          | `H` | Hidden     | `I` | Not supported (query error) |
-| `L`    | Reparse point / symlink (also `J`) | `N` | Normal     | `O` | Offline                     |
-| `P`    | Sparse                             | `R` | Read only  | `S` | System                      | `T` | Temporary |
+| ------ | ---------------------------------- |
+| `A`    | Archive                            |
+| `C`    | Compressed                         |
+| `D`    | Directory                          |
+| `E`    | Encrypted                          |
+| `H`    | Hidden                             |
+| `I`    | Not supported (query error)        |
+| `L`    | Reparse point / symlink (also `J`) |
+| `N`    | Normal                             |
+| `O`    | Offline                            |
+| `P`    | Sparse                             |
+| `R`    | Read only                          |
+| `S`    | System                             |
+| `T`    | Temporary                          |
 
 ### 1.7 Character Escape Macros
 
-| Macro    | Character                   |
-| -------- | --------------------------- | ------- | --- | ------ | --- |
-| `quot:`  | `"`                         | `apos:` | `'` | `amp:` | `&` |
-| `lt:`    | `<`                         | `gt:`   | `>` |
-| `#<n>:`  | Unicode codepoint (decimal) |
-| `#x<n>:` | Unicode codepoint (hex)     |
+| Macro    | Character                      |
+| -------- | ------------------------------ |
+| `quot:`  | `"`, `apos:`, `'`, `amp:`, `&` |
+| `lt:`    | `<`, `gt:`, `>`                |
+| `#<n>:`  | Unicode codepoint (decimal)    |
+| `#x<n>:` | Unicode codepoint (hex)        |
 
 ---
 
 ## 2. How a query runs
 
-Code: `crates/fs-daemon/src/query/` (the tests beside each file show what each query becomes).
+Code: `crates/fs-daemon/src/query/` (the tests beside each file show what each
+query becomes).
 
-1. User macros from `[macros]` in the config are replaced where a token starts, outside quotes,
-   in one pass (no recursion):
+1. User macros from `[macros]` in the config are replaced where a token starts,
+   outside quotes, in one pass (no recursion):
 
    ```toml
    [macros]
@@ -304,9 +315,9 @@ Code: `crates/fs-daemon/src/query/` (the tests beside each file show what each q
    pics = "pic: dm:thismonth"
    ```
 
-2. The text is split into tokens (`parser/lexer.rs`). `!` negates only at the start of a word,
-   so `a.zip!/b` stays one term. Character escapes (`quot:` → `"`) expand only at a word
-   boundary and give literal text.
+2. The text is split into tokens (`parser/lexer.rs`). `!` negates only at the
+   start of a word, so `a.zip!/b` stays one term. Character escapes (`quot:` →
+   `"`) expand only at a word boundary and give literal text.
 3. A recursive-descent parser (`parser/grammar.rs`) builds the tree:
 
    ```
@@ -318,17 +329,18 @@ Code: `crates/fs-daemon/src/query/` (the tests beside each file show what each q
    term     := modifier* (function | word_pattern)
    ```
 
-   A `word:` is a modifier, a function, a type macro (`audio:`), a Windows path (`c:\`), or
-   otherwise plain text with its colon.
-4. The evaluator (`evaluator/plan.rs`, `execute.rs`) plans the tree against the store, and
-   runs what the store can't express as post-filters:
+   A `word:` is a modifier, a function, a type macro (`audio:`), a Windows path
+   (`c:\`), or otherwise plain text with its colon.
 
-   | The query has | It runs as |
-   | --- | --- |
-   | nothing special | a store search |
-   | `content:` | Tantivy finds the paths, then the store filters them |
-   | `fuzzy:<term>` | the other conditions pick candidates; nucleo scores them in parallel against the term, keeping those above `search.fuzzy_threshold` (0.7), best first |
-   | `dupe:<property>` | values held by more than one file, then the files with them (`dupes.rs`) |
+4. The evaluator (`evaluator/plan.rs`, `execute.rs`) plans the tree against the
+   store, and runs what the store can't express as post-filters:
+
+   | The query has     | It runs as                                                                                                                                            |
+   | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | nothing special   | a store search                                                                                                                                        |
+   | `content:`        | Tantivy finds the paths, then the store filters them                                                                                                  |
+   | `fuzzy:<term>`    | the other conditions pick candidates; nucleo scores them in parallel against the term, keeping those above `search.fuzzy_threshold` (0.7), best first |
+   | `dupe:<property>` | values held by more than one file, then the files with them (`dupes.rs`)                                                                              |
 
 5. `count:`, then `limit` and `offset`, cut the results.
 
@@ -336,14 +348,15 @@ Code: `crates/fs-daemon/src/query/` (the tests beside each file show what each q
 
 ### Intentional deviations from Everything
 
-| Feature                   | Everything            | fs                           | Reason                           |
-| ------------------------- | --------------------- | ---------------------------- | -------------------------------- |
-| `content:`                | Unindexed, slow       | Indexed via Tantivy          | Core feature                     |
-| ID3/FLAC tag functions    | Supported             | Not supported                | Out of scope                     |
-| Image dimension functions | Supported             | Not supported                | Out of scope                     |
-| `frn:` / `fsi:`           | NTFS-specific         | Not supported                | Not cross-platform               |
-| `shell:`                  | Windows shell folders | Not supported                | Windows-only                     |
-| `runcount:` / `dr:`       | Run history           | Not supported                | fsd keeps no run history         |
+| Feature                   | Everything            | fs                  | Reason                   |
+| ------------------------- | --------------------- | ------------------- | ------------------------ |
+| `content:`                | Unindexed, slow       | Indexed via Tantivy | Core feature             |
+| `size:tiny`…`gigantic`    | 10 KB up to 128 MB    | 100 KB up to 10 GB  | Today's file sizes       |
+| ID3/FLAC tag functions    | Supported             | Not supported       | Out of scope             |
+| Image dimension functions | Supported             | Not supported       | Out of scope             |
+| `frn:` / `fsi:`           | NTFS-specific         | Not supported       | Not cross-platform       |
+| `shell:`                  | Windows shell folders | Not supported       | Windows-only             |
+| `runcount:` / `dr:`       | Run history           | Not supported       | fsd keeps no run history |
 
 ### Additions beyond Everything
 
