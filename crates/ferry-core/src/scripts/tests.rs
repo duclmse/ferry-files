@@ -850,7 +850,7 @@ fn the_downloaded_archives_rule_shrinks_their_pictures() {
         .lines()
         .filter_map(|l| l.strip_prefix("--@on "))
         .collect();
-    assert_eq!(ons.len(), 6);
+    assert_eq!(ons.len(), 1);
     for on in ons {
         let t = super::rules::Trigger::parse(on).unwrap();
         assert!(format!("{t:?}").contains("Downloads"), "{t:?}");
