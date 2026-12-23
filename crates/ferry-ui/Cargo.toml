@@ -113,7 +113,7 @@ zstd = "0.14"
 # Where the index is unpacked.
 tempfile = "3"
 # The app's icon redrawn in the accent colour (app_icon.rs); GPUI already brings this version.
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.49", default-features = false }
 
 [dev-dependencies]
 # ferry-core keeping its folders (backups, caches, scripts) apart from the user's in tests.
