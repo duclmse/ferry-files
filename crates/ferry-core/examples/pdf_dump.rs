@@ -104,6 +104,7 @@ fn dump(f: &Path, out: &Path, pixels: bool) -> (String, [f64; 6]) {
         timed(2, at);
         let at = Instant::now();
         let _ = writeln!(s, "{:?}", pdfium::layer_of(&doc, n));
+        let _ = writeln!(s, "links {:?}", pdf::links(&doc, n + 1));
         timed(3, at);
         let tile = Some([300, 300, 900, 700]);
         for (k, what, width, tile) in [(4, "page", 800, None), (5, "tile", 3000, tile)] {
