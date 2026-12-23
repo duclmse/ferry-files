@@ -287,16 +287,27 @@ impl Pane {
                                         None,
                                         t,
                                     )
+                                    .debug_selector(|| format!("col-{c}-{}", e.name))
                                     .when(grouped, |d| d.pl(px(GROUP_IN)));
                                     col_drag(row, &src, &e.path, e.dir, cx)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if to_dir {
-                                                this.go(&src, path.clone(), cx)
-                                            } else {
-                                                this.pending_select = Some(path.clone());
-                                                this.go(&src, dir.clone(), cx)
-                                            }
-                                        }))
+                                        .on_click(cx.listener(
+                                            move |this, ev: &ClickEvent, _, cx| {
+                                                if ev.modifiers().shift {
+                                                    let range = this.left_range(c, &path);
+                                                    this.shift_in_column(
+                                                        &src,
+                                                        dir.clone(),
+                                                        range,
+                                                        cx,
+                                                    )
+                                                } else if to_dir {
+                                                    this.go(&src, path.clone(), cx)
+                                                } else {
+                                                    this.pending_select = Some(path.clone());
+                                                    this.go(&src, dir.clone(), cx)
+                                                }
+                                            },
+                                        ))
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -389,6 +400,7 @@ impl Pane {
                             let row = col_row(("next-item", i), &e.name, e.dir, false, None, t)
                                 .when(grouped, |d| d.pl(px(GROUP_IN)));
                             col_drag(row, &src, &e.path, e.dir, cx)
+                                // Nothing is picked in it yet: a shift-click picks the one.
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pending_select = Some(path.clone());
                                     this.go(&src, dir.clone(), cx)
@@ -424,6 +436,43 @@ impl Pane {
 
     /// Follows what's picked in the column view: a folder alone gets a column listing it (read
     /// in the background), anything else none.
+    /// A shift-click on `to` in left column `c`: the items listed from the folder on the way
+    /// (marked in it) to `to`, that folder first. Where it isn't listed, `to` alone.
+    fn left_range(&self, c: usize, to: &str) -> Vec<String> {
+        let (Some((_, es)), Some(rows)) = (self.columns.get(c), self.col_rows.get(c)) else {
+            return vec![to.to_string()];
+        };
+        let next = match self.columns.get(c + 1) {
+            Some((d, _)) => d.clone(),
+            None => self.path.clone(),
+        };
+        let listed: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Item(i) => es.get(*i).map(|e| e.path.as_str()),
+                Row::Head(..) => None,
+            })
+            .collect();
+        column_range(&listed, &next, to)
+    }
+
+    /// Goes to `dir`, selecting `range` there; its first item is where the next shift-click
+    /// extends from.
+    fn shift_in_column(
+        &mut self,
+        src: &str,
+        dir: String,
+        mut range: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        self.pending_select = Some(range.remove(0));
+        self.pending_also = range;
+        self.go(src, dir, cx)
+    }
+
     pub(super) fn follow_folder(&mut self, cx: &mut Context<Self>) {
         let want = (self.view == View::Columns && self.selected.len() == 1)
             .then(|| self.chosen().into_iter().next())
@@ -927,6 +976,22 @@ impl Pane {
 }
 
 /// The name of the file picked in a ZIP, from its path.
+/// The paths listed from `from` to `to` (either way round), `from` first; `to` alone when
+/// `from` isn't listed.
+pub(super) fn column_range(listed: &[&str], from: &str, to: &str) -> Vec<String> {
+    let at = |p: &str| listed.iter().position(|l| *l == p);
+    let (Some(a), Some(b)) = (at(from), at(to)) else {
+        return vec![to.to_string()];
+    };
+    let mut v: Vec<String> = if a <= b {
+        listed[a..=b].iter().map(|s| s.to_string()).collect()
+    } else {
+        listed[b..=a].iter().rev().map(|s| s.to_string()).collect()
+    };
+    v.dedup();
+    v
+}
+
 fn e_name(picked: &Option<String>) -> String {
     picked
         .as_deref()
@@ -1183,6 +1248,15 @@ mod zip_tests {
             .map(|i| (i.name.as_str(), i.size, i.stored))
             .collect();
         assert_eq!(got, vec![("b", 7, false), ("x", 5, true)]);
+    }
+
+    #[test]
+    fn a_shift_click_in_a_column_takes_the_items_between() {
+        let listed = ["/a", "/b", "/c", "/d"];
+        assert_eq!(column_range(&listed, "/b", "/d"), ["/b", "/c", "/d"]);
+        assert_eq!(column_range(&listed, "/c", "/a"), ["/c", "/b", "/a"]);
+        assert_eq!(column_range(&listed, "/c", "/c"), ["/c"]);
+        assert_eq!(column_range(&listed, "/gone", "/b"), ["/b"]);
     }
 
     #[test]

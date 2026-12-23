@@ -578,6 +578,9 @@ pub struct Pane {
     found_took: Option<std::time::Duration>,
     /// Selected once the folder is listed again: what was just made or renamed.
     pending_select: Option<String>,
+    /// Selected with it: the rest of a range shift-clicked in another column. `pending_select`
+    /// stays where the next shift-click extends from.
+    pending_also: Vec<String>,
     /// Done to what `pending_select` picks once it's listed: a sidebar folder's Rename or Delete.
     pending_act: Option<FolderAct>,
     /// Set when that listing is in, so the next draw (which has the window) does it.
@@ -784,6 +787,7 @@ impl Pane {
             focus_next: false,
             from_view: Default::default(),
             pending_select: None,
+            pending_also: vec![],
             global: None,
             in_folder: None,
             listed: None,

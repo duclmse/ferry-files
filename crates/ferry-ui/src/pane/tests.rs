@@ -1348,7 +1348,17 @@ fn esc_cancels_a_drag(cx: &mut gpui::TestAppContext) {
 /// Shift-click selects every item from the one clicked before to the one clicked.
 #[gpui::test]
 fn shift_click_selects_everything_between(cx: &mut gpui::TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("ferry-shift-{}", std::process::id()));
+    shift_click_in(super::View::List, cx);
+}
+
+/// The same in the column view's column of the folder shown.
+#[gpui::test]
+fn shift_click_selects_everything_between_in_columns(cx: &mut gpui::TestAppContext) {
+    shift_click_in(super::View::Columns, cx);
+}
+
+fn shift_click_in(view: super::View, cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-shift-{view:?}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for c in ["a", "b", "c", "d", "e", "f"] {
@@ -1364,7 +1374,7 @@ fn shift_click_selects_everything_between(cx: &mut gpui::TestAppContext) {
     });
     let (pane, cx) = cx.add_window_view(|_, cx| {
         let mut p = super::Pane::new(Default::default(), top.clone(), cx);
-        p.view = super::View::List;
+        p.view = view;
         p.preview_on = false;
         p
     });
@@ -1400,5 +1410,63 @@ fn shift_click_selects_everything_between(cx: &mut gpui::TestAppContext) {
     cx.simulate_click(at, gpui::Modifiers::shift());
     draw(cx);
     assert_eq!(picked(cx), [0, 1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A shift-click in the column left of the one shown goes to that folder, picking every item
+/// from the folder on the way (marked there) to the one clicked.
+#[gpui::test]
+fn shift_click_in_a_left_column_picks_from_the_folder_on_the_way(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-shift-col-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for c in ["a", "b", "c", "d", "e"] {
+        std::fs::create_dir_all(dir.join(c)).unwrap();
+    }
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), format!("{top}/b"), cx);
+        p.view = super::View::Columns;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(700.)));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    // Listed again as columns: the folders on the way are read for the view.
+    pane.update(cx, |p, cx| p.load(cx));
+    draw(cx);
+    let c = pane.read_with(cx, |p, _| p.columns.len()) - 1;
+    let id: &'static str = Box::leak(format!("col-{c}-d").into_boxed_str());
+    let at = cx
+        .debug_bounds(id)
+        .expect("d in the column left of b's")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::shift());
+    draw(cx);
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.path, top);
+        let names: Vec<&str> = p
+            .selected
+            .iter()
+            .map(|&i| p.entries[i].name.as_str())
+            .collect();
+        assert_eq!(names, ["b", "c", "d"]);
+        assert_eq!(p.cursor.map(|i| p.entries[i].name.as_str()), Some("b"));
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }

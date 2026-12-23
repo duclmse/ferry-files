@@ -142,10 +142,12 @@ impl Pane {
                     }
                 }
                 let pending = this.pending_select.is_some();
+                let also = std::mem::take(&mut this.pending_also);
+                let anchor = this.pending_select.clone();
                 let chosen: std::collections::HashSet<String> = match this.pending_select.take() {
                     Some(p) => {
                         this.act_now = this.pending_act.take();
-                        [p].into()
+                        std::iter::once(p).chain(also).collect()
                     }
                     None => {
                         if matches!(this.pending_act, Some(FolderAct::FolderMenu(_))) {
@@ -214,7 +216,10 @@ impl Pane {
                 }
                 // What was selected stays selected, where it still is.
                 this.selected = folder::restore_selection(&this.entries, &chosen);
-                this.cursor = this.selected.iter().next().copied();
+                this.cursor = anchor
+                    .and_then(|a| this.entries.iter().position(|e| e.path == a))
+                    .filter(|i| this.selected.contains(i))
+                    .or_else(|| this.selected.iter().next().copied());
                 // A menu on what was picked closes once that's gone.
                 if this.menu.is_some_and(|m| m.1) && this.selected.is_empty() {
                     this.menu = None;
