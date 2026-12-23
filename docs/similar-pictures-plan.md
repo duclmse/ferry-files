@@ -804,8 +804,8 @@ above.
     in all): candle-core 0.85 MiB, plus gemm and the Metal kernels. The Metal
     shaders' source text is part of what's left over.
   - candle-core 0.11 always depends on `tokenizers` (for its GGUF models), and
-    no feature turns that off. Nothing of it is linked; it only costs the 23 s.
-    Dropping it would mean patching candle, which isn't worth it.
+    no feature turns that off. Nothing of it is linked; it only cost the 23 s.
+    The vendored candle-core (`vendor/README.md`) now leaves it out.
 - **False matches** in burst shots and screenshots of the same app. The finer
   hash keeps screens and pages apart at the default; the looser choices let them
   in on purpose. Nothing is deleted without being ticked and confirmed.

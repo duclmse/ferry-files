@@ -1,7 +1,7 @@
 # vendor
 
 `candle-core` and `candle-kernels` 0.11.1 from crates.io, used through
-`[patch.crates-io]` in the root `Cargo.toml`. They differ only where a `cuda` build links CUDA,
+`[patch.crates-io]` in the root `Cargo.toml`. They differ where a `cuda` build links CUDA,
 so that a program built with it starts on a computer without CUDA's libraries
 and runs the AI model on the CPU there (`fs_protocol::pictures::dino::device`):
 
@@ -14,7 +14,11 @@ and runs the AI model on the CPU there (`fs_protocol::pictures::dino::device`):
   `/Zc:preprocessor` to `cl.exe`: CUDA 13.5's headers refuse its older
   preprocessor.
 
-Builds without `cuda` compile the same code as the crates.io release. To move to
+- `candle-core`: without `tokenizers` and its `quantized::tokenizer` (text for
+  GGUF language models), which Ferry's picture model doesn't use.
+
+Builds without `cuda` compile the same code as the crates.io release, less the
+tokenizer. To move to
 a new candle, copy its two crates here from `~/.cargo/registry/src` (and the
 `.crate` of candle-kernels, which only a `cuda` build downloads) and make the
 changes again.
