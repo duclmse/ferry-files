@@ -143,7 +143,16 @@ impl Pane {
                 }
                 let pending = this.pending_select.is_some();
                 let also = std::mem::take(&mut this.pending_also);
+                // Asked for this folder, not one since left.
+                let arrive = this.arrive.take().filter(|a| a.0 == this.path).map(|a| a.1);
+                let arrive_at = this.arrive_at.take().filter(|a| a.0 == this.path);
                 let picked = match this.pending_select.take() {
+                    // The arrows go on from the folder come from, though it isn't picked.
+                    Some(p) if arrive == Some(Arrive::Nothing) => Picked {
+                        chosen: Default::default(),
+                        cursor: Some(p),
+                        anchor: None,
+                    },
                     Some(p) => {
                         this.act_now = this.pending_act.take();
                         // The last of a range is the one clicked.
@@ -220,6 +229,13 @@ impl Pane {
                 }
                 // What was selected stays selected, where it still is.
                 this.pick_again(picked);
+                if arrive == Some(Arrive::First)
+                    && this.selected.is_empty()
+                    && !this.entries.is_empty()
+                {
+                    this.selected = BTreeSet::from([0]);
+                    (this.cursor, this.anchor) = (Some(0), Some(0));
+                }
                 // A menu on what was picked closes once that's gone.
                 if this.menu.is_some_and(|m| m.1) && this.selected.is_empty() {
                     this.menu = None;
@@ -232,6 +248,9 @@ impl Pane {
                     None if !same_folder => this.scroll.scroll_to_item(0, ScrollStrategy::Top),
                     None => {}
                 }
+                if let Some((_, at)) = arrive_at {
+                    this.scroll_as_column(at);
+                }
                 this.listed_of = listed_of;
                 this.show_preview(cx);
                 cx.notify();
@@ -242,6 +261,26 @@ impl Pane {
 }
 
 impl Pane {
+    /// Scrolls the folder shown to `at`, where it was as a column to the left. Not when an item is
+    /// picked that this would leave out of view, as with groups that were closed in that column.
+    fn scroll_as_column(&mut self, at: Point<Pixels>) {
+        let mut s = self.scroll.0.borrow_mut();
+        let row = self
+            .cursor
+            .filter(|_| !self.selected.is_empty())
+            .and_then(|i| self.rows.iter().position(|r| *r == Row::Item(i)));
+        if let Some(r) = row {
+            let top = r as f32 * row_h() + f32::from(at.y);
+            let room = f32::from(s.base_handle.bounds().size.height);
+            if top < -row_h() || top > room {
+                return;
+            }
+        }
+        // In place of the scrolling asked for just before.
+        s.deferred_scroll_to_item = None;
+        s.base_handle.set_offset(at);
+    }
+
     /// The columns to the left as listed, each scrolled to the folder on the way, and the strip
     /// to its right end, where the folder shown is.
     fn set_columns(&mut self, left: Vec<(String, Arc<Vec<Entry>>)>) {

@@ -28,7 +28,10 @@ from it:
   of a pane's last tab closes that pane (`move_between` in `app.rs`).
 - **Columns** start at a folder opened from elsewhere (`Pane::open_place`,
   `show_file`, a new tab); `Pane::go` is for going on from the files listed, and
-  keeps the columns before.
+  keeps the columns before. The folder shown is the column with the focus, and
+  has a wash: a click in a column shows its folder (`Pane::column_click`, and
+  its rows' clicks), and a folder opened with the keys gets its first item
+  picked (`Pane::go_picking`).
 - **Sizes** dragged (the sides, sidebar, preview, terminal, a script's rows, a
   book's left column, the columns of a database's Structure, the Browse dialog
   and Rename several) are kept in settings (`Prefs::sizes`, `split.rs`).

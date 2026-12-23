@@ -190,6 +190,16 @@ impl Pane {
             self.left_columns(cx)
         };
         let here = self.path.clone();
+        // The column the keys act in has a wash: this one, unless an item of a ZIP is picked.
+        let files = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when(self.active && self.zip_level().is_none(), |d| {
+                d.bg(theme(cx).hover)
+            })
+            .child(files);
         cols.push(self.col_frame(here, SHOWN_W, files, cx));
         cols.extend(self.next_column(cx));
         cols.extend(self.zip_columns(cx));
@@ -214,8 +224,9 @@ impl Pane {
     }
 
     /// The column view's columns to the left of the files: each folder the shown one is in,
-    /// with the one on the way here marked. A click on a folder goes there; on a file, to its
-    /// folder, picking it. Each is a list drawing only the rows in view.
+    /// with the one on the way here marked. A click on an item goes to its folder, picking it, so
+    /// the columns after that close; a double click on a folder goes into it. Each is a list
+    /// drawing only the rows in view.
     fn left_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         (0..self.columns.len())
             .map(|c| {
@@ -266,6 +277,7 @@ impl Pane {
                                             )
                                             .on_click(cx.listener(
                                                 move |this, ev: &ClickEvent, _, cx| {
+                                                    cx.stop_propagation();
                                                     this.toggle_col_group(
                                                         dir.clone(),
                                                         name.clone(),
@@ -292,6 +304,8 @@ impl Pane {
                                     col_drag(row, &src, &e.path, e.dir, cx)
                                         .on_click(cx.listener(
                                             move |this, ev: &ClickEvent, _, cx| {
+                                                // Not the column's empty space (`drop_into`).
+                                                cx.stop_propagation();
                                                 if ev.modifiers().shift {
                                                     let range = this.left_range(c, &path);
                                                     this.shift_in_column(
@@ -300,9 +314,13 @@ impl Pane {
                                                         range,
                                                         cx,
                                                     )
-                                                } else if to_dir {
+                                                } else if to_dir && ev.click_count() >= 2 {
+                                                    // The first click's folder isn't listed yet,
+                                                    // or this one would be on its rows.
+                                                    this.pending_select = None;
                                                     this.go(&src, path.clone(), cx)
                                                 } else {
+                                                    this.keep_scroll(&dir);
                                                     this.pending_select = Some(path.clone());
                                                     this.go(&src, dir.clone(), cx)
                                                 }
@@ -385,6 +403,7 @@ impl Pane {
                                     let (dir, name) = (dir.clone(), h.clone());
                                     return col_head(("next-head", i), h, n, open, t).on_click(
                                         cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                            cx.stop_propagation();
                                             this.toggle_col_group(
                                                 dir.clone(),
                                                 name.clone(),
@@ -402,6 +421,7 @@ impl Pane {
                             col_drag(row, &src, &e.path, e.dir, cx)
                                 // Nothing is picked in it yet: a shift-click picks the one.
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.pending_select = Some(path.clone());
                                     this.go(&src, dir.clone(), cx)
                                 }))
@@ -434,8 +454,25 @@ impl Pane {
         Some(self.col_frame(dir.clone(), COLUMN_W, body, cx))
     }
 
-    /// Follows what's picked in the column view: a folder alone gets a column listing it (read
-    /// in the background), anything else none.
+    /// The folder `dir`, a column to the left, about to be shown: it stays scrolled as it is.
+    fn keep_scroll(&mut self, dir: &str) {
+        let at = self
+            .columns
+            .iter()
+            .position(|(d, _)| d == dir)
+            .and_then(|c| self.col_scrolls.get(c))
+            .map(|s| s.0.borrow().base_handle.offset());
+        self.arrive_at = at.map(|at| (dir.to_string(), at));
+    }
+
+    /// A click on the empty space of the column of the folder `dir`: that folder is shown with
+    /// nothing picked, so the columns after it close.
+    fn column_click(&mut self, dir: String, cx: &mut Context<Self>) {
+        self.keep_scroll(&dir);
+        let src = self.src.clone();
+        self.go_picking(&src, dir, Arrive::Nothing, cx);
+    }
+
     /// A shift-click on `to` in left column `c`: the items listed from the folder on the way
     /// (marked in it) to `to`, that folder first. Where it isn't listed, `to` alone.
     fn left_range(&self, c: usize, to: &str) -> Vec<String> {
@@ -473,6 +510,8 @@ impl Pane {
         self.go(src, dir, cx)
     }
 
+    /// Follows what's picked in the column view: a folder alone gets a column listing it (read
+    /// in the background), anything else none.
     pub(super) fn follow_folder(&mut self, cx: &mut Context<Self>) {
         let want = (self.view == View::Columns && self.selected.len() == 1)
             .then(|| self.chosen().into_iter().next())
@@ -640,6 +679,9 @@ impl Pane {
                     .flex()
                     .flex_col()
                     .py(px(COL_ROOM))
+                    .when(self.active && self.zip_level() == Some(n), |d| {
+                        d.bg(t.hover)
+                    })
                     .child(body)
                     .when(n == 0 && total > count, |d| {
                         d.child(note(format!(
@@ -726,6 +768,15 @@ impl Pane {
         .detach();
         cx.notify();
         false
+    }
+
+    /// Which of the archive's columns the item picked in it is in, if one is.
+    fn zip_level(&self) -> Option<usize> {
+        let z = self.zip.as_ref()?;
+        let picked = z.picked.as_deref()?;
+        z.levels
+            .iter()
+            .position(|l| l.1.iter().any(|it| it.path == picked))
     }
 
     /// The path of the item picked in the archive's columns, as in the archive opened as a
@@ -1056,10 +1107,14 @@ fn col_drag(
     })
 }
 
-/// A column's body that takes what's dropped on its empty space into its folder `dir`.
+/// A column's body that takes what's dropped on its empty space into its folder `dir`, and shows
+/// that folder when it's clicked there.
 fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpui::AnyElement {
-    let (outside, menu_dir) = (dir.clone(), dir.clone());
+    let (outside, menu_dir, click_dir) = (dir.clone(), dir.clone(), dir.clone());
+    let name = format!("col-body-{dir}");
     div()
+        .id(SharedString::from(name.clone()))
+        .debug_selector(|| name)
         .flex_1()
         .min_h_0()
         .flex()
@@ -1078,6 +1133,14 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
                 this.dropped_outside_into(paths, outside.clone(), cx)
             }),
         )
+        // A row's click stops there; one on the space around the rows is the folder's.
+        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            // With a key held it's for what's picked, which stays.
+            let m = ev.modifiers();
+            if !m.shift && !m.secondary(cx) {
+                this.column_click(click_dir.clone(), cx)
+            }
+        }))
         // A row's right-click stops here; one on the space below the rows is the folder's.
         .on_mouse_down(
             MouseButton::Right,

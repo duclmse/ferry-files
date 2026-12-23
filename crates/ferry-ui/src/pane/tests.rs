@@ -1705,3 +1705,247 @@ fn a_range_in_the_tree_takes_an_open_folder_whole(cx: &mut gpui::TestAppContext)
     assert!(!dir.0.join("a").exists() && !dir.0.join("b.txt").exists());
     assert!(dir.0.join("c.txt").exists());
 }
+
+/// A pane in columns starting at a scratch folder, which has a/b/c, a/b/x.txt, a/none (empty),
+/// a/y.txt and d; `top/a/b` shown.
+fn in_columns<'a>(
+    name: &str,
+    cx: &'a mut gpui::TestAppContext,
+) -> (
+    Scratch,
+    String,
+    gpui::Entity<super::Pane>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let dir = std::env::temp_dir().join(format!("ferry-cols-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in ["a/b/c", "a/none", "d"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    for f in ["a/b/x.txt", "a/y.txt"] {
+        std::fs::write(dir.join(f), f).unwrap();
+    }
+    let top = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), format!("{top}/a/b"), cx);
+        p.view = super::View::Columns;
+        p.preview_on = false;
+        p.restore_columns(Some(top.clone()), cx);
+        p
+    });
+    cx.executor().allow_parking();
+    settle(cx);
+    (Scratch(dir), top, pane, cx)
+}
+
+fn settle(cx: &mut gpui::VisualTestContext) {
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(700.)));
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        });
+    }
+}
+
+fn bounds_of(id: String, cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    let id: &'static str = Box::leak(id.into_boxed_str());
+    cx.debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} is drawn"))
+}
+
+/// The folder shown, the names picked in it, and the folder listed in the column after it, all
+/// below `top`.
+fn column_state(
+    pane: &gpui::Entity<super::Pane>,
+    top: &str,
+    cx: &mut gpui::VisualTestContext,
+) -> (String, Vec<String>, Option<String>) {
+    let below = |p: &str| p.strip_prefix(top).unwrap().to_string();
+    pane.read_with(cx, |p, _| {
+        (
+            below(&p.path),
+            p.chosen().into_iter().map(|e| e.name).collect(),
+            p.next_col.as_ref().map(|n| below(&n.0)),
+        )
+    })
+}
+
+fn state(path: &str, picked: &[&str], next: Option<&str>) -> (String, Vec<String>, Option<String>) {
+    (
+        path.into(),
+        picked.iter().map(|s| s.to_string()).collect(),
+        next.map(Into::into),
+    )
+}
+
+/// A click on a folder in a column to the left picks it there, closing the columns after its
+/// own; the folder on the way to the one shown too. A double click goes into it.
+#[gpui::test]
+fn a_click_in_a_left_column_picks_there(cx: &mut gpui::TestAppContext) {
+    let (_dir, top, pane, cx) = in_columns("click", cx);
+    let none = gpui::Modifiers::none();
+    // The folder shown is b, marked in its column.
+    let at = bounds_of("col-1-b".into(), cx).center();
+    cx.simulate_click(at, none);
+    settle(cx);
+    assert_eq!(
+        column_state(&pane, &top, cx),
+        state("/a", &["b"], Some("/a/b"))
+    );
+    let at = bounds_of("col-0-d".into(), cx).center();
+    cx.simulate_click(at, none);
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("", &["d"], Some("/d")));
+    pane.read_with(cx, |p, _| assert!(p.columns.is_empty()));
+
+    // Both clicks before the first one's folder is listed.
+    pane.update(cx, |p, cx| p.go("pc", format!("{top}/a/b"), cx));
+    settle(cx);
+    let position = bounds_of("col-0-a".into(), cx).center();
+    for click_count in [1, 2] {
+        cx.update(|window, cx| {
+            let down = gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            };
+            let up = gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+        });
+    }
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx).0, "/a");
+}
+
+/// A click on a column's empty space shows its folder with nothing picked and no column after
+/// it; the arrows go on from the folder come from.
+#[gpui::test]
+fn a_click_on_a_columns_space_shows_its_folder(cx: &mut gpui::TestAppContext) {
+    let (_dir, top, pane, cx) = in_columns("space", cx);
+    let none = gpui::Modifiers::none();
+    let low = |b: gpui::Bounds<gpui::Pixels>| gpui::point(b.center().x, b.bottom() - gpui::px(20.));
+    let at = low(bounds_of(format!("col-body-{top}/a"), cx));
+    cx.simulate_click(at, none);
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("/a", &[], None));
+    pane.update_in(cx, |p, w, cx| p.select_next(&super::SelectNext, w, cx));
+    settle(cx);
+    assert_eq!(
+        column_state(&pane, &top, cx),
+        state("/a", &["none"], Some("/a/none"))
+    );
+    // The column after the folder shown.
+    let at = low(bounds_of(format!("col-body-{top}/a/none"), cx));
+    cx.simulate_click(at, none);
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("/a/none", &[], None));
+}
+
+/// A folder opened with → or Enter has its first item picked, an empty one nothing; ← picks the
+/// folder left, and a double click picks nothing.
+#[gpui::test]
+fn a_folder_opened_with_the_keys_has_its_first_item_picked(cx: &mut gpui::TestAppContext) {
+    let (_dir, top, pane, cx) = in_columns("keys", cx);
+    pane.update(cx, |p, cx| p.go("pc", top.clone(), cx));
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("", &["a"], Some("/a")));
+    pane.update(cx, |p, cx| p.arrow(1, cx));
+    settle(cx);
+    assert_eq!(
+        column_state(&pane, &top, cx),
+        state("/a", &["b"], Some("/a/b"))
+    );
+    pane.update_in(cx, |p, w, cx| p.open(&super::Open, w, cx));
+    settle(cx);
+    assert_eq!(
+        column_state(&pane, &top, cx),
+        state("/a/b", &["c"], Some("/a/b/c"))
+    );
+    pane.update(cx, |p, cx| p.arrow(-1, cx));
+    settle(cx);
+    assert_eq!(
+        column_state(&pane, &top, cx),
+        state("/a", &["b"], Some("/a/b"))
+    );
+    click(&pane, 0, 2, gpui::Modifiers::none(), cx);
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("/a/b", &[], None));
+
+    pane.update(cx, |p, cx| p.go("pc", format!("{top}/a"), cx));
+    settle(cx);
+    pane.update(cx, |p, cx| p.select_only(1, cx));
+    pane.update(cx, |p, cx| p.arrow(1, cx));
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("/a/none", &[], None));
+    // Listed again with something in it now, nothing is picked for the user.
+    std::fs::write(_dir.0.join("a/none/new.txt"), "x").unwrap();
+    pane.update(cx, |p, cx| p.load(cx));
+    settle(cx);
+    assert_eq!(column_state(&pane, &top, cx), state("/a/none", &[], None));
+}
+
+/// Grouped, the first item is the first under the headings as shown.
+#[gpui::test]
+fn the_first_item_picked_is_the_first_shown(cx: &mut gpui::TestAppContext) {
+    let (_dir, top, pane, cx) = in_columns("grouped", cx);
+    pane.update(cx, |p, cx| {
+        p.group = crate::folder::Group::Kind;
+        p.go("pc", format!("{top}/a"), cx)
+    });
+    settle(cx);
+    pane.update(cx, |p, cx| p.arrow(1, cx));
+    settle(cx);
+    pane.read_with(cx, |p, _| {
+        let first = p.rows.iter().find_map(|r| match r {
+            super::Row::Item(i) => Some(*i),
+            super::Row::Head(..) => None,
+        });
+        assert_eq!(p.path, format!("{top}/a/b"));
+        assert!(matches!(p.rows[0], super::Row::Head(..)));
+        assert_eq!(
+            p.selected.iter().copied().collect::<Vec<_>>(),
+            [first.unwrap()]
+        );
+    });
+}
+
+/// An item clicked far down a column to the left stays where it was on the screen.
+#[gpui::test]
+fn a_left_columns_scroll_is_kept(cx: &mut gpui::TestAppContext) {
+    let (dir, top, pane, cx) = in_columns("scroll", cx);
+    for i in 0..100 {
+        std::fs::create_dir(dir.0.join(format!("a/m{i:03}"))).unwrap();
+    }
+    pane.update_in(cx, |p, w, cx| p.refresh(&super::Refresh, w, cx));
+    settle(cx);
+    pane.update(cx, |p, _| {
+        p.col_scrolls[1].scroll_to_item(60, gpui::ScrollStrategy::Top)
+    });
+    settle(cx);
+    let was = bounds_of("col-1-m062".into(), cx);
+    cx.simulate_click(was.center(), gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        column_state(&pane, &top, cx),
+        state("/a", &["m062"], Some("/a/m062"))
+    );
+    let i = pane.read_with(cx, |p, _| p.cursor.unwrap());
+    let now = bounds_of(format!("row-{i}"), cx);
+    assert!((now.center().y - was.center().y).abs() < gpui::px(2.));
+}

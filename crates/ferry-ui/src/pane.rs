@@ -157,7 +157,16 @@ struct Past {
     search: Option<Reopen>,
 }
 
-/// What a pane tells the window.
+/// What's picked in a folder gone to in the column view, once it's listed, when no item of it is
+/// named (`pending_select`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Arrive {
+    /// Its first item: opened with the keyboard, so the arrows go on from there.
+    First,
+    /// Nothing, so no column is open after it: its column's empty space was clicked.
+    Nothing,
+}
+
 /// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`), or what's
 /// done to an item right-clicked in a column to the left, once its folder is shown.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -170,6 +179,7 @@ pub enum FolderAct {
     FolderMenu(Point<Pixels>),
 }
 
+/// What a pane tells the window.
 pub enum PaneEvent {
     /// It was clicked or got the keyboard: commands go to it.
     Activated,
@@ -592,6 +602,11 @@ pub struct Pane {
     /// Selected with it: the rest of a range shift-clicked in another column. `pending_select`
     /// stays where the next shift-click extends from.
     pending_also: Vec<String>,
+    /// What to pick in the folder of this path, once it's listed (`go_picking`).
+    arrive: Option<(String, Arrive)>,
+    /// The folder of this path is shown scrolled this far: as it was as a column to the left,
+    /// so what was clicked in it stays under the pointer.
+    arrive_at: Option<(String, Point<Pixels>)>,
     /// Done to what `pending_select` picks once it's listed: a sidebar folder's Rename or Delete.
     pending_act: Option<FolderAct>,
     /// Set when that listing is in, so the next draw (which has the window) does it.
@@ -806,6 +821,8 @@ impl Pane {
             from_view: Default::default(),
             pending_select: None,
             pending_also: vec![],
+            arrive: None,
+            arrive_at: None,
             global: None,
             in_folder: None,
             listed: None,
@@ -887,6 +904,18 @@ impl Pane {
         if self.switch(src, path, cx) {
             self.back.push(was);
             self.forward.clear();
+        }
+    }
+
+    /// As `go`, picking `how` says there in the column view.
+    fn go_picking(&mut self, src: &str, path: String, how: Arrive, cx: &mut Context<Self>) {
+        // Here already: `go` lists nothing, and this would wait for some later listing.
+        if src == self.src && path == self.path && !self.is_search() {
+            return;
+        }
+        self.go(src, path.clone(), cx);
+        if self.view == View::Columns && self.path == path {
+            self.arrive = Some((path, how));
         }
     }
 

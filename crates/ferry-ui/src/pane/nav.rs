@@ -44,7 +44,7 @@ impl Pane {
 
     pub(super) fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.cursor {
-            self.open_entry(i, cx);
+            self.open_entry(i, true, cx);
         }
     }
 
@@ -59,13 +59,14 @@ impl Pane {
 
     /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, so
     /// changes don't go back to the phone). A link on the computer (a symlink, an alias, a Windows
-    /// shortcut) opens what it leads to.
-    pub(super) fn open_entry(&mut self, i: usize, cx: &mut Context<Self>) {
+    /// shortcut) opens what it leads to. With `keys` (by the Open command rather than a double
+    /// click), a folder opened in the column view gets its first item picked.
+    pub(super) fn open_entry(&mut self, i: usize, keys: bool, cx: &mut Context<Self>) {
         let Some(e) = self.entries.get(i).cloned() else {
             return;
         };
         if !self.on_disk() {
-            self.open_now(e, cx);
+            self.open_now(e, keys, cx);
             return;
         }
         let (dev, path) = (self.dev.clone(), e.path.clone());
@@ -78,16 +79,15 @@ impl Pane {
                     dev.stat(&t).ok().flatten()
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| this.open_now(to.unwrap_or(e), cx));
+            let _ = this.update(cx, |this, cx| this.open_now(to.unwrap_or(e), keys, cx));
         })
         .detach();
     }
 
     /// Opens `e`, a folder here, a file as `open_file` does.
-    fn open_now(&mut self, e: Entry, cx: &mut Context<Self>) {
+    fn open_now(&mut self, e: Entry, keys: bool, cx: &mut Context<Self>) {
         if e.dir {
-            let src = self.src.clone();
-            self.go(&src, e.path, cx);
+            self.go_into(e.path, keys, cx);
             return;
         }
         // An archive opens as a folder of its files.
@@ -101,11 +101,21 @@ impl Pane {
             return;
         }
         if crate::preview::is_zip(&e.name) {
-            let src = self.src.clone();
-            self.go(&src, ferry_core::inside::folder_of(&e.path), cx);
+            self.go_into(ferry_core::inside::folder_of(&e.path), keys, cx);
             return;
         }
         self.open_file(e, cx);
+    }
+
+    /// Goes to the folder `path` from the files listed; with `keys`, its first item is picked in
+    /// the column view.
+    fn go_into(&mut self, path: String, keys: bool, cx: &mut Context<Self>) {
+        let src = self.src.clone();
+        if keys {
+            self.go_picking(&src, path, Arrive::First, cx);
+        } else {
+            self.go(&src, path, cx);
+        }
     }
 
     /// Opens file `e`: as text in the Editor view, a database, a book or something to play in
@@ -313,8 +323,8 @@ impl Pane {
                     .filter(|e| e.dir)
                 {
                     Some(e) => {
-                        let (src, path) = (self.src.clone(), e.path.clone());
-                        self.go(&src, path, cx);
+                        let path = e.path.clone();
+                        self.go_into(path, true, cx);
                     }
                     None => cx.propagate(),
                 }
@@ -447,7 +457,7 @@ impl Pane {
         }
         let m = ev.modifiers();
         if ev.click_count() >= 2 && !m.shift && !m.secondary(cx) {
-            self.open_entry(i, cx);
+            self.open_entry(i, false, cx);
             return;
         }
         if m.shift {
