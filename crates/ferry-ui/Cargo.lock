@@ -2506,8 +2506,9 @@ name = "ferry-zip"
 version = "0.1.0"
 dependencies = [
  "aes 0.9.4",
+ "crc32fast",
+ "flate2",
  "hmac",
- "miniz_oxide 0.8.9",
  "pbkdf2",
  "sha1",
 ]

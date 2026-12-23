@@ -64,6 +64,10 @@ jobs:
       - name: Backend tests
         run: cargo test -p ferry-core -p ferry-request -p ferry-zip --features ferry-core/fsd,ferry-zip/aes
 
+      # As the web page has it: without AES, and on miniz_oxide.
+      - name: Zip tests
+        run: cargo test -p ferry-zip
+
       # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
       - name: Database driver tests
         run: cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis

@@ -1,9 +1,9 @@
 # ferry-zip
 
 Zip files for Ferry, fsd and fsd's web page: listed, read an entry at a time and
-written. It reads the directory itself and leaves only deflate to miniz_oxide,
-so a zip of any size is opened from its last bytes and an entry is unpacked as
-it's read, neither held whole in memory.
+written. It reads the directory itself and leaves only deflate to flate2 and
+checksums to crc32fast, so a zip of any size is opened from its last bytes and
+an entry is unpacked as it's read, neither held whole in memory.
 
 ## Where things are
 
@@ -15,7 +15,15 @@ it's read, neither held whole in memory.
 | `write`  | `Writer`: a zip written an entry at a time, to what can seek; `write`: a small one in memory           |
 | `pieces` | `Pieces`: a file of which only the parts fetched are known, for the web page to fetch what a read lacks |
 | `date`   | A zip's dates, to and from seconds since 1970                                                          |
-| `crc`    | CRC-32                                                                                                 |
+| `crc`    | CRC-32: crc32fast's, and the single steps ZipCrypto takes                                              |
+
+## Features
+
+- `aes`: reads files locked with WinZip's AES.
+- `fast`: flate2 runs on zlib-rs, which uses the processor's own instructions,
+  instead of miniz_oxide.
+
+Ferry and fsd have both. The web page has neither, to stay small.
 
 ## What it doesn't do
 
@@ -30,13 +38,13 @@ ZipCrypto keeps only one byte to check a password by, so one wrong password in
 ## Rules
 
 - It must build for `wasm32-unknown-unknown`: no files, clock or threads.
-- Both ways, with `aes` and without, must build without warnings.
+- With `aes` and `fast` and without, it must build without warnings.
 
 ## Tests
 
 ```sh
 cargo test -p ferry-zip
-cargo test -p ferry-zip --features aes
+cargo test -p ferry-zip --features aes,fast
 ```
 
 `tests/data` has zips other programs made ([its README](tests/data/README.md)).

@@ -21,7 +21,7 @@ FERRY_AI_MODEL=/path/dinov2-small.safetensors FERRY_FSD_GRPC=… FERRY_FSD_TOKEN
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-zip                       # zip files, read and written
-cargo test -p ferry-zip --features aes        # and with AES-locked files
+cargo test -p ferry-zip --features aes,fast   # and with AES-locked files, on zlib-rs, as Ferry and fsd have it
 cargo test -p ferry-request                   # request files: .http, Postman, Bruno, curl and the like
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
@@ -144,15 +144,18 @@ by default).
 
 Zip files are read and written by `crates/ferry-zip`, for Ferry, the page
 (`ferry_logic::zip`) and fsd alike; don't add the zip crate back. It reads the
-directory itself and unpacks an entry as it's read, with miniz_oxide for deflate
-alone, so nothing takes a whole zip or entry into memory. `Pieces` is a file of
-which only the ranges fetched are known, and names every range a read lacked,
-for the page to fetch together (`File::want` in ferry-wasm asks for the parts a
-reader will need before it reads them). It must build for
-`wasm32-unknown-unknown` too. Files locked with ZipCrypto are read always, and
-with WinZip's AES by its `aes` feature (on in ferry-core and fsd, off for the
-page); it locks none. The scripts build fsd and the page again when it changes,
-and fsd's version counts it.
+directory itself and unpacks an entry as it's read, with flate2 for deflate and
+crc32fast for checksums alone, so nothing takes a whole zip or entry into
+memory. `Pieces` is a file of which only the ranges fetched are known, and names
+every range a read lacked, for the page to fetch together (`File::want` in
+ferry-wasm asks for the parts a reader will need before it reads them). It must
+build for `wasm32-unknown-unknown` too. Files locked with ZipCrypto are read
+always, and with WinZip's AES by its `aes` feature (on in ferry-core and fsd,
+off for the page); it locks none. Its `fast` feature (on in ferry-core and fsd,
+off for the page, which it would make bigger) has flate2 run on zlib-rs instead
+of miniz_oxide, for every crate built with it: keep both passing the tests. The
+scripts build fsd and the page again when it changes, and fsd's version counts
+it.
 
 Ferry talks to fsd with the `fs-protocol` crate's client
 (`crates/ferry-core/src/fsd.rs`, feature `fsd`), and depends on no other fs

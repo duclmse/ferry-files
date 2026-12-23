@@ -1,6 +1,6 @@
 //! Zip files read a part at a time (the directory, then only the entries asked for) and written
-//! as they come. Entries are stored or deflated (miniz_oxide inflates and deflates, the rest is
-//! done here); others are refused. Locked ones are read with their password: ZipCrypto, and
+//! as they come. Entries are stored or deflated (flate2 inflates and deflates, crc32fast sums,
+//! the rest is done here); others are refused. Locked ones are read with their password: ZipCrypto, and
 //! WinZip's AES with the `aes` feature. None are written locked.
 //!
 //! `Zip::reader` unpacks an entry as it's read, with a piece of it in memory at a time;
@@ -25,6 +25,7 @@ pub use pieces::{Need, Pieces, Shared};
 pub use write::{How, Writer, write};
 
 use crypt::{Aes, Lock};
+use flate2::{Decompress, FlushDecompress, Status};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -415,31 +416,22 @@ pub fn unpack(method: u16, size: u64, crc: u32, data: Vec<u8>) -> Result<Vec<u8>
 /// Deflate unpacks to at most this many times its packed size.
 const MOST_INFLATED: usize = 1032;
 
-/// Deflated `data` unpacked to the `size` bytes the directory says it unpacks to. The room
-/// for them is made at once, as far as `data` could fill it: a directory that claims more
-/// (a damaged or hostile zip) doesn't get it until the data really unpacks to it.
+/// Deflated `data` unpacked to the `size` bytes the directory says it unpacks to. The room for
+/// them is made at once, but not when `data` can't fill it (a damaged or hostile zip).
 fn inflate(data: &[u8], size: usize) -> Result<Vec<u8>, Error> {
-    use miniz_oxide::inflate::TINFLStatus;
-    use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
     let wrong_size = || damaged("an entry unpacks to another size than its directory says");
-    let mut out = vec![0; size.min(data.len().saturating_mul(MOST_INFLATED).max(64))];
-    // Its state is 10 KB or so: on the heap, not WebAssembly's small stack.
-    let mut d = Box::<DecompressorOxide>::default();
-    let flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let (mut input, mut at) = (data, 0);
-    loop {
-        let (status, used, wrote) = decompress(&mut d, input, &mut out, at, flags);
-        at += wrote;
-        match status {
-            TINFLStatus::Done if at == size => return Ok(out),
-            TINFLStatus::Done => return Err(wrong_size()),
-            TINFLStatus::HasMoreOutput if out.len() < size => {
-                input = input.get(used..).ok_or_else(wrong_size)?;
-                out.resize(out.len().saturating_mul(2).min(size), 0);
-            }
-            TINFLStatus::HasMoreOutput => return Err(wrong_size()),
-            _ => return Err(damaged("an entry's data can't be unpacked")),
-        }
+    if size > data.len().saturating_mul(MOST_INFLATED) {
+        return Err(wrong_size());
+    }
+    let mut out = vec![0; size];
+    let mut d = Decompress::new(false);
+    let status = d.decompress(data, &mut out, FlushDecompress::Finish);
+    let filled = d.total_out() == size as u64;
+    match status {
+        Ok(Status::StreamEnd) if filled => Ok(out),
+        Ok(Status::StreamEnd) => Err(wrong_size()),
+        Ok(_) if filled => Err(wrong_size()),
+        _ => Err(damaged("an entry's data can't be unpacked")),
     }
 }
 

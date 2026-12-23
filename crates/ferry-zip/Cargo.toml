@@ -8,10 +8,15 @@ description = "Zip files for Ferry and fsd: read an entry at a time, with a pass
 [features]
 # Entries locked with WinZip's AES. Without it, only the older ZipCrypto is read.
 aes = ["dep:aes", "dep:hmac", "dep:pbkdf2", "dep:sha1"]
+# Deflate by zlib-rs, with the processor's own instructions, instead of miniz_oxide: about twice
+# as fast, for 50 KB or so more of a program. fsd's web page goes without.
+fast = ["flate2/zlib-rs", "flate2/runtime_detection", "crc32fast/std"]
 
 [dependencies]
 # Deflate, and nothing else of a zip.
-miniz_oxide = "0.8"
+flate2 = { version = "1.1", default-features = false, features = ["miniz_oxide"] }
+# Checksums. flate2 has its own, but on zlib-rs they take twice as long on an M-series Mac.
+crc32fast = { version = "1.5", default-features = false }
 aes = { version = "0.9", optional = true }
 hmac = { version = "0.13", optional = true }
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"], optional = true }

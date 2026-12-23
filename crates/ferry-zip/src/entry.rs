@@ -1,10 +1,9 @@
 //! An entry's data unpacked as it's read, a piece at a time.
 
-use crate::crc::Crc;
 use crate::crypt::Lock;
 use crate::{Error, damaged};
-use miniz_oxide::inflate::stream::{InflateState, inflate};
-use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
+use crc32fast::Hasher;
+use flate2::{Decompress, FlushDecompress, Status};
 use std::io::{self, Read};
 
 /// How much packed data is read at once.
@@ -19,7 +18,7 @@ pub struct EntryReader<'a, R> {
     inflater: Option<Inflater>,
     size: u64,
     left: u64,
-    crc: Crc,
+    crc: Hasher,
     /// None for an entry that has none (AES's AE-2).
     want_crc: Option<u32>,
     done: bool,
@@ -44,7 +43,7 @@ impl<'a, R: Read> EntryReader<'a, R> {
             inflater: deflated.then(Inflater::new),
             size,
             left: size,
-            crc: Crc::new(),
+            crc: Hasher::new(),
             want_crc,
             done: false,
         }
@@ -72,7 +71,10 @@ impl<'a, R: Read> EntryReader<'a, R> {
         let mut rest = [0; 512];
         while self.packed.read(&mut rest)? > 0 {}
         self.packed.lock.finish(self.packed.src)?;
-        if self.want_crc.is_some_and(|c| c != self.crc.sum()) {
+        if self
+            .want_crc
+            .is_some_and(|c| c != self.crc.clone().finalize())
+        {
             return Err(damaged("an entry's data doesn't match its checksum").into());
         }
         self.done = true;
@@ -117,7 +119,7 @@ impl<R: Read> Read for Packed<'_, R> {
 
 /// Inflates what it reads, through deflate's 32 KB window.
 struct Inflater {
-    state: Box<InflateState>,
+    state: Decompress,
     buf: Box<[u8]>,
     /// The part of `buf` not inflated yet.
     at: usize,
@@ -128,7 +130,7 @@ struct Inflater {
 impl Inflater {
     fn new() -> Inflater {
         Inflater {
-            state: InflateState::new_boxed(DataFormat::Raw),
+            state: Decompress::new(false),
             buf: vec![0; PIECE].into_boxed_slice(),
             at: 0,
             len: 0,
@@ -142,24 +144,20 @@ impl Inflater {
                 self.len = src.read(&mut self.buf)?;
                 self.at = 0;
             }
-            let r = inflate(
-                &mut self.state,
-                &self.buf[self.at..self.len],
-                out,
-                MZFlush::None,
-            );
-            self.at += r.bytes_consumed;
-            match r.status {
-                Ok(MZStatus::StreamEnd) => self.done = true,
-                // `Buf`: it needs more than it was given. It isn't there when nothing moved.
-                Ok(_) | Err(MZError::Buf)
-                    if r.bytes_written > 0
-                        || r.bytes_consumed > 0
-                        || (self.at == self.len && src.left > 0) => {}
+            let (took, gave) = (self.state.total_in(), self.state.total_out());
+            let input = &self.buf[self.at..self.len];
+            let status = self.state.decompress(input, out, FlushDecompress::None);
+            let took = (self.state.total_in() - took) as usize;
+            let gave = (self.state.total_out() - gave) as usize;
+            self.at += took;
+            match status {
+                Ok(Status::StreamEnd) => self.done = true,
+                // It needs more than it was given, which isn't there when nothing moved.
+                Ok(_) if gave > 0 || took > 0 || (self.at == self.len && src.left > 0) => {}
                 _ => return Err(damaged("an entry's data can't be unpacked").into()),
             }
-            if r.bytes_written > 0 {
-                return Ok(r.bytes_written);
+            if gave > 0 {
+                return Ok(gave);
             }
         }
         Ok(0)

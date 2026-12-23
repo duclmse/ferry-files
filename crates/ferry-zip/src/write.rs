@@ -1,15 +1,14 @@
 //! Zips written an entry at a time, as the entries' data comes.
 
-use crate::crc::{Crc, crc32};
-use crate::{CENTRAL, END, END64, Error, LOCAL, LOCATOR64, dos_time};
-use miniz_oxide::deflate::core::{CompressorOxide, create_comp_flags_from_zip_params};
-use miniz_oxide::deflate::stream::deflate;
-use miniz_oxide::{MZFlush, MZStatus};
+use crate::{CENTRAL, END, END64, Error, LOCAL, LOCATOR64, crc32, dos_time};
+use crc32fast::Hasher;
+use flate2::write::DeflateEncoder;
+use flate2::{Compress, Compression, FlushCompress, Status};
 use std::collections::HashSet;
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
 
 /// Deflate's usual level, between fast (1) and small (9).
-const LEVEL: u8 = 6;
+const LEVEL: Compression = Compression::new(6);
 /// A 32-bit field at this says its number is in the zip64 extra field.
 const IN_64: u32 = u32::MAX;
 
@@ -128,14 +127,14 @@ pub struct Writer<W> {
     names: HashSet<String>,
     now: Option<Now>,
     /// Kept between entries, as it's 300 KB or so.
-    deflater: Option<Box<CompressorOxide>>,
+    deflater: Option<Compress>,
     buf: Vec<u8>,
 }
 
 /// The entry being written.
 struct Now {
     head: Head,
-    crc: Crc,
+    crc: Hasher,
     deflated: bool,
 }
 
@@ -177,16 +176,14 @@ impl<W: Write + Seek> Writer<W> {
             match &mut self.deflater {
                 Some(d) => d.reset(),
                 None => {
-                    // A negative window: deflate alone, without zlib's header.
-                    let flags = create_comp_flags_from_zip_params(LEVEL as i32, -15, 0);
-                    self.deflater = Some(Box::new(CompressorOxide::new(flags)));
+                    self.deflater = Some(Compress::new(LEVEL, false));
                     self.buf = vec![0; 64 * 1024];
                 }
             }
         }
         self.now = Some(Now {
             head,
-            crc: Crc::new(),
+            crc: Hasher::new(),
             deflated: how.deflate,
         });
         Ok(())
@@ -250,10 +247,10 @@ impl<W: Write + Seek> Writer<W> {
             return Ok(());
         };
         if now.deflated {
-            self.deflate(&mut now, &[], MZFlush::Finish)?;
+            self.deflate(&mut now, &[], FlushCompress::Finish)?;
         }
         let mut head = now.head;
-        head.crc = now.crc.sum();
+        head.crc = now.crc.finalize();
         if !head.big && head.size.max(head.packed) >= IN_64 as u64 {
             return Err(invalid(format!("{} is bigger than it was", head.name)));
         }
@@ -267,19 +264,21 @@ impl<W: Write + Seek> Writer<W> {
         Ok(())
     }
 
-    fn deflate(&mut self, now: &mut Now, mut data: &[u8], flush: MZFlush) -> io::Result<()> {
+    fn deflate(&mut self, now: &mut Now, mut data: &[u8], flush: FlushCompress) -> io::Result<()> {
         let d = self.deflater.as_mut().expect("made by start");
         loop {
-            let r = deflate(d, data, &mut self.buf, flush);
-            data = &data[r.bytes_consumed..];
-            self.out.write_all(&self.buf[..r.bytes_written])?;
-            self.at += r.bytes_written as u64;
-            now.head.packed += r.bytes_written as u64;
-            match r.status {
-                Ok(MZStatus::StreamEnd) => return Ok(()),
-                Ok(_) if data.is_empty() && flush == MZFlush::None => return Ok(()),
-                Ok(_) => {}
-                Err(e) => return Err(io::Error::other(format!("can't deflate: {e:?}"))),
+            let (took, gave) = (d.total_in(), d.total_out());
+            let status = d
+                .compress(data, &mut self.buf, flush)
+                .map_err(|e| io::Error::other(format!("can't deflate: {e}")))?;
+            let gave = d.total_out() - gave;
+            data = &data[(d.total_in() - took) as usize..];
+            self.out.write_all(&self.buf[..gave as usize])?;
+            self.at += gave;
+            now.head.packed += gave;
+            let more = matches!(flush, FlushCompress::Finish) || !data.is_empty();
+            if status == Status::StreamEnd || !more {
+                return Ok(());
             }
         }
     }
@@ -287,7 +286,13 @@ impl<W: Write + Seek> Writer<W> {
     /// Adds a file held whole: deflated only when asked and that makes it smaller.
     fn add(&mut self, name: &str, data: &[u8], deflate: bool) -> io::Result<()> {
         self.end_entry()?;
-        let packed = deflate.then(|| miniz_oxide::deflate::compress_to_vec(data, LEVEL));
+        let packed = deflate
+            .then(|| {
+                let mut d = DeflateEncoder::new(Vec::new(), LEVEL);
+                d.write_all(data)?;
+                d.finish()
+            })
+            .transpose()?;
         let (method, body) = match &packed {
             Some(p) if p.len() < data.len() => (8, p.as_slice()),
             _ => (0, data),
@@ -323,7 +328,7 @@ impl<W: Write + Seek> Write for Writer<W> {
             return Err(invalid("no file was started in the zip"));
         };
         if now.deflated {
-            self.deflate(&mut now, data, MZFlush::None)?;
+            self.deflate(&mut now, data, FlushCompress::None)?;
         } else {
             self.out.write_all(data)?;
             self.at += data.len() as u64;
