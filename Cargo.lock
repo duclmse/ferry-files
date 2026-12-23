@@ -2615,8 +2615,6 @@ name = "ferry-request"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "clap",
- "nom 8.0.0",
  "serde",
  "serde_json",
  "serde_yaml",

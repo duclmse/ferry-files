@@ -7,7 +7,6 @@
 //! subcommand).
 
 use base64::Engine as _;
-use clap::Parser;
 
 use crate::protocol::ProtocolRequest;
 use crate::types::{HttpRequest, TestCase};
@@ -181,216 +180,177 @@ fn ansi_c_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut
     }
 }
 
-// --- Clap-based argument parser ----------------------------------------------
+// --- Command-line options ----------------------------------------------------
 
-/// Clap struct that mirrors curl's common flags.
-///
-/// `ignore_errors = true` makes clap return partial results rather than hard-
-/// failing on any unrecognised flag, so unusual or future curl flags don't
-/// break parsing.
-#[derive(Parser, Debug, Default)]
-#[command(
-    name = "curl",
-    disable_help_flag = true,
-    disable_version_flag = true,
-    ignore_errors = true
-)]
+/// What a curl command's options say of its request. The options it's read from are named with
+/// each field; curl's others say nothing of the request, and are passed over.
+#[derive(Debug, Default)]
 struct CurlArgs {
     // -- Request control ------------------------------------------------------
-    /// HTTP method (-X / --request)
-    #[arg(short = 'X', long = "request", value_name = "METHOD")]
+    /// HTTP method: `-X METHOD`, `--request METHOD`. Without it, POST when there is a body,
+    /// else GET.
     method: Option<String>,
-
-    /// Request header, repeatable (-H / --header)
-    #[arg(short = 'H', long = "header", value_name = "HEADER", action = clap::ArgAction::Append)]
+    /// Request headers, `Name: value` each: `-H HEADER`, `--header HEADER`, repeatable.
     header: Vec<String>,
-
-    /// Request body (-d / --data and common aliases)
-    #[arg(
-        short = 'd',
-        long = "data",
-        aliases = ["data-raw", "data-binary", "data-ascii"],
-        value_name = "DATA",
-        action = clap::ArgAction::Append
-    )]
+    /// Request body: `-d DATA`, `--data DATA`, `--data-raw`, `--data-binary`, `--data-ascii`,
+    /// repeatable (the parts are joined with `&`).
     data: Vec<String>,
-
-    /// URL-encoded body data, repeatable
-    #[arg(long = "data-urlencode", value_name = "DATA", action = clap::ArgAction::Append)]
+    /// Body data to URL-encode, `name=value`: `--data-urlencode DATA`, repeatable.
     data_urlencode: Vec<String>,
-
-    /// JSON body - implies POST, Content-Type: application/json, Accept: application/json (curl 7.82+)
-    #[arg(long = "json", value_name = "DATA")]
+    /// JSON body: `--json DATA` (curl 7.82 and later). Implies POST, `Content-Type:
+    /// application/json` and `Accept: application/json`.
     json_body: Option<String>,
-
-    /// Multipart form field: name=value or name=@file (repeatable)
-    #[arg(short = 'F', long = "form", value_name = "NAME=VALUE", action = clap::ArgAction::Append)]
+    /// Multipart form fields, `name=value` or `name=@file`: `-F FIELD`, `--form FIELD`,
+    /// repeatable.
     form: Vec<String>,
 
-    // -- Auth / convenience headers -------------------------------------------
-    /// Basic-auth credentials user:password (-u / --user)
-    #[arg(short = 'u', long = "user", value_name = "USER:PASS")]
+    // -- Auth and headers with an option of their own -------------------------
+    /// Basic auth's `user:password`: `-u USER:PASS`, `--user USER:PASS`.
     user: Option<String>,
-
-    /// User-Agent header (-A / --user-agent)
-    #[arg(short = 'A', long = "user-agent", value_name = "AGENT")]
+    /// `User-Agent` header: `-A AGENT`, `--user-agent AGENT`.
     user_agent: Option<String>,
-
-    /// Referer header (-e / --referer)
-    #[arg(short = 'e', long = "referer", value_name = "URL")]
+    /// `Referer` header: `-e URL`, `--referer URL`.
     referer: Option<String>,
-
-    /// Cookie header (-b / --cookie)
-    #[arg(short = 'b', long = "cookie", value_name = "COOKIE")]
+    /// `Cookie` header: `-b COOKIE`, `--cookie COOKIE`.
     cookie: Option<String>,
 
     // -- URL ------------------------------------------------------------------
-    /// Explicit URL flag (--url)
-    #[arg(long = "url", value_name = "URL")]
+    /// The URL given by name: `--url URL`.
     url_flag: Option<String>,
-
-    // -- Value-consuming ignored flags ----------------------------------------
-    #[arg(short = 'o', long = "output", value_name = "FILE")]
-    output: Option<String>,
-
-    #[arg(short = 'w', long = "write-out", value_name = "FORMAT")]
-    write_out: Option<String>,
-
-    #[arg(short = 'm', long = "max-time", value_name = "SECS")]
-    max_time: Option<String>,
-
-    #[arg(long = "connect-timeout", value_name = "SECS")]
-    connect_timeout: Option<String>,
-
-    #[arg(long = "max-redirs", value_name = "NUM")]
-    max_redirs: Option<String>,
-
-    #[arg(short = 'c', long = "cookie-jar", value_name = "FILE")]
-    cookie_jar: Option<String>,
-
-    #[arg(short = 'U', long = "proxy-user", value_name = "USER:PASS")]
-    proxy_user: Option<String>,
-
-    #[arg(short = 'D', long = "dump-header", value_name = "FILE")]
-    dump_header: Option<String>,
-
-    #[arg(short = 'r', long = "range", value_name = "RANGE")]
-    range: Option<String>,
-
-    #[arg(long = "noproxy", value_name = "LIST")]
-    noproxy: Option<String>,
-
-    #[arg(long = "retry", value_name = "NUM")]
-    retry: Option<String>,
-
-    #[arg(long = "retry-delay", value_name = "SECS")]
-    retry_delay: Option<String>,
-
-    #[arg(long = "retry-max-time", value_name = "SECS")]
-    retry_max_time: Option<String>,
-
-    #[arg(long = "limit-rate", value_name = "RATE")]
-    limit_rate: Option<String>,
-
-    #[arg(short = 'x', long = "proxy", value_name = "URL")]
-    proxy: Option<String>,
-
-    #[arg(long = "cacert", value_name = "FILE")]
-    cacert: Option<String>,
-
-    #[arg(long = "capath", value_name = "DIR")]
-    capath: Option<String>,
-
-    #[arg(short = 'E', long = "cert", value_name = "CERT")]
-    cert: Option<String>,
-
-    #[arg(long = "key", value_name = "FILE")]
-    key: Option<String>,
-
-    #[arg(long = "pass", value_name = "PHRASE")]
-    pass: Option<String>,
-
-    #[arg(long = "trace", value_name = "FILE")]
-    trace: Option<String>,
-
-    #[arg(long = "trace-ascii", value_name = "FILE")]
-    trace_ascii: Option<String>,
-
-    #[arg(long = "keepalive-time", value_name = "SECS")]
-    keepalive_time: Option<String>,
-
-    #[arg(long = "resolve", value_name = "HOST:PORT:ADDR")]
-    resolve: Option<String>,
-
-    #[arg(long = "dns-servers", value_name = "SERVERS")]
-    dns_servers: Option<String>,
-
-    #[arg(long = "interface", value_name = "NAME")]
-    interface: Option<String>,
-
-    // -- Boolean ignored flags ------------------------------------------------
-    #[arg(short = 'L', long = "location")]
-    location: bool,
-
-    #[arg(long = "compressed")]
-    compressed: bool,
-
-    #[arg(short = 'k', long = "insecure")]
-    insecure: bool,
-
-    #[arg(short = 's', long = "silent")]
-    silent: bool,
-
-    #[arg(short = 'S', long = "show-error")]
-    show_error: bool,
-
-    #[arg(short = 'v', long = "verbose")]
-    verbose: bool,
-
-    #[arg(short = 'i', long = "include")]
-    include: bool,
-
-    #[arg(short = 'I', long = "head")]
-    head: bool,
-
-    #[arg(short = 'g', long = "globoff")]
-    globoff: bool,
-
-    #[arg(long = "no-keepalive")]
-    no_keepalive: bool,
-
-    #[arg(long = "no-progress-meter")]
-    no_progress_meter: bool,
-
-    #[arg(long = "no-buffer")]
-    no_buffer: bool,
-
-    #[arg(long = "fail")]
-    fail: bool,
-
-    #[arg(long = "fail-early")]
-    fail_early: bool,
-
-    #[arg(long = "tcp-nodelay")]
-    tcp_nodelay: bool,
-
-    // HTTP version flags (dots in long names are valid in clap string attrs)
-    #[arg(long = "http1.0")]
-    http10: bool,
-
-    #[arg(long = "http1.1")]
-    http11: bool,
-
-    #[arg(long = "http2")]
-    http2: bool,
-
-    #[arg(long = "http3")]
-    http3: bool,
-
-    // -- Positional URL -------------------------------------------------------
-    /// URL positional argument(s) - first non-flag token wins
-    #[arg(value_name = "URL")]
+    /// What isn't an option or an option's value; the first is the URL.
     url_positional: Vec<String>,
+}
+
+/// Letters of curl's options that take a value and say nothing of the request: `-C` continue-at,
+/// `-D` dump-header, `-E` cert, `-K` config, `-P` ftp-port, `-Q` quote, `-T` upload-file,
+/// `-U` proxy-user, `-Y` speed-limit, `-c` cookie-jar, `-h` help, `-m` max-time, `-o` output,
+/// `-r` range, `-t` telnet-option, `-w` write-out, `-x` proxy, `-y` speed-time, `-z` time-cond.
+const SHORT_WITH_VALUE: &str = "CDEKPQTUYchmortwxyz";
+
+/// curl's long options that take a value and say nothing of the request (`curl --help all`, 8.7.1).
+/// Their value isn't the URL. An option not listed here or in [`CurlArgs::long`] takes none.
+#[rustfmt::skip]
+const LONG_WITH_VALUE: &[&str] = &[
+    "abstract-unix-socket", "alt-svc", "aws-sigv4", "cacert", "capath", "cert", "cert-type",
+    "ciphers", "config", "connect-timeout", "connect-to", "continue-at", "cookie-jar",
+    "create-file-mode", "crlfile", "curves", "delegation", "dns-interface", "dns-ipv4-addr",
+    "dns-ipv6-addr", "dns-servers", "doh-url", "dump-header", "egd-file", "engine",
+    "etag-compare", "etag-save", "expect100-timeout", "form-string", "ftp-account",
+    "ftp-alternative-to-user", "ftp-method", "ftp-port", "ftp-ssl-ccc-mode",
+    "happy-eyeballs-timeout-ms", "haproxy-clientip", "hostpubmd5", "hostpubsha256", "hsts",
+    "interface", "ipfs-gateway", "keepalive-time", "key", "key-type", "krb", "libcurl",
+    "limit-rate", "local-port", "login-options", "mail-auth", "mail-from", "mail-rcpt",
+    "max-filesize", "max-redirs", "max-time", "netrc-file", "noproxy", "oauth2-bearer", "output",
+    "output-dir", "parallel-max", "pass", "pinnedpubkey", "preproxy", "proto", "proto-default",
+    "proto-redir", "proxy", "proxy-cacert", "proxy-capath", "proxy-cert", "proxy-cert-type",
+    "proxy-ciphers", "proxy-crlfile", "proxy-header", "proxy-key", "proxy-key-type", "proxy-pass",
+    "proxy-pinnedpubkey", "proxy-service-name", "proxy-tls13-ciphers", "proxy-tlsauthtype",
+    "proxy-tlspassword", "proxy-tlsuser", "proxy-user", "proxy1.0", "pubkey", "quote",
+    "random-file", "range", "rate", "request-target", "resolve", "retry", "retry-delay",
+    "retry-max-time", "sasl-authzid", "service-name", "socks4", "socks4a", "socks5",
+    "socks5-gssapi-service", "socks5-hostname", "speed-limit", "speed-time", "stderr",
+    "telnet-option", "tftp-blksize", "time-cond", "tls-max", "tls13-ciphers", "tlsauthtype",
+    "tlspassword", "tlsuser", "trace", "trace-ascii", "trace-config", "unix-socket",
+    "upload-file", "url-query", "variable", "write-out",
+];
+
+impl CurlArgs {
+    /// Reads a command's arguments, those after `curl`, as curl does: an option's value is the
+    /// next argument, whatever it looks like, or follows a short option's letter (`-XPOST`), and
+    /// letters may share a dash (`-sSL`). `--name=value` is read too, which curl refuses.
+    /// Options it doesn't know are passed over, and the last of one given twice counts.
+    fn parse(args: &[String]) -> Self {
+        let mut out = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                out.url_positional.extend(args.by_ref().cloned());
+            } else if arg == "--next" {
+                // Another request, with options of its own.
+                break;
+            } else if let Some(long) = arg.strip_prefix("--") {
+                let (name, given) = match long.split_once('=') {
+                    Some((name, value)) => (name, Some(value.to_string())),
+                    None => (long, None),
+                };
+                if let Some(slot) = out.long(name) {
+                    if let Some(value) = given.or_else(|| args.next().cloned()) {
+                        slot.put(value);
+                    }
+                } else if given.is_none() && LONG_WITH_VALUE.contains(&name) {
+                    args.next();
+                }
+            } else if let Some(letters) = arg.strip_prefix('-').filter(|l| !l.is_empty()) {
+                for (at, letter) in letters.char_indices() {
+                    let rest = &letters[at + letter.len_utf8()..];
+                    let slot = out.short(letter);
+                    if slot.is_none() && !SHORT_WITH_VALUE.contains(letter) {
+                        continue;
+                    }
+                    let value = if rest.is_empty() {
+                        args.next().cloned()
+                    } else {
+                        Some(rest.to_string())
+                    };
+                    if let (Some(slot), Some(value)) = (slot, value) {
+                        slot.put(value);
+                    }
+                    break;
+                }
+            } else {
+                out.url_positional.push(arg.clone());
+            }
+        }
+        out
+    }
+
+    /// Where the value of the option `--name` goes, if it says something of the request.
+    fn long(&mut self, name: &str) -> Option<Slot<'_>> {
+        Some(match name {
+            "request" => Slot::Last(&mut self.method),
+            "header" => Slot::Each(&mut self.header),
+            "data" | "data-raw" | "data-binary" | "data-ascii" => Slot::Each(&mut self.data),
+            "data-urlencode" => Slot::Each(&mut self.data_urlencode),
+            "json" => Slot::Last(&mut self.json_body),
+            "form" => Slot::Each(&mut self.form),
+            "user" => Slot::Last(&mut self.user),
+            "user-agent" => Slot::Last(&mut self.user_agent),
+            "referer" => Slot::Last(&mut self.referer),
+            "cookie" => Slot::Last(&mut self.cookie),
+            "url" => Slot::Last(&mut self.url_flag),
+            _ => return None,
+        })
+    }
+
+    /// The same for the option `-letter`.
+    fn short(&mut self, letter: char) -> Option<Slot<'_>> {
+        self.long(match letter {
+            'X' => "request",
+            'H' => "header",
+            'd' => "data",
+            'F' => "form",
+            'u' => "user",
+            'A' => "user-agent",
+            'e' => "referer",
+            'b' => "cookie",
+            _ => return None,
+        })
+    }
+}
+
+/// Where an option's value goes.
+enum Slot<'a> {
+    Last(&'a mut Option<String>),
+    Each(&'a mut Vec<String>),
+}
+
+impl Slot<'_> {
+    fn put(self, value: String) {
+        match self {
+            Slot::Last(slot) => *slot = Some(value),
+            Slot::Each(list) => list.push(value),
+        }
+    }
 }
 
 // --- Internals ---------------------------------------------------------------
@@ -511,16 +471,11 @@ type ParsedCurl = (String, String, Vec<(String, String)>, Option<String>);
 
 /// Parse a tokenised curl command into its components.
 fn parse_tokens(tokens: &[String]) -> Result<ParsedCurl, CurlError> {
-    // Strip leading "curl" token for clap.
-    let args_slice: &[String] = if tokens.first().map(|s| s.as_str()) == Some("curl") {
-        &tokens[1..]
-    } else {
-        tokens
+    let args = match tokens {
+        [first, rest @ ..] if first == "curl" => rest,
+        _ => tokens,
     };
-
-    // Build an iterator starting with the program name clap expects.
-    let iter = std::iter::once("curl".to_string()).chain(args_slice.iter().cloned());
-    let args = CurlArgs::parse_from(iter);
+    let args = CurlArgs::parse(args);
 
     let url = args
         .url_flag

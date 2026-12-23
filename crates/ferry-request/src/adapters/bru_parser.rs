@@ -1,4 +1,4 @@
-//! nom-based parser for the Bruno `.bru` file format.
+//! Hand-written parser for the Bruno `.bru` file format.
 //!
 //! The `.bru` format consists of named sections delimited by balanced braces:
 //!
@@ -22,18 +22,6 @@
 //! - [`parse_sections`] - split a `.bru` file into `(name, content)` sections
 //! - [`parse_kv`] - parse `key: value` lines from a section's body
 
-use nom::{
-    bytes::complete::{tag, take_till, take_while1},
-    character::{
-        char,
-        complete::{line_ending, multispace0, not_line_ending, space0},
-    },
-    combinator::opt,
-    error::{Error, ErrorKind},
-    multi::many0,
-    Err, IResult, Parser,
-};
-
 // --- Public types ------------------------------------------------------------
 
 /// A raw section parsed from a `.bru` file.
@@ -43,161 +31,89 @@ pub struct BruSection {
     pub content: String,
 }
 
-// --- Core: balanced-brace content --------------------------------------------
+// --- Sections ----------------------------------------------------------------
 
-/// Parse the content between matched outer braces `{ ... }`.
-///
-/// The input must begin with `{`. Returns the text between the outer `{` and
-/// `}`, handling arbitrarily nested `{...}` (e.g. JSON bodies).
-fn balanced_braces(input: &str) -> IResult<&str, &str> {
-    let (inner, _) = char('{').parse(input)?;
-
+/// The text between the brace `input` begins with and its match, and what follows that. Braces may
+/// nest, as in JSON bodies. `None` when `input` begins with no brace, or it's never closed.
+fn balanced_braces(input: &str) -> Option<(&str, &str)> {
+    let inner = input.strip_prefix('{')?;
     let mut depth = 1usize;
     // Braces inside string literals (`"}"`, `'{'`) are ignored.  Strings are
     // line-bounded so a stray apostrophe in prose cannot hide later braces.
-    let mut quote: Option<char> = None;
+    let mut quote: Option<u8> = None;
     let mut escaped = false;
 
-    for (byte_pos, ch) in inner.char_indices() {
+    // Every byte looked for is ASCII, so none is part of another character.
+    for (at, b) in inner.bytes().enumerate() {
         if let Some(q) = quote {
             if escaped {
                 escaped = false;
-            } else if ch == '\\' {
+            } else if b == b'\\' {
                 escaped = true;
-            } else if ch == q || ch == '\n' {
+            } else if b == q || b == b'\n' {
                 quote = None;
             }
             continue;
         }
-        match ch {
-            '"' | '\'' => quote = Some(ch),
-            '{' => depth += 1,
-            '}' => {
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'{' => depth += 1,
+            b'}' => {
                 depth -= 1;
                 if depth == 0 {
-                    let content = &inner[..byte_pos];
-                    let rest = &inner[byte_pos + 1..]; // skip closing '}'
-                    return Ok((rest, content));
+                    return Some((&inner[..at], &inner[at + 1..]));
                 }
             }
             _ => {}
         }
     }
-
-    // Unmatched opening brace
-    Err(Err::Error(Error::new(input, ErrorKind::Tag)))
+    None
 }
 
-// --- Section parser ----------------------------------------------------------
-
-/// Parse one section: `name { ... }`.
-///
-/// Leading whitespace (blank lines, spaces) before the section name is skipped.
-/// Returns an error if there is no non-empty name before a `{`.
-fn section(input: &str) -> IResult<&str, BruSection> {
-    // Skip any blank lines / whitespace between sections.
-    let (input, _) = multispace0(input)?;
-
-    if input.is_empty() {
-        return Err(Err::Error(Error::new(input, ErrorKind::Eof)));
-    }
-
-    // Section name = everything up to `{` on the same line (trimmed).
-    let (input, name_raw) =
-        take_while1(|c: char| c != '{' && c != '\n' && c != '\r').parse(input)?;
-    let name = name_raw.trim();
-
-    if name.is_empty() {
-        return Err(Err::Error(Error::new(input, ErrorKind::Verify)));
-    }
-
-    // Parse balanced braces; content may span multiple lines.
-    let (input, content) = balanced_braces(input)?;
-
-    Ok((
-        input,
-        BruSection {
+/// One section, `name { ... }`, and what follows it. The name and its brace are on one line;
+/// blank space before them is skipped.
+fn section(input: &str) -> Option<(BruSection, &str)> {
+    let input = input.trim_start_matches([' ', '\t', '\r', '\n']);
+    let (name, _) = input.split_at(input.find(['{', '\n', '\r'])?);
+    let (content, rest) = balanced_braces(&input[name.len()..])?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| {
+        let section = BruSection {
             name: name.to_string(),
             content: content.to_string(),
-        },
-    ))
+        };
+        (section, rest)
+    })
 }
 
 /// Parse a full `.bru` file into a list of raw sections.
 ///
-/// Any text that cannot be parsed as a section is silently ignored (the
-/// parser stops collecting at the first unrecognised input and returns what
-/// it has so far).
-pub fn parse_sections(input: &str) -> Vec<BruSection> {
-    many0(section)
-        .parse(input)
-        .map(|(_, sections)| sections)
-        .unwrap_or_default()
+/// The first text that isn't a section ends the list: it and what follows are
+/// ignored.
+pub fn parse_sections(mut input: &str) -> Vec<BruSection> {
+    let mut sections = Vec::new();
+    while let Some((section, rest)) = section(input) {
+        sections.push(section);
+        input = rest;
+    }
+    sections
 }
 
-// --- KV content parser -------------------------------------------------------
-
-/// Parse one line from a section body.
-///
-/// Returns `None` for blank lines, comment lines (`//`, `#`), and disabled
-/// lines (prefixed with `~`). Returns `Some((key, value))` for valid KV pairs.
-fn kv_line(input: &str) -> IResult<&str, Option<(String, String)>> {
-    // Skip leading indent spaces.
-    let (input, _) = space0(input)?;
-
-    // Blank line.
-    if input.starts_with('\n') || input.starts_with('\r') {
-        let (input, _) = line_ending(input)?;
-        return Ok((input, None));
-    }
-
-    if input.is_empty() {
-        return Err(Err::Error(Error::new(input, ErrorKind::Eof)));
-    }
-
-    // Comment lines: `//` or `#`.
-    if input.starts_with("//") || input.starts_with('#') {
-        let (input, _) = not_line_ending(input)?;
-        let (input, _) = opt(line_ending).parse(input)?;
-        return Ok((input, None));
-    }
-
-    // Disabled lines: prefixed with `~`.
-    if input.starts_with('~') {
-        let (input, _) = not_line_ending(input)?;
-        let (input, _) = opt(line_ending).parse(input)?;
-        return Ok((input, None));
-    }
-
-    // KV pair: `key: value`
-    // Key = everything up to the first `:` (or end of line).
-    let (input, key_raw) = take_till(|c: char| c == ':' || c == '\n' || c == '\r').parse(input)?;
-    let key = key_raw.trim();
-
-    // If no `:` follows, skip the line.
-    if !input.starts_with(':') || key.is_empty() {
-        let (input, _) = not_line_ending(input)?;
-        let (input, _) = opt(line_ending).parse(input)?;
-        return Ok((input, None));
-    }
-
-    let (input, _) = tag(":").parse(input)?;
-    let (input, _) = space0(input)?;
-    let (input, value_raw) = not_line_ending(input)?;
-    let (input, _) = opt(line_ending).parse(input)?;
-
-    Ok((input, Some((key.to_string(), value_raw.trim().to_string()))))
-}
+// --- Key-value lines ---------------------------------------------------------
 
 /// Parse `key: value` lines from a section's raw body content.
 ///
-/// Skips blank lines, comment lines (`//`, `#`), and disabled lines (`~`).
-/// Returns only the active, enabled key-value pairs.
+/// Skips blank lines, comments (`//`, `#`), disabled lines (`~`) and lines with
+/// no key. The first `:` ends the key, so a value may have more of them.
 pub fn parse_kv(content: &str) -> Vec<(String, String)> {
-    many0(kv_line)
-        .parse(content)
-        .map(|(_, opts)| opts.into_iter().flatten().collect())
-        .unwrap_or_default()
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//") && !l.starts_with(['#', '~']))
+        .filter_map(|l| l.split_once(':'))
+        .map(|(key, value)| (key.trim_end().to_string(), value.trim_start().to_string()))
+        .filter(|(key, _)| !key.is_empty())
+        .collect()
 }
 
 // --- Tests -------------------------------------------------------------------
@@ -260,14 +176,30 @@ mod tests {
     #[test]
     fn balanced_braces_nested() {
         let input = "{ outer { inner } end }rest";
-        let (rest, content) = balanced_braces(input).unwrap();
+        let (content, rest) = balanced_braces(input).unwrap();
         assert_eq!(content, " outer { inner } end ");
         assert_eq!(rest, "rest");
     }
 
     #[test]
-    fn balanced_braces_unmatched_returns_error() {
+    fn balanced_braces_unmatched_is_none() {
         let input = "{ unclosed";
-        assert!(balanced_braces(input).is_err());
+        assert!(balanced_braces(input).is_none());
+    }
+
+    #[test]
+    fn text_that_is_no_section_ends_the_list() {
+        let names = |s| -> Vec<String> { parse_sections(s).into_iter().map(|s| s.name).collect() };
+        assert_eq!(names("a {\n}\nstray\nb {\n}\n"), ["a"]);
+        assert_eq!(names("a {\n}\n{\n}\nb {\n}\n"), ["a"]);
+        assert_eq!(names("a {}\r\n\r\nb {\r\n}"), ["a", "b"]);
+        assert!(names("").is_empty() && names("a").is_empty() && names("a {").is_empty());
+    }
+
+    #[test]
+    fn kv_reads_crlf_empty_values_and_a_last_line_without_an_end() {
+        let kv = parse_kv("  a: 1\r\n\r\n  b:\r\nno colon\r\n: no key\r\n\tc : é: x ");
+        let want = [("a", "1"), ("b", ""), ("c", "é: x")];
+        assert_eq!(kv, want.map(|(k, v)| (k.to_string(), v.to_string())));
     }
 }

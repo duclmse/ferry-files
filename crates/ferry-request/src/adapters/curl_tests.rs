@@ -43,21 +43,23 @@ fn import_post_json() {
     .unwrap();
     assert_eq!(tc.request.as_http().unwrap().method, "POST");
     assert_eq!(tc.name, "Create User");
-    assert!(tc
-        .request
-        .as_http()
-        .unwrap()
-        .body
-        .as_deref()
-        .unwrap_or("")
-        .contains("alice"));
-    assert!(tc
-        .request
-        .as_http()
-        .unwrap()
-        .headers
-        .iter()
-        .any(|(k, _)| k == "Content-Type"));
+    assert!(
+        tc.request
+            .as_http()
+            .unwrap()
+            .body
+            .as_deref()
+            .unwrap_or("")
+            .contains("alice")
+    );
+    assert!(
+        tc.request
+            .as_http()
+            .unwrap()
+            .headers
+            .iter()
+            .any(|(k, _)| k == "Content-Type")
+    );
 }
 
 #[test]
@@ -67,32 +69,35 @@ fn import_headers() {
         None,
     )
     .unwrap();
-    assert!(tc
-        .request
-        .as_http()
-        .unwrap()
-        .headers
-        .iter()
-        .any(|(k, v)| k == "Authorization" && v == "Bearer tok"));
-    assert!(tc
-        .request
-        .as_http()
-        .unwrap()
-        .headers
-        .iter()
-        .any(|(k, v)| k == "Accept" && v == "application/json"));
+    assert!(
+        tc.request
+            .as_http()
+            .unwrap()
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer tok")
+    );
+    assert!(
+        tc.request
+            .as_http()
+            .unwrap()
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Accept" && v == "application/json")
+    );
 }
 
 #[test]
 fn import_basic_auth() {
     let tc = CurlAdapter::import("curl -u alice:password https://api.example.com", None).unwrap();
-    assert!(tc
-        .request
-        .as_http()
-        .unwrap()
-        .headers
-        .iter()
-        .any(|(k, v)| k == "Authorization" && v.starts_with("Basic ")));
+    assert!(
+        tc.request
+            .as_http()
+            .unwrap()
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v.starts_with("Basic "))
+    );
 }
 
 #[test]
@@ -140,13 +145,14 @@ fn import_http11_flag_does_not_break_parsing() {
     .unwrap();
     assert_eq!(tc.request.as_http().unwrap().method, "GET");
     assert_eq!(tc.request.as_http().unwrap().url, "https://api.example.com");
-    assert!(tc
-        .request
-        .as_http()
-        .unwrap()
-        .headers
-        .iter()
-        .any(|(k, _)| k == "Accept"));
+    assert!(
+        tc.request
+            .as_http()
+            .unwrap()
+            .headers
+            .iter()
+            .any(|(k, _)| k == "Accept")
+    );
 }
 
 // -- to_http ---------------------------------------------------------------
@@ -312,12 +318,14 @@ fn import_value_flags_do_not_become_url() {
     .unwrap();
     let r = tc.request.as_http().unwrap();
     assert_eq!(r.url, "https://real.io/x");
-    assert!(r
-        .headers
-        .contains(&("User-Agent".to_string(), "agent".to_string())));
-    assert!(r
-        .headers
-        .contains(&("Referer".to_string(), "http://ref/".to_string())));
+    assert!(
+        r.headers
+            .contains(&("User-Agent".to_string(), "agent".to_string()))
+    );
+    assert!(
+        r.headers
+            .contains(&("Referer".to_string(), "http://ref/".to_string()))
+    );
 }
 
 #[test]
@@ -336,4 +344,51 @@ fn export_get_with_body_emits_explicit_method() {
     assert!(CurlAdapter::export(&tc).contains("-X 'GET'"));
     let back = CurlAdapter::import(&CurlAdapter::export(&tc), None).unwrap();
     assert_eq!(back.request.as_http().unwrap().method, "GET");
+}
+
+// -- Options ---------------------------------------------------------------
+
+fn args(s: &str) -> CurlArgs {
+    CurlArgs::parse(&tokenize_shell(s))
+}
+
+#[test]
+fn options_share_a_dash_and_the_last_takes_the_value() {
+    let a = args("-sSLXPUT -kH 'A: b' -vd x http://h/");
+    assert_eq!(a.method.as_deref(), Some("PUT"));
+    assert_eq!((a.header, a.data), (vec!["A: b".into()], vec!["x".into()]));
+    assert_eq!(a.url_positional, ["http://h/"]);
+}
+
+#[test]
+fn a_value_may_look_like_an_option() {
+    let a = args("-d -1 --data --x -H -s http://h/");
+    assert_eq!(a.data, ["-1", "--x"]);
+    assert_eq!(
+        (a.header, a.url_positional),
+        (vec!["-s".into()], vec!["http://h/".into()])
+    );
+}
+
+#[test]
+fn options_unknown_or_without_a_part_in_the_request_are_passed_over() {
+    let a =
+        args("--new-thing --other=1 -# --form-string a=b -K f -w '%{x}' --proxy p http://h/ -d x");
+    assert_eq!(a.url_positional, ["http://h/"]);
+    assert_eq!(a.data, ["x"]);
+}
+
+#[test]
+fn options_repeated_ended_or_cut_short() {
+    let a = args("-X PUT --request=POST --url http://a/ -- -b");
+    assert_eq!(a.method.as_deref(), Some("POST"));
+    assert_eq!(a.url_flag.as_deref(), Some("http://a/"));
+    assert_eq!(a.url_positional, ["-b"]);
+    assert!(a.cookie.is_none());
+    assert!(args("http://h/ -d").data.is_empty());
+    // The first of the requests `--next` separates.
+    assert_eq!(
+        args("http://a/ --next -d x http://b/").url_positional,
+        ["http://a/"]
+    );
 }
