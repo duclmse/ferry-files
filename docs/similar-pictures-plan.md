@@ -59,14 +59,14 @@ Everything runs on this computer. No picture leaves it.
 
 ### Where the code goes
 
-| What                                                            | Where                                     | Why                                                                               |
-| --------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `phash(gray32: &[u8; 1024]) -> u64`, DCT, median                | `crates/ferry-logic/src/similar.rs` (new) | Pure maths, nothing of the computer: belongs in ferry-logic (builds for wasm too) |
-| `detail(gray32) -> [u64; 4]`, the finer hash                    | same file                                 | same                                                                              |
+| What                                                                        | Where                                     | Why                                                                               |
+| --------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `phash(gray32: &[u8; 1024]) -> u64`, DCT, median                            | `crates/ferry-logic/src/similar.rs` (new) | Pure maths, nothing of the computer: belongs in ferry-logic (builds for wasm too) |
+| `detail(gray32) -> [u64; 4]`, the finer hash                                | same file                                 | same                                                                              |
 | `Near` (was `BkTree`), `groups_where(hashes, t, alike)` (union-find, split) | same file                                 | same                                                                              |
-| Decode → upright → gray 32×32 → hash; reading the device; cache | `crates/ferry-core/src/similar.rs` (new)  | Touches devices, files and decoders                                               |
-| `find_similar(devs, hidden, t, stop, emit) -> Similar`          | same                                      | Same shape as `dupes::find_dupes`                                                 |
-| Mode switch, slider, side-by-side thumbnails, keeper            | `crates/ferry-ui/src/dupes.rs`            | View only                                                                         |
+| Decode → upright → gray 32×32 → hash; reading the device; cache             | `crates/ferry-core/src/similar.rs` (new)  | Touches devices, files and decoders                                               |
+| `find_similar(devs, hidden, t, stop, emit) -> Similar`                      | same                                      | Same shape as `dupes::find_dupes`                                                 |
+| Mode switch, slider, side-by-side thumbnails, keeper                        | `crates/ferry-ui/src/dupes.rs`            | View only                                                                         |
 
 `ferry_core::similar` re-exports the ferry-logic part under its own name, as the
 other modules do.
@@ -320,27 +320,29 @@ Where it differs from the plan above, the built version wins.
 - **Pairs:** blocked matmul (tiles of 2,048, upper triangle), kept from 0.80
   (`Likeness::min`) in `Similar::looks`, so the AI chips regroup without the
   model. They're kept in memory, never in the cache. A block's likenesses stay
-  on the GPU: only each row's best comes back, then the rows with a pair (at 2,000,000
-  pictures every likeness would be 7.6 TB). On the Mac's GPU, 40,000 random vectors
-  took 0.73 s (0.91 s copying every likeness back: its memory is shared, so the
-  products are most of it).
-- **From 20,000 pictures, pairs by SimHash bands** (`ai::by_bands`): each vector's
-  side of many random planes through 0, cut into bands of about log₂ n bits; only
-  vectors with a band the same are compared, on the CPU. Enough bands that 99% of
-  the pairs 0.90 alike (the loosest the panel groups by) share one: 2,000,000
-  vectors take 100 bands of 20 bits. On random vectors, on the Mac's GPU:
+  on the GPU: only each row's best comes back, then the rows with a pair (at
+  2,000,000 pictures every likeness would be 7.6 TB). On the Mac's GPU, 40,000
+  random vectors took 0.73 s (0.91 s copying every likeness back: its memory is
+  shared, so the products are most of it).
+- **From 20,000 pictures, pairs by SimHash bands** (`ai::by_bands`): each
+  vector's side of many random planes through 0, cut into bands of about log₂ n
+  bits; only vectors with a band the same are compared, on the CPU. Enough bands
+  that 99% of the pairs 0.90 alike (the loosest the panel groups by) share one:
+  2,000,000 vectors take 100 bands of 20 bits. On random vectors, on the Mac's
+  GPU:
 
-  | Vectors | Bands | Every pair | Found at 0.90 / 0.94 / 0.97 |
-  | ------- | ----- | ---------- | --------------------------- |
-  | 55,000 | 0.27 s | 0.69 s | 98.8% / 100% / 100% |
-  | 220,000 | 1.4 s (CPU 1.7 s) | 10.9 s | 99.1% / 99.99% / 100% |
-  | 2,200,000 | 29 s | about 30 min | 99.0% / 100% / 100% |
+  | Vectors   | Bands             | Every pair   | Found at 0.90 / 0.94 / 0.97 |
+  | --------- | ----------------- | ------------ | --------------------------- |
+  | 55,000    | 0.27 s            | 0.69 s       | 98.8% / 100% / 100%         |
+  | 220,000   | 1.4 s (CPU 1.7 s) | 10.9 s       | 99.1% / 99.99% / 100%       |
+  | 2,200,000 | 29 s              | about 30 min | 99.0% / 100% / 100%         |
 
   SimHash searched with `Near` instead (16 of 64 bits, for 99% at 0.90) was no
   faster than every pair: 9.3 s at 220,000, 6 min at 1,100,000. Not measured on
   the model's own vectors, which lean one way (unrelated pictures are 0.14–0.31
-  alike, not 0): their bands' buckets are fuller than random vectors', so slower.
-  Embedding 2,000,000 pictures is still about 14 hours at 25 ms each.
+  alike, not 0): their bands' buckets are fuller than random vectors', so
+  slower. Embedding 2,000,000 pictures is still about 14 hours at 25 ms each.
+
 - **Crowds.** On screenshots, diagrams and document pages, the model sees what a
   picture shows, not its text:
   - two pages of one document are 0.98–0.998 alike;
@@ -458,88 +460,93 @@ the model cards; none of them has been measured on our machines.
   of the tree for each picture, and 210,000 pictures took 63 s to group at
   closeness 4. `ferry_logic::similar::Near` is a multi-index instead: the hash
   is cut into blocks (3 to 16, chosen by a cost estimate: wider ones for more
-  pictures), each with a sorted
-  table, and two hashes within T bits have some block within T/blocks bits
-  (pigeonhole), so only those are compared. `regroup_pairs` asks it for every
-  picture's pairs on all cores. Measured on random hashes, release build, on
-  the Mac it was written on:
+  pictures), each with a sorted table, and two hashes within T bits have some
+  block within T/blocks bits (pigeonhole), so only those are compared.
+  `regroup_pairs` asks it for every picture's pairs on all cores. Measured on
+  random hashes, release build, on the Mac it was written on:
 
-  | Pictures | T=4 | T=8 | T=12 |
-  | -------- | --- | --- | ---- |
-  | 52,500 | 19 ms | 38 ms | 330 ms |
-  | 210,000 | 54 ms | 268 ms | 1.7 s |
-  | 2,000,000 | 1.4 s | 9.3 s | about 7 min |
+  | Pictures  | T=4   | T=8    | T=12        |
+  | --------- | ----- | ------ | ----------- |
+  | 52,500    | 19 ms | 38 ms  | 330 ms      |
+  | 210,000   | 54 ms | 268 ms | 1.7 s       |
+  | 2,000,000 | 1.4 s | 9.3 s  | about 7 min |
 
   2,000,000 is past the panel's 200,000 (`MAX_FILES`); `examples/drive_bench.rs`
   searches a whole drive without it, and groups 2,000,000 made-up hashes. Before
   blocks wider than 16 bits, 2,000,000 took 10 s at T=4 and 79 s at T=8.
 
   Real photos cluster more than random hashes; not measured on them.
-- **The panel regroups off the UI thread** when there are 2,000 pictures or
-  more (`QUICK` in `dupes.rs`), saying "Grouping…"; only the last closeness
-  picked is shown.
+
+- **The panel regroups off the UI thread** when there are 2,000 pictures or more
+  (`QUICK` in `dupes.rs`), saying "Grouping…"; only the last closeness picked is
+  shown.
 - **Groups so far** (`find_similar`'s `so_far`): the cached pictures' groups
   before the rest are read, more every 2 s while reading (longer when grouping
   takes long: at most a fifth of the time), and the hashes' groups before the AI
   model compares. The panel keeps the groups shown in their places, the
-  thumbnails and what's chosen, and offers no Delete or Keep one per group
-  until the search ends. Find duplicates does the same (`find_dupes`'
-  `so_far`): files up to 64 KiB once their starts are compared, then each size
-  once read whole, the biggest first; those groups are final as shown.
+  thumbnails and what's chosen, and offers no Delete or Keep one per group until
+  the search ends. Find duplicates does the same (`find_dupes`' `so_far`): files
+  up to 64 KiB once their starts are compared, then each size once read whole,
+  the biggest first; those groups are final as shown.
 
 ## As built: the last result of each folder set
 
-A finished search's result is kept in `similar.sqlite` (`similar::last`, table `results`): the
-pictures with their hashes, the AI's pairs and the pairs checked for one photo, deflated, keyed by
-the folders searched (device and path, in any order) and whether hidden files were looked at. The
-last 32 results are kept, Duplicates' among them. Opening the panel, or picking other folders, shows the result kept
-for them, marked with when it was found; nothing can be deleted from it, as `Device::remove`
-doesn't check that a file is still the one the search saw, so it asks for a search first.
+A finished search's result is kept in `similar.sqlite` (`similar::last`, table
+`results`): the pictures with their hashes, the AI's pairs and the pairs checked
+for one photo, deflated, keyed by the folders searched (device and path, in any
+order) and whether hidden files were looked at. The last 32 results are kept,
+Duplicates' among them. Opening the panel, or picking other folders, shows the
+result kept for them, marked with when it was found; nothing can be deleted from
+it, as `Device::remove` doesn't check that a file is still the one the search
+saw, so it asks for a search first.
 
-A new search loads the kept result and compares its groups with the new ones at the same
-closeness and likeness (`ferry_logic::similar::changes`, pictures told apart by folder and
-path): each group is new, changed or the same, and the old groups with no picture in a group now
-are gone. Headings say "new" or "changed since the last search", and the summary counts them. The
-pictures the panel deletes are dropped from both, so they aren't reported as changes.
+A new search loads the kept result and compares its groups with the new ones at
+the same closeness and likeness (`ferry_logic::similar::changes`, pictures told
+apart by folder and path): each group is new, changed or the same, and the old
+groups with no picture in a group now are gone. Headings say "new" or "changed
+since the last search", and the summary counts them. The pictures the panel
+deletes are dropped from both, so they aren't reported as changes.
 
-- **What's listed:** once there is something to compare with, the summary offers "All groups",
-  "New or changed" and "No longer groups". The last lists the old groups, only to look at: none
-  of their pictures can be picked.
-- **Same photo's checks carry over:** a pair the last search checked is not checked again when
-  both pictures are unchanged (same folder, path, size and time), so only the new pairs cost
-  time.
-- **Duplicates** (same files) are kept the same way (`dupes::keep`, `dupes::kept`), by the
-  folders, hidden files and the smallest size, and compared group by group.
-- **At the size of a drive** (`examples/last_bench`, release, M-series Mac, 2,000,000 made-up
-  pictures and 200,000 AI pairs): kept in 4.3 s, off the UI thread, as 134 MB (67 bytes a
-  picture: the hashes don't deflate); loaded in 0.8 s, 0.6 s of it reading and inflating its
-  272 MB. Paths of real drives repeat more than these, so they'd take less.
+- **What's listed:** once there is something to compare with, the summary offers
+  "All groups", "New or changed" and "No longer groups". The last lists the old
+  groups, only to look at: none of their pictures can be picked.
+- **Same photo's checks carry over:** a pair the last search checked is not
+  checked again when both pictures are unchanged (same folder, path, size and
+  time), so only the new pairs cost time.
+- **Duplicates** (same files) are kept the same way (`dupes::keep`,
+  `dupes::kept`), by the folders, hidden files and the smallest size, and
+  compared group by group.
+- **At the size of a drive** (`examples/last_bench`, release, M-series Mac,
+  2,000,000 made-up pictures and 200,000 AI pairs): kept in 4.3 s, off the UI
+  thread, as 134 MB (67 bytes a picture: the hashes don't deflate); loaded in
+  0.8 s, 0.6 s of it reading and inflating its 272 MB. Paths of real drives
+  repeat more than these, so they'd take less.
 
 ## As built: CUDA
 
-- The model ran on the CPU off the Mac: candle 0.11 has Metal and CUDA, no Vulkan or
-  WGPU, so AMD and Intel GPUs on Windows and Linux stay on the CPU.
-- The `cuda` feature (ferry-core, ferry-ui; `ferry.sh build --cuda`, `ferry.ps1 build
-  -Cuda`) adds candle's CUDA backend, and `dino::device` takes the first NVIDIA GPU
-  after Metal. Off by default: candle compiles its kernels with `nvcc`, so a build
-  with it needs the CUDA toolkit.
-- It starts where CUDA isn't. candle-core 0.11 asks cudarc for `dynamic-linking`,
-  which links the driver's library, cuBLAS, cuBLASLt, cuRAND and NVRTC into the
-  program, so it wouldn't start without them. candle-kernels links `libcudart` the
-  same way. `vendor/` has both crates (`[patch.crates-io]` in the root and in
-  ferry-ui), with cudarc's `dynamic-loading` instead, which opens each library when
-  first used, and CUDA's runtime linked statically (`cudart_static`). The bundle
-  carries no CUDA library.
-- A library cudarc can't find panics when first called. `dino::device` asks cudarc
-  for each one first (`is_culib_present`) and takes the CPU if any is missing; then
-  it opens the GPU inside `catch_unwind`, for a library that lacks a function. Without a
-  GPU, `Device::new_cuda` fails and it's the CPU too.
-- _Not yet built or run:_ there is no NVIDIA GPU or CUDA toolkit on the Mac it was
-  written on, so neither the patched link nor the CPU fallback has run. To check on
-  one: build with `--cuda`, run it where CUDA isn't installed (it should start and
-  find similar pictures on the CPU), then `cargo test -p ferry-core --features cuda` and the
-  ignored AI test with `FERRY_AI_MODEL`, then `similar_bench --ai small` for the
-  time a picture.
+- The model ran on the CPU off the Mac: candle 0.11 has Metal and CUDA, no
+  Vulkan or WGPU, so AMD and Intel GPUs on Windows and Linux stay on the CPU.
+- The `cuda` feature (ferry-core, ferry-ui; `ferry.sh build --cuda`,
+  `ferry.ps1 build -Cuda`) adds candle's CUDA backend, and `dino::device` takes
+  the first NVIDIA GPU after Metal. Off by default: candle compiles its kernels
+  with `nvcc`, so a build with it needs the CUDA toolkit.
+- It starts where CUDA isn't. candle-core 0.11 asks cudarc for
+  `dynamic-linking`, which links the driver's library, cuBLAS, cuBLASLt, cuRAND
+  and NVRTC into the program, so it wouldn't start without them. candle-kernels
+  links `libcudart` the same way. `vendor/` has both crates (`[patch.crates-io]`
+  in the root and in ferry-ui), with cudarc's `dynamic-loading` instead, which
+  opens each library when first used, and CUDA's runtime linked statically
+  (`cudart_static`). The bundle carries no CUDA library.
+- A library cudarc can't find panics when first called. `dino::device` asks
+  cudarc for each one first (`is_culib_present`) and takes the CPU if any is
+  missing; then it opens the GPU inside `catch_unwind`, for a library that lacks
+  a function. Without a GPU, `Device::new_cuda` fails and it's the CPU too.
+- _Not yet built or run:_ there is no NVIDIA GPU or CUDA toolkit on the Mac it
+  was written on, so neither the patched link nor the CPU fallback has run. To
+  check on one: build with `--cuda`, run it where CUDA isn't installed (it
+  should start and find similar pictures on the CPU), then
+  `cargo test -p ferry-core --features cuda` and the ignored AI test with
+  `FERRY_AI_MODEL`, then `similar_bench --ai small` for the time a picture.
 
 ## Stage 3: confirming a match is one photo
 
@@ -685,8 +692,9 @@ over the network to hash it (or its own cached thumbnail, when it has one).
   older fsd's UNIMPLEMENTED is remembered). `similar::hashed_there` asks each
   server for its pictures the cache lacks, 256 at a time, and keeps an answer
   only if its version is this build's `HOW` and its size and modified time are
-  the listed ones. The rest (refused, changed, HEIF, or without the vector the AI model asked
-  for) are read as before: the cached thumbnail, fsd's thumbnail, then the file.
+  the listed ones. The rest (refused, changed, HEIF, or without the vector the
+  AI model asked for) are read as before: the cached thumbnail, fsd's thumbnail,
+  then the file.
 - **IPC stays as it is.** Ferry reads the computer's own files as fast as fsd
   would, so a local fsd adds nothing; no `PROTOCOL_VERSION` bump is needed.
 - **The same hash on both sides.** A hash fsd makes must match one Ferry makes,
@@ -708,9 +716,9 @@ over the network to hash it (or its own cached thumbnail, when it has one).
   version and nothing is mixed.
 
 - **The AI's vectors on the server.** With the AI model, Ferry asks for its
-  vectors too (`PictureHashesRequest.model`: `small` or `base`; an unknown name is
-  `INVALID_ARGUMENT`). fsd built with its `ai` feature (off by default: candle is
-  a long build; `cuda` for an NVIDIA GPU) loads the model from
+  vectors too (`PictureHashesRequest.model`: `small` or `base`; an unknown name
+  is `INVALID_ARGUMENT`). fsd built with its `ai` feature (off by default:
+  candle is a long build; `cuda` for an NVIDIA GPU) loads the model from
   `data_dir/models/dinov2-{small,base}.safetensors`, checked against the same
   SHA-256 as Ferry's download. fsd downloads nothing: whoever runs it puts the
   file there, which is what turns this on.
@@ -741,8 +749,8 @@ over the network to hash it (or its own cached thumbnail, when it has one).
   copies found from the server's hashes without reading, a changed or refused
   picture read instead, and a second search asks only for what the cache lacks.
   The same test with the AI model: a vector taken, one missing or of another
-  model read instead. `a_vector_lives_as_long_as_its_pictures_hash`
-  (fs-daemon's store); `a_missing_model_says_where_to_put_it` and
+  model read instead. `a_vector_lives_as_long_as_its_pictures_hash` (fs-daemon's
+  store); `a_missing_model_says_where_to_put_it` and
   `the_ai_model_is_loaded_once_and_embeds` (ignored, with `FERRY_AI_MODEL`).
   `hashes_pictures_on_a_live_fsd` (ignored, with `FERRY_FSD_GRPC`): Ferry's gRPC
   client against a scratch fsd gets the same hash, the listed size and modified
