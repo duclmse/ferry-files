@@ -34,7 +34,7 @@ use audio::play_sound;
 use ferry_core::device::Device;
 use ferry_core::preview::ffmpeg::decode::{self, Info, CHANNELS, FPS, RATE};
 use ferry_core::preview::subs;
-pub use follow::{follow, follow_moved, let_go_of, settle};
+pub use follow::{follow, follow_all, follow_moved, let_go_of, settle};
 use gpui::{
     actions, canvas, div, img, prelude::*, px, App, Bounds, Context, EventEmitter, FocusHandle,
     MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,

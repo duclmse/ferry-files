@@ -111,8 +111,11 @@ impl Ferry {
                 });
             }
             PaneEvent::RenameMany(items, names, find) => {
-                let src = pane.read(cx).src.clone();
-                self.open_batch(src, items.clone(), names.clone(), find, cx);
+                let (src, at) = {
+                    let p = pane.read(cx);
+                    (p.src.clone(), p.path.clone())
+                };
+                self.open_batch(src, at, items.clone(), names.clone(), find, cx);
             }
             PaneEvent::ReplaceOlder(paths) => {
                 if let Some(other) = self
@@ -200,7 +203,7 @@ impl Ferry {
                         let shown = self.panes.contains(&p);
                         let (src, dir) = (src.clone(), dir.clone());
                         p.update(cx, |p, cx| {
-                            if p.src == src && p.path == dir {
+                            if p.lists(&src, &dir) {
                                 p.reload(shown, cx);
                             }
                         });
@@ -307,29 +310,48 @@ impl Ferry {
         back: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut changed = false;
-        for (old, new) in moved_on_computer(u) {
-            let (old, new) = if back { (new, old) } else { (old, new) };
-            changed |= follow_rename(&mut self.favs, &old, &new);
-        }
-        if changed {
+        if follow_paths(&mut self.favs, u, back) {
             self.remember(cx);
             cx.notify();
         }
     }
 }
 
-/// The computer's paths an action moved: (before, now), for a rename or a move within it.
+/// `paths` on the computer follow what `u` renamed or moved there; with `back`, as it's undone.
+/// True when any changed.
+fn follow_paths(paths: &mut [String], u: &ferry_core::undo::Undo, back: bool) -> bool {
+    use ferry_core::{rename, undo::Undo};
+    let mut changed = false;
+    if let Undo::Renames { src, items } = u {
+        if src != "pc" {
+            return false;
+        }
+        for p in paths.iter_mut() {
+            let to = if back {
+                rename::followed_back(p, items)
+            } else {
+                rename::followed(p, items)
+            };
+            if let Some(to) = to {
+                *p = to;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+    for (old, new) in moved_on_computer(u) {
+        let (old, new) = if back { (new, old) } else { (old, new) };
+        changed |= follow_rename(paths, &old, &new);
+    }
+    changed
+}
+
+/// The computer's paths a move within it moved: (before, now).
 fn moved_on_computer(u: &ferry_core::undo::Undo) -> Vec<(String, String)> {
     use ferry_core::undo::Undo;
     let join = |dir: &str, name: &str| format!("{}/{name}", dir.trim_end_matches('/'));
-    let dir_of = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
     let name_of = |p: &str| p.rsplit_once('/').map_or(p, |(_, n)| n).to_string();
     match u {
-        Undo::Renames { src, items } if src == "pc" => items
-            .iter()
-            .map(|(now, was)| (join(&dir_of(now), was), now.clone()))
-            .collect(),
         Undo::Move { from, to, back } if from == "pc" && to == "pc" => back
             .iter()
             .map(|(now, dir)| (join(dir, &name_of(now)), now.clone()))
@@ -369,9 +391,7 @@ mod follow_tests {
             src: "pc".into(),
             items: vec![("/Users/a/job".into(), "work".into())],
         };
-        for (old, new) in moved_on_computer(&renamed) {
-            assert!(follow_rename(&mut favs, &old, &new));
-        }
+        assert!(follow_paths(&mut favs, &renamed, false));
         assert_eq!(
             favs,
             ["/Users/a/job", "/Users/a/job/notes", "/Users/a/workshop"]
@@ -381,15 +401,32 @@ mod follow_tests {
             to: "pc".into(),
             back: vec![("/Users/a/old/job".into(), "/Users/a".into())],
         };
-        for (old, new) in moved_on_computer(&moved) {
-            follow_rename(&mut favs, &old, &new);
-        }
+        assert!(follow_paths(&mut favs, &moved, false));
         assert_eq!(favs[0], "/Users/a/old/job");
         // On a phone: the computer's favourites stay.
         let phone = Undo::Renames {
             src: "adb:1".into(),
             items: vec![("/Users/a/x".into(), "workshop".into())],
         };
-        assert!(moved_on_computer(&phone).is_empty());
+        assert!(!follow_paths(&mut favs, &phone, false));
+    }
+
+    #[test]
+    fn favourites_follow_several_renames_and_back() {
+        // work and play swapped names, and notes in work was renamed too.
+        let u = Undo::Renames {
+            src: "pc".into(),
+            items: vec![
+                ("/u/play".into(), "work".into()),
+                ("/u/work".into(), "play".into()),
+                ("/u/play/texts".into(), "notes".into()),
+            ],
+        };
+        let before = ["/u/work", "/u/play", "/u/work/notes/a"].map(String::from);
+        let mut favs = before.clone();
+        assert!(follow_paths(&mut favs, &u, false));
+        assert_eq!(favs, ["/u/play", "/u/work", "/u/play/texts/a"]);
+        assert!(follow_paths(&mut favs, &u, true));
+        assert_eq!(favs, before);
     }
 }

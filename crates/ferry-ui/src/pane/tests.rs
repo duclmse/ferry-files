@@ -1653,6 +1653,33 @@ fn found_files_stay_picked_as_rows_move(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// A change in a folder open in the tree, such as a rename taken back, is one to list again for.
+#[gpui::test]
+fn a_change_in_an_open_folder_of_the_tree_shows(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("tree-change", cx);
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    let a = format!("{top}/a");
+    pane.update(cx, |p, cx| {
+        p.set_tree(true, cx);
+        assert!(p.lists("pc", &top) && !p.lists("pc", &a), "closed");
+        p.toggle_kids(a.clone(), cx);
+    });
+    cx.run_until_parked();
+    std::fs::write(dir.0.join("a/new.txt"), "").unwrap();
+    let new = format!("{a}/new.txt");
+    pane.update(cx, |p, cx| {
+        assert!(p.lists("pc", &a) && !p.lists("adb:1", &a));
+        assert!(p.entries.iter().all(|e| e.path != new));
+        p.load(cx);
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        assert!(p.entries.iter().any(|e| e.path == new));
+        p.toggle_kids(a.clone(), cx);
+        assert!(!p.lists("pc", &a), "closed again");
+    });
+}
+
 /// A range over an open folder of the tree takes the folder whole, so deleting it doesn't stop
 /// at the files that went with it, and a copy has them once.
 #[gpui::test]

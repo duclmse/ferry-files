@@ -78,8 +78,9 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                     return Err(format!("{} isn't there any more.", basename(now)));
                 }
             }
-            for (now, old) in items {
-                d.rename(now, old).map_err(msg)?;
+            // In an order that works again: names that were swapped, folders and items in them.
+            if let (_, Some(e)) = crate::rename::rename_all(&d, items.clone()) {
+                return Err(e);
             }
             Ok(match items.as_slice() {
                 [(_, old)] => format!("Renamed back to {old}."),
@@ -224,6 +225,42 @@ mod tests {
         run(&st, &u).unwrap();
         assert!(mac.stat(&made).unwrap().is_none());
         assert_eq!(renamed(&a, "c.txt"), join(&top, "c.txt"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn renames_in_a_renamed_folder_and_swapped_names_are_taken_back() {
+        let dir = std::env::temp_dir().join(format!("ferry-undo-deep-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        for n in ["1", "2", "3", "4"] {
+            std::fs::write(dir.join("a").join(n), n).unwrap();
+        }
+        let st = AppState::default();
+        let top = crate::platform::app_path(&dir);
+        let at = |p: &str| join(&top, p);
+        // 1 and 2 swap; 3 takes the name 4 had.
+        let (items, err) = crate::rename::rename_all(
+            &st.pc,
+            vec![
+                (at("a"), "b".into()),
+                (at("a/1"), "2".into()),
+                (at("a/2"), "1".into()),
+                (at("a/3"), "4".into()),
+                (at("a/4"), "5".into()),
+            ],
+        );
+        assert!(err.is_none(), "{err:?}");
+        let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
+        assert_eq!((read("b/2"), read("b/4")), ("1".into(), "3".into()));
+        let u = Undo::Renames {
+            src: "pc".into(),
+            items,
+        };
+        assert_eq!(run(&st, &u).unwrap(), "Renamed 5 items back.");
+        for n in ["1", "2", "3", "4"] {
+            assert_eq!(read(&format!("a/{n}")), n);
+        }
+        assert!(!dir.join("b").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

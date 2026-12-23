@@ -8,7 +8,7 @@ use crate::split::{self, From, Part};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{field_box, icon, icon_button, search_box, toggle_button, word_button};
-use ferry_core::device::{dirname, join, Device, Entry};
+use ferry_core::device::{dirname, Device, Entry};
 use ferry_core::rename::{self, Row, Rule, Swap, CASES};
 use ferry_core::undo::Undo;
 use gpui::{
@@ -31,10 +31,9 @@ const NOW: Part = Part {
 
 pub enum BatchEvent {
     Close,
-    /// Renamed: panes showing `dir` on `src` list it again, and this can be undone.
+    /// Renamed on `src`: panes showing them list them again, and this can be undone.
     Done {
         src: String,
-        dir: String,
         what: String,
         undo: Option<Undo>,
         error: Option<String>,
@@ -101,11 +100,13 @@ fn swap_fields(cx: &mut Context<BatchView>) -> SwapFields {
 impl EventEmitter<BatchEvent> for BatchView {}
 
 impl BatchView {
-    /// For `items` (all in folders on `src`), with `names` the names in their folder.
+    /// For `items` (all on `src`, in the folder `at` or in folders under it), with `names` the
+    /// names in `at`.
     pub fn new(
         src: String,
         dev: Arc<Device>,
         items: Vec<Entry>,
+        at: &str,
         names: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -113,18 +114,17 @@ impl BatchView {
         let template = field("{name}", "New name: {name}, {n}, {n:3}, {date}", true, cx);
         let start = field("1", "First number", false, cx);
         let subs = vec![watch(&template, cx), watch(&start, cx)];
-        let mut taken: HashMap<String, HashSet<String>> = HashMap::new();
-        let picked: HashSet<&str> = items.iter().map(|e| e.name.as_str()).collect();
-        if let Some(dir) = items.first().map(|e| dirname(&e.path)) {
-            taken.insert(
-                dir,
-                names
-                    .iter()
-                    .filter(|n| !picked.contains(n.as_str()))
-                    .map(|n| n.to_lowercase())
-                    .collect(),
-            );
-        }
+        let picked: HashSet<&str> = items
+            .iter()
+            .filter(|e| dirname(&e.path) == at)
+            .map(|e| e.name.as_str())
+            .collect();
+        let others: HashSet<String> = names
+            .iter()
+            .filter(|n| !picked.contains(n.as_str()))
+            .map(|n| n.to_lowercase())
+            .collect();
+        let taken = HashMap::from([(at.to_string(), others)]);
         let mut this = BatchView {
             src,
             dev,
@@ -215,7 +215,6 @@ impl BatchView {
             .filter(|r| r.new != r.entry.name)
             .map(|r| (r.entry.path.clone(), r.new.clone()))
             .collect();
-        let dir = items.first().map(|i| dirname(&i.0)).unwrap_or_default();
         self.busy = true;
         cx.notify();
         let dev = self.dev.clone();
@@ -238,10 +237,7 @@ impl BatchView {
             let _ = this.update(cx, |this, cx| {
                 // Each followed once: a player that went on already isn't moved again by a name
                 // another item had.
-                for (now, before) in &done {
-                    let old = join(&dirname(now), before);
-                    crate::player::follow(&followed, &old, now, cx);
-                }
+                crate::player::follow_all(&followed, &done, cx);
                 for old in &olds {
                     crate::player::follow(&followed, old, old, cx);
                 }
@@ -253,7 +249,6 @@ impl BatchView {
                 });
                 cx.emit(BatchEvent::Done {
                     src,
-                    dir,
                     what: format!("Renamed {n} item{}", if n == 1 { "" } else { "s" }),
                     undo,
                     error,

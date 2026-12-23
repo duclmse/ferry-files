@@ -954,10 +954,15 @@ impl Ferry {
 
     /// Panes showing `dir` on `src` list it again.
     fn reload(&self, src: &str, dir: &str, cx: &mut Context<Self>) {
+        self.reload_any(&[(src.to_string(), dir.to_string())], cx);
+    }
+
+    /// Panes showing any of `dirs` (device, folder) list again, each once.
+    fn reload_any(&self, dirs: &[(String, String)], cx: &mut Context<Self>) {
         for p in self.every() {
             let shown = self.panes.contains(&p);
             p.update(cx, |p, cx| {
-                if p.src == src && p.path == dir {
+                if dirs.iter().any(|(src, dir)| p.lists(src, dir)) {
                     p.reload(shown, cx);
                 }
             });

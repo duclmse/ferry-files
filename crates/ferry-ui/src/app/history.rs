@@ -38,15 +38,13 @@ impl Ferry {
                     Err(e) => (format!("Couldn't undo “{what}”: {e}"), true),
                 };
                 pane.update(cx, |p, cx| p.tell(words, bad, cx));
-                for (src, dir) in u.folders() {
-                    for p in this.every() {
-                        let (src, dir) = (src.clone(), dir.clone());
-                        p.update(cx, |p, cx| {
-                            if p.src == src && p.path == dir {
-                                p.load(cx);
-                            }
-                        });
-                    }
+                let dirs = u.folders();
+                for p in this.every() {
+                    p.update(cx, |p, cx| {
+                        if dirs.iter().any(|(src, dir)| p.lists(src, dir)) {
+                            p.load(cx);
+                        }
+                    });
                 }
             });
         })

@@ -62,6 +62,21 @@ pub fn follow(dev: &Arc<Device>, old: &str, new: &str, cx: &mut App) {
     follow_each(dev, old, new, None, cx);
 }
 
+/// After the renames `done` on `dev` (as `rename_all` returns them): as `follow`, each player
+/// going on at the name its file has at the end.
+pub fn follow_all(dev: &Arc<Device>, done: &[(String, String)], cx: &mut App) {
+    for p in players(cx) {
+        p.update(cx, |p, cx| {
+            if !Arc::ptr_eq(&p.media.dev, dev) {
+                return;
+            }
+            if let Some(to) = ferry_core::rename::followed(&p.media.path, done) {
+                p.follow_to(to, None, cx);
+            }
+        });
+    }
+}
+
 /// After `old` on `dev` was moved to `new` on `to` (a device's source key, "pc" for the
 /// computer, and the device): as `follow`, the players reading it there.
 pub fn follow_moved(

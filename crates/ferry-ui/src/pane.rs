@@ -653,6 +653,12 @@ impl Pane {
         Self::make(st, path, false, cx)
     }
 
+    /// Whether it shows what's in folder `dir` of `src`: its own folder, or one open in its tree.
+    pub fn lists(&self, src: &str, dir: &str) -> bool {
+        self.src == src
+            && (self.path == dir || (self.kids_of == self.path && self.kids.contains_key(dir)))
+    }
+
     /// Lists the folder now when the tab is shown, else when it next is (`wake`): a change
     /// elsewhere isn't worth a listing nobody sees.
     pub fn reload(&mut self, shown: bool, cx: &mut Context<Self>) {

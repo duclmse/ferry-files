@@ -17,10 +17,11 @@ impl Ferry {
         cx.notify();
     }
 
-    /// Renaming several items at once.
+    /// Renaming several items at once, chosen in a pane showing `at`.
     pub(super) fn open_batch(
         &mut self,
         src: String,
+        at: String,
         items: Vec<ferry_core::device::Entry>,
         names: Vec<String>,
         find: &str,
@@ -34,27 +35,31 @@ impl Ferry {
             }
         };
         let v = cx.new(|cx| {
-            let mut v = BatchView::new(src, dev, items, names, cx);
+            let mut v = BatchView::new(src, dev, items, &at, names, cx);
             v.find_words(find, cx);
             v
         });
-        let sub = cx.subscribe(&v, |this, _, ev: &BatchEvent, cx| match ev {
+        let sub = cx.subscribe(&v, move |this, _, ev: &BatchEvent, cx| match ev {
             BatchEvent::Close => {
                 this.panel = None;
                 cx.notify();
             }
             BatchEvent::Done {
                 src,
-                dir,
                 what,
                 undo,
                 error,
             } => {
                 this.panel = None;
+                // The pane they were chosen in, which may show them in folders open in its tree,
+                // and those showing their folders.
+                let mut dirs = vec![(src.clone(), at.clone())];
                 if let Some(u) = undo {
+                    this.favs_follow(u, false, cx);
                     this.undos.push((what.clone(), u.clone()));
+                    dirs.extend(u.folders());
                 }
-                this.reload(src, dir, cx);
+                this.reload_any(&dirs, cx);
                 let (words, bad) = match error {
                     None => (format!("{what}."), false),
                     Some(e) => (format!("{what}, then: {e}"), true),
@@ -529,7 +534,7 @@ impl Ferry {
                     for p in this.every() {
                         let (src, dir) = (src.clone(), dir.clone());
                         p.update(cx, |p, cx| {
-                            if p.src == src && p.path == dir {
+                            if p.lists(&src, &dir) {
                                 p.load(cx);
                             }
                         });
