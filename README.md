@@ -135,10 +135,10 @@ scripts/ferry.sh build [--debug] [--zip]     # build the bundle
 scripts\ferry.ps1 build [-Debug] [-Zip]      # the same on Windows (ferry.ps1 run, too)
 scripts/ferry.sh build db                    # the database drivers, into Ferry's drivers folder
 cargo test -p ferry-core                      # backend tests
-cd crates/ferry-ui && cargo test              # the app's tests
+cargo test -p ferry-ui                        # the app's tests
 ```
 
-The bundle goes in `crates/ferry-ui/target/<profile>/bundle/` (`Ferry.app` on
+The bundle goes in `target/<profile>/bundle/` (`Ferry.app` on
 macOS, a `Ferry` folder elsewhere). The build script fetches into `libs/` what a
 plain `cargo run` goes without:
 

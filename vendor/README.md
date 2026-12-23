@@ -1,8 +1,7 @@
 # vendor
 
 `candle-core` and `candle-kernels` 0.11.1 from crates.io, used through
-`[patch.crates-io]` in the root `Cargo.toml` and in
-`crates/ferry-ui/Cargo.toml`. They differ only where a `cuda` build links CUDA,
+`[patch.crates-io]` in the root `Cargo.toml`. They differ only where a `cuda` build links CUDA,
 so that a program built with it starts on a computer without CUDA's libraries
 and runs the AI model on the CPU there (`fs_protocol::pictures::dino::device`):
 

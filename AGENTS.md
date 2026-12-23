@@ -31,11 +31,11 @@ FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p fs-daemon --features
 FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferry-db-mysql -- --ignored   # against a server
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 FERRY_TEST_PG="host=localhost user=postgres" cargo test -p ferry-db-postgres   # makes and drops databases of its own
-cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in its own folder
-FERRY_TEST_FSID=/path/to/index.fsid cargo test real_index -- --ignored   # there too: an index fsd wrote, or an .efu list (only read)
+cargo test -p ferry-ui && cargo clippy -p ferry-ui --all-targets   # the app: a plain cargo build or test at the root leaves it out
+FERRY_TEST_FSID=/path/to/index.fsid cargo test -p ferry-ui real_index -- --ignored   # an index fsd wrote, or an .efu list (only read)
 scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
 scripts/ferry.sh run --rebuild-fsd            # the app with a debug fsd built from here, on its own index and pipe, beside the installed service
-scripts/ferry.sh run --clean                  # the app, after deleting ferry-core's and ferry-ui's debug builds, in both targets
+scripts/ferry.sh run --clean                  # the app, after deleting ferry-core's and ferry-ui's debug builds
 scripts/ferry.sh build --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
 scripts/ferry.sh build web                    # fsd's web page and its WebAssembly (web/NOTES.md)
 scripts/ferry.sh run web                      # that page in the browser, with an fsd to serve it
@@ -62,8 +62,8 @@ shared caches. `fmt-stdin.sh`, `free-mtp.sh` and `copy-lua-scripts.py` stay on
 their own.
 
 fsd searches are the `fsd` cargo feature of ferry-core. It's on by default in
-`crates/ferry-ui` (`cargo build --no-default-features` there leaves it off); in
-ferry-core it's off, so add `--features fsd` to build and test it. RAR, 7z and
+`crates/ferry-ui` (`cargo build -p ferry-ui --no-default-features` leaves it
+off); in ferry-core it's off, so add `--features fsd` to build and test it. RAR, 7z and
 tar archives are ferry-core's `archive` feature the same way (on in ferry-ui,
 off in ferry-core), and so is `libav`, ffmpeg's libraries in the app, and
 `grpc`, a Ferry server reached through fsd's gRPC API (`servers/fsd_grpc.rs`,
@@ -75,8 +75,8 @@ protoc), which also changes that computer's files; its REST connection
 and Linux (`scripts/ferry.sh build --cuda`, `run --cuda`); it needs NVIDIA's
 CUDA toolkit to build and can't be built on a Mac (CI doesn't build it). A
 `cuda` build starts anywhere: candle comes from `vendor/` (`[patch.crates-io]`
-in both workspaces, `vendor/README.md`), changed to link CUDA's runtime in and
-load its other libraries when the model first runs, and `dino::device` uses the
+in the root `Cargo.toml`, `vendor/README.md`), changed to link CUDA's runtime in
+and load its other libraries when the model first runs, and `dino::device` uses the
 CPU where NVIDIA's driver or one of those libraries is missing. Keep that patch
 when moving to another candle.
 
@@ -171,17 +171,18 @@ from there; a change to it changes its `HOW`. The AI model's vectors too
 how they're made changes `Model::how`. ferry-core depends on fs-protocol always,
 for that; its `fsd` feature adds the IPC client. The fs crates (`crates/fs-*`,
 `crates/ext/fs-ext-sftpd`) follow `crates/CLAUDE.md`. `crates/ferry-ui` is
-outside the workspace (`exclude` in the root `Cargo.toml`), with its own
-`Cargo.lock`: build, test, lint and format it in its folder (`docs/gpui.md`),
-and don't add it back to the workspace, as GPUI's pinned versions would change
-the fs crates' lock. A change to fs's `ipc_protocol.rs` bumps its
+a member of the workspace, with its `Cargo.lock` and `target/`, but not of
+`default-members`, so a plain `cargo build` or `cargo test` at the root needs
+nothing of GPUI's (`docs/gpui.md`); a new crate goes in both lists. GPUI pins
+some versions, for every crate: after changing its version, look at what moved
+in `Cargo.lock` for the fs crates. A change to fs's `ipc_protocol.rs` bumps its
 `PROTOCOL_VERSION` and must keep ferry-core's `--features fsd` tests passing and
 ferry-ui building in the same change. An fsd installed separately can speak
 another version, so `fsd.rs` keeps its plain message for that ("update the older
 one").
 
-Rust code is formatted with rustfmt (`rustfmt.toml`): run `cargo fmt` in the
-root and in `crates/ferry-ui`. `scripts/fmt-stdin.sh` runs it on one file
+Rust code is formatted with rustfmt (`rustfmt.toml`): run `cargo fmt --all`
+at the root. `scripts/fmt-stdin.sh` runs it on one file
 (`scripts/fmt-stdin.sh < f.rs`); the pre-commit hook in `.githooks/` uses it on
 the staged Rust files. Turn the hook on once per clone with
 `git config core.hooksPath .githooks`.
@@ -290,5 +291,5 @@ isn't the user's own session.
 - **UI text** is plain, short and specific: say what happened and what to do
   next. Light and dark mode both work. The GPUI rules (icon buttons with
   tooltips, asking twice before destroying) are in `docs/gpui.md`.
-- `target/` (also `crates/ferry-ui/target/`) and `libs/` are build outputs and
+- `target/` and `libs/` are build outputs and
   aren't committed.

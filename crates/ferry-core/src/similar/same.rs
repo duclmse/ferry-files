@@ -115,10 +115,10 @@ pub fn check(a: &Shot, b: &Shot) -> Check {
         if fit.inliers < MIN_INLIERS {
             break;
         }
-        if let Some(like) = compare(a, b, &fit) {
-            if like > out.like {
-                (out.fit, out.like) = (Some(fit), like);
-            }
+        if let Some(like) = compare(a, b, &fit)
+            && like > out.like
+        {
+            (out.fit, out.like) = (Some(fit), like);
         }
     }
     out

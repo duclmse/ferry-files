@@ -6,7 +6,7 @@ extensions.
 
 | Crate                                                | Builds                   | What it is                                                                  |
 | ---------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------- |
-| [ferry-ui](ferry-ui/README.md)                       | `Ferry`                  | The app (GPUI), outside the workspace with its own `Cargo.lock`             |
+| [ferry-ui](ferry-ui/README.md)                       | `Ferry`                  | The app (GPUI); a plain `cargo build` leaves it out (`-p ferry-ui`)         |
 | [ferry-core](ferry-core/README.md)                   |                          | The app's backend: devices, transfers, previews, search, scripts, databases |
 | [ferry-logic](ferry-logic/README.md)                 |                          | Logic that needs nothing of the computer, shared with fsd's web page        |
 | ferry-wasm                                           | `logic.wasm`             | ferry-logic for fsd's web page ([web/NOTES.md](../web/NOTES.md))            |

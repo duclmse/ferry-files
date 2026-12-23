@@ -39,7 +39,7 @@ usage_build() {
   cat <<'EOF'
 usage: scripts/ferry.sh build [app] [--debug] [--cuda] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 
-Builds the app into crates/ferry-ui/target/<profile>/bundle, with ferry-rules (its script rules,
+Builds the app into target/<profile>/bundle, with ferry-rules (its script rules,
 which Settings > Search puts in Ferry Service's extensions), fsd (as ferry-fsd), PDFium, ffmpeg
 and, on macOS, libmtp; what's missing from libs/ is built or fetched first. On Linux, PDFium and
 ffmpeg are hard links to libs/, which take no more disk (macOS signs its copies). When Ferry
@@ -116,8 +116,9 @@ usage_clean() {
   cat <<'EOF'
 usage: scripts/ferry.sh clean [--report | --confirm | --force]
 
-Deletes this repo's build output, and nothing outside the repo: target, crates/ferry-ui/target,
-web/node_modules and libs. The next build makes or fetches them again, which takes a while.
+Deletes this repo's build output, and nothing outside the repo: target, crates/ferry-ui/target
+(from when the app had its own), web/node_modules and libs. The next build makes or fetches them
+again, which takes a while.
 A folder that a running program or the fsd service uses is left alone, and so are the configs and
 indexes of run (target/ferry-run and ferry-dev). Benchmark results in target go.
 Without an option it asks before each folder. On Git Bash this runs ferry.ps1 clean.
@@ -353,16 +354,16 @@ fi
 
 echo "Ferry: building ($profile)..."
 if [ "$profile" = release ]; then
-  (cd "$app_dir" && cargo build --release ${app_features[@]+"${app_features[@]}"})
+  (cd "$root" && cargo build --release -p ferry-ui ${app_features[@]+"${app_features[@]}"})
 else
-  (cd "$app_dir" && cargo build ${app_features[@]+"${app_features[@]}"})
+  (cd "$root" && cargo build -p ferry-ui ${app_features[@]+"${app_features[@]}"})
 fi
-out="$app_dir/target/$profile"
+out="$root/target/$profile"
 bundle="$out/bundle"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$app_dir/Cargo.toml" | head -1)"
 
 # UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
-unrar_license="$(cd "$app_dir" && cargo metadata --format-version 1 --locked 2>/dev/null |
+unrar_license="$(cd "$root" && cargo metadata --format-version 1 --locked 2>/dev/null |
   grep -o '"manifest_path":"[^"]*unrar_sys-[^"]*Cargo.toml"' | head -1 |
   sed 's|^"manifest_path":"||; s|Cargo.toml"$|vendor/unrar/license.txt|')"
 
@@ -1289,25 +1290,22 @@ show_page() {
   fi
 }
 
-# Deletes the debug builds of ferry-core and ferry-ui, in both target folders, and no other crate's.
+# Deletes the debug builds of ferry-core and ferry-ui, and no other crate's: an fsd running from the
+# same folder keeps its program.
 clean_own_builds() {
-  local dir debug in_use real packages
+  local debug=target/debug in_use real name
+  [ -d "$root/$debug" ] || return 0
   real="$(cd "$root" && pwd -P)"
   in_use="$(programs_in_use)"
-  for dir in . crates/ferry-ui; do
-    debug="target/debug"
-    [ "$dir" = . ] || debug="$dir/$debug"
-    [ -d "$root/$debug" ] || continue
-    if grep -qF -e "$real/$debug/" -e "$root/$debug/" <<<"$in_use"; then
-      echo "==> $debug: in use by a running program or the fsd service, so not cleaned"
-      continue
+  for name in Ferry ferry-rules; do
+    if grep -qF -e "$real/$debug/$name" -e "$root/$debug/$name" <<<"$in_use"; then
+      echo "==> $debug/$name is running, so the debug builds aren't cleaned"
+      return 0
     fi
-    packages=(-p ferry-core)
-    [ "$dir" = . ] || packages+=(-p ferry-ui)
-    echo "==> Deleting the old debug builds of Ferry's crates ($debug)"
-    (cd "$root/$dir" && cargo clean --profile dev "${packages[@]}") ||
-      echo "warning: not all of them could be deleted" >&2
   done
+  echo "==> Deleting the old debug builds of Ferry's crates ($debug)"
+  (cd "$root" && cargo clean --profile dev -p ferry-core -p ferry-ui) ||
+    echo "warning: not all of them could be deleted" >&2
 }
 
 run_app() (
@@ -1394,11 +1392,11 @@ fi
 [ "$with_page" = 0 ] || show_page || echo "Running the app without the web page." >&2
 
 echo "==> Ferry"
-cd "$root/crates/ferry-ui"
+cd "$root"
 if [ "$release" = 1 ]; then
-  cargo run --release ${app_features[@]+"${app_features[@]}"} -- ${folders[@]+"${folders[@]}"}
+  cargo run --release -p ferry-ui ${app_features[@]+"${app_features[@]}"} -- ${folders[@]+"${folders[@]}"}
 else
-  cargo run ${app_features[@]+"${app_features[@]}"} -- ${folders[@]+"${folders[@]}"}
+  cargo run -p ferry-ui ${app_features[@]+"${app_features[@]}"} -- ${folders[@]+"${folders[@]}"}
 fi
 )
 

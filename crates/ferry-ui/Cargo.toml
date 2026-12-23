@@ -115,25 +115,6 @@ tempfile = "3"
 # The app's icon redrawn in the accent colour (app_icon.rs); GPUI already brings this version.
 resvg = { version = "0.45", default-features = false }
 
-# Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
-[workspace]
-
-# The root workspace's candle with CUDA's libraries loaded when first used (vendor/README.md).
-[patch.crates-io]
-candle-core    = { path = "../../vendor/candle-core" }
-candle-kernels = { path = "../../vendor/candle-kernels" }
-
-# A debug build optimises every dependency (GPUI, ferry-core and what they use), as the root
-# workspace does; only this crate is left as it is, to debug. Unoptimised, a photo of a few dozen MB
-# took 16 s to show (decoded, shrunk and written again: 0.8 s optimised), code colours took seconds
-# for a file of a few hundred KB (syntect's regexes), and tree-sitter parsed several times slower.
-[profile.dev.package."*"]
-opt-level = 2
-# image's resizing, with overflow checks, took twice as long even optimised.
-[profile.dev.package.image]
-overflow-checks = false
-debug-assertions = false
-
 [dev-dependencies]
 # ferry-core keeping its folders (backups, caches, scripts) apart from the user's in tests.
 ferry-core = { path = "../ferry-core", features = ["test-support"] }

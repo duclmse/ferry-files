@@ -31,8 +31,8 @@ latencies.
 From an elevated PowerShell at the repo root (needs Rust and MSVC):
 
 ```powershell
-cargo build --release --workspace
-cargo test --workspace
+cargo fs-build --release
+cargo fs-test
 # Crawl, query load and restart catch-up; add -UseMft for the file table crawl.
 .\scripts\bench.ps1 windows -TargetDir C:\Windows\System32
 .\scripts\bench.ps1 windows -TargetDir C:\Windows\System32 -UseMft

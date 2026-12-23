@@ -5,7 +5,7 @@
 [env]
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
 
-# The fs crates alone; `--workspace` takes in ferry-core too. `cargo fs-test`, `cargo fs-clippy -- -D warnings`.
+# The fs crates alone; `--workspace` takes in Ferry too. `cargo fs-test`, `cargo fs-clippy -- -D warnings`.
 [alias]
 fs-build = "build -p fs-daemon -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"
 fs-check = "check -p fs-daemon -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"

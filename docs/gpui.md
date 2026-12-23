@@ -114,7 +114,7 @@ To do, in about the order they matter:
 
 ## Build, run, test
 
-Run these in `crates/ferry-ui`:
+Run these in `crates/ferry-ui`, or at the root with `-p ferry-ui`:
 
 ```sh
 cargo run --release [-- FOLDER]  # run it, on FOLDER if given (a debug build draws more slowly)
@@ -131,14 +131,13 @@ Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
 with `--features fsd`). A change there must keep this crate building.
 
 `scripts/ferry.sh build [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]`
-(at the repo root; on Windows from Git Bash, or
-`scripts/ferry.ps1 build [-Debug] [-RebuildFsd] [-FsdFeatures LIST] [-Zip]` from
-PowerShell) builds the app and bundles it into `target/<profile>/bundle/` here:
-`Ferry.app` on macOS, a `Ferry` folder elsewhere. It builds fsd into `libs/fsd`
-(when missing or older than its crates) and carries it as `ferry-fsd`, fetches
-PDFium and ffmpeg into `libs/` when missing (on macOS, ffmpeg's libraries are
-built from source, a few minutes the first time), and on macOS bundles libmtp
-and libusb.
+(at the repo root; on Windows from Git Bash, or `scripts/ferry.ps1 build
+[-Debug] [-RebuildFsd] [-FsdFeatures LIST] [-Zip]` from PowerShell) builds the
+app and bundles it into the root's `target/<profile>/bundle/`: `Ferry.app` on
+macOS, a `Ferry` folder elsewhere. It builds fsd into `libs/fsd` (when missing
+or older than its crates) and carries it as `ferry-fsd`, fetches PDFium and
+ffmpeg into `libs/` when missing (on macOS, ffmpeg's libraries are built from
+source, a few minutes the first time), and on macOS bundles libmtp and libusb.
 
 PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg` (its
 `lib` and `bin`; `scripts/ferry.sh libs`, or `ferry.ps1` on Windows), a release
@@ -171,14 +170,23 @@ macOS have been tried.
 `cargo build` warns that `proc-macro-error2`, a dependency of GPUI's, has code a
 future Rust will reject. That's GPUI's to fix.
 
-### Why it's built apart
+### In the workspace
 
-ferry-ui isn't a member of the repo's workspace (`exclude` in the root
-`Cargo.toml`): it has its own `[workspace]`, `Cargo.lock` and `target/`. GPUI
-pins some dependencies below the versions in Ferry's lock, and in one workspace
-those would move for the fs crates too. So ferry-core is resolved again in this
-crate's lock, and the first build compiles GPUI and all of ferry-core. Don't add
-it back to the workspace.
+ferry-ui is a member of the repo's workspace, so it shares the root's
+`Cargo.lock`, `target/`, profiles and patches. It isn't in `default-members`: a
+plain `cargo build` or `cargo test` at the root doesn't compile GPUI, nor need
+its tools; `-p ferry-ui` or running cargo in this folder does, and so does
+`--workspace`.
+
+GPUI pins some dependencies to exact versions, and there is one lock for all, so
+a new GPUI can hold back or move a version the fs crates use too: look at the
+change to `Cargo.lock` before keeping it. If one ever holds fsd back, give this
+crate its own `[workspace]` again (with the root's `[patch.crates-io]` and
+`[profile.dev]`) and put it in the root's `exclude`.
+
+A debug build optimises every crate but this one: the root `Cargo.toml` names
+the workspace's crates the app runs (`[profile.dev.package.ferry-core]` and the
+like). Add one there when the app gets another.
 
 ## How it's put together
 

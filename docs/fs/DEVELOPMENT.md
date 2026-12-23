@@ -32,10 +32,10 @@ never depend on each other, and the client never depends on the daemon.
 ## 3. Build
 
 ```sh
-cargo check --workspace                      # fastest feedback
-cargo build                                  # debug, whole workspace
+cargo fs-check                               # the fs crates: fastest feedback
+cargo build                                  # debug, every crate but Ferry's UI
 cargo build --release -p fs-daemon -p fs-cli # or scripts/ferry.sh build fs --no-bundle
-cargo build --release --workspace            # also the extension
+cargo fs-build --release                     # also the extension
 ```
 
 Release binaries land in `target/release/` (`fsd`, `fs`, `fs-ext-sftpd`, plus
@@ -91,7 +91,7 @@ Build or list `.zidx` sidecars with `fsd zidx build|ls`.
 ## 5. Tests
 
 ```sh
-cargo test --workspace                     # what CI runs
+cargo fs-test                              # what CI runs
 cargo test -p fs-daemon query::parser      # one module
 cargo test -p fs-daemon -- --nocapture     # see output
 ```
@@ -108,12 +108,12 @@ Exactly what CI (`.github/workflows/fs.yml`) runs on Ubuntu, macOS and Windows:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo fs-clippy -- -D warnings
 for api in "" http grpc ipc; do  # fsd with one API, or none
   cargo clippy -p fs-daemon --all-targets --no-default-features ${api:+--features $api} -- -D warnings
 done
-cargo test --workspace
-cargo build --release --workspace
+cargo fs-test
+cargo fs-build --release
 ```
 
 The Windows job additionally runs `scripts/bench.ps1 windows` against

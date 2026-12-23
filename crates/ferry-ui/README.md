@@ -5,9 +5,9 @@ The Ferry app: its window, panes, sidebar, previews and dialogs, drawn with
 decoding) is [ferry-core](../ferry-core/README.md)'s; this crate only shows it,
 running each slow call off the UI thread.
 
-It's outside the root workspace, with its own `Cargo.lock` and `target/`, as
-GPUI's pinned versions would move the fs crates' lock. Build, test and lint it
-here:
+It's a member of the root workspace, but a plain `cargo build` or `cargo test` at
+the root leaves it out, as it needs GPUI's build tools. Build, test and lint it
+here, or at the root with `-p ferry-ui`:
 
 ```sh
 cargo run --release

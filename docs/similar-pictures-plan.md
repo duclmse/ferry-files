@@ -534,7 +534,7 @@ deletes are dropped from both, so they aren't reported as changes.
   `dynamic-linking`, which links the driver's library, cuBLAS, cuBLASLt, cuRAND
   and NVRTC into the program, so it wouldn't start without them. candle-kernels
   links `libcudart` the same way. `vendor/` has both crates (`[patch.crates-io]`
-  in the root and in ferry-ui), with cudarc's `dynamic-loading` instead, which
+  in the root `Cargo.toml`), with cudarc's `dynamic-loading` instead, which
   opens each library when first used, and CUDA's runtime linked statically
   (`cudart_static`). The bundle carries no CUDA library.
 - A library cudarc can't find panics when first called. `dino::device` asks

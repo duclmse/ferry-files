@@ -64,7 +64,7 @@ COMMAND -Help for options; write them -Name or --name.
     'build' = @'
 usage: scripts\ferry.ps1 build [app] [-Debug] [-Cuda] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
 
-Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with ferry-rules.exe (its script
+Builds the app into target\<profile>\bundle\Ferry, with ferry-rules.exe (its script
 rules, also in extensions\rules as fsd's extension), fsd (as ferry-fsd.exe), PDFium and ffmpeg;
 what's missing from libs\ is built or fetched first. PDFium and ffmpeg are hard links to libs\,
 which take no more disk. When Ferry Service runs the bundle's ferry-fsd.exe and fsd changed, it's
@@ -127,8 +127,9 @@ drive of the PC's own when there's none. In build fs's folder it installs the pr
     'clean' = @'
 usage: scripts\ferry.ps1 clean [-Report | -Confirm | -Force]
 
-Deletes this repo's build output, and nothing outside the repo: target, crates\ferry-ui\target,
-web\node_modules and libs. The next build makes or fetches them again, which takes a while.
+Deletes this repo's build output, and nothing outside the repo: target, crates\ferry-ui\target
+(from when the app had its own), web\node_modules and libs. The next build makes or fetches them
+again, which takes a while.
 A folder that a running program or the fsd service uses is left alone, and so are the configs and
 indexes of run (target\ferry-run and ferry-dev). Benchmark results in target go.
 Without an option it asks before each folder.
@@ -394,14 +395,14 @@ function Build-App([string[]]$list) {
     if ($fetch) { Invoke-Libs $fetch }
 
     Write-Host "Ferry: building ($profileName)..."
-    Push-Location $appDir
+    Push-Location $root
     try {
         $features = if ($o.cuda) { @('--features', 'cuda') } else { @() }
-        if ($debugBuild) { Invoke-Checked 'Building Ferry' { cargo build @features } }
-        else { Invoke-Checked 'Building Ferry' { cargo build --release @features } }
+        if ($debugBuild) { Invoke-Checked 'Building Ferry' { cargo build -p ferry-ui @features } }
+        else { Invoke-Checked 'Building Ferry' { cargo build --release -p ferry-ui @features } }
     } finally { Pop-Location }
 
-    $out = Join-Path $appDir "target\$profileName"
+    $out = Join-Path $root "target\$profileName"
     $version = (Select-String -Path (Join-Path $appDir 'Cargo.toml') -Pattern '^version = "(.*)"' |
         Select-Object -First 1).Matches[0].Groups[1].Value
     $dir = Join-Path $out 'bundle\Ferry'
@@ -440,7 +441,7 @@ function Build-App([string[]]$list) {
     Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
     # UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
-    Push-Location $appDir
+    Push-Location $root
     try {
         $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
     } finally { Pop-Location }
@@ -1023,24 +1024,23 @@ function Invoke-Run([string[]]$list) {
     }
 }
 
-# Deletes the debug builds of ferry-core and ferry-ui, in both target folders, and no other crate's.
+# Deletes the debug builds of ferry-core and ferry-ui, and no other crate's: an fsd running from the
+# same folder keeps its program.
 function Remove-OwnBuilds {
+    $debug = Join-Path $root 'target\debug'
+    if (-not (Test-Path $debug)) { return }
     $inUse = Get-ProgramsInUse
-    foreach ($dir in $root, (Join-Path $root 'crates\ferry-ui')) {
-        $debug = Join-Path $dir 'target\debug'
-        if (-not (Test-Path $debug)) { continue }
-        if (Test-InUse $debug $inUse) {
-            Write-Host "==> ${debug}: in use by a running program or the fsd service, so not cleaned"
-            continue
+    foreach ($name in 'Ferry.exe', 'ferry-rules.exe') {
+        if ($inUse -contains (Join-Path $debug $name)) {
+            Write-Host "==> $debug\$name is running, so the debug builds aren't cleaned"
+            return
         }
-        $packages = @('-p', 'ferry-core')
-        if ($dir -ne $root) { $packages += '-p', 'ferry-ui' }
-        Write-Host "==> Deleting the old debug builds of Ferry's crates ($debug)"
-        Push-Location $dir
-        try { Invoke-Checked 'cargo clean' { cargo clean --profile dev @packages } }
-        catch { Write-Warning "Not all of them could be deleted: $($_.Exception.Message)" }
-        finally { Pop-Location }
     }
+    Write-Host "==> Deleting the old debug builds of Ferry's crates ($debug)"
+    Push-Location $root
+    try { Invoke-Checked 'cargo clean' { cargo clean --profile dev -p ferry-core -p ferry-ui } }
+    catch { Write-Warning "Not all of them could be deleted: $($_.Exception.Message)" }
+    finally { Pop-Location }
 }
 
 function Run-App([string[]]$list) {
@@ -1090,12 +1090,12 @@ function Run-App([string[]]$list) {
         if ($o.web -and -not (Show-Page)) { Write-Warning "Running the app without the web page." }
 
         Write-Host "==> Ferry"
-        Push-Location (Join-Path $root 'crates\ferry-ui')
+        Push-Location $root
         try {
             $folders = @($o.Rest)
             $features = if ($o.cuda) { @('--features', 'cuda') } else { @() }
-            if ($o.release) { Invoke-Checked 'Ferry' { cargo run --release @features -- @folders } }
-            else { Invoke-Checked 'Ferry' { cargo run @features -- @folders } }
+            if ($o.release) { Invoke-Checked 'Ferry' { cargo run --release -p ferry-ui @features -- @folders } }
+            else { Invoke-Checked 'Ferry' { cargo run -p ferry-ui @features -- @folders } }
         } finally { Pop-Location }
     } finally {
         $env:FERRY_FSD_IPC = $ipcBefore

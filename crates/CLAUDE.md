@@ -8,11 +8,11 @@ zips with too) and `crates/ferry-ui` are Ferry's and follow the root `AGENTS.md`
 ## Build commands
 
 The fs crates are members of Ferry's workspace (the repo root's `Cargo.toml`,
-one `Cargo.lock`, one `target/` at the root). `--workspace` and a plain
-`cargo build` take in Ferry's backend and database drivers too; Ferry's UI
-(`crates/ferry-ui`) is outside the workspace. The root `.cargo/config.toml` has
-aliases for the fs crates alone (`fs-build`, `fs-check`, `fs-test`, `fs-clippy`,
-`fs-doc`).
+one `Cargo.lock`, one `target/` at the root). A plain `cargo build`
+takes in Ferry's backend and database drivers too, and `--workspace` also its UI
+(`crates/ferry-ui`), which needs GPUI's build tools. The root
+`.cargo/config.toml` has aliases for the fs crates alone (`fs-build`,
+`fs-check`, `fs-test`, `fs-clippy`, `fs-doc`).
 
 ```sh
 # All fs crates

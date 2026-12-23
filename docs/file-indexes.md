@@ -154,7 +154,7 @@ used, and can be deleted.
 ## Tests
 
 ```sh
-cd crates/ferry-ui
+cd crates/ferry-ui   # or -p ferry-ui at the root
 cargo test fsid
 FERRY_TEST_CSV=/path/to/big.csv cargo test --release a_big_delimited_file -- --ignored --nocapture
 FERRY_FSD_IPC=/scratch/fsd.sock FERRY_FSD_DIR=/scratch/files cargo test the_live_index_answers_sql -- --ignored   # a scratch fsd watching a.txt and inner/b.md ("bb")

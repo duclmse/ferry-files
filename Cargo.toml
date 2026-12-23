@@ -4,6 +4,7 @@ members = [
     "crates/ferry-core",
     "crates/ferry-logic",
     "crates/ferry-request",
+    "crates/ferry-ui",
     "crates/ferry-wasm",
     "crates/ferry-zip",
     "crates/db/ferry-db-mysql",
@@ -17,9 +18,27 @@ members = [
     "crates/fs-protocol",
     "crates/fs-daemon",
 ]
-# The app keeps its own Cargo.lock and target/: GPUI is before 1.0 and pins exact versions
-# (core-foundation, taffy, cocoa), which would hold back the fs crates' and drivers' ones here.
-exclude = ["crates/ferry-ui", "vendor"]
+# What a plain `cargo build` or `cargo test` here takes: every member but the app, which needs
+# GPUI's build tools (Metal, or Linux's window libraries) and long to build. `-p ferry-ui`, or
+# cargo run in its folder, builds that. A new crate goes in both lists.
+default-members = [
+    "crates/ferry-core",
+    "crates/ferry-logic",
+    "crates/ferry-request",
+    "crates/ferry-wasm",
+    "crates/ferry-zip",
+    "crates/db/ferry-db-mysql",
+    "crates/db/ferry-db-postgres",
+    "crates/db/ferry-db-protocol",
+    "crates/db/ferry-db-redis",
+    "crates/ext/ferry-ext-archive",
+    "crates/ext/fs-ext-sftpd",
+    "crates/fs-cli",
+    "crates/fs-common",
+    "crates/fs-protocol",
+    "crates/fs-daemon",
+]
+exclude = ["vendor"]
 
 # candle-core and candle-kernels 0.11.1 with CUDA's libraries loaded when first used (cudarc's
 # `dynamic-loading`, its runtime linked statically) instead of when the program starts, so a
@@ -48,12 +67,40 @@ uuid               = { version = "1", features = ["v4"] }
 bytes              = "1"
 blake3             = "1"
 
-# Image decoding (thumbnails) is far too slow unoptimised; dependencies are built optimised even in dev.
+# A debug build optimises every dependency from outside the workspace. Unoptimised, a photo of a few
+# dozen MB took 16 s to show (decoded, shrunk and written again: 0.8 s optimised), code colours
+# took seconds for a file of a few hundred KB (syntect's regexes), and tree-sitter parsed several
+# times slower.
 [profile.dev.package."*"]
 opt-level = 2
 
-# Its checksums and decryption go through every byte, as the crates above do.
+# image's resizing, with overflow checks, took twice as long even optimised.
+[profile.dev.package.image]
+overflow-checks = false
+debug-assertions = false
+
+# "*" leaves out the workspace's own crates: these do the app's slow work (pictures, archives,
+# checksums, listings), so a debug build of the app needs them optimised too. ferry-ui itself isn't,
+# to debug it.
+[profile.dev.package.ferry-core]
+opt-level = 2
+
+[profile.dev.package.ferry-db-protocol]
+opt-level = 2
+
+[profile.dev.package.ferry-ext-archive]
+opt-level = 2
+
+[profile.dev.package.ferry-logic]
+opt-level = 2
+
+[profile.dev.package.ferry-request]
+opt-level = 2
+
 [profile.dev.package.ferry-zip]
+opt-level = 2
+
+[profile.dev.package.fs-protocol]
 opt-level = 2
 
 # Smaller, faster release builds: the whole program optimised together.
