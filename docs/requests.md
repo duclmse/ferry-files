@@ -1,81 +1,88 @@
 # Requests
 
-A request file opened in Ferry's editor sends its requests: ⌘↵ (Ctrl+Enter, and ⌃↵ on a Mac
-too) sends the ones the selection touches, or the one the cursor is in, and shows the answers
-under the text. Each answer gets a tab with its status, and its body (JSON laid out) or its
-headers. Drag the strip's top edge to resize it; × closes it.
+A request file opened in Ferry's editor sends its requests: ⌘↵ (Ctrl+Enter, and
+⌃↵ on a Mac too) sends the ones the selection touches, or the one the cursor is
+in, and shows the answers under the text. Each answer gets a tab with its
+status, and its body (JSON laid out) or its headers. Drag the strip's top edge
+to resize it; × closes it.
 
-The Developer view (⌘2) lists the request files in the requests folder (`requests` in Ferry's
-data folder, and the folders in it), each with its format; a click edits one. **+** makes a new
-`.http` file there, with two requests to start from. A request file anywhere else runs the same
-way when it's opened in the editor.
+The Developer view (⌘2) lists the request files in the requests folder
+(`requests` in Ferry's data folder, and the folders in it), each with its
+format; a click edits one. **+** makes a new `.http` file there, with two
+requests to start from. A request file anywhere else runs the same way when it's
+opened in the editor.
 
-The files are read with hello_api's parsers (`hello_core`, copied into `vendor/hello_core`),
-so they're read as hello_api's `http` reads them:
+The files are read with hello_api's parsers (`hello_core`, copied into
+`vendor/hello_core`), so they're read as hello_api's `http` reads them:
 
-| File | Read as | One request is |
-|---|---|---|
-| `.http`, `.rest` | requests one after another, `###` between them | its `###` lines, request line, headers and body |
-| `.bru` | a Bruno request | the whole file |
-| `.curl`, or a curl command selected in any file | curl commands | a command, with the lines it goes on to (`\`) |
-| `.json` with `_postman_id` or Postman's schema | a Postman collection (v2.0, v2.1) | from its name to the next request's |
-| `.json`, `.yaml` with `opencollection` | an OpenCollection | from its name to the next one's |
-| `.json`, `.yaml` with `openapi` or `swagger` | an OpenAPI 3 or Swagger 2 description | from its `operationId` (or summary) to the next |
-| `.har`, or `.json` with `log.entries` | a HAR capture | from its URL to the next one's |
-| `.flow` | hello_api's flow: requests of other files, in order | a step (see Flows) |
+| File                                            | Read as                                             | One request is                                  |
+| ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------- |
+| `.http`, `.rest`                                | requests one after another, `###` between them      | its `###` lines, request line, headers and body |
+| `.bru`                                          | a Bruno request                                     | the whole file                                  |
+| `.curl`, or a curl command selected in any file | curl commands                                       | a command, with the lines it goes on to (`\`)   |
+| `.json` with `_postman_id` or Postman's schema  | a Postman collection (v2.0, v2.1)                   | from its name to the next request's             |
+| `.json`, `.yaml` with `opencollection`          | an OpenCollection                                   | from its name to the next one's                 |
+| `.json`, `.yaml` with `openapi` or `swagger`    | an OpenAPI 3 or Swagger 2 description               | from its `operationId` (or summary) to the next |
+| `.har`, or `.json` with `log.entries`           | a HAR capture                                       | from its URL to the next one's                  |
+| `.flow`                                         | hello_api's flow: requests of other files, in order | a step (see Flows)                              |
 
-In a collection, a request is found by its name (or URL) in the text, in the order the
-collection lists them. A request whose name isn't found isn't sent by a selection.
+In a collection, a request is found by its name (or URL) in the text, in the
+order the collection lists them. A request whose name isn't found isn't sent by
+a selection.
 
 ## Variables
 
 `{{name}}` is filled in when a request is sent:
 
-- in a `.http` file, from its `@name = value` lines (as VS Code's REST Client and JetBrains'
-  HTTP client write them), which may use other variables: `@api = {{host}}/v1`. A line like
-  that inside a body stays the body's;
-- in a Postman collection, from its `variable` list, and in an OpenCollection from its
-  environment;
-- everywhere, hello_api's own: `{{$guid}}` (also `$randomUUID`, `$uuid`), `{{$timestamp}}`,
-  `{{$isoTimestamp}}`, `{{$randomInt}}` (0 to 1000), `{{$randomFloat}}`, `{{$randomBoolean}}`.
+- in a `.http` file, from its `@name = value` lines (as VS Code's REST Client
+  and JetBrains' HTTP client write them), which may use other variables:
+  `@api = {{host}}/v1`. A line like that inside a body stays the body's;
+- in a Postman collection, from its `variable` list, and in an OpenCollection
+  from its environment;
+- everywhere, hello_api's own: `{{$guid}}` (also `$randomUUID`, `$uuid`),
+  `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}` (0 to 1000),
+  `{{$randomFloat}}`, `{{$randomBoolean}}`.
 
-A variable with no value stops the request and is named, so it can be set. One a script sets
-(`env.set`) is kept for the requests after it in the same run.
+A variable with no value stops the request and is named, so it can be set. One a
+script sets (`env.set`) is kept for the requests after it in the same run.
 
 ## Environments
 
 Files beside the request file give it more variables, which beat the file's own:
 
-- hello_api's: `NAME.env`, lines of `param.host = https://dev` (or `host = …`; `#` and `//`
-  start comments), and `NAME.env.json`, `{"base_url": "…", "param": {"host": "…"}}`;
+- hello_api's: `NAME.env`, lines of `param.host = https://dev` (or `host = …`;
+  `#` and `//` start comments), and `NAME.env.json`,
+  `{"base_url": "…", "param": {"host": "…"}}`;
 - JetBrains': `http-client.env.json`, `{"dev": {"host": "…"}, "prod": {…}}`, and
   `http-client.private.env.json` beside it, whose values win.
 
-When there are any, the answers strip shows **Env: all**, and a click on it picks the next
-environment for the next run. With **all**, every hello_api `.env` file there is read, the
-first by name having a variable (as hello_api does without `-e`); JetBrains' need a name. The
-status line names the environment a run used.
+When there are any, the answers strip shows **Env: all**, and a click on it
+picks the next environment for the next run. With **all**, every hello_api
+`.env` file there is read, the first by name having a variable (as hello_api
+does without `-e`); JetBrains' need a name. The status line names the
+environment a run used.
 
 ## Scripts
 
-A `.http` request's Lua scripts run as hello_api runs them: `< { … }` before the request line
-(a pre-script), `> { … }` after the request (a post-script), or `< name.lua` / `> name.lua`,
-read beside the file. Each runs in a Lua 5.4 of its own, with Lua's string, table, math and
-utf8 libraries and:
+A `.http` request's Lua scripts run as hello_api runs them: `< { … }` before the
+request line (a pre-script), `> { … }` after the request (a post-script), or
+`< name.lua` / `> name.lua`, read beside the file. Each runs in a Lua 5.4 of its
+own, with Lua's string, table, math and utf8 libraries and:
 
-| Name | What it is |
-|---|---|
-| `req` | the request as filled in: `url`, `method`, `headers` (names in small letters), `body` |
-| `env.get(name)`, `env.set(name, value)` | the file's variables; those set reach the requests after it |
-| `json.encode(v)`, `json.decode(text)` | JSON, a table numbered 1 to n being an array |
-| `print(…)` | a line under **Script** |
-| `response` (post-scripts) | `status`, `ok` (2xx), `body`, `headers`, `response_time_ms`, `json()` |
-| `expect`, `test`, `it`, `describe`, `results` (post-scripts) | hello_api's assertions |
+| Name                                                         | What it is                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `req`                                                        | the request as filled in: `url`, `method`, `headers` (names in small letters), `body` |
+| `env.get(name)`, `env.set(name, value)`                      | the file's variables; those set reach the requests after it                           |
+| `json.encode(v)`, `json.decode(text)`                        | JSON, a table numbered 1 to n being an array                                          |
+| `print(…)`                                                   | a line under **Script**                                                               |
+| `response` (post-scripts)                                    | `status`, `ok` (2xx), `body`, `headers`, `response_time_ms`, `json()`                 |
+| `expect`, `test`, `it`, `describe`, `results` (post-scripts) | hello_api's assertions                                                                |
 
-A pre-script that returns a table with any of `url`, `method`, `headers` and `body` changes the
-request (headers are added or replaced by name); `{{name}}` it set is then filled in. If it
-fails, the request isn't sent. A post-script's failed assertions are listed under **Script**,
-the tab is marked ✗ and the status line counts them:
+A pre-script that returns a table with any of `url`, `method`, `headers` and
+`body` changes the request (headers are added or replaced by name); `{{name}}`
+it set is then filled in. If it fails, the request isn't sent. A post-script's
+failed assertions are listed under **Script**, the tab is marked ✗ and the
+status line counts them:
 
 ```http
 ### @name Log in
@@ -99,35 +106,38 @@ GET {{host}}/me
 Authorization: Bearer {{token}}
 ```
 
-Assertions are Jest's and Chai's: `toBe`, `toEqual`, `toContain`, `toMatch` (a Lua pattern),
-`toBeGreaterThan` and the like, `toBeTruthy`, `toBeNil`, `toHaveLength`; `equal`, `include`,
-`above`, `below`, `least`, `most`, `a`, `lengthOf`, `ok`, `exist`, `["true"]`, `["nil"]`; and
-`["not"]` before any. A script is stopped after 10 s or 256 MB, and has no files, programs or
-network (no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only text).
+Assertions are Jest's and Chai's: `toBe`, `toEqual`, `toContain`, `toMatch` (a
+Lua pattern), `toBeGreaterThan` and the like, `toBeTruthy`, `toBeNil`,
+`toHaveLength`; `equal`, `include`, `above`, `below`, `least`, `most`, `a`,
+`lengthOf`, `ok`, `exist`, `["true"]`, `["nil"]`; and `["not"]` before any. A
+script is stopped after 10 s or 256 MB, and has no files, programs or network
+(no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only text).
 
 ## How they're sent
 
-- `.http` bodies are made as hello_api's runner makes them: `< file.json` is read beside the
-  file (only for a file on the computer), `[form]` blocks and multipart bodies are put
-  together with a boundary, and a body without a Content-Type gets one when it's JSON, XML,
-  a form or a known file kind.
-- `GRAPHQL url` (or `GQL`) posts `{"query", "variables", "operationName"}` as JSON, the query
-  being the body or `### @graphql-file`, with `@graphql-variables` and `@graphql-operation`.
-- `GRPC grpc://host:port/package.Service/Method` (`grpcs://` for TLS) makes a single call. Its
-  body is the message as JSON, made into protobuf by the `.proto` file
-  `### @grpc-proto-file` names (beside the request file, imports from its folder), and the
-  answer comes back as JSON. `### @grpc-service` names the service instead of the address, and
-  `### @grpc-metadata-NAME value` lines and header lines are its metadata. A gRPC error is
-  shown with the HTTP status it means (NOT_FOUND as 404, UNAVAILABLE as 503) and its code and
-  message as the body. Ferry built without its `grpc` feature says it can't send them.
-- Redirects are followed; an error status is an answer like any other. A request may take up
-  to 60 s, and the first 16 MB of an answer are kept.
+- `.http` bodies are made as hello_api's runner makes them: `< file.json` is
+  read beside the file (only for a file on the computer), `[form]` blocks and
+  multipart bodies are put together with a boundary, and a body without a
+  Content-Type gets one when it's JSON, XML, a form or a known file kind.
+- `GRAPHQL url` (or `GQL`) posts `{"query", "variables", "operationName"}` as
+  JSON, the query being the body or `### @graphql-file`, with
+  `@graphql-variables` and `@graphql-operation`.
+- `GRPC grpc://host:port/package.Service/Method` (`grpcs://` for TLS) makes a
+  single call. Its body is the message as JSON, made into protobuf by the
+  `.proto` file `### @grpc-proto-file` names (beside the request file, imports
+  from its folder), and the answer comes back as JSON. `### @grpc-service` names
+  the service instead of the address, and `### @grpc-metadata-NAME value` lines
+  and header lines are its metadata. A gRPC error is shown with the HTTP status
+  it means (NOT_FOUND as 404, UNAVAILABLE as 503) and its code and message as
+  the body. Ferry built without its `grpc` feature says it can't send them.
+- Redirects are followed; an error status is an answer like any other. A request
+  may take up to 60 s, and the first 16 MB of an answer are kept.
 - TLS is rustls with the usual root certificates, as for WebDAV and S3.
 
 ## Flows
 
-A `.flow` file runs requests written in other files, each step after those it depends on, and
-passes values of one's answer to the steps after it:
+A `.flow` file runs requests written in other files, each step after those it
+depends on, and passes values of one's answer to the steps after it:
 
 ```text
 flow { name: Sign up }
@@ -157,42 +167,45 @@ step finish {
 }
 ```
 
-- `file` is read from the flow's folder; `entry` names its request (without it, the first).
-  The step runs that request as its file would, scripts and all.
-- `depends_on` is a step or a `parallel` group, or `[a, b]`; steps that depend on nothing run
-  in the order they're written.
+- `file` is read from the flow's folder; `entry` names its request (without it,
+  the first). The step runs that request as its file would, scripts and all.
+- `depends_on` is a step or a `parallel` group, or `[a, b]`; steps that depend
+  on nothing run in the order they're written.
 - `capture` takes `res.status`, `res.headers.NAME` (in any case), `res.body` or
-  `res.body.a.b` (a number picks from a list: `res.body.items.0`). The Script pick lists what
-  each step captured, and what its answer hadn't.
-- `env` gives variables, which beat those of the step files (`@name = value`); an environment
-  beside the flow beats both.
+  `res.body.a.b` (a number picks from a list: `res.body.items.0`). The Script
+  pick lists what each step captured, and what its answer hadn't.
+- `env` gives variables, which beat those of the step files (`@name = value`);
+  an environment beside the flow beats both.
 - The JSON form, as hello_api reads it, works too:
   `{"name": …, "env": {…}, "nodes": [{"type": "step", "id": …, "file": …}, {"type": "parallel", "id": …, "steps": […]}]}`.
 
-⌘↵ with nothing selected runs the whole flow; a selection runs the steps it touches, which
-may lack what earlier steps capture (the variable left is named). A flow runs only from the
-computer's files, as its steps are files beside it.
+⌘↵ with nothing selected runs the whole flow; a selection runs the steps it
+touches, which may lack what earlier steps capture (the variable left is named).
+A flow runs only from the computer's files, as its steps are files beside it.
 
 ## What isn't done
 
-- JavaScript and TypeScript scripts (`> {% … %}`, `.js` files, Postman's and Bruno's) aren't
-  run: the status line says so. hello_api runs them in V8 (`hello_sandbox`), too big a piece to
-  put in Ferry. Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
-  syntax (types, `+=`, `continue`) isn't understood.
-- gRPC streams (from either side) aren't sent, nor calls found by the server's reflection
-  rather than a `.proto` file.
-- A `parallel` group's steps run one after another, not at once as hello_api runs them.
-- hello_api's `-c` config file (defaults, timeout, collection scripts) isn't read, nor
-  JetBrains' `$shared` environment.
+- JavaScript and TypeScript scripts (`> {% … %}`, `.js` files, Postman's and
+  Bruno's) aren't run: the status line says so. hello_api runs them in V8
+  (`hello_sandbox`), too big a piece to put in Ferry. Lua scripts run in Ferry's
+  own Lua 5.4, not hello_api's Luau, so Luau's own syntax (types, `+=`,
+  `continue`) isn't understood.
+- gRPC streams (from either side) aren't sent, nor calls found by the server's
+  reflection rather than a `.proto` file.
+- A `parallel` group's steps run one after another, not at once as hello_api
+  runs them.
+- hello_api's `-c` config file (defaults, timeout, collection scripts) isn't
+  read, nor JetBrains' `$shared` environment.
 
 ## Code
 
-`ferry_core::api` reads a file (`format`, `read`), picks requests by a selection's byte range
-(`picked`), fills in variables (`filled`) and sends one (`send`, blocking, with ureq), or runs
-one with its scripts (`run`, the scripts in `api/lua.rs`; gRPC in `api/grpc.rs`, with protox
-and prost-reflect), and reads flows (`api/flow.rs`, its
-own reader, as hello_api's knows no places in the text); its tests send to a server on
-127.0.0.1. The assertions are hello_api's `assert_framework.lua`, copied into
-`vendor/hello_client`. The editor side is `ferry-ui/src/file_editor/requests.rs`.
-To take a newer hello_core, copy hello_api's `crate/hello_core/src` over `vendor/hello_core/src`
+`ferry_core::api` reads a file (`format`, `read`), picks requests by a
+selection's byte range (`picked`), fills in variables (`filled`) and sends one
+(`send`, blocking, with ureq), or runs one with its scripts (`run`, the scripts
+in `api/lua.rs`; gRPC in `api/grpc.rs`, with protox and prost-reflect), and
+reads flows (`api/flow.rs`, its own reader, as hello_api's knows no places in
+the text); its tests send to a server on 127.0.0.1. The assertions are
+hello_api's `assert_framework.lua`, copied into `vendor/hello_client`. The
+editor side is `ferry-ui/src/file_editor/requests.rs`. To take a newer
+hello_core, copy hello_api's `crate/hello_core/src` over `vendor/hello_core/src`
 (`vendor/README.md`).

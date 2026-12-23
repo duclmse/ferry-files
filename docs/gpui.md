@@ -10,30 +10,39 @@ feature. The root `AGENTS.md` applies here too.
 
 ## What it has
 
-The root `README.md` lists what the app does. A few things that aren't obvious from it:
+The root `README.md` lists what the app does. A few things that aren't obvious
+from it:
 
-- **Tabs** are a folder's files, a database or a Search tab (`TabKind`); each comes back at
-  launch (`Reopen`) when it's first shown. A search or database opens in a new tab, and what goes
-  to a folder from outside a pane uses `Ferry::files_pane`, which leaves those, a book
-  and a preview filling the pane as they are. A folder opened from a search's results takes the
-  Search tab's place, and Back runs the search again (`Past`). Words searched for from the path bar
-  make the tab a Search tab of that folder (`Pane::in_folder`); the filter box's searches don't.
-  A script's list (`ferry.show`) is a Search tab too (`Pane::listed`). Results from any folder
-  (`Pane::is_from_anywhere`) stay when the filter box narrows them, and a script gets them, never the
-  folder under them (`Pane::script_items`).
-  Closing a tab, side, workspace or the window with unsaved edits stops at the tab that has them.
-  Dragging a tab out of a pane's last tab closes that pane (`move_between` in `app.rs`).
-- **Columns** start at a folder opened from elsewhere (`Pane::open_place`, `show_file`, a new tab);
-  `Pane::go` is for going on from the files listed, and keeps the columns before.
-- **Sizes** dragged (the sides, sidebar, preview, terminal, a script's rows, a book's left column, the
-  columns of a database's Structure, the Browse dialog and Rename several) are kept in settings (`Prefs::sizes`, `split.rs`).
-- **Hover buttons**: a sidebar heading's and row's buttons show only under the pointer, drawn
-  inside the row at its right end (`sidebar::row_buttons`): GPUI can't switch an element's
-  display on hover, so they fade in over the name's end.
-- **Copies not finished at a quit** (between the computer's folders) are offered at the next
-  launch with Resume and Dismiss (`unfinished` in `ferry.settings.json`).
-- **Keys** can be changed in Settings > Keyboard; + gives a command more keys (`more_keys`).
-- **The text preview** reads a file a piece at a time as it's scrolled, up to 8 MB.
+- **Tabs** are a folder's files, a database or a Search tab (`TabKind`); each
+  comes back at launch (`Reopen`) when it's first shown. A search or database
+  opens in a new tab, and what goes to a folder from outside a pane uses
+  `Ferry::files_pane`, which leaves those, a book and a preview filling the pane
+  as they are. A folder opened from a search's results takes the Search tab's
+  place, and Back runs the search again (`Past`). Words searched for from the
+  path bar make the tab a Search tab of that folder (`Pane::in_folder`); the
+  filter box's searches don't. A script's list (`ferry.show`) is a Search tab
+  too (`Pane::listed`). Results from any folder (`Pane::is_from_anywhere`) stay
+  when the filter box narrows them, and a script gets them, never the folder
+  under them (`Pane::script_items`). Closing a tab, side, workspace or the
+  window with unsaved edits stops at the tab that has them. Dragging a tab out
+  of a pane's last tab closes that pane (`move_between` in `app.rs`).
+- **Columns** start at a folder opened from elsewhere (`Pane::open_place`,
+  `show_file`, a new tab); `Pane::go` is for going on from the files listed, and
+  keeps the columns before.
+- **Sizes** dragged (the sides, sidebar, preview, terminal, a script's rows, a
+  book's left column, the columns of a database's Structure, the Browse dialog
+  and Rename several) are kept in settings (`Prefs::sizes`, `split.rs`).
+- **Hover buttons**: a sidebar heading's and row's buttons show only under the
+  pointer, drawn inside the row at its right end (`sidebar::row_buttons`): GPUI
+  can't switch an element's display on hover, so they fade in over the name's
+  end.
+- **Copies not finished at a quit** (between the computer's folders) are offered
+  at the next launch with Resume and Dismiss (`unfinished` in
+  `ferry.settings.json`).
+- **Keys** can be changed in Settings > Keyboard; + gives a command more keys
+  (`more_keys`).
+- **The text preview** reads a file a piece at a time as it's scrolled, up to 8
+  MB.
 
 Things to know:
 
@@ -43,14 +52,15 @@ Things to know:
   can be typed in on that page (`books/typing.rs`, through `Book::edit_words`,
   which splices only the words changed into the XHTML); anything else (markup,
   splitting or joining paragraphs) is edited as the chapter's XHTML in the
-  editor (Raw content). There is no visual chapter view. The Contents tab acts on
-  the row picked with the buttons above the list (move, a level in or out, take
-  out, rename) instead of a menu. Buttons over the list add an empty chapter after
-  the one picked (`Book::add_chapter`), and add to the book's
-  table of contents the chapters it lacks (`Book::add_chapters_to_toc`), making one,
-  and its page `toc.xhtml`, when there's none. The page goes in the reading order, after
-  the cover, so it's listed with the chapters. A right-click on the page sets a
-  bookmark at that paragraph (`Book::add_bookmark_at`, which gives it an id).
+  editor (Raw content). There is no visual chapter view. The Contents tab acts
+  on the row picked with the buttons above the list (move, a level in or out,
+  take out, rename) instead of a menu. Buttons over the list add an empty
+  chapter after the one picked (`Book::add_chapter`), and add to the book's
+  table of contents the chapters it lacks (`Book::add_chapters_to_toc`), making
+  one, and its page `toc.xhtml`, when there's none. The page goes in the reading
+  order, after the cover, so it's listed with the chapters. A right-click on the
+  page sets a bookmark at that paragraph (`Book::add_bookmark_at`, which gives
+  it an id).
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`). It needs an ffmpeg (the app's own in
   `libs/ffmpeg`, or one on the PATH). Played faster, the sound is higher
@@ -65,16 +75,16 @@ Things to know:
   is a `WindowKind::PopUp` (always on top on macOS), sized to the video, with
   the subtitles carried.
 - **Databases open in a pane**: a SQLite file from the list, or a connection
-  from the Databases button (SQLite, file indexes, the extension drivers that are
-  on, as PostgreSQL, optionally through an SSH server), with tables, rows a page at a time,
-  SQL, a table's structure, the diagram of tables and foreign keys, exports to
-  Downloads (CSV, JSON, SQL), and, where changes are allowed, changing a cell,
-  adding and deleting rows. A database's tree (tables, views, columns, SQL
-  scripts) is in the Developer view, under its connection (or, for a file, its
-  own row): `Ferry::dbs` lists the `DbView`s open in panes, and the sidebar
-  draws each one's `DbView::side_rows`. A click on a kept connection only picks
-  it; Connect in its menu shows the view already open for it, and connects again
-  only when that session no longer answers.
+  from the Databases button (SQLite, file indexes, the extension drivers that
+  are on, as PostgreSQL, optionally through an SSH server), with tables, rows a
+  page at a time, SQL, a table's structure, the diagram of tables and foreign
+  keys, exports to Downloads (CSV, JSON, SQL), and, where changes are allowed,
+  changing a cell, adding and deleting rows. A database's tree (tables, views,
+  columns, SQL scripts) is in the Developer view, under its connection (or, for
+  a file, its own row): `Ferry::dbs` lists the `DbView`s open in panes, and the
+  sidebar draws each one's `DbView::side_rows`. A click on a kept connection
+  only picks it; Connect in its menu shows the view already open for it, and
+  connects again only when that session no longer answers.
 - **Notices are in one panel, Notifications** (`app/notes.rs`), at the bottom
   right over the status bar: what a pane says (`Pane::tell`), the notes of the
   database view, books, Search, Duplicates, Backups and Settings (`told.rs`),
@@ -83,9 +93,9 @@ Things to know:
   pointer) and while work goes on; a click on the device in the status bar opens
   or closes it. Its top, left and corner are dragged to resize it. Form messages
   stay beside their buttons.
-- **Lists are kept in `ferry.settings.json`** with the app's data (favourites, panes and
-  tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
-  `connections.json`.
+- **Lists are kept in `ferry.settings.json`** with the app's data (favourites,
+  panes and tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and
+  servers in `connections.json`.
 - **Saving fsd's results as `.efu`** is a button on the notification that says
   how many were found on the computer, not in the search line.
 - **A script's shortcut** opens Run script and runs it there, rather than in the
@@ -131,8 +141,8 @@ built from source, a few minutes the first time), and on macOS bundles libmtp
 and libusb.
 
 PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg` (its
-`lib` and `bin`; `scripts/ferry.sh libs`, or `ferry.ps1` on Windows), a release build
-in its bundle. ffmpeg on the PATH works too.
+`lib` and `bin`; `scripts/ferry.sh libs`, or `ferry.ps1` on Windows), a release
+build in its bundle. ffmpeg on the PATH works too.
 
 The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and
 `icon.ico` are drawn from it with `rsvg-convert`) is put on the Dock at launch
@@ -153,8 +163,8 @@ install -Dm644 assets/icon.png ~/.local/share/icons/hicolor/512x512/apps/ferry-u
 On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
 Xcode's command-line tools with the Metal toolchain
 (`xcodebuild -downloadComponent MetalToolchain`); without it, build with
-`--features gpui_platform/runtime_shaders` and the shaders are compiled when the app
-starts. On Linux it uses Vulkan under Wayland or X11, and needs their
+`--features gpui_platform/runtime_shaders` and the shaders are compiled when the
+app starts. On Linux it uses Vulkan under Wayland or X11, and needs their
 development packages: Zed's Linux build instructions list them. Windows and
 macOS have been tried.
 
@@ -172,28 +182,28 @@ it back to the workspace.
 
 ## How it's put together
 
-| File                                                                                  | What it does                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`                                                                             | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                                                                                                                                                                                                                                                    |
-| `app.rs`, `app/`                                                                      | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
-| `app_icon.rs`                                                                         | The app's icon on each system, in the accent colour (the Dock on macOS; the windows on Windows and X11; the app id on Linux).                                                                                                                                                                                                                                                                         |
-| `split.rs`                                                                            | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), a table's heading cell with its edge (`split::heading`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go.                                                                                                      |
-| `pane.rs`, `pane/`                                                                    | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`).                                                                   |
-| `preview.rs`, `preview/`, `pdf.rs`, `pdf/`                                            | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`).                                                                                                                                                                                                                                             |
-| `editor.rs`, `editor/`                                                                | The text editor, which knows nothing of where its text is kept: `Editor::new` (a view with a status bar: a book's chapter), `text_box` (a box in a form, in a language) and `log_box` (read only). Its owner keeps the text on `EditorEvent::Save`. `editor/` has `moves`, `edits`, `find`, `whole`, `mouse`, `text`, `draw` and `input` (the IME input handler).                                     |
-| `file_editor.rs`                                                                      | A text file on a device, in a pane or as an SQL script: the editor with the file's version, Save, the choice after a conflict, and its local history.                                                                                                                                                                                                                                                 |
-| `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs`                | The player, in the preview and in a window of its own (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic), `follow` (through a rename or move)); shown in a pane in place of the files: a book (`books/`: `panels`, `save`, `info`, `find`, `text`, `reading`, `select`, `typing`, `prose`, and the Library panel, `library`), a database (and the connection panel).                                                                      |
-| `terminal.rs`                                                                         | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                            |
-| `backups.rs`, `dupes.rs`, `import.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes (Backups is a tab of Settings): Find duplicates, Import photos, Run script, Rename several, Connect over Wi-Fi.                                                                                                                                                                                                                                                                    |
-| `settings.rs`, `settings/`                                                            | Settings, the dialog (`Prefs`, a global kept in `ferry.settings.json`): General (look, accent colour), Files, Search (fsd), Keyboard, Backups (`BackupsView`) and History (what can be undone; `settings/records.rs`).                                                                                                                                                                                                                                                                           |
-| `keys.rs`                                                                             | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                             |
-| `search.rs`                                                                           | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                        |
-| `palette.rs`                                                                          | The command palette (⇧⌘P): actions, places, and fsd's search.                                                                                                                                                                                                                                                                                                                                         |
-| `ask.rs`, `password_ask.rs`, `name_ask.rs`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's password (`password_ask`); the name of a file about to be made (`name_ask`).                                                                                                                                                                                                                                                                                    |
-| `servers.rs`                                                                          | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                    |
-| `text_field.rs`                                                                       | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                    |
-| `widgets/`, `icons.rs`, `theme.rs`                                                    | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                |
-| `folder.rs`, `places.rs`, `store.rs`                                                  | Reading and sorting a folder and its words; the usual folders; `ferry.settings.json`. No GPUI in them, so they're unit-tested.                                                                                                                                                                                                                                                                                  |
+| File                                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`                                                                  | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                                                                                                                                                                                                                                                                                                       |
+| `app.rs`, `app/`                                                           | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows).                                                    |
+| `app_icon.rs`                                                              | The app's icon on each system, in the accent colour (the Dock on macOS; the windows on Windows and X11; the app id on Linux).                                                                                                                                                                                                                                                                                                                            |
+| `split.rs`                                                                 | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), a table's heading cell with its edge (`split::heading`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go.                                                                                                |
+| `pane.rs`, `pane/`                                                         | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`).                                                                                                                      |
+| `preview.rs`, `preview/`, `pdf.rs`, `pdf/`                                 | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`).                                                                                                                                                                                                                                                                                                |
+| `editor.rs`, `editor/`                                                     | The text editor, which knows nothing of where its text is kept: `Editor::new` (a view with a status bar: a book's chapter), `text_box` (a box in a form, in a language) and `log_box` (read only). Its owner keeps the text on `EditorEvent::Save`. `editor/` has `moves`, `edits`, `find`, `whole`, `mouse`, `text`, `draw` and `input` (the IME input handler).                                                                                        |
+| `file_editor.rs`                                                           | A text file on a device, in a pane or as an SQL script: the editor with the file's version, Save, the choice after a conflict, and its local history.                                                                                                                                                                                                                                                                                                    |
+| `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs`     | The player, in the preview and in a window of its own (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic), `follow` (through a rename or move)); shown in a pane in place of the files: a book (`books/`: `panels`, `save`, `info`, `find`, `text`, `reading`, `select`, `typing`, `prose`, and the Library panel, `library`), a database (and the connection panel). |
+| `terminal.rs`                                                              | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                                                                               |
+| `backups.rs`, `dupes.rs`, `import.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes (Backups is a tab of Settings): Find duplicates, Import photos, Run script, Rename several, Connect over Wi-Fi.                                                                                                                                                                                                                                                                                                       |
+| `settings.rs`, `settings/`                                                 | Settings, the dialog (`Prefs`, a global kept in `ferry.settings.json`): General (look, accent colour), Files, Search (fsd), Keyboard, Backups (`BackupsView`) and History (what can be undone; `settings/records.rs`).                                                                                                                                                                                                                                   |
+| `keys.rs`                                                                  | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                                                                                |
+| `search.rs`                                                                | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                                                                           |
+| `palette.rs`                                                               | The command palette (⇧⌘P): actions, places, and fsd's search.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `ask.rs`, `password_ask.rs`, `name_ask.rs`                                 | A question in a dialog over the window (`Ask`), before deleting; an archive's password (`password_ask`); the name of a file about to be made (`name_ask`).                                                                                                                                                                                                                                                                                               |
+| `servers.rs`                                                               | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `text_field.rs`                                                            | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `widgets/`, `icons.rs`, `theme.rs`                                         | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                                                                   |
+| `folder.rs`, `places.rs`, `store.rs`                                       | Reading and sorting a folder and its words; the usual folders; `ferry.settings.json`. No GPUI in them, so they're unit-tested.                                                                                                                                                                                                                                                                                                                           |
 
 ### The window, panes and what goes where
 
@@ -214,12 +224,11 @@ it back to the workspace.
   opened in them (`Ferry::open_sync`), marked as Compare marks them, and each
   pane has its part under its address bar (`SyncSide`): the folder synced has
   the ways to do it and the button, the one it's synced into what changes in it.
-  The folder synced is always on the left: Swap exchanges the two tabs.
-  It ends when one of the two tabs closes (`stop_sync`).
-- **In a pane** (the editor, a book, a database) a view replaces the
-  pane's files while it's open: the pane holds
-  `Option<(Entity<…>, Subscription)>` and its `render` returns that view
-  instead.
+  The folder synced is always on the left: Swap exchanges the two tabs. It ends
+  when one of the two tabs closes (`stop_sync`).
+- **In a pane** (the editor, a book, a database) a view replaces the pane's
+  files while it's open: the pane holds `Option<(Entity<…>, Subscription)>` and
+  its `render` returns that view instead.
 - **Over the window**: Settings, the palette and the server form, in an
   absolute, occluding layer. Settings (`Ferry::settings`, `open_settings_at`)
   dims the window, closes on Escape or a click outside, and hands the keyboard
@@ -383,25 +392,26 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   Settings > General's too: the app's sets the window's rem (`size::rem`, 4/3 of
   it, so `text_xs` is the size picked), so give text sizes in rems (`text_xs`,
   `text_sm`), and the code editor's is `size::code_text()` with lines
-  `code_line()` tall.
-  Tabs are 100 to 150 px wide. `widgets/` has the pieces built to these rules
-  (`buttons`, `groups`, `menus`, `dialogs` with `dialog_box`, `empty_state` and
-  `panel_label`, `fields`): use them before drawing a new one.
-- **Hover colours**: `.hover(|s| s.bg(..))` works, but `.hover(|s| s.text_color(..))`
-  never shows, as text is laid out, its colour with it, before the pointer is
-  known. Text that changes colour under the pointer keeps a `widgets::Hot` in its
-  view: drawn in the hover colour while `hot.is(&id)`, followed with
-  `hot.follow(id, on)` (and `cx.notify()` when it says so) in its `on_hover`.
+  `code_line()` tall. Tabs are 100 to 150 px wide. `widgets/` has the pieces
+  built to these rules (`buttons`, `groups`, `menus`, `dialogs` with
+  `dialog_box`, `empty_state` and `panel_label`, `fields`): use them before
+  drawing a new one.
+- **Hover colours**: `.hover(|s| s.bg(..))` works, but
+  `.hover(|s| s.text_color(..))` never shows, as text is laid out, its colour
+  with it, before the pointer is known. Text that changes colour under the
+  pointer keeps a `widgets::Hot` in its view: drawn in the hover colour while
+  `hot.is(&id)`, followed with `hot.follow(id, on)` (and `cx.notify()` when it
+  says so) in its `on_hover`.
 - **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's
   text colour. To add one, add its drawing and name to `icons.rs`.
 
-GPUI is before 1.0 and pinned (`=0.3.0`), with its platform backends, which
-are crates of their own from 0.3 (`gpui_platform`, started with
+GPUI is before 1.0 and pinned (`=0.3.0`), with its platform backends, which are
+crates of their own from 0.3 (`gpui_platform`, started with
 `gpui_platform::application()`). Updating it is a change of its own, made with
 the crates' source and examples (`~/.cargo/registry/src/*/gpui*/`) open beside
 you. Ferry frees each picture once, after the last frame that draws it (a view's
-`doomed` list, freed in its render): 0.2.2's Metal atlas freed a texture still in
-use when an image was drawn again after its free, which 0.3 fixed.
+`doomed` list, freed in its render): 0.2.2's Metal atlas freed a texture still
+in use when an image was drawn again after its free, which 0.3 fixed.
 
 ## Platform notes
 

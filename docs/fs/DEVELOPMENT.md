@@ -82,10 +82,9 @@ Useful settings while developing:
 To try an extension, run `scripts/ferry.sh build ext NAME --debug --to DIR`
 (`scripts\ferry.ps1` on Windows), which builds it and copies it with its
 `extension.toml`, name that folder in `extensions_dir`, and add an
-`[extensions.<name>]` section.
-`fsd` refuses an `extensions_dir` that others can write to
-(`extensions/trust.rs`). Extensions talk JSON lines on stdout, so they must log
-to stderr only.
+`[extensions.<name>]` section. `fsd` refuses an `extensions_dir` that others can
+write to (`extensions/trust.rs`). Extensions talk JSON lines on stdout, so they
+must log to stderr only.
 
 Build or list `.zidx` sidecars with `fsd zidx build|ls`.
 
@@ -125,15 +124,15 @@ user.
 
 ## 7. Change checklists
 
-| You are changing                            | Also do                                                                                |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `fs-protocol/src/ipc_protocol.rs`           | bump `PROTOCOL_VERSION`; client and daemon must match                                  |
-| Tantivy schema (`tantivy_store.rs`)         | migrate existing indices; never just add a field                                       |
+| You are changing                                         | Also do                                                                                                                                                                         |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fs-protocol/src/ipc_protocol.rs`                        | bump `PROTOCOL_VERSION`; client and daemon must match                                                                                                                           |
+| Tantivy schema (`tantivy_store.rs`)                      | migrate existing indices; never just add a field                                                                                                                                |
 | `index.fsid` layout (`store/memory_store/`, `blocks.rs`) | bump the header version, keep loading the one before; update [index-fsid-format.md](reference/index-fsid-format.md) and Ferry's reader (`crates/ferry-ui/src/db/fsid/index.rs`) |
-| sftpd `exec.rs` quoting                     | keep it shell-style: uploaders quote paths that way                                    |
-| a new `/fs/*` route that writes             | put it in the `mutating` router; call `ensure_unprotected`                             |
-| watcher event handling                      | keep subtree walk/remove for directory renames and moves                               |
-| code on virtual paths (`a.zip!/x`)          | split on `!/` by hand, not with `std::path::Path`                                      |
+| sftpd `exec.rs` quoting                                  | keep it shell-style: uploaders quote paths that way                                                                                                                             |
+| a new `/fs/*` route that writes                          | put it in the `mutating` router; call `ensure_unprotected`                                                                                                                      |
+| watcher event handling                                   | keep subtree walk/remove for directory renames and moves                                                                                                                        |
+| code on virtual paths (`a.zip!/x`)                       | split on `!/` by hand, not with `std::path::Path`                                                                                                                               |
 
 Code rules (enforced in review): no `unwrap()` outside tests and `const`; no
 `println!` (use `tracing`); CPU-bound work in `spawn_blocking`; Tantivy
@@ -168,9 +167,9 @@ scripts/bench.sh live [--backends native,folders]  # live-change latency (Python
 ```
 
 On Windows, `scripts\bench.ps1 -KeepDb` and
-`scripts\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1`
-hard-kills the daemon, so a kept index holds only what its last
-`snapshot_interval_secs` save wrote.
+`scripts\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1` hard-kills
+the daemon, so a kept index holds only what its last `snapshot_interval_secs`
+save wrote.
 
 ```powershell
 # Crawl, idle, query latency, 8-client load, clean stop, offline changes,
@@ -180,10 +179,11 @@ hard-kills the daemon, so a kept index holds only what its last
 .\scripts\bench.ps1 windows -TargetDir C:\ -UseMft -NoContent   # elevated
 ```
 
-Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`), sampling CPU, working set and private bytes, then the idle memory and the
-index on disk after a clean stop. Names only unless `-Content`, as Ferry sets
-fsd up. Elevated, NTFS drives are read from their file table
-(`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
+Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`), sampling
+CPU, working set and private bytes, then the idle memory and the index on disk
+after a clean stop. Names only unless `-Content`, as Ferry sets fsd up.
+Elevated, NTFS drives are read from their file table (`-Enumeration auto`, the
+default); `-Enumeration walk` compares the walk.
 
 ```powershell
 .\scripts\bench.ps1 drives                                # every fixed drive

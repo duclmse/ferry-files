@@ -3,18 +3,18 @@
 --
 --   local comics = require("comics")
 --   local got, why = comics.info("/a/b.cbz")  -- {title, author, series, number, from}, or nil and why
---   local name = comics.clean(got.title)       -- as a file name
+--   local name = comics.clean(got.title)      -- as a file name
 --
--- It reads the ComicInfo.xml (as comic readers and taggers write it) and the info.yaml packed in a
--- CBZ (or any ZIP), wherever they are in it (the one nearest the top), their names and fields
--- matched whatever their case.
+-- It reads the ComicInfo.xml (as comic readers and taggers write it) and the
+-- info.yaml packed in a CBZ (or any ZIP), wherever they are in it (the one
+-- nearest the top), their names and fields matched whatever their case.
 --
--- ComicInfo.xml: the title is the Series, with " #" and its Number when there's one and " - " and
--- its Title when that says something else; with no Series, the Title alone. The author is the
--- Writer, or with none the Penciller.
+-- ComicInfo.xml: the title is the Series, with " #" and its Number when there's
+-- one and " - " and its Title when that says something else; with no Series,
+-- the Title alone. The author is the Writer, or with none the Penciller.
 --
--- info.yaml: the title is "title" (or "name", "series"); the author "author" (or "authors",
--- "artist", "writer"), several joined with ", ".
+-- info.yaml: the title is "title" (or "name", "series"); the author "author"
+-- (or "authors", "artist", "writer"), several joined with ", ".
 --
 -- When a CBZ has both, ComicInfo.xml comes first and info.yaml gives what it lacks.
 
