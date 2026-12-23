@@ -4,10 +4,11 @@ Ferry's database driver for fsd's file index (`index.fsid`) and Everything file
 lists (`.efu`, which Ferry, `fs` and Everything export). It's part of the app
 (`crates/ferry-ui/src/db/fsid.rs`). It reads the file itself, so fsd needn't be
 running, and never changes it. What the file is comes from how it starts, not
-its name.
+its name. The two are connection types of their own, "Ferry index (.fsid)" and
+"Everything file list (.efu)", each opening only its own kind.
 
 - `files`: a row per indexed file and folder.
-- `extensions` (a view): files and bytes for each extension.
+- `extensions` (a view, not for a list): files and bytes for each extension.
 - `meta`: what fsd keeps with the index (last crawl, change-log position); for a
   list, why the first row left out was.
 - `header`: the file's version, sizes and number of entries; for a list, how
@@ -17,26 +18,44 @@ The query box and the filter take SQLite's SQL, one statement at a time, reading
 only:
 
 ```sql
-SELECT path, size FROM files WHERE kind = 'file' ORDER BY size DESC LIMIT 50;
-SELECT folder, count(*), sum(size) FROM files GROUP BY folder ORDER BY 3 DESC;
+SELECT path, name, size FROM files WHERE kind = 'file' ORDER BY size DESC LIMIT 50;
+SELECT path, count(*), sum(size) FROM files GROUP BY path ORDER BY 3 DESC;
+SELECT name WHERE name LIKE '%report%';
 ```
+
+A `SELECT` that names columns without a `FROM` asks `files` (delimited text's
+own table there), as the last one does (`fsid/from.rs`). `LIKE` without a `%`
+matches only the whole name.
+
+An index's `files`:
 
 | Column                      | What it is                                                                                            |
 | --------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `id`                        | The entry's number in this file; another save of the index may number it anew                         |
-| `path`, `name`, `folder`    | The full path, its name and the folder (or archive) it's in                                           |
+| `path`, `name`              | The folder (or archive) it's in, and its name                                                         |
 | `extension`                 | NULL when there's none                                                                                |
 | `kind`                      | `file`, `folder` or `link`                                                                            |
-| `size`                      | Bytes; NULL when a list doesn't give it                                                               |
-| `modified`, `changed`       | UTC, `2026-12-16 03:46:33`; `changed` is the creation time on Windows and in lists; NULL when unknown |
+| `size`                      | Bytes; 0 for a folder                                                                                 |
+| `modified`, `changed`       | UTC, `2026-12-16 03:46:33`; `changed` is the creation time on Windows; NULL when unknown              |
 | `hidden`, `content_indexed` | 0 or 1                                                                                                |
 | `archive`                   | The archive an entry is inside, else NULL                                                             |
 | `attributes`                | fsd's attribute bits (`fs_protocol::attrib`)                                                          |
 | `generation`                | The crawl that last saw it; 0 for none                                                                |
 
-A list has no `archive`, `content_indexed` or `generation` (NULL, 0 and 0), and
-its Windows attribute bits are turned into fsd's. Folders have the size the list
-gives, if any; in an index they have 0.
+Two more columns aren't shown, nor in `SELECT *`, but can be named in a query:
+`full_path`, the path and name together, and `folder`, the same as `path`.
+
+A list's `files` has the columns of an `.efu` file, under their names there:
+
+| Column                          | What it is                                       |
+| ------------------------------- | ------------------------------------------------ |
+| `Filename`                      | The full path                                    |
+| `Size`                          | Bytes                                            |
+| `Date Modified`, `Date Created` | UTC, `2026-12-16 03:46:33` (the file has ticks)  |
+| `Attributes`                    | Windows' attribute bits, as the file gives them  |
+
+What the list doesn't give is NULL. A name with a space is written in double
+quotes: `SELECT Filename WHERE "Date Modified" > '2026'`.
 
 The file is read when the connection opens, and stays as it was then: connect
 again to see what fsd has saved since (every 5 minutes, unless set otherwise).
@@ -55,9 +74,9 @@ are: one is a single compressed stream, which only reads from its start, the
 other text. So they're unpacked once, as they're read, into a temporary file
 with no name, laid out the same way and gone when the connection closes.
 
-- Read only what they're about: `folder = …`, `path = …`, `id = …`, and `path`
-  or `folder` `LIKE '/a/b/%'` or `GLOB '/a/b/*'` (up to the first wildcard, when
-  that's less than about an eighth of the index).
+- Read only what they're about: `path = …`, `full_path = …`, `id = …`, and
+  `path` or `full_path` `LIKE '/a/b/%'` or `GLOB '/a/b/*'` (up to the first
+  wildcard, when that's less than about an eighth of the index).
 - Read every entry: all else, such as conditions on names, sizes and dates.
 - A list has no links between folders and files, so its queries read every
   entry. Opening one still holds all of it in memory for a moment, several times
@@ -96,13 +115,13 @@ running fsd's own index, as it is at each query, with nothing copied or unpacked
 is read through fsd's IPC (`Rows`), a page of 4,000 entries at a time in the
 index's order, so a query that stops early asks for no more.
 
-- Passed on to fsd, which reads only what they're about: `folder = …`,
-  `path = …`, `path` or `folder` `LIKE '/a/b/%'` or `GLOB '/a/b/*'` (up to the
-  folder before the first wildcard), `name = …`, `extension = …` (lowercase),
-  `kind = 'file'` or `'folder'`, and `size` compared with a number. fsd may send
-  rows that don't match, never fewer; SQLite checks each again. A value fsd's
-  syntax can't say exactly (wildcards, quotes, `:` in a name) isn't passed on,
-  and the query reads every entry.
+- Passed on to fsd, which reads only what they're about: `path = …`,
+  `full_path = …`, `path` or `full_path` `LIKE '/a/b/%'` or `GLOB '/a/b/*'` (up
+  to the folder before the first wildcard), `name = …`, `extension = …`
+  (lowercase), `kind = 'file'` or `'folder'`, and `size` compared with a number.
+  fsd may send rows that don't match, never fewer; SQLite checks each again. A
+  value fsd's syntax can't say exactly (wildcards, quotes, `:` in a name) isn't
+  passed on, and the query reads every entry.
 - `id`, `content_indexed` and `generation` are NULL: fsd's entry numbers change
   as it reuses them.
 - `header` holds fsd's counts (`Stats`), and the row count shown for `files` is
@@ -145,11 +164,12 @@ format there needs one in `db/fsid/index.rs`.
 
 ## Use
 
-Double-click the file, or add a connection of the kind "File index (.fsid,
-.efu)" and choose it. `fsd export-index` makes a copy of an index; the one of
-the fsd that Ferry installed is `fsd/index/index.fsid` in Ferry's data folder. A
-`ferry-db-fsid` left in the drivers folder from when this was an extension isn't
-used, and can be deleted.
+Double-click the file, or add a connection of the kind "Ferry index (.fsid)" or
+"Everything file list (.efu)" and choose it. A list's connection kept from when
+both were one type becomes the second, by its file's name. `fsd export-index`
+makes a copy of an index; the one of the fsd that Ferry installed is
+`fsd/index/index.fsid` in Ferry's data folder. A `ferry-db-fsid` left in the
+drivers folder from when this was an extension isn't used, and can be deleted.
 
 ## Tests
 

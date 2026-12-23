@@ -143,12 +143,12 @@ impl Pushed {
         use IndexConstraintOp::*;
         let name = FILES.get(usize::try_from(column).ok()?)?.0;
         Some(match (name, op) {
-            ("folder", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Folder,
-            ("path", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Path,
+            ("path" | "folder", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Folder,
+            ("full_path", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Path,
             ("name", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Name,
-            // A folder is the start of the path: what it starts with, the path does.
-            ("path" | "folder", SQLITE_INDEX_CONSTRAINT_LIKE) => Pushed::Like,
-            ("path" | "folder", SQLITE_INDEX_CONSTRAINT_GLOB) => Pushed::Glob,
+            // The folder is the start of the full path: what it starts with, the full path does.
+            ("path" | "folder" | "full_path", SQLITE_INDEX_CONSTRAINT_LIKE) => Pushed::Like,
+            ("path" | "folder" | "full_path", SQLITE_INDEX_CONSTRAINT_GLOB) => Pushed::Glob,
             ("extension", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Extension,
             ("kind", SQLITE_INDEX_CONSTRAINT_EQ) => Pushed::Kind,
             ("size", SQLITE_INDEX_CONSTRAINT_LT) => Pushed::Size("<"),
@@ -280,23 +280,23 @@ unsafe impl VTabCursor for LiveCursor<'_> {
             return ctx.set_result(Null);
         };
         match i {
-            1 => ctx.set_result(&r.path),
+            1 | 14 => ctx.set_result(folder(&r.path)),
             2 => ctx.set_result(&r.name),
-            3 => ctx.set_result(folder(&r.path)),
-            4 => ctx.set_result(&r.extension),
-            5 => ctx.set_result(if r.link {
+            3 => ctx.set_result(&r.extension),
+            4 => ctx.set_result(if r.link {
                 "link"
             } else if r.dir {
                 "folder"
             } else {
                 "file"
             }),
-            6 => ctx.set_result(i64::try_from(r.size).ok()),
-            7 => ctx.set_result(known(r.mtime)),
-            8 => ctx.set_result(known(r.ctime)),
-            9 => ctx.set_result(r.attrib & fs_attrib::HIDDEN != 0),
-            10 => ctx.set_result(&r.archive),
-            11 => ctx.set_result(r.attrib),
+            5 => ctx.set_result(i64::try_from(r.size).ok()),
+            6 => ctx.set_result(known(r.mtime)),
+            7 => ctx.set_result(known(r.ctime)),
+            8 => ctx.set_result(r.attrib & fs_attrib::HIDDEN != 0),
+            9 => ctx.set_result(&r.archive),
+            10 => ctx.set_result(r.attrib),
+            13 => ctx.set_result(&r.path),
             // The id is the entry's number in a saved index; fsd's own numbers change as it
             // reuses them, and it keeps no content flag or crawl number in its answers.
             _ => ctx.set_result(Null),

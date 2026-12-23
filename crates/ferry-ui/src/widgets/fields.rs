@@ -78,7 +78,7 @@ mod tests {
                 )
                 .child(field_button(
                     "browse",
-                    Some(Icon::Folder),
+                    Icon::Folder,
                     "Browse…",
                     theme(cx),
                     |_, _, _| {},
@@ -99,7 +99,7 @@ mod tests {
         let (_row, cx) = cx.add_window_view(|_, cx| Row(cx.new(|cx| TextField::new("", 0..0, cx))));
         cx.run_until_parked();
         let mut h = |id: &'static str| f32::from(cx.debug_bounds(id).unwrap().size.height);
-        let (b, f) = (h("word-Browse…"), h("box"));
+        let (b, f) = (h("icon-Browse…"), h("box"));
         assert!((b - f).abs() < 0.5, "button {b}, box {f}");
     }
 }

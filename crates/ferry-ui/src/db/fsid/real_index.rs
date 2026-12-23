@@ -1,4 +1,4 @@
-//! The driver on an index fsd wrote (or an .efu list).
+//! The driver on an index fsd wrote.
 //!
 //! Ignored by default. Give an index and run it (it only reads the file):
 //!
@@ -28,8 +28,8 @@ fn an_index_fsd_wrote() {
     println!("{count} entries read in {:?}", began.elapsed());
     assert!(count > 0);
     for sql in [
-        "SELECT count(*), count(DISTINCT path) FROM files",
-        "SELECT count(*) FROM files WHERE path NOT LIKE '%' || name",
+        "SELECT count(*), count(DISTINCT full_path) FROM files",
+        "SELECT count(*) FROM files WHERE full_path NOT LIKE '%' || name",
         "SELECT kind, count(*), sum(size) FROM files GROUP BY kind",
         "SELECT id, size FROM files ORDER BY size DESC LIMIT 100",
         "SELECT * FROM extensions",
@@ -103,9 +103,9 @@ fn an_index_in_both_versions() {
         let s = super::open(Path::new(&path)).unwrap();
         println!("{var}: opened in {:?}", began.elapsed());
         [
-            "SELECT count(*), sum(size), max(modified), sum(length(path)), sum(unicode(name)), sum(attributes), sum(hidden) FROM files",
-            "SELECT path, size, kind FROM files ORDER BY path LIMIT 20 OFFSET 1000",
-            "SELECT path, size FROM files WHERE path LIKE '%.txt' ORDER BY path LIMIT 50",
+            "SELECT count(*), sum(size), max(modified), sum(length(full_path)), sum(unicode(name)), sum(attributes), sum(hidden) FROM files",
+            "SELECT full_path, size, kind FROM files ORDER BY full_path LIMIT 20 OFFSET 1000",
+            "SELECT full_path, size FROM files WHERE full_path LIKE '%.txt' ORDER BY full_path LIMIT 50",
             "SELECT folder, count(*) FROM files GROUP BY folder ORDER BY 2 DESC, 1 LIMIT 20",
             "SELECT * FROM extensions",
         ]

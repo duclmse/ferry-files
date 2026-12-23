@@ -128,8 +128,8 @@ pub struct Prefs {
     /// Database connections used before (their passwords aren't here).
     #[serde(default)]
     pub db_conns: Vec<crate::db::connect::Saved>,
-    /// New connections' passwords go in Ferry's own file, not the system's keychain. Each
-    /// connection's form can say otherwise.
+    /// New connections' passwords go in Ferry's own file, not the system's keychain: what was
+    /// last picked in a connection's form, where each one's is chosen.
     #[serde(default = "yes")]
     pub secrets_in_ferry: bool,
     /// The sidebar's width and the preview's, as last dragged (px).

@@ -60,10 +60,11 @@ const RESULTS: crate::split::Part = crate::split::Part {
 pub const DB_EXTS: &[&str] = &["sqlite", "sqlite3", "db", "db3"];
 /// Rows read at a time.
 const PAGE: usize = 200;
-const COL_W: f32 = 160.;
 /// The narrowest and widest a column of the grid is dragged to.
 const COL_MIN: f32 = 48.;
 const COL_MAX: f32 = 1200.;
+/// The widest a column starts, however long what's in it.
+const COL_FIT: f32 = 500.;
 
 /// A grid column's right edge being dragged (`DbView::resizing` says which).
 struct ColResize;
@@ -96,6 +97,7 @@ fn is_index(name: &str) -> bool {
 fn drivers() -> Vec<Box<dyn db::Driver>> {
     let mut d = db::drivers();
     d.push(Box::new(fsid::Fsid));
+    d.push(Box::new(fsid::Efu));
     d.push(Box::new(fsid::DelimitedText));
     #[cfg(feature = "fsd")]
     d.push(Box::new(fsid::FsdLive));
@@ -152,7 +154,7 @@ pub struct DbView {
     busy: bool,
     /// A server's session, not a file's.
     server: bool,
-    /// The driver's name, for laying out SQL in its dialect: "sqlite" or "fsid" for a file.
+    /// The driver's name, for laying out SQL in its dialect: "sqlite", "fsid"… for a file.
     driver: String,
     tab: Tab,
     structure: Option<Result<ferry_core::db::Structure, String>>,
@@ -178,9 +180,12 @@ pub struct DbView {
     naming: Option<(scripts::Naming, Entity<TextField>, Subscription)>,
     /// The scripts tree's menu, when asked for.
     script_menu: Option<scripts::ScriptMenu>,
-    /// The columns' widths in the grid, as dragged (else `COL_W`), and the column whose edge is
-    /// being dragged: where the drag started and its width then.
-    col_w: Vec<f32>,
+    /// The columns' widths in the grid that fit what's in them, and the text size they were
+    /// measured at; None until the rows are next drawn.
+    fitted: Option<(f32, Vec<f32>)>,
+    /// The widths dragged, by column, and the column whose edge is being dragged: where the drag
+    /// started and its width then.
+    dragged: HashMap<usize, f32>,
     resizing: Option<(usize, f32, f32)>,
     /// The script open in the Script tab, and whether to focus it when next drawn.
     script: Option<scripts::Script>,
@@ -198,7 +203,48 @@ impl EventEmitter<DbEvent> for DbView {}
 impl DbView {
     /// Column `i`'s width in the grid.
     fn col_width(&self, i: usize) -> f32 {
-        self.col_w.get(i).copied().unwrap_or(COL_W)
+        let fitted = || self.fitted.as_ref()?.1.get(i).copied();
+        self.dragged
+            .get(&i)
+            .copied()
+            .or_else(fitted)
+            .unwrap_or(COL_MIN)
+    }
+
+    /// Measures the columns' widths by their names and the first page's rows, once for each
+    /// result and again when the text size changes: later pages don't move the columns.
+    fn fit_columns(&mut self, window: &Window) {
+        let style = window.text_style();
+        let rem = window.rem_size();
+        let size = style.font_size.to_pixels(rem);
+        if self.fitted.as_ref().is_some_and(|f| f.0 == f32::from(size)) {
+            return;
+        }
+        let measure = |text: &str| -> f32 {
+            let text = SharedString::from(text.replace(['\n', '\r'], " "));
+            let runs = [style.to_run(text.len())];
+            let line = window.text_system().shape_line(text, size, &runs, None);
+            f32::from(line.width)
+        };
+        // A cell's padding (`px_2` each side), its border, and a little to spare.
+        let pad = f32::from(rem) + 3.;
+        let rows = &self.rows[..self.rows.len().min(PAGE)];
+        let widths = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let cells = rows.iter().filter_map(|r| r.get(i)).map(|v| v.as_ref());
+                longest(cells)
+                    .into_iter()
+                    .chain([name.as_str()])
+                    .map(|v| measure(start(v)) + pad)
+                    .fold(COL_MIN, f32::max)
+                    .min(COL_FIT)
+                    .ceil()
+            })
+            .collect();
+        self.fitted = Some((f32::from(size), widths));
     }
 
     /// What it's called in the Developer view: the file's name, or the connection's.
@@ -238,6 +284,26 @@ fn rows_text(n: usize, done: bool, took: Option<std::time::Duration>) -> String 
         ),
         (false, None) => format!("{rows} so far"),
     }
+}
+
+/// As much of `v` as can matter to a column's width: `COL_FIT` is full well before its end.
+fn start(v: &str) -> &str {
+    v.char_indices().nth(400).map_or(v, |(at, _)| &v[..at])
+}
+
+/// The few of `cells` likely widest, by their letters (one outside ASCII may be twice as wide),
+/// so not every cell is laid out to be measured.
+fn longest<'a>(cells: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let wide = |v: &str| -> usize {
+        start(v)
+            .chars()
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum()
+    };
+    let mut all: Vec<_> = cells.map(|v| (wide(v), v)).collect();
+    all.sort_unstable_by_key(|x| std::cmp::Reverse(x.0));
+    all.dedup();
+    all.into_iter().take(6).map(|x| x.1).collect()
 }
 
 /// A cell as shown in the grid.
@@ -292,7 +358,7 @@ impl DbView {
         let name = ferry_core::device::basename(&path).to_string();
         let sql_dir = sql_dir.unwrap_or_else(|| ferry_core::db::script::dir_for(&name));
         let driver = if is_index(&path) {
-            "fsid"
+            fsid::driver_for(&path)
         } else if crate::preview::is_delimited(&path) {
             "delimited"
         } else {
@@ -337,7 +403,8 @@ impl DbView {
             script_items: HashMap::new(),
             naming: None,
             script_menu: None,
-            col_w: vec![],
+            fitted: None,
+            dragged: HashMap::new(),
             resizing: None,
             script: None,
             focus_script: false,
@@ -490,10 +557,11 @@ impl DbView {
                         this.took = Some(took);
                         let columns: Vec<String> =
                             o.columns.iter().map(|c| c.name.clone()).collect();
-                        // Other columns start at the usual width; the same ones keep theirs.
+                        // The same columns keep the widths dragged; the rest fit their rows.
                         if columns != this.columns {
-                            this.col_w.clear();
+                            this.dragged.clear();
                         }
+                        this.fitted = None;
                         this.columns = columns;
                         this.pick = None;
                         this.rows = o
@@ -635,6 +703,7 @@ impl Render for DbView {
         {
             s.ed.update(cx, |x, cx| x.focus(window, cx));
         }
+        self.fit_columns(window);
         let t = theme(cx);
         let ncols = self.columns.len();
         let n = self.rows.len();
@@ -649,6 +718,7 @@ impl Render for DbView {
             .children(self.columns.iter().enumerate().map(|(i, c)| {
                 let w = self.col_width(i);
                 div()
+                    .debug_selector(|| format!("db-col-{i}"))
                     .relative()
                     .w(px(w))
                     .h_full()
@@ -693,10 +763,7 @@ impl Render for DbView {
                 cx.listener(|this, ev: &gpui::DragMoveEvent<ColResize>, _, cx| {
                     if let Some((i, x0, w0)) = this.resizing {
                         let w = (w0 + f32::from(ev.event.position.x) - x0).clamp(COL_MIN, COL_MAX);
-                        if this.col_w.len() <= i {
-                            this.col_w.resize(i + 1, COL_W);
-                        }
-                        this.col_w[i] = w;
+                        this.dragged.insert(i, w);
                         cx.notify();
                     }
                 }),

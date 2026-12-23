@@ -20,12 +20,12 @@ use std::ffi::{CStr, c_int};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-/// `files`' columns and their types, in order: `FilesCursor::column` goes by it.
-pub const FILES: [(&str, &str); 14] = [
+/// An index's `files` columns and their types, in order: `FilesCursor::file` and the live index's
+/// cursor go by it. A HIDDEN one is there for queries that name it, and `*` leaves it out.
+pub const FILES: [(&str, &str); 15] = [
     ("id", "INTEGER"),
     ("path", "TEXT"),
     ("name", "TEXT"),
-    ("folder", "TEXT"),
     ("extension", "TEXT"),
     ("kind", "TEXT"),
     ("size", "INTEGER"),
@@ -36,6 +36,17 @@ pub const FILES: [(&str, &str); 14] = [
     ("attributes", "INTEGER"),
     ("content_indexed", "INTEGER"),
     ("generation", "INTEGER"),
+    ("full_path", "TEXT HIDDEN"),
+    ("folder", "TEXT HIDDEN"),
+];
+/// A file list's `files` columns: what an `.efu` file has, under its own names.
+/// `FilesCursor::listed` goes by it.
+pub const LISTED: [(&str, &str); 5] = [
+    ("Filename", "TEXT"),
+    ("Size", "INTEGER"),
+    ("Date Modified", "TEXT"),
+    ("Date Created", "TEXT"),
+    ("Attributes", "INTEGER"),
 ];
 pub const META: [(&str, &str); 2] = [("key", "TEXT"), ("value", "TEXT")];
 pub const HEADER: [(&str, &str); 2] = [("name", "TEXT"), ("value", "INTEGER")];
@@ -92,6 +103,7 @@ impl Table {
             kind,
             columns: columns
                 .iter()
+                .filter(|(_, t)| !t.ends_with(" HIDDEN"))
                 .map(|(n, t)| (n.to_string(), t.to_string()))
                 .collect(),
             create,
@@ -120,14 +132,41 @@ impl Source {
                 key: None,
             }];
         }
-        let mut files = Table::of("files", "table", &FILES, create("files", &FILES));
-        files.key = Some("id");
-        vec![
-            files,
-            Table::of("extensions", "view", &EXTENSIONS, EXTENSIONS_SQL.into()),
-            Table::of("meta", "table", &META, create("meta", &META)),
-            Table::of("header", "table", &HEADER, create("header", &HEADER)),
-        ]
+        let columns = self.files();
+        let mut files = Table::of("files", "table", columns, create("files", columns));
+        let mut out = vec![];
+        if self.is_list() {
+            out.push(files);
+        } else {
+            files.key = Some("id");
+            out.push(files);
+            out.push(Table::of(
+                "extensions",
+                "view",
+                &EXTENSIONS,
+                EXTENSIONS_SQL.into(),
+            ));
+        }
+        out.push(Table::of("meta", "table", &META, create("meta", &META)));
+        out.push(Table::of(
+            "header",
+            "table",
+            &HEADER,
+            create("header", &HEADER),
+        ));
+        out
+    }
+
+    /// An Everything file list, which has columns of its own.
+    fn is_list(&self) -> bool {
+        matches!(self, Source::File(x) if x.is_list())
+    }
+
+    fn files(&self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Source::File(index) => columns(index),
+            _ => &FILES,
+        }
     }
 }
 
@@ -169,8 +208,11 @@ pub fn connect(source: &Source) -> Result<Connection> {
             )
         }
     };
+    if !source.is_list() {
+        c.execute_batch(EXTENSIONS_SQL)?;
+    }
     c.execute_batch(&format!(
-        "{EXTENSIONS_SQL}; {}; {};",
+        "{}; {};",
         create("meta", &META),
         create("header", &HEADER)
     ))?;
@@ -203,6 +245,11 @@ fn may(c: AuthContext<'_>) -> Authorization {
     }
 }
 
+/// The columns `index`'s `files` has.
+fn columns(index: &Index) -> &'static [(&'static str, &'static str)] {
+    if index.is_list() { &LISTED } else { &FILES }
+}
+
 #[repr(C)]
 struct Files {
     /// Base class. Must be first
@@ -226,7 +273,7 @@ unsafe impl<'vtab> VTab<'vtab> for Files {
         let index = aux
             .cloned()
             .ok_or_else(|| rusqlite::Error::ModuleError("no index".into()))?;
-        let sql = std::ffi::CString::new(create("x", &FILES))?;
+        let sql = std::ffi::CString::new(create("x", columns(&index)))?;
         Ok((
             Cow::Owned(sql),
             Files {
@@ -239,9 +286,11 @@ unsafe impl<'vtab> VTab<'vtab> for Files {
     /// By the condition that leaves the fewest entries to read, or all of them.
     fn best_index(&self, info: &mut IndexInfo) -> Result<bool> {
         let all = self.index.len() as f64;
+        let columns = columns(&self.index);
         let mut best = (By::All, 0, all);
         for (i, c) in info.constraints().enumerate() {
-            let Some(by) = By::of(c.column(), c.operator()).filter(|_| c.is_usable()) else {
+            let Some(by) = By::of(columns, c.column(), c.operator()).filter(|_| c.is_usable())
+            else {
                 continue;
             };
             // Paths are compared as they are, so not for COLLATE NOCASE.
@@ -306,19 +355,24 @@ enum By {
 impl By {
     const EACH: [By; 6] = [By::All, By::Id, By::Folder, By::Path, By::Like, By::Glob];
 
-    /// For a condition on column `column`; -1 is the rowid, which is the id.
-    fn of(column: c_int, op: IndexConstraintOp) -> Option<By> {
+    /// For a condition on column `column` of `columns`; -1 is the rowid, which is the id.
+    fn of(columns: &[(&str, &str)], column: c_int, op: IndexConstraintOp) -> Option<By> {
+        use IndexConstraintOp::*;
         let name = match usize::try_from(column) {
-            Ok(i) => FILES.get(i)?.0,
+            Ok(i) => columns.get(i)?.0,
             Err(_) => "id",
         };
         Some(match (name, op) {
-            ("id", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ) => By::Id,
-            ("folder", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ) => By::Folder,
-            ("path", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ) => By::Path,
-            // A folder is the start of the path: what it starts with, the path does.
-            ("path" | "folder", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_LIKE) => By::Like,
-            ("path" | "folder", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_GLOB) => By::Glob,
+            ("id", SQLITE_INDEX_CONSTRAINT_EQ) => By::Id,
+            ("path" | "folder", SQLITE_INDEX_CONSTRAINT_EQ) => By::Folder,
+            ("full_path" | "Filename", SQLITE_INDEX_CONSTRAINT_EQ) => By::Path,
+            // The folder is the start of the full path: what it starts with, the full path does.
+            ("path" | "folder" | "full_path" | "Filename", SQLITE_INDEX_CONSTRAINT_LIKE) => {
+                By::Like
+            }
+            ("path" | "folder" | "full_path" | "Filename", SQLITE_INDEX_CONSTRAINT_GLOB) => {
+                By::Glob
+            }
             _ => return None,
         })
     }
@@ -441,40 +495,60 @@ unsafe impl VTabCursor for FilesCursor<'_> {
     }
 
     fn column(&self, ctx: &mut Context, i: c_int) -> Result<()> {
-        let Some((at, e)) = &self.row else {
-            return ctx.set_result(Null);
-        };
+        match &self.row {
+            None => ctx.set_result(Null),
+            Some((_, e)) if self.index.is_list() => self.listed(ctx, e, i),
+            Some((at, e)) => self.file(ctx, *at, e, i),
+        }
+    }
+
+    fn rowid(&self) -> Result<i64> {
+        Ok(self.row.as_ref().map_or(0, |(i, _)| i64::from(*i)))
+    }
+}
+
+impl FilesCursor<'_> {
+    /// Column `i` of `LISTED` for `e`.
+    fn listed(&self, ctx: &mut Context, e: &Entry, i: c_int) -> Result<()> {
+        match i {
+            0 => ctx.set_result(self.path(e)?),
+            1 => ctx.set_result(i64::try_from(e.size).ok()),
+            2 => ctx.set_result(known(e.mtime)),
+            3 => ctx.set_result(known(e.ctime)),
+            4 => ctx.set_result((e.flags & index::NO_ATTRIBUTES == 0).then_some(e.attrib)),
+            _ => ctx.set_result(Null),
+        }
+    }
+
+    /// Column `i` of `FILES` for `e`, entry number `at`.
+    fn file(&self, ctx: &mut Context, at: u32, e: &Entry, i: c_int) -> Result<()> {
         let has = |flag: u8| e.flags & flag != 0;
         match i {
-            0 => ctx.set_result(*at),
-            1 => ctx.set_result(self.path(e)?),
+            0 => ctx.set_result(at),
+            1 | 14 => ctx.set_result(folder(self.path(e)?)),
             2 => {
-                let name = self.index.name(&mut self.reader.borrow_mut(), *at, e);
+                let name = self.index.name(&mut self.reader.borrow_mut(), at, e);
                 ctx.set_result(name.map_err(Error::ModuleError)?)
             }
-            3 => ctx.set_result(folder(self.path(e)?)),
-            4 => ctx.set_result(self.index.extension(e)),
-            5 => ctx.set_result(if has(index::LINK) {
+            3 => ctx.set_result(self.index.extension(e)),
+            4 => ctx.set_result(if has(index::LINK) {
                 "link"
             } else if has(index::DIR) {
                 "folder"
             } else {
                 "file"
             }),
-            6 => ctx.set_result(i64::try_from(e.size).ok()),
-            7 => ctx.set_result(known(e.mtime)),
-            8 => ctx.set_result(known(e.ctime)),
-            9 => ctx.set_result(has(index::HIDDEN)),
-            10 => ctx.set_result(self.index.archive(*at, e, self.path(e)?)),
-            11 => ctx.set_result(e.attrib),
-            12 => ctx.set_result(has(index::CONTENT)),
-            13 => ctx.set_result(e.generation),
+            5 => ctx.set_result(i64::try_from(e.size).ok()),
+            6 => ctx.set_result(known(e.mtime)),
+            7 => ctx.set_result(known(e.ctime)),
+            8 => ctx.set_result(has(index::HIDDEN)),
+            9 => ctx.set_result(self.index.archive(at, e, self.path(e)?)),
+            10 => ctx.set_result(e.attrib),
+            11 => ctx.set_result(has(index::CONTENT)),
+            12 => ctx.set_result(e.generation),
+            13 => ctx.set_result(self.path(e)?),
             _ => ctx.set_result(Null),
         }
-    }
-
-    fn rowid(&self) -> Result<i64> {
-        Ok(self.row.as_ref().map_or(0, |(i, _)| i64::from(*i)))
     }
 }
 

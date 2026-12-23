@@ -222,16 +222,35 @@ pub fn word_toggle(
         .child(word_button_in(id, None, label, false, fg, t, on_click))
 }
 
-/// [`word_button`] beside a text box (Browse…): in a row whose items stretch (no
-/// `items_center`), it's as tall as the box.
+/// An outlined icon button beside a text box (Browse…), `label` its tooltip: in a row whose items
+/// stretch (no `items_center`), it's as tall as the box.
 pub fn field_button(
     id: impl Into<ElementId>,
-    i: Option<Icon>,
+    i: Icon,
     label: impl Into<SharedString>,
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    word_button_in(id, i, label, false, t.text, t, on_click).h_auto()
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .debug_selector({
+            let label = label.clone();
+            move || format!("icon-{label}")
+        })
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(size::CTL_MD))
+        .rounded(size::r8())
+        .border_1()
+        .border_color(t.line_strong)
+        .hover(|s| s.bg(t.hover))
+        .active(|s| s.bg(t.hover_strong))
+        .child(icon(i, t.muted))
+        .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+        .on_click(on_click)
 }
 
 /// [`word_button`] as wide as what it's in, its words in the middle: Load more under a list.

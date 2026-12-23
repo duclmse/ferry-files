@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
-use ferry_core::servers::secrets::Place;
 use gpui::Focusable;
 
 #[derive(Default)]
@@ -57,77 +56,6 @@ impl SettingsView {
             .into_iter()
             .filter(|r| r.conn.matches(q))
             .collect()
-    }
-
-    /// Where new connections' passwords are kept: the keychain, or Ferry's own file.
-    pub(super) fn secrets_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        let on = prefs_ref(cx).secrets_in_ferry;
-        // What it means, said on hovering.
-        let tip: SharedString = if on {
-            "Kept encrypted in a file in Ferry's data that only opens on this computer. \
-             Programs run from your account could still read them. Unticked, all passwords \
-             saved move to the keychain. Each connection's form can choose its own."
-        } else {
-            "Ticked, all passwords saved move to a file in Ferry's data, encrypted so it only \
-             opens on this computer, and the keychain isn't asked for them again. Programs run \
-             from your account could still read them. Each connection's form can choose its own."
-        }
-        .into();
-        div().pb_3().child(
-            div()
-                .id("secrets-in-ferry")
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .py_1()
-                .cursor_pointer()
-                .child(crate::widgets::check_box(on, t))
-                .child(
-                    "Keep passwords in Ferry, not in the system's keychain (servers and databases)",
-                )
-                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                .on_click(cx.listener(|this, _, _, cx| this.flip_secrets(cx))),
-        )
-    }
-
-    /// Passwords kept the other way: chosen, and those saved for the servers and databases
-    /// moved there, in the background (the keychain may ask for each).
-    fn flip_secrets(&mut self, cx: &mut Context<Self>) {
-        let to_ferry = !prefs_ref(cx).secrets_in_ferry;
-        let mut ids: Vec<String> = (self.servers)(cx)
-            .into_iter()
-            .map(|r| r.conn.id)
-            .chain(prefs_ref(cx).db_conns.iter().map(|s| s.secret.clone()))
-            .filter(|id| !id.is_empty())
-            .collect();
-        ids.sort();
-        ids.dedup();
-        let to = if to_ferry {
-            Place::Ferry
-        } else {
-            Place::Keychain
-        };
-        self.set(move |p| p.secrets_in_ferry = to_ferry, cx);
-        cx.spawn(async move |this, cx| {
-            let (moved, problem) = cx
-                .background_executor()
-                .spawn(async move { ferry_core::servers::secrets::move_all(&ids, to) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let to = if to_ferry { "Ferry" } else { "the keychain" };
-                this.note = Some(match problem {
-                    Some(e) => (format!("Moved {moved} passwords to {to}, but: {e}"), true),
-                    None => (
-                        format!("Passwords are kept in {to} now; {moved} moved."),
-                        false,
-                    ),
-                });
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(super) fn conns_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {

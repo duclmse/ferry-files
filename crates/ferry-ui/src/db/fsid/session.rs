@@ -9,7 +9,7 @@ use ferry_core::db::{
     Structure, TableRef,
 };
 use rusqlite::types::{Value, ValueRef};
-use rusqlite::{Connection, ErrorCode, InterruptHandle};
+use rusqlite::{Connection, ErrorCode, InterruptHandle, Statement};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -56,6 +56,21 @@ fn plain(e: rusqlite::Error, sql: &str) -> String {
             "That's more than one statement. Run them one at a time, or with Run all.".into()
         }
         e => e.to_string(),
+    }
+}
+
+/// Prepares `sql` as typed. One that names columns with no FROM is read as asking for `table`.
+fn prepare<'c>(c: &'c Connection, sql: &str, table: &str) -> Result<Statement<'c>> {
+    let e = match c.prepare(sql) {
+        Ok(s) => return Ok(s),
+        Err(e) => e,
+    };
+    // Only what SQLite can't run as it is: `SELECT 1` needs no table.
+    let said = e.to_string();
+    let lacks = said.starts_with("no such column") || said.starts_with("no tables specified");
+    match super::from::filled_in(sql, &table::quote(table)).filter(|_| lacks) {
+        Some(whole) => c.prepare(&whole).map_err(|e| plain(e, &whole)),
+        None => Err(plain(e, sql)),
     }
 }
 
@@ -134,6 +149,11 @@ impl FsidSession {
         FsidSession::of(Source::Delimited(Arc::new(d)))
     }
 
+    /// Whether it reads an Everything file list.
+    pub fn is_list(&self) -> bool {
+        matches!(&self.source, Source::File(index) if index.is_list())
+    }
+
     /// Whether the index's unpacked copy is kept in Ferry's cache; None for what isn't an index
     /// file, or one read in place (version 6), which has no copy.
     pub fn kept(&self) -> Option<bool> {
@@ -166,6 +186,11 @@ impl FsidSession {
         }
     }
 
+    /// The table a SELECT without a FROM asks: `files`, or delimited text's only one.
+    fn main_table(&self) -> &str {
+        self.tables.first().map_or("files", |t| &t.name)
+    }
+
     fn id(&self) -> u32 {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
@@ -193,14 +218,14 @@ type Started = (Vec<String>, Page);
 /// Runs `sql` and answers for its rows until its cursor is closed (`asks` ends).
 fn serve_rows(
     source: &Source,
-    sql: &str,
+    (sql, table): (&str, &str),
     rows: usize,
     (id, running): (u32, Running),
     started: &mpsc::Sender<Result<Started>>,
     asks: mpsc::Receiver<Ask>,
 ) -> Result<()> {
     let c = connect(source).map_err(|e| e.to_string())?;
-    let mut stmt = c.prepare(sql).map_err(|e| plain(e, sql))?;
+    let mut stmt = prepare(&c, sql, table)?;
     let names: Vec<String> = stmt.column_names().map(String::from).collect();
     if names.is_empty() {
         return Err("Type a SELECT to run.".into());
@@ -333,10 +358,11 @@ impl Session for FsidSession {
         let (sql, columns) = sql_of(query, &self.tables)?;
         let id = self.id();
         let (source, running) = (self.source.clone(), self.running.clone());
+        let table = self.main_table().to_string();
         let (ask, asks) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            if let Err(e) = serve_rows(&source, &sql, rows, (id, running), &tx, asks) {
+            if let Err(e) = serve_rows(&source, (&sql, &table), rows, (id, running), &tx, asks) {
                 let _ = tx.send(Err(e));
             }
         });
@@ -393,7 +419,7 @@ impl Session for FsidSession {
         };
         let (sql, _) = sql_of(query, &self.tables)?;
         let c = connect(&self.source).map_err(|e| e.to_string())?;
-        let mut stmt = c.prepare(&sql).map_err(|e| plain(e, &sql))?;
+        let mut stmt = prepare(&c, &sql, self.main_table())?;
         let names: Vec<String> = stmt.column_names().map(String::from).collect();
         if names.is_empty() {
             return Err("Type a SELECT to export.".into());
@@ -479,13 +505,31 @@ mod tests {
         let rows = run(&s, "SELECT * FROM files WHERE id IN (3, 5) ORDER BY id").unwrap();
         assert_eq!(
             rows[0].join("|"),
-            "3|/data/gone/é.txt|é.txt|/data/gone|txt|file|30|1969-12-31 23:59:59|\
+            "3|/data/gone|é.txt|txt|file|30|1969-12-31 23:59:59|\
              1969-12-31 23:59:59|1|NULL|0|0|3"
         );
         assert_eq!(
             rows[1].join("|"),
-            "5|/data/b.zip!/in/c.txt|c.txt|/data/b.zip!/in|txt|file|7|NULL|NULL|0|/data/b.zip|0|0|3"
+            "5|/data/b.zip!/in|c.txt|txt|file|7|NULL|NULL|0|/data/b.zip|0|0|3"
         );
+        // The full path is there when it's asked for, by any of the ways to find it.
+        for q in [
+            "full_path = '/data/gone/é.txt'",
+            "full_path LIKE '/DATA/gone/%'",
+            "path = '/data/gone'",
+            "folder = '/data/gone'",
+            "path GLOB '/data/gon*'",
+        ] {
+            assert_eq!(
+                run(
+                    &s,
+                    &format!("SELECT full_path, folder FROM files WHERE {q}")
+                )
+                .unwrap(),
+                [["/data/gone/é.txt", "/data/gone"]],
+                "{q}"
+            );
+        }
         // A removed entry isn't there, nor is one past the end, nor a number that isn't whole.
         for id in ["2", "99", "-1", "1.5", "NULL"] {
             let q = format!("SELECT * FROM files WHERE id = {id}");
@@ -494,21 +538,47 @@ mod tests {
     }
 
     #[test]
-    fn a_file_list_answers_as_an_index_does() {
+    fn a_file_list_has_its_own_columns() {
         let s = FsidSession::new(crate::db::fsid::index::list_sample());
-        let rows = run(&s, "SELECT * FROM files WHERE folder = 'D:\\Photos'").unwrap();
+        let o = s
+            .open(
+                Query::Table {
+                    table: files(),
+                    sort: Some(Sort {
+                        column: "Date Modified".into(),
+                        desc: true,
+                    }),
+                    filter: Some("Size > 0".into()),
+                },
+                10,
+            )
+            .unwrap();
+        let names: Vec<_> = o.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Filename",
+                "Size",
+                "Date Modified",
+                "Date Created",
+                "Attributes"
+            ]
+        );
+        assert_eq!(o.page.rows.len(), 2);
+        let rows = run(&s, r"SELECT * FROM files WHERE Filename LIKE 'd:\photos\%'").unwrap();
         assert_eq!(
             rows[0].join("|"),
-            "1|D:\\Photos\\beach, 2024.JPG|beach, 2024.JPG|D:\\Photos|jpg|file|2048|\
-             2023-09-24 03:33:20|NULL|0|NULL|1|0|0"
+            r"D:\Photos\beach, 2024.JPG|2048|2023-09-24 03:33:20|NULL|32"
         );
-        // A size the list doesn't give isn't 0.
-        assert_eq!(rows[1][6..9], ["NULL", "NULL", "NULL"]);
-        assert_eq!(s.count(&files()).unwrap(), 5);
+        // What the list doesn't give isn't 0.
+        assert_eq!(rows[1][1..], ["NULL", "NULL", "NULL", "2"]);
         assert_eq!(
-            run(&s, "SELECT * FROM extensions WHERE extension = 'jpg'").unwrap(),
-            [["jpg", "1", "2048"]]
+            run(&s, "SELECT * WHERE Filename = '/home/é/.profile'").unwrap()[0][4],
+            "NULL"
         );
+        assert_eq!(s.count(&files()).unwrap(), 5);
+        assert!(run(&s, "SELECT * FROM extensions").is_err());
+        assert_eq!(s.tables.len(), 3);
     }
 
     #[test]
@@ -531,7 +601,7 @@ mod tests {
         let names = |p: &Page| -> Vec<String> { p.rows.iter().map(|r| show(&r[2])).collect() };
         assert_eq!(names(&o.page), ["b.zip", "é.txt", "a.txt"]);
         assert!(!o.page.done);
-        assert_eq!(o.columns[6].decl.as_deref(), Some("INTEGER"));
+        assert_eq!(o.columns[5].decl.as_deref(), Some("INTEGER"));
         let cursor = o.cursor.unwrap();
         let p = s.fetch(cursor, 3).unwrap();
         assert_eq!((names(&p), p.done), (vec!["c.txt".to_string()], true));
@@ -609,7 +679,7 @@ mod tests {
             assert!(run(&s, &q).is_err(), "{q}");
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        assert_eq!(run(&s, "PRAGMA table_info(files)").unwrap().len(), 14);
+        assert_eq!(run(&s, "PRAGMA table_info(files)").unwrap().len(), 13);
         assert!(s.apply(1, vec![], true).is_err());
     }
 
@@ -624,6 +694,33 @@ mod tests {
         assert!(why("SELECT 1; SELECT 2").contains("more than one statement"));
         assert!(why("  ").contains("SELECT"));
         assert!(why("DELETE FROM meta").contains("only be read"));
+    }
+
+    #[test]
+    fn a_select_without_a_from_asks_the_files() {
+        let s = session();
+        assert_eq!(
+            run(&s, "select name where name like 'A.TXT'").unwrap(),
+            [["a.txt"]]
+        );
+        assert_eq!(
+            run(&s, "SELECT count(*) WHERE extension = 'txt';").unwrap(),
+            [["3"]]
+        );
+        assert_eq!(run(&s, "SELECT * LIMIT 2").unwrap().len(), 2);
+        // What needs no table still runs as it is, and mistakes are still said.
+        assert_eq!(run(&s, "SELECT 1 WHERE 1").unwrap(), [["1"]]);
+        assert_eq!(
+            run(&s, "SELECT name\nWHERE nme = 1").unwrap_err(),
+            "Line 2: no such column: nme"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("out.csv");
+        let q = sql("SELECT name WHERE extension = 'txt'");
+        assert_eq!(s.export(q, Format::Csv, &to).unwrap(), 3);
+        // Delimited text's only table, its name quoted.
+        let (_dir, s) = delimited("order.csv", "a;b\n1;2\n");
+        assert_eq!(run(&s, "SELECT b WHERE a = 1").unwrap(), [["2"]]);
     }
 
     #[test]
@@ -698,7 +795,7 @@ mod tests {
         );
         assert_eq!(
             q(&format!(
-                "SELECT name FROM files WHERE path LIKE '{dir}/%' AND kind = 'file' ORDER BY name"
+                "SELECT name FROM files WHERE full_path LIKE '{dir}/%' AND kind = 'file' ORDER BY name"
             )),
             [["a.txt"], ["b.md"]]
         );
@@ -711,7 +808,7 @@ mod tests {
         );
         assert_eq!(
             q(&format!(
-                "SELECT name FROM files WHERE path = '{dir}/inner/b.md' AND size >= 2"
+                "SELECT name FROM files WHERE full_path = '{dir}/inner/b.md' AND size >= 2"
             )),
             [["b.md"]]
         );

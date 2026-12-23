@@ -32,7 +32,7 @@ FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferr
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 FERRY_TEST_PG="host=localhost user=postgres" cargo test -p ferry-db-postgres   # makes and drops databases of its own
 cargo test -p ferry-ui && cargo clippy -p ferry-ui --all-targets   # the app: a plain cargo build or test at the root leaves it out
-FERRY_TEST_FSID=/path/to/index.fsid cargo test -p ferry-ui real_index -- --ignored   # an index fsd wrote, or an .efu list (only read)
+FERRY_TEST_FSID=/path/to/index.fsid cargo test -p ferry-ui real_index -- --ignored   # an index fsd wrote (only read)
 scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
 scripts/ferry.sh run --rebuild-fsd            # the app with a debug fsd built from here, on its own index and pipe, beside the installed service
 scripts/ferry.sh run --clean                  # the app, after deleting ferry-core's and ferry-ui's debug builds

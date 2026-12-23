@@ -18,7 +18,7 @@ use std::time::UNIX_EPOCH;
 
 const MAGIC: &[u8; 8] = b"FSIDKEPT";
 /// Changes when what's kept changes, so older copies are unpacked again.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const FOOTER: u64 = 20;
 
 /// Names the header may have, as `Index::header` holds them.
@@ -31,7 +31,7 @@ const HEADER_NAMES: [&str; 9] = [
     "entries",
     "removed_entries",
     "crawl_generation",
-    "skipped_rows",
+    super::SKIPPED,
 ];
 
 /// The file an index was read from, as it was then.

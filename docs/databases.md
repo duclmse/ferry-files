@@ -49,10 +49,15 @@ the computer's `ssh -L` for the session's life. The driver connects to the
 tunnel's end, and is told the server's own name beside it (`ssh_host`,
 `ssh_port`), which Postgres checks the certificate against.
 
-Connections are saved with the app's settings; passwords go in the keychain, or
-in Ferry's own file (encrypted) when the connection's form says so
-(`servers/secrets.rs`). Only one in that file is given back to the form, for its
-eye button.
+The connection form (`ferry-ui/src/db/connect.rs`) is made from what the drivers
+say of themselves (`DriverInfo`): the types in its list are the drivers that are
+on, and each type's fields are its driver's, a field with choices shown as a
+list. The SSH server is asked for only when the driver has a host and a port.
+
+Connections are saved with the app's settings; each one's form says where its
+password goes, the keychain or Ferry's own file (encrypted,
+`servers/secrets.rs`). A new connection starts with the place last picked. Only
+a password in that file is given back to the form, for its eye button.
 
 ## Safety
 

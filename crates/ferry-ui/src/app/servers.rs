@@ -218,6 +218,8 @@ impl Ferry {
                     this.note = Some((e, true));
                 }
                 this.form = None;
+                // Where its password goes is where the next new one's starts.
+                this.remember(cx);
                 this.connect_server(c, Then::Show, cx);
             });
         })

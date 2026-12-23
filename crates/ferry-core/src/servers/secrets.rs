@@ -301,23 +301,6 @@ pub fn move_to(id: &str, to: Place) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Moves the passwords of connections `ids` to `to`. How many moved, and the first problem met; a
-/// connection with no password saved is passed over.
-pub fn move_all(ids: &[String], to: Place) -> (usize, Option<String>) {
-    let mut moved = 0;
-    let mut problem = None;
-    for id in ids {
-        match move_to(id, to) {
-            Ok(true) => moved += 1,
-            Ok(false) => {}
-            Err(e) => {
-                problem.get_or_insert(e);
-            }
-        }
-    }
-    (moved, problem)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,8 +371,9 @@ mod tests {
             (reveal("conn-a"), get("conn-a").as_deref()),
             (None, Some("pw3"))
         );
-        let ids = ["conn-a", "conn-b", "conn-none"].map(String::from);
-        assert_eq!(move_all(&ids, Place::Ferry), (2, None));
+        for (id, moved) in [("conn-a", true), ("conn-b", true), ("conn-none", false)] {
+            assert_eq!(move_to(id, Place::Ferry), Ok(moved), "{id}");
+        }
         // No keychain on this computer: the file works without it, and a failed move keeps it.
         set("broken", "pw4", Place::Ferry).unwrap();
         assert!(move_to("broken", Place::Keychain).is_err());

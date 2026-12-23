@@ -426,7 +426,8 @@ fn row(words: &'static str, field: Entity<TextField>, t: Theme) -> gpui::Div {
         .child(field)
 }
 
-/// Where a new connection's password is kept, unless its form says otherwise.
+/// Where a new connection's password is kept, unless its form says otherwise: where it was last
+/// chosen to be, for any connection.
 pub fn default_place(cx: &App) -> Place {
     if crate::settings::prefs_ref(cx).secrets_in_ferry {
         Place::Ferry
@@ -435,7 +436,8 @@ pub fn default_place(cx: &App) -> Place {
     }
 }
 
-/// The choice of where a connection's password is kept, for its form.
+/// The choice of where a connection's password is kept, for its form. The next new connection's
+/// form starts with what's picked.
 pub fn place_choice(
     place: Place,
     t: Theme,
@@ -443,7 +445,15 @@ pub fn place_choice(
 ) -> impl IntoElement {
     let button = |id: &'static str, words, p: Place| {
         let pick = pick.clone();
-        choice(id, words, place == p, t, move |_, w, cx| pick(p, w, cx))
+        choice(id, words, place == p, t, move |_, w, cx| {
+            let in_ferry = p == Place::Ferry;
+            if crate::settings::prefs_ref(cx).secrets_in_ferry != in_ferry {
+                let mut prefs = crate::settings::prefs(cx);
+                prefs.secrets_in_ferry = in_ferry;
+                cx.set_global(prefs);
+            }
+            pick(p, w, cx)
+        })
     };
     div()
         .flex()
@@ -534,26 +544,15 @@ impl Render for ServerForm {
             .flex_col()
             .gap_1()
             .child(label("Type", t))
-            .child(
-                div()
-                    .id("kind")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .h(px(crate::theme::size::CTL_MD))
-                    .rounded(crate::theme::size::r8())
-                    .border_1()
-                    .border_color(t.line_strong)
-                    .hover(|s| s.bg(t.hover))
-                    .child(div().flex_1().child(c.kind.label()))
-                    .child(crate::widgets::sized_icon(Icon::Down, 12., t.muted))
-                    .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
-                        this.kind_menu = Some(ev.position());
-                        cx.notify();
-                    })),
-            );
+            .child(crate::widgets::dropdown_box(
+                "kind",
+                c.kind.label(),
+                t,
+                cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                    this.kind_menu = Some(ev.position());
+                    cx.notify();
+                }),
+            ));
         let kind_menu = self.kind_menu.map(|at| {
             let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
             crate::widgets::dropdown(
@@ -868,7 +867,7 @@ mod tests {
         );
     }
 
-    /// A new connection's password goes where Settings says, or where its form is told.
+    /// A new connection's password goes where the last one's did, or where its form is told.
     #[gpui::test]
     fn a_new_connection_is_saved_with_the_place_chosen(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {

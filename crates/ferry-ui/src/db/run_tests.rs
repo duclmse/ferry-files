@@ -127,3 +127,41 @@ fn the_structures_columns_are_dragged(cx: &mut TestAppContext) {
     assert_eq!(width("db-structure-name", cx), px(278.));
     assert_eq!(width("db-structure-type", cx), px(140.));
 }
+
+#[gpui::test]
+fn a_column_starts_as_wide_as_what_is_in_it(cx: &mut TestAppContext) {
+    let (view, _, cx) = view("SELECT 1", cx);
+    cx.simulate_resize(size(px(1600.), px(600.)));
+    let show = |long: &str, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.tab = Tab::Rows;
+            v.columns = ["n", "a longer name", "text", "long"]
+                .map(String::from)
+                .into();
+            v.rows = vec![
+                ["1", "2", "some words", long]
+                    .map(SharedString::from)
+                    .into(),
+                ["1", "2", "a few more words", "x"]
+                    .map(SharedString::from)
+                    .into(),
+            ];
+            v.fitted = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        [0, 1, 2, 3].map(|i| view.read_with(cx, |v, _| v.col_width(i)))
+    };
+    let w = show(&"line\nof text ".repeat(300), cx);
+    assert_eq!((w[0], w[3]), (COL_MIN, COL_FIT));
+    assert!(w[0] < w[1] && w[1] < w[2] && w[2] < w[3], "{w:?}");
+    // Dragged, it stays so when the same columns get other rows, and the rest fit those.
+    let b = cx.debug_bounds("db-col-0").unwrap();
+    assert_eq!(b.size.width, px(COL_MIN));
+    let from = point(b.right() - px(2.), b.center().y);
+    drag(from, from + point(px(80.), px(0.)), cx);
+    let after = show("short", cx);
+    assert!(after[0] > COL_MIN + 60., "{after:?}");
+    assert_eq!(after[1..3], w[1..3]);
+    assert!(after[3] < after[2], "{after:?}");
+}

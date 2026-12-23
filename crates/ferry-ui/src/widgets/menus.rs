@@ -52,6 +52,31 @@ pub fn dropdown(
     .with_priority(priority)
 }
 
+/// The box a [`dropdown`] opens from in a form: the value now chosen, and a ⌄. `on_click` opens
+/// the menu.
+pub fn dropdown_box(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(size::CTL_MD))
+        .rounded(size::r8())
+        .border_1()
+        .border_color(t.line_strong)
+        .hover(|s| s.bg(t.hover))
+        .child(div().flex_1().min_w_0().truncate().child(value.into()))
+        .child(sized_icon(Icon::Down, 12., t.muted))
+        .on_click(on_click)
+}
+
 /// One line of a context menu: an icon, the words, and the keys that do the same.
 pub fn menu_item(
     id: impl Into<ElementId>,

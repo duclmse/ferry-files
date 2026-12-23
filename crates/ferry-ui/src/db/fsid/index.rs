@@ -44,6 +44,10 @@ pub const CONTENT: u8 = 8;
 const EXTRA: u8 = 16;
 /// Removed, and kept only because other entries' paths go through it.
 const DEAD: u8 = 32;
+/// A list's entry it gives no attributes for.
+pub const NO_ATTRIBUTES: u8 = 64;
+/// The header's count of a list's rows left out, which only a list has.
+const SKIPPED: &str = "skipped_rows";
 
 pub struct Entry {
     tail_off: u64,
@@ -56,6 +60,7 @@ pub struct Entry {
     name_off: u32,
     archive_len: u32,
     ext: u32,
+    /// fsd's bits; in a list, Windows' as it gives them.
     pub attrib: u32,
     pub generation: u32,
     pub flags: u8,
@@ -483,6 +488,11 @@ impl Index {
             source: None,
             kept: AtomicBool::new(false),
         })
+    }
+
+    /// Whether it was read from an Everything file list, a copy kept of one too.
+    pub fn is_list(&self) -> bool {
+        self.header.iter().any(|(name, _)| *name == SKIPPED)
     }
 
     /// Entries, removed ones too: they're numbered from 0 to here.
@@ -918,7 +928,11 @@ pub mod tests {
     }
 
     pub fn sample() -> Index {
-        open(&file(VERSION, &body(&ROWS))).unwrap()
+        open(&sample_file()).unwrap()
+    }
+
+    pub fn sample_file() -> Vec<u8> {
+        file(VERSION, &body(&ROWS))
     }
 
     #[test]

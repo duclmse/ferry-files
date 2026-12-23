@@ -1,7 +1,8 @@
-//! Connecting to a database, in a dialog over the window: each driver's form (SQLite, file indexes, the extension drivers that
-//! are on), the password kept in the system's keychain or Ferry's own file, an optional SSH server to go through, and
-//! turning the extension drivers in the app's folder on and off. ferry-core's `db::connect` does
-//! the work.
+//! Connecting to a database, in a dialog over the window: the types are the drivers there are
+//! (SQLite, file indexes, the extension drivers that are on), each with the form it describes. The
+//! password is kept in the system's keychain or Ferry's own file, an SSH server can be gone through,
+//! and the extension drivers in the app's folder are turned on and off. ferry-core's `db::connect`
+//! does the work.
 //!
 //! The connections kept are managed here too: listed on the left, each can be picked to change
 //! it, named, tested, duplicated or forgotten (with its password).
@@ -18,10 +19,10 @@ use std::collections::HashMap;
 /// the keychain under `secret`), an SSH server to go through, whether it may change things and
 /// the folder of its SQL scripts.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "Kept")]
 pub struct Saved {
     #[serde(default)]
     pub name: String,
-    #[serde(deserialize_with = "driver_now")]
     pub driver: String,
     pub fields: Vec<(String, String)>,
     #[serde(default)]
@@ -35,10 +36,42 @@ pub struct Saved {
     pub sql_dir: String,
 }
 
-/// The driver as it's called now (`db::current_name`).
-fn driver_now<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    let name: String = serde::Deserialize::deserialize(d)?;
-    Ok(db::current_name(&name).to_string())
+/// A [`Saved`] as it was written, perhaps by an older Ferry.
+#[derive(serde::Deserialize)]
+struct Kept {
+    #[serde(default)]
+    name: String,
+    driver: String,
+    fields: Vec<(String, String)>,
+    #[serde(default)]
+    ssh: String,
+    secret: String,
+    #[serde(default)]
+    allow: bool,
+    #[serde(default)]
+    sql_dir: String,
+}
+
+impl From<Kept> for Saved {
+    /// With the driver as it's called now (`db::current_name`). A file list was opened with the
+    /// index's driver before it had its own.
+    fn from(k: Kept) -> Saved {
+        let mut driver = db::current_name(&k.driver);
+        if driver == "fsid"
+            && let Some((_, path)) = k.fields.iter().find(|f| f.0 == "path")
+        {
+            driver = fsid::driver_for(path.trim());
+        }
+        Saved {
+            driver: driver.to_string(),
+            name: k.name,
+            fields: k.fields,
+            ssh: k.ssh,
+            secret: k.secret,
+            allow: k.allow,
+            sql_dir: k.sql_dir,
+        }
+    }
 }
 
 impl Saved {
@@ -254,6 +287,22 @@ enum Go {
     Test,
 }
 
+/// Whether a driver's connection can go through an SSH server: it has a host and a port to reach.
+fn tunnels(d: &DriverInfo) -> bool {
+    ["host", "port"]
+        .iter()
+        .all(|k| d.fields.iter().any(|f| f.key == *k))
+}
+
+/// A list of the form that's open.
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    /// The connection's types: the drivers.
+    Type,
+    /// The choices of the driver's field with this index.
+    Field(usize),
+}
+
 /// The form, read: the driver, the fields to connect with, the password typed, and the entry
 /// it makes.
 struct Filled {
@@ -273,6 +322,8 @@ pub struct ConnectView {
     ssh: Entity<TextField>,
     /// The SQL scripts' folder typed or chosen; empty for the app's.
     sql_dir: Entity<TextField>,
+    /// The list open now, and where.
+    menu: Option<(Menu, gpui::Point<gpui::Pixels>)>,
     allow: bool,
     /// Where its password is kept.
     place: Place,
@@ -322,6 +373,7 @@ impl ConnectView {
             fields: vec![],
             ssh,
             sql_dir,
+            menu: None,
             allow: false,
             place: Place::Keychain,
             saved,
@@ -352,20 +404,28 @@ impl ConnectView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                let shown = this.drivers.get(this.driver).cloned();
                 this.drivers = infos;
                 this.exts = exts;
-                // The kept connection being changed stays in the form; else the first
-                // server's when there is one, as SQLite files open from the pane.
-                if let Some(s) = this.editing.and_then(|i| this.saved.get(i)).cloned()
-                    && let Some(at) = this.drivers.iter().position(|d| d.name == s.driver)
-                {
-                    this.pick(at, Some(&s), cx);
-                    if std::mem::take(&mut this.connect_soon) {
-                        this.go(Go::Connect, cx);
-                    }
+                this.menu = None;
+                // Loaded again (an extension turned on or off): the form being filled in stays.
+                if let Some(at) = shown.and_then(|s| this.drivers.iter().position(|d| *d == s)) {
+                    this.driver = at;
+                    cx.notify();
                     return;
                 }
-                this.connect_soon = false;
+                // The kept connection asked for; else the first server's when there is one, as
+                // SQLite files open from the pane.
+                let connect = std::mem::take(&mut this.connect_soon);
+                if let Some(i) = this.editing.take() {
+                    this.edit(i, cx);
+                    if this.editing.is_some() {
+                        if connect {
+                            this.go(Go::Connect, cx);
+                        }
+                        return;
+                    }
+                }
                 let at = this
                     .drivers
                     .iter()
@@ -401,18 +461,8 @@ impl ConnectView {
                 let secret = f.kind == "secret";
                 let hint = if secret && from.is_some() {
                     format!("{} (saved; type to change it)", f.label)
-                } else if f.choices.is_empty() {
-                    f.label.clone()
                 } else {
-                    format!(
-                        "{} ({})",
-                        f.label,
-                        f.choices
-                            .iter()
-                            .map(|c| c.0.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                    f.label.clone()
                 };
                 let field = cx.new(|cx| {
                     let mut t = TextField::new(&start, start.len()..start.len(), cx);
@@ -519,11 +569,17 @@ impl ConnectView {
                 .collect::<Vec<_>>()
                 .join(";")
         );
+        // Typed for another type, it isn't for one that can't use it.
+        let ssh = if tunnels(&info) {
+            self.ssh.read(cx).text().trim().to_string()
+        } else {
+            String::new()
+        };
         let saved = Saved {
             name: self.name.read(cx).text().trim().to_string(),
             driver: info.name.clone(),
             fields: kept,
-            ssh: self.ssh.read(cx).text().trim().to_string(),
+            ssh,
             secret,
             allow: self.allow,
             sql_dir: self.sql_dir.read(cx).text().trim().to_string(),
@@ -656,11 +712,109 @@ impl ConnectView {
         .detach();
     }
 
-    /// Escape in one of the form's boxes closes it.
+    /// Escape in one of the form's boxes closes the list that's open, else the form.
     fn escape(&mut self, _: Entity<TextField>, ev: &FieldEvent, cx: &mut Context<Self>) {
         if let FieldEvent::Cancel = ev {
-            cx.emit(ConnectEvent::Close);
+            if self.menu.take().is_some() {
+                cx.notify();
+            } else {
+                cx.emit(ConnectEvent::Close);
+            }
         }
+    }
+
+    /// The driver's field `i` as it describes it.
+    fn field_info(&self, i: usize) -> Option<&ferry_core::db::Field> {
+        self.drivers.get(self.driver)?.fields.get(i)
+    }
+
+    /// The choices of field `i`, when it's picked from a list.
+    fn choices(&self, i: usize) -> &[(String, String)] {
+        self.field_info(i)
+            .filter(|f| f.kind == "choice")
+            .map_or(&[], |f| &f.choices)
+    }
+
+    /// `i` picked in list `menu`.
+    fn picked(&mut self, menu: Menu, i: usize, cx: &mut Context<Self>) {
+        match menu {
+            // The one shown keeps what's typed.
+            Menu::Type if i == self.driver => {}
+            Menu::Type => {
+                self.note = None;
+                self.pick(i, None, cx)
+            }
+            Menu::Field(at) => {
+                let value = self.choices(at).get(i).map(|c| c.0.clone());
+                if let (Some(v), Some(f)) = (value, self.fields.get(at)) {
+                    f.3.update(cx, |f, cx| f.set_text(&v, cx));
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// The box that opens list `menu`, showing `value`.
+    fn list_box(
+        &self,
+        id: (&'static str, usize),
+        menu: Menu,
+        value: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        crate::widgets::dropdown_box(
+            id,
+            value,
+            theme(cx),
+            cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                this.menu = Some((menu, ev.position()));
+                cx.notify();
+            }),
+        )
+    }
+
+    /// The list that's open.
+    fn open_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (menu, at) = self.menu?;
+        let (options, current): (Vec<SharedString>, usize) = match menu {
+            Menu::Type => (
+                self.drivers
+                    .iter()
+                    .map(|d| d.title.clone().into())
+                    .collect(),
+                self.driver,
+            ),
+            Menu::Field(i) => {
+                let choices = self.choices(i);
+                let now = self.fields.get(i)?.3.read(cx).text().to_string();
+                (
+                    choices.iter().map(|c| c.1.clone().into()).collect(),
+                    // None ticked when it's something else.
+                    choices
+                        .iter()
+                        .position(|c| c.0 == now)
+                        .unwrap_or(usize::MAX),
+                )
+            }
+        };
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "dbc-menu",
+            at,
+            options,
+            current,
+            theme(cx),
+            5,
+            move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| this.picked(menu, i, cx));
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                });
+            },
+        ))
     }
 
     /// Asks for a file (or, with `folder`, a folder) and puts its path in `into`.
@@ -727,20 +881,6 @@ impl ConnectView {
 impl Render for ConnectView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let choice = |id: (&'static str, usize), on: bool, words: String| {
-            div()
-                .id(id)
-                .px_2()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .rounded(crate::theme::size::r6())
-                .border_1()
-                .border_color(if on { t.accent } else { t.line })
-                .when(on, |d| d.bg(t.selected))
-                .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                .child(words)
-        };
         let caption = |label: SharedString| div().text_xs().text_color(t.muted).child(label);
         let labelled = |label: SharedString, f: Entity<TextField>| {
             div()
@@ -750,7 +890,7 @@ impl Render for ConnectView {
                 .child(caption(label))
                 .child(f)
         };
-        // A box with Browse… beside it, as tall as the box.
+        // A box with its Browse button beside it, as tall as the box.
         let me = cx.entity().downgrade();
         let browsed = |id: (&'static str, usize), f: Entity<TextField>, folder: bool| {
             let me = me.clone();
@@ -762,8 +902,12 @@ impl Render for ConnectView {
                 .child(div().flex_1().min_w_0().child(f))
                 .child(crate::widgets::field_button(
                     id,
-                    Some(if folder { Icon::Folder } else { Icon::File }),
-                    "Browse…",
+                    if folder { Icon::Folder } else { Icon::File },
+                    if folder {
+                        "Browse for a folder…"
+                    } else {
+                        "Browse for a file…"
+                    },
                     t,
                     move |_, _, cx| {
                         let into = into.clone();
@@ -778,20 +922,38 @@ impl Render for ConnectView {
         };
         // Tab goes through the name, the driver's fields, the SSH server and the scripts' folder.
         let mut order = vec![self.name.clone()];
-        order.extend(self.fields.iter().map(|f| f.3.clone()));
-        order.push(self.ssh.clone());
+        order.extend(
+            (self.fields.iter().enumerate())
+                .filter(|(i, _)| self.choices(*i).is_empty())
+                .map(|(_, f)| f.3.clone()),
+        );
+        let ssh = self.drivers.get(self.driver).is_some_and(tunnels);
+        if ssh {
+            order.push(self.ssh.clone());
+        }
         order.push(self.sql_dir.clone());
         let sharing = self.sharing_scripts(cx);
         let form = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().flex().flex_row().flex_wrap().gap_1().children(
-                self.drivers.iter().enumerate().map(|(i, d)| {
-                    choice(("dbc-driver", i), i == self.driver, d.title.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick(i, None, cx)))
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(caption("Type".into()))
+                    .child(
+                        self.list_box(
+                            ("dbc-type", 0),
+                            Menu::Type,
+                            self.drivers
+                                .get(self.driver)
+                                .map_or("Loading…".into(), |d| d.title.clone()),
+                            cx,
+                        ),
+                    ),
+            )
             .child(labelled("Name".into(), self.name.clone()))
             .children(
                 self.fields
@@ -799,7 +961,18 @@ impl Render for ConnectView {
                     .enumerate()
                     .map(|(i, (_, kind, label, f))| {
                         let label: SharedString = label.clone().into();
-                        if kind == "file" {
+                        let choices = self.choices(i);
+                        if !choices.is_empty() {
+                            let now = f.read(cx).text().to_string();
+                            let shown = (choices.iter().find(|c| c.0 == now))
+                                .map_or(now.clone(), |c| c.1.clone());
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(caption(label))
+                                .child(self.list_box(("dbc-choice", i), Menu::Field(i), shown, cx))
+                        } else if kind == "file" {
                             div()
                                 .flex()
                                 .flex_col()
@@ -824,7 +997,9 @@ impl Render for ConnectView {
                     },
                 ))
             })
-            .child(labelled("SSH server".into(), self.ssh.clone()))
+            .when(ssh, |d| {
+                d.child(labelled("SSH server".into(), self.ssh.clone()))
+            })
             .child(
                 div()
                     .flex()
@@ -952,7 +1127,7 @@ impl Render for ConnectView {
                 ),
                 ready,
             ));
-        crate::text_field::tab_between(crate::widgets::dialog_box(t, 600.), order)
+        let dialog = crate::text_field::tab_between(crate::widgets::dialog_box(t, 600.), order)
             .id("dbc-dialog")
             .max_h(px(640.))
             .child(
@@ -995,7 +1170,8 @@ impl Render for ConnectView {
                         .child(w),
                 )
             })
-            .child(buttons)
+            .child(buttons);
+        div().child(dialog).children(self.open_list(cx))
     }
 }
 
@@ -1015,6 +1191,144 @@ mod tests {
         }
     }
 
+    /// A driver with the fields `(key, kind)`, a choice's being on and off.
+    fn driver(name: &str, fields: &[(&str, &str)]) -> DriverInfo {
+        DriverInfo {
+            name: name.into(),
+            title: name.to_uppercase(),
+            fields: fields
+                .iter()
+                .map(|(key, kind)| {
+                    let mut f = ferry_core::db::Field::new(key, key, kind, "");
+                    if *kind == "choice" {
+                        f.choices = vec![("on".into(), "On".into()), ("off".into(), "Off".into())];
+                    }
+                    f
+                })
+                .collect(),
+        }
+    }
+
+    /// The form for `saved`, its drivers a server's ("pg") and a file's ("file").
+    fn form(
+        saved: Vec<Saved>,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ConnectView>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            ConnectView::new(
+                Arc::new(Device::new(Box::new(ferry_core::local::Local))),
+                saved,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            v.drivers = vec![
+                driver(
+                    "pg",
+                    &[("host", "text"), ("port", "number"), ("tls", "choice")],
+                ),
+                driver("file", &[("path", "file")]),
+            ];
+            v.pick(0, None, cx);
+        });
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    #[gpui::test]
+    fn the_type_and_choices_are_picked_from_lists(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = form(vec![], cx);
+        view.update(cx, |v, cx| {
+            v.fields[0].3.update(cx, |f, cx| f.set_text("db1", cx));
+            v.ssh.update(cx, |f, cx| f.set_text("me@nas", cx));
+            v.picked(Menu::Field(2), 1, cx);
+            // The type shown, picked again, keeps what's typed.
+            v.picked(Menu::Type, 0, cx);
+            let f = v.filled(cx).unwrap();
+            assert_eq!((&*f.fields["host"], &*f.fields["tls"]), ("db1", "off"));
+            assert_eq!(f.saved.ssh, "me@nas");
+            // Another type has its own fields, and a file isn't reached through SSH.
+            v.picked(Menu::Type, 1, cx);
+            let f = v.filled(cx).unwrap();
+            assert_eq!(f.info.name, "file");
+            assert_eq!(f.fields.keys().collect::<Vec<_>>(), ["path"]);
+            assert_eq!(f.saved.ssh, "");
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("icon-Browse for a file…").is_some());
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_open_list_first(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = form(vec![], cx);
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let n = closed.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, ev: &ConnectEvent, _| {
+                if matches!(ev, ConnectEvent::Close) {
+                    n.set(n.get() + 1);
+                }
+            })
+        });
+        let escape = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |v, cx| {
+                let name = v.name.clone();
+                v.escape(name, &FieldEvent::Cancel, cx)
+            });
+            cx.run_until_parked();
+        };
+        view.update(cx, |v, cx| {
+            v.menu = Some((Menu::Type, Default::default()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        escape(cx);
+        assert!(view.read_with(cx, |v, _| v.menu.is_none()));
+        assert_eq!(closed.get(), 0);
+        escape(cx);
+        assert_eq!(closed.get(), 1);
+    }
+
+    #[gpui::test]
+    fn loading_the_drivers_again_keeps_the_form(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = form(vec![], cx);
+        view.update(cx, |v, cx| {
+            // One of the app's own, there after loading again.
+            v.drivers = drivers().into_iter().map(|d| d.info()).collect();
+            v.pick(0, None, cx);
+            v.fields[0].3.update(cx, |f, cx| f.set_text("/typed", cx));
+            v.load(cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.fields[0].3.read(cx).text(), "/typed")
+        });
+        // A kept one whose driver went isn't shown as another driver's.
+        view.update(cx, |v, cx| {
+            v.saved = vec![Saved {
+                driver: "gone".into(),
+                ..conn("x", "h")
+            }];
+            v.drivers = vec![driver("gone", &[("host", "text")])];
+            v.edit(0, cx);
+            assert_eq!(v.editing, Some(0));
+            v.load(cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.editing, None);
+            assert!(v.note.as_ref().unwrap().0.contains("isn't on"));
+        });
+    }
+
     #[test]
     fn connections_kept_before_find_their_driver() {
         let read = |driver: &str| -> Saved {
@@ -1029,6 +1343,14 @@ mod tests {
         assert_eq!(pg.secret, "db:postgres:host=a");
         assert_eq!(pg.title(), "postgres · a");
         assert_eq!(read("ferry-db-fsid").driver, "fsid");
+        // A file list has a type of its own now.
+        for (path, driver) in [("/a/Old.EFU", "efu"), ("/a/index.fsid", "fsid")] {
+            let kept: Saved = serde_json::from_str(&format!(
+                r#"{{"driver":"fsid","fields":[["path","{path}"]],"secret":""}}"#
+            ))
+            .unwrap();
+            assert_eq!(kept.driver, driver);
+        }
         assert_eq!(read("ferry-db-mysql").driver, "ferry-db-mysql");
         assert_eq!(read("sqlite").driver, "sqlite");
     }

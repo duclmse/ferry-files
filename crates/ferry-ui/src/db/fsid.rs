@@ -7,6 +7,7 @@
 //! same table read through fsd's IPC instead ([`live`]).
 
 mod delimited;
+mod from;
 mod index;
 #[cfg(feature = "fsd")]
 mod live;
@@ -23,13 +24,22 @@ use std::path::Path;
 /// The file kinds it opens.
 pub const EXTS: &[&str] = &["fsid", "efu"];
 
+/// The driver file `name` is opened with, of the two for [`EXTS`].
+pub fn driver_for(name: &str) -> &'static str {
+    match name.rsplit_once('.') {
+        Some((_, x)) if x.eq_ignore_ascii_case("efu") => "efu",
+        _ => "fsid",
+    }
+}
+
+/// fsd's index.
 pub struct Fsid;
 
 impl Driver for Fsid {
     fn info(&self) -> DriverInfo {
         DriverInfo {
             name: "fsid".into(),
-            title: "File index (.fsid, .efu)".into(),
+            title: "Ferry index (.fsid)".into(),
             fields: vec![Field::new("path", "File", "file", "")],
         }
     }
@@ -39,8 +49,40 @@ impl Driver for Fsid {
         let path = fields
             .get("path")
             .filter(|p| !p.trim().is_empty())
-            .ok_or("Choose an index (.fsid) or a file list (.efu).")?;
-        Ok(Box::new(open(&ferry_core::platform::native(path))?))
+            .ok_or("Choose an index (.fsid).")?;
+        let s = open(&ferry_core::platform::native(path))?;
+        if s.is_list() {
+            return Err(
+                "That's an Everything file list: pick the type Everything file list (.efu).".into(),
+            );
+        }
+        Ok(Box::new(s))
+    }
+}
+
+/// Everything's file lists.
+pub struct Efu;
+
+impl Driver for Efu {
+    fn info(&self) -> DriverInfo {
+        DriverInfo {
+            name: "efu".into(),
+            title: "Everything file list (.efu)".into(),
+            fields: vec![Field::new("path", "File", "file", "")],
+        }
+    }
+
+    /// Always read-only, whatever is asked.
+    fn connect(&self, fields: &HashMap<String, String>, _: Opts) -> Result<Box<dyn Session>> {
+        let path = fields
+            .get("path")
+            .filter(|p| !p.trim().is_empty())
+            .ok_or("Choose a file list (.efu).")?;
+        let s = open(&ferry_core::platform::native(path))?;
+        if !s.is_list() {
+            return Err("That's a Ferry index: pick the type Ferry index (.fsid).".into());
+        }
+        Ok(Box::new(s))
     }
 }
 
@@ -122,30 +164,41 @@ mod tests {
     }
 
     #[test]
-    fn a_connection_kept_as_an_extensions_finds_it() {
+    fn each_type_opens_its_own_files() {
         let dir = tempfile::tempdir().unwrap();
-        let path = list(dir.path());
-        for name in ["fsid", "ferry-db-fsid"] {
-            let s = find_driver(name)
-                .unwrap()
-                .connect(
-                    &[("path".to_string(), path.clone())].into(),
-                    Opts::default(),
-                )
-                .unwrap();
-            let sql = |sql: &str| {
-                s.open(
-                    Query::Sql {
-                        sql: sql.into(),
-                        confirmed: true,
-                    },
-                    10,
-                )
-            };
-            let o = sql("SELECT size FROM files WHERE name = 'b.txt'").unwrap();
-            assert_eq!(o.page.rows.len(), 1);
-            assert!(sql("DELETE FROM files").is_err());
+        let efu = list(dir.path());
+        let fsid = dir.path().join("index.fsid");
+        std::fs::write(&fsid, index::tests::sample_file()).unwrap();
+        let fsid = ferry_core::platform::app_path(&fsid);
+        let connect = |driver: &str, path: &str| {
+            find_driver(driver).unwrap().connect(
+                &[("path".to_string(), path.to_string())].into(),
+                Opts::default(),
+            )
+        };
+        let one = |s: &dyn Session, sql: &str| {
+            s.open(
+                Query::Sql {
+                    sql: sql.into(),
+                    confirmed: true,
+                },
+                10,
+            )
+            .map(|o| o.page.rows.len())
+        };
+        let s = connect("efu", &efu).unwrap();
+        let q = r"SELECT Size FROM files WHERE Filename = 'D:\a\b.txt'";
+        assert_eq!(one(&*s, q), Ok(1));
+        assert!(one(&*s, "DELETE FROM files").is_err());
+        // A connection kept from when it was an extension has that name.
+        for driver in ["fsid", "ferry-db-fsid"] {
+            let s = connect(driver, &fsid).unwrap();
+            assert_eq!(one(&*s, "SELECT size WHERE name = 'a.txt'"), Ok(1));
         }
+        let why = |driver, path| connect(driver, path).err().unwrap();
+        assert!(why("fsid", &efu).contains("Everything file list (.efu)"));
+        assert!(why("efu", &fsid).contains("Ferry index (.fsid)"));
+        assert!(Efu.connect(&HashMap::new(), Opts::default()).is_err());
         assert!(Fsid.connect(&HashMap::new(), Opts::default()).is_err());
         assert!(find_driver("sqlite").is_ok());
         assert!(find_driver("nothing").is_err());
@@ -164,8 +217,8 @@ mod tests {
         let check = |cx: &mut TestAppContext| {
             view.read_with(cx, |v, _| {
                 assert!(v.note.is_none(), "{:?}", v.note);
-                assert_eq!(v.driver, "fsid");
-                assert_eq!(v.tables.len(), 4);
+                assert_eq!(v.driver, "efu");
+                assert_eq!(v.tables.len(), 3);
                 assert!(!v.allow);
                 let files = TableRef {
                     schema: "main".into(),
