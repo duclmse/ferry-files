@@ -1,12 +1,15 @@
 # Crates
 
-Each crate has a README saying what it is and how to build and test it. `db/` holds the
-database drivers and their protocol, `ext/` the extensions.
+Each crate but ferry-wasm has a README saying what it is and how to build and
+test it. `db/` holds the database drivers and their protocol, `ext/` the
+extensions.
 
 | Crate                                                | Builds                   | What it is                                                                  |
 | ---------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------- |
 | [ferry-ui](ferry-ui/README.md)                       | `Ferry`                  | The app (GPUI), outside the workspace with its own `Cargo.lock`             |
 | [ferry-core](ferry-core/README.md)                   |                          | The app's backend: devices, transfers, previews, search, scripts, databases |
+| [ferry-logic](ferry-logic/README.md)                 |                          | Logic that needs nothing of the computer, shared with fsd's web page        |
+| ferry-wasm                                           | `logic.wasm`             | ferry-logic for fsd's web page ([web/NOTES.md](../web/NOTES.md))            |
 | [ferry-ext-archive](ext/ferry-ext-archive/README.md) |                          | RAR, 7z and tar reading                                                     |
 | [ferry-db-protocol](db/ferry-db-protocol/README.md)  | `ferry-db-csv` (example) | Database drivers' types, protocol and SDK                                   |
 | [ferry-db-postgres](db/ferry-db-postgres/README.md)  | `ferry-db-postgres`      | Driver extension: PostgreSQL                                                |

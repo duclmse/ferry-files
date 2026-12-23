@@ -1,8 +1,9 @@
 # `index.fsid` file format
 
 `index.fsid` is the on-disk snapshot of the memory store, fsd's file index. It
-lives at `<data_dir>/index.fsid`. fsd writes **version 6**: the path tails, the
-entries and their links, each cut into blocks compressed on their own, so a
+lives at `<data_dir>/index.fsid`; how the store is laid out in memory is
+[memory-layout.md](memory-layout.md). fsd writes **version 6**: the path tails,
+the entries and their links, each cut into blocks compressed on their own, so a
 reader can open the file in microseconds and read only the blocks it needs. fsd
 still loads [version 5](#version-5), one zstd frame, and saves it as version 6
 the next time; a file of any other version is refused, and fsd crawls again.
@@ -268,11 +269,14 @@ starts with an empty index and crawls again.
 | `parent != NO_PARENT` and `parent >= ` the entry's own number                  |
 | `ext > exts.len`, or an `extra` key is not a valid entry number                |
 
-fsd reads the whole file when it loads it and checks all of these. Ferry reads
-blocks as queries need them, so it checks what it reads as it reads it: a tail
-inside `tails`, a parent before its entry, a list's `next` after the entry and a
-folder's first entry after the folder (so a damaged file can't make a walk go
-round), and fails the query that meets the damage.
+fsd checks all of these when it loads the file, except `firsts`' length and
+blocks, which it doesn't read; it also refuses a `name_off` that is past the
+tail or inside a character, two entries with the same path, and a `count` of
+`0xFFFFFFFF` or more. Ferry reads blocks as queries need them, so it checks what
+it reads as it reads it: a tail inside `tails`, a parent before its entry, a
+list's `next` after the entry and a folder's first entry after the folder (so a
+damaged file can't make a walk go round), and fails the query that meets the
+damage.
 
 The `parent` rule guarantees a walk terminates and that one pass in entry order
 can resolve every parent. `archive_len` is not validated on load, so readers
@@ -280,8 +284,9 @@ must bounds-check it.
 
 ## Writing
 
-1. Copy the index's arrays in memory (about 100 bytes an entry, freed after the
-   write), so searches and changes wait only for the copy.
+1. Copy the index's arrays in memory (36 bytes an entry, its tail and any side
+   row: about 120 bytes an entry for one Mac's index, freed after the write), so
+   searches and changes wait only for the copy.
 2. Number the entries to save: every ghost that no live entry extends is left
    out, with its tail and `extra` row, and the rest go
    [folder by folder](#links). `extra` keeps only the rows a file needs

@@ -62,6 +62,8 @@ falls back to the walk.
   and what each module does
 - [Query Language](reference/query-language.md) - Everything-compatible syntax,
   AST, parser, evaluator, `fuzzy:`, archive modifiers, acceptance tests
+- [Memory Layout](reference/memory-layout.md) - how the memory store keeps the
+  index in memory: entries, links, filters, growth and compaction
 - [index.fsid Format](reference/index-fsid-format.md) - the memory store's
   snapshot file
 - [Archive Sidecar Formats](reference/archive-formats.md) - `.zidx` and `.dzx`

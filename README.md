@@ -153,6 +153,7 @@ More commands, and the rules for changing the code, are in
 | --- | --- |
 | [`ferry-ui`](crates/ferry-ui/README.md) | The app's window (GPUI) |
 | [`ferry-core`](crates/ferry-core/README.md) | Everything else: devices, transfers, previews, search, databases |
+| [`ferry-logic`](crates/ferry-logic/README.md), `ferry-wasm` | Logic that needs nothing of the computer, and its WebAssembly for fsd's web page ([web/NOTES.md](web/NOTES.md)) |
 | [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md) | RAR, 7z and tar reading |
 | [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md) | Database driver protocol and drivers |
 | [`fs-daemon`](crates/fs-daemon/README.md) | fsd, the search daemon |

@@ -20,7 +20,8 @@ on no Ferry crate.
 
 - **Stores.** The memory store keeps packed entries with parent pointers and a
   shared name buffer, saved as `index.fsid`. Tantivy holds file contents for
-  content search. See [index-fsid-format.md](reference/index-fsid-format.md).
+  content search. See [memory-layout.md](reference/memory-layout.md) and
+  [index-fsid-format.md](reference/index-fsid-format.md).
 - **Queries.** Everything's syntax, parsed by a hand-written recursive-descent
   parser (`query/parser`) and run by `query/evaluator`. `fuzzy:` (nucleo) and
   `dupe:` are fs's own additions. See
