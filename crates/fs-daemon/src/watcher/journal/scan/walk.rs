@@ -9,8 +9,6 @@
 //! entry, which carries the current times, so this walk reads them there.
 //! It lists folders itself because `ignore` and `std::fs::read_dir` drop
 //! `.`; on C:\Windows it takes 2.7 s against 5.0 s for the `ignore` walk.
-//!
-//! Unlike the `ignore` walk, `.ignore` files are not honoured here.
 
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};

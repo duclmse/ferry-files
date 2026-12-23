@@ -1136,8 +1136,10 @@ pub async fn process_events(
     let events = match ExclusionEngine::shared(&cfg) {
         Ok(excl) => without_excluded(events, &excl, &cfg.watch_paths),
         Err(e) => {
-            tracing::warn!("exclusions: {e}");
-            events
+            // Unfiltered, fsd's own writes would come back as events. Crawls
+            // refuse such a list too; `config::validate` keeps it out.
+            tracing::warn!("exclusions: {e}; {received} changes dropped");
+            Vec::new()
         }
     };
     spent.exclude = start.elapsed();
@@ -1229,6 +1231,10 @@ const SLOW: std::time::Duration = std::time::Duration::from_secs(1);
 /// database and index writes back in as events, each causing more writes.
 /// A rename across the boundary becomes the side that stays visible.
 ///
+/// The folders above a path, up to its watch path, count too: a crawl doesn't
+/// go into one it skips, and `**/cache` or a hidden folder names the folder
+/// alone, not what is in it.
+///
 /// Paths outside every watch path are dropped the same way: a watcher that
 /// is stopping, after its path was removed, may still deliver some, and they
 /// would put back entries just forgotten.
@@ -1241,10 +1247,14 @@ fn without_excluded(
     excl: &ExclusionEngine,
     roots: &[PathBuf],
 ) -> Vec<IndexEvent> {
-    let out = |p: &Path| {
-        excl.should_exclude(p, is_hidden_name(p))
-            || !roots.iter().any(|r| p.starts_with(r) && p != r.as_path())
+    let reached_from = |p: &Path, root: &Path| {
+        p != root
+            && p.starts_with(root)
+            && p.ancestors()
+                .take_while(|a| *a != root)
+                .all(|a| !excl.should_exclude(a, is_hidden_name(a)))
     };
+    let out = |p: &Path| !roots.iter().any(|r| reached_from(p, r));
     events
         .into_iter()
         .filter_map(|event| match event {

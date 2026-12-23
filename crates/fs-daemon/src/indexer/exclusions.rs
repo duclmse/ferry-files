@@ -26,17 +26,22 @@ pub struct ExclusionEngine {
     aliases: Vec<PathBuf>,
 }
 
+/// One pattern as the engine reads it; `config::validate` asks here too, so
+/// the two never disagree on what is a pattern.
+pub fn parse_glob(pattern: &str) -> std::result::Result<Glob, globset::Error> {
+    // globset compares Windows paths with `/` separators and reads
+    // `\` there as a literal; the glob crate let `\` match either.
+    if cfg!(windows) {
+        Glob::new(&pattern.replace('\\', "/"))
+    } else {
+        Glob::new(pattern)
+    }
+}
+
 fn glob_set(patterns: &[String]) -> Result<GlobSet> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        // globset compares Windows paths with `/` separators and reads
-        // `\` there as a literal; the glob crate let `\` match either.
-        let pattern = if cfg!(windows) {
-            pattern.replace('\\', "/")
-        } else {
-            pattern.clone()
-        };
-        builder.add(Glob::new(&pattern).map_err(|e| AppError::Config(e.to_string()))?);
+        builder.add(parse_glob(pattern).map_err(|e| AppError::Config(e.to_string()))?);
     }
     builder.build().map_err(|e| AppError::Config(e.to_string()))
 }

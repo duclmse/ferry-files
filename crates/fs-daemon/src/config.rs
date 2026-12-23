@@ -908,6 +908,12 @@ pub fn validate(cfg: &Config) -> Vec<String> {
         }
     }
 
+    for g in &cfg.exclusions.path_patterns {
+        if let Err(e) = crate::indexer::exclusions::parse_glob(g) {
+            errors.push(format!("exclusions.path_patterns: {e}"));
+        }
+    }
+
     for r in &cfg.watch {
         if r.mode == RootMode::Poll && r.poll_secs == 0 {
             errors.push(format!(
@@ -916,7 +922,7 @@ pub fn validate(cfg: &Config) -> Vec<String> {
             ));
         }
         for g in &r.exclude {
-            if let Err(e) = globset::Glob::new(&g.replace('\\', "/")) {
+            if let Err(e) = crate::indexer::exclusions::parse_glob(g) {
                 errors.push(format!(
                     "[[watch]] {}: exclude {g:?}: {e}",
                     r.path.display()
@@ -1321,6 +1327,18 @@ log_dir     = "{dir}/logs"
         assert!(!cfg.api.rest_enabled);
         assert!(!cfg.api.grpc_enabled);
         assert!(!cfg.api.ipc_enabled);
+    }
+
+    #[test]
+    fn validate_names_each_bad_skip_pattern() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = write_config(&format!(
+            "{}\n[exclusions]\npath_patterns = [\"**/target/**\", \"**/[cache/**\"]\nexclude_hidden = false",
+            minimal_config_toml(dir.path())
+        ));
+        let errs = validate(&load(f.path()).unwrap());
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("path_patterns") && errs[0].contains("**/[cache/**"));
     }
 
     #[test]

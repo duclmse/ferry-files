@@ -177,6 +177,12 @@ md  = 131072
 "*" = 32768
 ```
 
+`path_patterns` and `exclude_hidden` (and a watch path's own `exclude`, section
+4) are the only rules for what is left out: `.gitignore` and `.ignore` files are
+not read. `**/target/**` leaves out what is in a `target` folder and keeps the
+folder itself; `**/target` leaves out both. fsd refuses a config with a pattern
+it can't read, and names the pattern.
+
 ## 4. Watch paths
 
 Watch paths are the folders fsd indexes and keeps current. Leave them out, or

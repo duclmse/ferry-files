@@ -659,3 +659,122 @@ async fn a_pattern_dropped_lets_in_what_it_skipped() {
         assert_eq!(hits.len(), 1);
     }
 }
+
+/// Crawls `root` with `patterns` and `hidden`, applies a change to each of
+/// `changed`, and returns which of them the index then holds.
+async fn indexed_after_changes(
+    dir: &TempDir,
+    root: &Path,
+    patterns: &[&str],
+    hidden: bool,
+    changed: &[PathBuf],
+) -> Vec<bool> {
+    let cfg = make_config(root);
+    {
+        let mut c = cfg.write().await;
+        c.exclusions.path_patterns = patterns.iter().map(|p| p.to_string()).collect();
+        c.exclusions.exclude_hidden = hidden;
+    }
+    let store = make_store(dir);
+    let tantivy = make_tantivy(dir);
+    let registry = Arc::new(ArchiveRegistry::disabled());
+    // Refused for a list with a bad pattern, which one test is about.
+    let _ = full_crawl(
+        Arc::clone(&cfg),
+        store.clone(),
+        Arc::clone(&tantivy),
+        IndexMetrics::new(),
+        Arc::clone(&registry),
+        CancellationToken::new(),
+    )
+    .await;
+    process_events(
+        changed.iter().cloned().map(IndexEvent::Modified).collect(),
+        cfg,
+        store.clone(),
+        tantivy,
+        IndexMetrics::new(),
+        registry,
+    )
+    .await;
+    changed
+        .iter()
+        .map(|p| store.get_by_path(&p.to_string_lossy()).unwrap().is_some())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_change_inside_a_folder_left_out_stays_out() {
+    // The watch path is itself in a hidden folder, which doesn't count.
+    for (folder, patterns, hidden) in [
+        ("cache", &["**/cache"][..], false),
+        (".cache", &[][..], true),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap())
+            .join(".top")
+            .join("r");
+        let deep = root.join(folder).join("deep");
+        std::fs::create_dir_all(&deep).unwrap();
+        let files = [
+            root.join(folder).join("a.txt"),
+            deep.join("b.txt"),
+            root.join("kept.txt"),
+        ];
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        assert_eq!(
+            indexed_after_changes(&dir, &root, patterns, hidden, &files).await,
+            [false, false, true],
+            "{folder}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn changes_are_dropped_while_a_pattern_is_bad() {
+    let dir = TempDir::new().unwrap();
+    let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap()).join("r");
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let own = root.join("data").join("own.txt");
+    std::fs::write(&own, b"x").unwrap();
+    assert_eq!(
+        indexed_after_changes(&dir, &root, &["**/[cache/**"], false, &[own]).await,
+        [false]
+    );
+}
+
+#[tokio::test]
+async fn ignore_files_leave_nothing_out_of_a_crawl() {
+    let dir = TempDir::new().unwrap();
+    let top = crate::config::without_verbatim(dir.path().canonicalize().unwrap()).join("top");
+    let root = top.join("r");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(top.join(".ignore"), b"above.txt\n").unwrap();
+    std::fs::write(root.join(".ignore"), b"here.txt\n").unwrap();
+    for f in ["above.txt", "here.txt"] {
+        std::fs::write(root.join(f), b"x").unwrap();
+    }
+    let store = make_store(&dir);
+    full_crawl(
+        make_config(&root),
+        store.clone(),
+        make_tantivy(&dir),
+        IndexMetrics::new(),
+        Arc::new(ArchiveRegistry::disabled()),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    for f in ["above.txt", "here.txt"] {
+        let path = root.join(f);
+        assert!(
+            store
+                .get_by_path(&path.to_string_lossy())
+                .unwrap()
+                .is_some(),
+            "{f}"
+        );
+    }
+}

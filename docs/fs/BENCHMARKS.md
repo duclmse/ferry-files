@@ -328,7 +328,7 @@ what changed.
    with `FindFirstFileExW` and reads `.`; `ignore` and `std::fs::read_dir`
    drop that entry. The walk alone takes 2.7 s against 5.0 s for `ignore`,
    and catch-up went from 7.7 s to 2.9 s with 9/9 checks. Unlike the
-   `ignore` walk it does not honour `.ignore` files.
+   `ignore` walk then, it does not honour `.ignore` files; no walk does now.
 2. **SQLite `*.ext` lost its early exit (fixed).** `1c734c7` wrote `*.ext`
    as `id IN (… UNION ALL …) LIMIT ?`, which builds the whole id list before
    the limit applies, so every call cost the full ~50 ms even when the
