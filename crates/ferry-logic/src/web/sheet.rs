@@ -1,7 +1,7 @@
 //! A workbook (a spreadsheet's sheets, or delimited text as one) as the page's table shows it.
 
-use crate::json::{Json, obj};
-use ferry_logic::office::{Cell, Kind, Sheet, Workbook};
+use crate::office::{Cell, Kind, Sheet, Workbook};
+use crate::web::json::{Json, obj};
 
 /// `{"sheets": [{"name", "cols", "widths", "merges": [[r0, c0, r1, c1]], "moreRows", "rows"}]}`.
 /// A row is its cells; most are plain text, so a cell is its text alone unless it's aligned
@@ -46,8 +46,8 @@ fn cell(c: &Cell) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parsed;
-    use ferry_logic::office::{Merge, More};
+    use crate::office::{Merge, More};
+    use crate::web::json::parsed;
     use serde_json::json;
 
     #[test]

@@ -18,7 +18,7 @@ pub enum Json {
 /// An object: `obj! { "key" => value, … }`, each value anything that converts into `Json`.
 macro_rules! obj {
     ($($k:literal => $v:expr),* $(,)?) => {
-        $crate::json::Json::Obj(vec![$(($k, $crate::json::Json::from($v))),*])
+        $crate::web::json::Json::Obj(vec![$(($k, $crate::web::json::Json::from($v))),*])
     };
 }
 pub(crate) use obj;

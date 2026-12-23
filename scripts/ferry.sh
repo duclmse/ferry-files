@@ -1057,8 +1057,7 @@ web_fresh() {
   local older="$page" sources
   sources=("$root"/web/src "$root"/web/scripts "$root"/web/package.json "$root"/web/vite.config.js
     "$root"/crates/ferry-logic/src "$root"/crates/ferry-logic/Cargo.toml
-    "$root"/crates/ferry-zip/src "$root"/crates/ferry-zip/Cargo.toml
-    "$root"/crates/ferry-wasm/src "$root"/crates/ferry-wasm/Cargo.toml)
+    "$root"/crates/ferry-zip/src "$root"/crates/ferry-zip/Cargo.toml)
   [ "$wasm" -ot "$older" ] && older="$wasm"
   if [ ! -f "$page" ] || [ ! -f "$wasm" ] ||
     [ -n "$(find "${sources[@]}" -type f -newer "$older" | head -1)" ]; then

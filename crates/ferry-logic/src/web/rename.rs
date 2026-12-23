@@ -1,4 +1,4 @@
-//! Rename many, for the page: the new names `ferry_logic::rename::plan` gives, so the page's
+//! Rename many, for the page: the new names `crate::rename::plan` gives, so the page's
 //! preview and the app's agree.
 //!
 //! The page sends records separated by U+001E, each a kind and its fields separated by U+001F,
@@ -13,9 +13,9 @@
 //! A folder is only a key, which the page writes the same way for an item and its folder's
 //! other names.
 
-use crate::json::{Json, obj};
-use ferry_logic::entry::Entry;
-use ferry_logic::rename::{Rule, Swap, plan};
+use crate::entry::Entry;
+use crate::rename::{Rule, Swap, plan};
+use crate::web::json::{Json, obj};
 use std::collections::{HashMap, HashSet};
 
 const PATTERN: u32 = 1;
@@ -36,7 +36,7 @@ pub fn rename_plan_json(input: &str) -> Result<Json, String> {
             "r" => {
                 rule.template = field(1).to_string();
                 rule.start = num(2);
-                rule.case = (num(3).max(0) as usize).min(ferry_logic::rename::CASES.len() - 1);
+                rule.case = (num(3).max(0) as usize).min(crate::rename::CASES.len() - 1);
             }
             "s" => {
                 let o = num(3) as u32;
@@ -75,7 +75,7 @@ pub fn rename_plan_json(input: &str) -> Result<Json, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parsed;
+    use crate::web::json::parsed;
     use serde_json::json;
 
     fn rec(fields: &[&str]) -> String {

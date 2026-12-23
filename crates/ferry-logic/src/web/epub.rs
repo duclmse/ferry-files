@@ -1,12 +1,12 @@
-//! EPUB books for the page's preview, read by `ferry_logic::books::epub` as Ferry reads them:
+//! EPUB books for the page's preview, read by `crate::books::epub` as Ferry reads them:
 //! the title, authors and chapters with the contents' labels, and a chapter's body with its
 //! pictures as data URLs. Only what's shown is read: the container, package and contents to
 //! open the book, then a chapter and its pictures at a time.
 
-use crate::json::{Json, obj};
-use crate::{File, data_url};
-use ferry_logic::books::epub::{self, Book};
-use ferry_logic::books::xml;
+use super::{File, data_url};
+use crate::books::epub::{self, Book};
+use crate::books::xml;
+use crate::web::json::{Json, obj};
 
 /// No part of a book read for the preview unpacks to more than this.
 const PART_MAX: u64 = 64 * 1024 * 1024;
@@ -95,9 +95,9 @@ fn with_pictures(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parsed;
-    use crate::{Answer, FILES, file_close, file_open, with_file};
-    use ferry_logic::books::epub::sample::sample_bytes;
+    use crate::books::epub::sample::sample_bytes;
+    use crate::web::json::parsed;
+    use crate::web::{Answer, FILES, file_close, file_open, with_file};
     use serde_json::Value;
 
     /// Runs `op` on file `n` of `data` as the page does: fetching what it needs and asking again.

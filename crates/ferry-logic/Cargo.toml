@@ -10,6 +10,9 @@ default = ["zip"]
 # Zip files (`zip`) and what reads them: EPUB books (`books::epub`, `books::rich`) and Office
 # documents (`office`).
 zip = ["dep:ferry-zip", "dep:percent-encoding"]
+# fsd's web page's WebAssembly (`web`): its exports, built for wasm32 as a cdylib by
+# `cargo rustc -p ferry-logic --lib --features web --crate-type cdylib` (web/scripts/wasm.mjs).
+web = ["zip"]
 # The sample book (`books::epub::sample`), for other crates' tests.
 test-support = ["zip"]
 
@@ -18,7 +21,7 @@ serde = { version = "1", features = ["derive"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 # In a browser (wasm32) the clock isn't there: what reads it (`Utc::now`, local time: an EPUB's
 # modified date, a renaming template's {date}) panics, so the web page doesn't call it.
-# chrono's `wasmbind` would fix that, but needs wasm-bindgen's glue, which ferry-wasm does
+# chrono's `wasmbind` would fix that, but needs wasm-bindgen's glue, which the `web` module does
 # without.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Links inside an EPUB.
@@ -27,3 +30,7 @@ percent-encoding = { version = "2", optional = true }
 similar = { version = "2", default-features = false, features = ["text"] }
 # Zip files (`zip`), without AES, which the web page has no use for.
 ferry-zip = { path = "../ferry-zip", optional = true }
+
+[dev-dependencies]
+# The `web` tests read its answers back.
+serde_json = "1"

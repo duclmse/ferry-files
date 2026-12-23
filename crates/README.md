@@ -1,6 +1,6 @@
 # Crates
 
-Each crate but ferry-wasm has a README saying what it is and how to build and
+Each crate has a README saying what it is and how to build and
 test it. `db/` holds the database drivers and their protocol, `ext/` the
 extensions.
 
@@ -8,8 +8,7 @@ extensions.
 | ---------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------- |
 | [ferry-ui](ferry-ui/README.md)                       | `Ferry`                  | The app (GPUI); a plain `cargo build` leaves it out (`-p ferry-ui`)         |
 | [ferry-core](ferry-core/README.md)                   |                          | The app's backend: devices, transfers, previews, search, scripts, databases |
-| [ferry-logic](ferry-logic/README.md)                 |                          | Logic that needs nothing of the computer, shared with fsd's web page        |
-| ferry-wasm                                           | `logic.wasm`             | ferry-logic for fsd's web page ([web/NOTES.md](../web/NOTES.md))            |
+| [ferry-logic](ferry-logic/README.md)                 | `logic.wasm` (`web`)     | Logic that needs nothing of the computer, shared with fsd's web page        |
 | [ferry-zip](ferry-zip/README.md)                     |                          | Zip files, read (locked ones too) and written, for Ferry and fsd            |
 | [ferry-request](ferry-request/README.md)             |                          | Request files (.http, Postman, Bruno, curl and the like), read and written  |
 | [ferry-ext-archive](ext/ferry-ext-archive/README.md) |                          | RAR, 7z and tar reading                                                     |
@@ -33,8 +32,7 @@ flowchart TD
   subgraph ferry [Ferry]
     ui["ferry-ui<br/>(Ferry)"]
     core[ferry-core]
-    logic[ferry-logic]
-    wasm["ferry-wasm<br/>(logic.wasm)"]
+    logic["ferry-logic<br/>(logic.wasm, feature web)"]
     request[ferry-request]
     archive[ferry-ext-archive]
   end
@@ -61,7 +59,6 @@ flowchart TD
   core --> protocol
   core --> zip
   core -. archive .-> archive
-  wasm --> logic
   logic -. "zip (on by default)" .-> zip
   archive --> zip
   postgres --> dbprotocol

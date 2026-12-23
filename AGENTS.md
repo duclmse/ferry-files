@@ -133,9 +133,10 @@ and rename rules, fsd's query syntax and its completion, EPUB books in memory,
 diffs, Office documents. ferry-core re-exports each module under its old name
 (`ferry_core::fsd_query`, `ferry_core::books::epub`) and keeps what touches
 devices (`rename::rename_all`, `diff::apply`). ferry-logic must build for
-`wasm32-unknown-unknown`, as fsd's web page runs it through `crates/ferry-wasm`
-(`web/NOTES.md`): the page's search words, name order and completion, and its
-Word, EPUB, spreadsheet and CSV previews. The page starts the module itself,
+`wasm32-unknown-unknown`, as fsd's web page runs it through its `web` feature
+(`src/web.rs`, built only for the page, `web/NOTES.md`): the page's search
+words, name order and completion, and its Word, EPUB, spreadsheet and CSV
+previews. The page starts the module itself,
 with no imports (fsd serves it as `/logic.wasm`, beside the page), so
 ferry-logic takes no crate that decodes pictures or needs JavaScript glue
 (wasm-bindgen): a picture's size comes from its header
@@ -148,7 +149,7 @@ directory itself and unpacks an entry as it's read, with flate2 for deflate and
 crc32fast for checksums alone, so nothing takes a whole zip or entry into
 memory. `Pieces` is a file of which only the ranges fetched are known, and names
 every range a read lacked, for the page to fetch together (`File::want` in
-ferry-wasm asks for the parts a reader will need before it reads them). It must
+ferry-logic's `web` asks for the parts a reader will need before it reads them). It must
 build for `wasm32-unknown-unknown` too. Files locked with ZipCrypto are read
 always, and with WinZip's AES by its `aes` feature (on in ferry-core and fsd,
 off for the page); it locks none. Its `fast` feature (on in ferry-core and fsd,

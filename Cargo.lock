@@ -3292,6 +3292,7 @@ dependencies = [
  "percent-encoding",
  "regex",
  "serde",
+ "serde_json",
  "similar",
 ]
 
@@ -3338,14 +3339,6 @@ dependencies = [
  "wuff",
  "x11rb",
  "zstd",
-]
-
-[[package]]
-name = "ferry-wasm"
-version = "0.1.0"
-dependencies = [
- "ferry-logic",
- "serde_json",
 ]
 
 [[package]]

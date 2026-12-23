@@ -25,9 +25,9 @@ kept in git: fsd's build.rs runs npm only when the file is missing, so rebuild t
 serves the page from Vite, where it talks to the address in Settings.
 
 Some of the page is Ferry's Rust: `crates/ferry-logic` (the logic the app and the page share), built
-for WebAssembly through `crates/ferry-wasm`. `npm run wasm` (Rust's `wasm32-unknown-unknown` target,
-then `wasm-opt -Oz` from the pinned `binaryen` package, a sixth smaller) writes it to `../crates/fs-daemon/web/logic.wasm`, beside the page; run it after a change to either
-crate. The file isn't kept in git: when it's missing, fsd's build.rs builds it (without wasm-opt). fsd builds it in too and serves it at `/logic.wasm` (gzipped, with an
+for WebAssembly with its `web` feature (`src/web.rs`, the module's exports). `npm run wasm` (Rust's `wasm32-unknown-unknown` target,
+then `wasm-opt -Oz` from the pinned `binaryen` package, a sixth smaller) writes it to `../crates/fs-daemon/web/logic.wasm`, beside the page; run it after a change to
+ferry-logic or ferry-zip. The file isn't kept in git: when it's missing, fsd's build.rs builds it (without wasm-opt). fsd builds it in too and serves it at `/logic.wasm` (gzipped, with an
 ETag), so a browser keeps it while only the page changes; `npm run dev` serves it the same way.
 `wasm/module.js` fetches and compiles it as the page starts (a top-level `await`, so the calls stay
 synchronous; the tests read the file instead, `module.node.js`). `wasm/logic.js` starts it on first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the

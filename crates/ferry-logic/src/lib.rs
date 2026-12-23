@@ -13,6 +13,7 @@
 //! - `similar`: pictures' perceptual hashes, and the groups of those alike.
 //! - `tar`: a tar archive's entries, read from its stream a step at a time.
 //! - `zip`: the ferry-zip crate, which reads zip files a part at a time and writes them.
+//! - `web`: fsd's web page's WebAssembly exports, feature `web` (`web/NOTES.md`).
 //!
 //! Zip files and what reads them (EPUB books, Office documents) are behind the `zip` feature, on
 //! unless turned off.
@@ -28,5 +29,8 @@ pub mod office;
 pub mod rename;
 pub mod similar;
 pub mod tar;
+// The page's exports, unsafe and `no_mangle`: never in the app's build, only the page's.
+#[cfg(feature = "web")]
+pub mod web;
 #[cfg(feature = "zip")]
 pub use ferry_zip as zip;

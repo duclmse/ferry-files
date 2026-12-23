@@ -7,7 +7,7 @@ names, read searches, rename and show documents the same way:
 - [ferry-core](../ferry-core/README.md) re-exports its modules
   (`ferry_core::find`, `ferry_core::books::epub`) and adds what touches devices,
   such as `rename::rename_all`.
-- `crates/ferry-wasm` wraps it in WebAssembly for the page
+- Its `web` feature wraps it in WebAssembly for the page
   ([web/NOTES.md](../../web/NOTES.md)).
 
 ## Where things are
@@ -23,15 +23,17 @@ names, read searches, rename and show documents the same way:
 | `office`    | Word documents (.docx), spreadsheets (.xlsx, .xlsm) and delimited text (CSV, TSV), read for the preview           |
 | `tar`       | A tar's entries, a step at a time: each step says which bytes it needs next, so file data is skipped              |
 | `zip`       | [ferry-zip](../ferry-zip/README.md), without its `aes` feature                                                    |
+| `web`       | The page's WebAssembly exports (feature `web`): text or a file's bytes in, JSON out, without wasm-bindgen          |
 
 ## Features
 
 | Feature        | Adds                                                                                                    |
 | -------------- | ------------------------------------------------------------------------------------------------------- |
 | `zip`          | `zip` and what reads zip files or their parts: `books::epub`, `books::rich` and `office`. On by default |
+| `web`          | `web`, the page's module. Built only for it, as a cdylib: `npm run wasm` in web/                        |
 | `test-support` | `books::epub::sample`, a small book for other crates' tests                                             |
 
-Both ways must build without warnings.
+Each way must build without warnings.
 
 ## Rules
 
@@ -49,5 +51,6 @@ Both ways must build without warnings.
 
 ```sh
 cargo test -p ferry-logic
+cargo test -p ferry-logic --features web                     # and the page's exports
 cargo check -p ferry-logic --target wasm32-unknown-unknown   # needs that Rust target
 ```

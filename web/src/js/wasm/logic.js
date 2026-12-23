@@ -1,4 +1,4 @@
-// ferry-logic, Ferry's Rust, in the page (crates/ferry-wasm; `npm run wasm` builds it, module.js
+// ferry-logic, Ferry's Rust, in the page (ferry-logic's `web` feature, crates/ferry-logic/src/web.rs; `npm run wasm` builds it, module.js
 // fetches it). Started on first use; it imports nothing. Text or bytes go in through memory the
 // module gives (`alloc`); the answer comes back as a byte saying what it is (J: JSON, B: bytes) and then it,
 // its place and length packed in one number, and is handed back (`dealloc`). A failure is
@@ -76,7 +76,7 @@ export function nameOrder(names) {
  * `taken` maps a folder to the other names in it. Throws when a find's pattern doesn't work.
  */
 export function renamePlan(items, rule, taken = {}) {
-  // Fields apart by U+001F, records by U+001E (crates/ferry-wasm/src/rename.rs), as no name has either.
+  // Fields apart by U+001F, records by U+001E (crates/ferry-logic/src/web/rename.rs), as no name has either.
   const rec = (...f) => f.join("\x1f") + "\x1e";
   let s = rec("r", rule.template ?? "", rule.start ?? 1, rule.case ?? 0);
   for (const w of rule.swaps ?? []) {

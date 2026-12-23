@@ -1,10 +1,10 @@
-//! A Word document as HTML for the page's preview, from what `ferry_logic::office` reads: the
+//! A Word document as HTML for the page's preview, from what `crate::office` reads: the
 //! same paragraphs, runs, lists, tables and pictures as Ferry's preview draws. Everything from
 //! the document is escaped, links go only to web and mail addresses, and pictures are data URLs,
 //! so the HTML can go into the page as it is.
 
-use crate::{data_url, esc};
-use ferry_logic::office::{Align, Block, Doc, Line, Para, Run, Table};
+use super::{data_url, esc};
+use crate::office::{Align, Block, Doc, Line, Para, Run, Table};
 use std::fmt::Write;
 
 /// The document's body as HTML, on a page of its own size of text (`base`, in points).
@@ -207,7 +207,7 @@ fn num(v: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferry_logic::office::{ListMark, Pic, Picture};
+    use crate::office::{ListMark, Pic, Picture};
 
     #[test]
     fn escapes_text_and_keeps_only_web_links() {

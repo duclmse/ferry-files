@@ -1,4 +1,6 @@
-//! ferry-logic for fsd's web page (`web/`, `npm run wasm` builds it). Without wasm-bindgen, so
+//! This crate for fsd's web page (`web/`, `npm run wasm` builds it), feature `web`: the module's
+//! exports, built as a cdylib for wasm32 alone (`cargo rustc --crate-type cdylib`), as the app
+//! builds this crate without them and would only be slowed by a cdylib. Without wasm-bindgen, so
 //! building needs only Rust's wasm32 target and the module imports nothing: text or bytes go in
 //! at memory the page got from `alloc`, and the answer comes back as one byte saying what it is
 //! (`J` JSON, `B` bytes) and then it, its place and length packed in one number (place in the
@@ -17,8 +19,8 @@ mod json;
 mod rename;
 mod sheet;
 
-use ferry_logic::find::FindOpts;
-use ferry_logic::zip::{Pieces, Shared, Zip};
+use crate::find::FindOpts;
+use crate::zip::{Pieces, Shared, Zip};
 use json::{Json, obj};
 use std::cell::RefCell;
 
@@ -132,7 +134,7 @@ pub(crate) fn data_url(media: &str, bytes: &[u8]) -> String {
 
 /// The answer to `complete`: what the last word can become, or null.
 pub fn complete_json(text: &str) -> Json {
-    match ferry_logic::fsd_query::complete(text) {
+    match crate::fsd_query::complete(text) {
         None => Json::Null,
         Some(c) => obj! {
             "start" => text[..c.start].encode_utf16().count(),
@@ -141,7 +143,7 @@ pub fn complete_json(text: &str) -> Json {
     }
 }
 
-/// What the last word of the search being typed can become (`ferry_logic::fsd_query::complete`):
+/// What the last word of the search being typed can become (`crate::fsd_query::complete`):
 /// `{"start", "hints": [{"word", "about"}]}`, `start` counted in UTF-16 units as JavaScript's
 /// strings are, or null.
 ///
@@ -165,10 +167,10 @@ pub fn fsd_query_json(text: &str, flags: u32) -> Json {
         word: flags & WORD != 0,
         regex: flags & REGEX != 0,
     };
-    ferry_logic::fsd_query::fsd_query(text, o).into()
+    crate::fsd_query::fsd_query(text, o).into()
 }
 
-/// What fsd is asked for the words of a search (`ferry_logic::fsd_query::fsd_query`), the find
+/// What fsd is asked for the words of a search (`crate::fsd_query::fsd_query`), the find
 /// options in `flags` (1 match case, 2 whole words, 4 regular expressions): the query as a
 /// JSON string.
 ///
@@ -185,11 +187,11 @@ pub unsafe extern "C" fn fsd_query(flags: u32, p: *mut u8, len: usize) -> u64 {
 pub fn name_order_json(names: &str) -> Json {
     let names: Vec<&str> = names.split('\0').collect();
     let mut order: Vec<usize> = (0..names.len()).collect();
-    order.sort_by(|&a, &b| ferry_logic::entry::name_order(names[a], names[b]));
+    order.sort_by(|&a, &b| crate::entry::name_order(names[a], names[b]));
     order.into()
 }
 
-/// Names, separated by NUL, in Ferry's order (`ferry_logic::entry::name_order`: ignoring case,
+/// Names, separated by NUL, in Ferry's order (`crate::entry::name_order`: ignoring case,
 /// numbers by value), as the places in the list.
 ///
 /// # Safety
@@ -217,7 +219,7 @@ pub unsafe extern "C" fn rename_plan(p: *mut u8, len: usize) -> u64 {
 pub struct File {
     pieces: Shared,
     zip: Option<Zip<Shared>>,
-    book: Option<ferry_logic::books::epub::Book>,
+    book: Option<crate::books::epub::Book>,
 }
 
 /// Open things by number: a place is used again once closed.
@@ -240,7 +242,7 @@ impl<T> Slots<T> {
 
 thread_local! {
     static FILES: RefCell<Slots<File>> = const { RefCell::new(Slots(Vec::new())) };
-    static TARS: RefCell<Slots<ferry_logic::tar::Scan>> = const { RefCell::new(Slots(Vec::new())) };
+    static TARS: RefCell<Slots<crate::tar::Scan>> = const { RefCell::new(Slots(Vec::new())) };
 }
 
 /// Ranges this close together are fetched as one.
@@ -403,7 +405,7 @@ pub unsafe extern "C" fn zip_unpack(
     let data = unsafe { take_bytes(p, len) };
     let method = u16::try_from(method).unwrap_or(u16::MAX);
     answer(
-        ferry_logic::zip::unpack(method, size as u64, crc, data)
+        crate::zip::unpack(method, size as u64, crc, data)
             .map(Answer::Bytes)
             .map_err(|e| format!("It can't be unpacked: {e}.")),
     )
@@ -423,7 +425,7 @@ pub unsafe extern "C" fn delimited(tsv: u32, p: *mut u8, len: usize) -> u64 {
         2 => "psv",
         _ => "csv",
     };
-    let wb = ferry_logic::office::read_delimited(&bytes, ext, "");
+    let wb = crate::office::read_delimited(&bytes, ext, "");
     give(sheet::json(&wb).into())
 }
 
@@ -442,7 +444,7 @@ pub extern "C" fn docx(n: usize) -> u64 {
             ) || name.starts_with("word/theme/")
         })?;
         let len = f.pieces.0.borrow().len();
-        let doc = ferry_logic::office::read_doc_from(f.pieces.clone(), len)?;
+        let doc = crate::office::read_doc_from(f.pieces.clone(), len)?;
         Ok(obj! { "html" => docx::html(&doc) }.into())
     }))
 }
@@ -462,7 +464,7 @@ pub extern "C" fn xlsx(n: usize) -> u64 {
             ) || name.starts_with("xl/worksheets/") && !name.contains("/_rels/")
         })?;
         let len = f.pieces.0.borrow().len();
-        let wb = ferry_logic::office::read_sheet_from(f.pieces.clone(), len)?;
+        let wb = crate::office::read_sheet_from(f.pieces.clone(), len)?;
         Ok(sheet::json(&wb).into())
     }))
 }
@@ -490,7 +492,7 @@ pub unsafe extern "C" fn epub_chapter(n: usize, p: *mut u8, len: usize) -> u64 {
 /// 512 bytes, nothing skipped.
 #[unsafe(no_mangle)]
 pub extern "C" fn tar_open() -> usize {
-    TARS.with_borrow_mut(|t| t.add(ferry_logic::tar::Scan::new()))
+    TARS.with_borrow_mut(|t| t.add(crate::tar::Scan::new()))
 }
 
 /// Hands scan `n` the bytes it asked for (fewer, or none, where the stream ended):
@@ -529,7 +531,7 @@ pub extern "C" fn tar_close(n: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parsed;
+    use crate::web::json::parsed;
     use serde_json::{Value, json};
 
     #[test]

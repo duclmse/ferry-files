@@ -101,7 +101,7 @@ fn build_page(web: &std::path::Path, file: &std::path::Path) -> Result<(), Strin
     }
 }
 
-/// The web page's WebAssembly (ferry-logic through ferry-wasm), which `rest.rs` builds in from
+/// The web page's WebAssembly (ferry-logic's `web` feature), which `rest.rs` builds in from
 /// `FSD_WASM`. It isn't kept in git: `npm run wasm` in web/ writes `web/logic.wasm` (shrunk by
 /// wasm-opt), and when it's missing, as in a fresh clone, it's built here (without wasm-opt, in
 /// target/fsd-wasm, so as not to wait on this build's own lock) and written there for next time.
@@ -132,10 +132,16 @@ fn build_wasm(here: &std::path::Path, file: &std::path::Path) -> Result<(), Stri
     let dir = root.join("target").join("fsd-wasm");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = std::process::Command::new(cargo);
+    // A cdylib for this build alone: ferry-logic is a plain library everywhere else.
     cmd.args([
-        "build",
+        "rustc",
         "-p",
-        "ferry-wasm",
+        "ferry-logic",
+        "--lib",
+        "--features",
+        "web",
+        "--crate-type",
+        "cdylib",
         "--profile",
         "web",
         "--target",
@@ -154,9 +160,9 @@ fn build_wasm(here: &std::path::Path, file: &std::path::Path) -> Result<(), Stri
     }
     let ok = cmd.status().map_err(|e| e.to_string())?.success();
     if !ok {
-        return Err("building ferry-wasm failed".into());
+        return Err("building ferry-logic's web module failed".into());
     }
-    let built = dir.join(target).join("web").join("ferry_wasm.wasm");
+    let built = dir.join(target).join("web").join("ferry_logic.wasm");
     std::fs::copy(&built, file).map_err(|e| e.to_string())?;
     Ok(())
 }
