@@ -91,8 +91,8 @@ pub fn show_properties(
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
         use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::{SHObjectProperties, SHOP_FILEPATH};
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let (tx, rx) = std::sync::mpsc::channel();
         // On the main thread, which has the window's message loop and COM apartment; the sheet
@@ -167,7 +167,7 @@ pub fn set_wallpaper(path: &Path) -> Result<(), String> {
     {
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
+            SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
         };
         let mut wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: `wide` is a NUL-terminated path that lives until the call returns.
@@ -205,7 +205,7 @@ pub fn set_wallpaper(path: &Path) -> Result<(), String> {
 /// too, which dbus-send would take as a list).
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(super) fn file_uri(path: &Path) -> String {
-    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
     const KEEP: &AsciiSet = &NON_ALPHANUMERIC
         .remove(b'/')
         .remove(b'-')

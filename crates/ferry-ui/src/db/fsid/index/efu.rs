@@ -2,7 +2,7 @@
 //! reads the CSV, and names, extensions and hidden files go by fsd's rules for the lists it
 //! indexes (`fs-daemon/src/indexer/file_lists.rs`), so both kinds of file answer a query alike.
 
-use super::{Build, Entry, Index, DIR, HIDDEN, LINK, NO_PARENT, START, UNKNOWN_SIZE};
+use super::{Build, DIR, Entry, HIDDEN, Index, LINK, NO_PARENT, START, UNKNOWN_SIZE};
 use fs_protocol::{attrib, efu};
 use std::collections::HashMap;
 
@@ -124,7 +124,7 @@ fn trimmed(path: &str) -> &str {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::db::fsid::index::{tests::open, Reader};
+    use crate::db::fsid::index::{Reader, tests::open};
 
     // As Everything writes it.
     const LIST: &str = "\u{feff}Filename,Size,Date Modified,Date Created,Attributes\r\n\

@@ -26,7 +26,7 @@ use crate::http_request::{
     Body, FormField, FormFieldValue, Headers, HttpRequest, MultipartPart, PartContent,
     RequestEntry, RequestLine, Script, Url, UrlSegment,
 };
-use crate::metadata::{parse_line_text, Metadata};
+use crate::metadata::{Metadata, parse_line_text};
 
 /// A syntax error in a `.http` file.
 #[derive(Debug, Clone, PartialEq, Eq)]

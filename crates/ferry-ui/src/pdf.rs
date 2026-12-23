@@ -16,7 +16,7 @@ use crate::widgets::{icon_button, toggle_button};
 use ferry_core::books::epub::{Query, Snippet};
 use ferry_core::device::Device;
 use ferry_core::preview::{pdf, pdfium};
-use gpui::{actions, EventEmitter, FocusHandle, Focusable, MouseButton, Point};
+use gpui::{EventEmitter, FocusHandle, Focusable, MouseButton, Point, actions};
 
 actions!(
     pdf,
@@ -82,9 +82,9 @@ struct Spot {
     y: f32,
 }
 use gpui::{
-    anchored, canvas, deferred, div, img, list, prelude::*, px, uniform_list, Bounds, Context,
-    Entity, ListAlignment, ListOffset, ListState, ObjectFit, Pixels, RenderImage, SharedString,
-    Subscription, Window,
+    Bounds, Context, Entity, ListAlignment, ListOffset, ListState, ObjectFit, Pixels, RenderImage,
+    SharedString, Subscription, Window, anchored, canvas, deferred, div, img, list, prelude::*, px,
+    uniform_list,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};

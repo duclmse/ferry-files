@@ -11,8 +11,8 @@ use ferry_db_protocol::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 fn main() {
     if std::env::args().nth(1).as_deref() != Some("serve") {

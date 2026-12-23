@@ -15,10 +15,11 @@ pub(super) fn text(dev: &Device, e: Entry, colour: bool, anyway: bool) -> Shown 
     let more = bytes.len() as u64 > PIECE;
     bytes.truncate(PIECE as usize);
     // Not text (only a character cut at the end of the piece is let through).
-    if let Err(err) = std::str::from_utf8(&bytes) {
-        if !anyway && (err.error_len().is_some() || !more) {
-            return Shown::About(e);
-        }
+    if let Err(err) = std::str::from_utf8(&bytes)
+        && !anyway
+        && (err.error_len().is_some() || !more)
+    {
+        return Shown::About(e);
     }
     let (text, next) = piece(bytes, 0, more);
     Shown::Text {
@@ -48,19 +49,17 @@ pub(crate) struct ColourJob {
 /// Gives how many lines were there before, less the one joined.
 pub(crate) fn add_piece(lines: &mut Vec<Line>, piece: Vec<Line>, open: bool) -> usize {
     let mut piece = piece.into_iter();
-    if open {
-        if let (Some(last), Some((text, spans))) = (lines.last_mut(), piece.next()) {
-            let at = last.0.len();
-            last.0 = format!("{}{text}", last.0).into();
-            last.1.extend(
-                spans
-                    .into_iter()
-                    .map(|(r, k)| (r.start + at..r.end + at, k)),
-            );
-            let kept = lines.len() - 1;
-            lines.extend(piece);
-            return kept;
-        }
+    if open && let (Some(last), Some((text, spans))) = (lines.last_mut(), piece.next()) {
+        let at = last.0.len();
+        last.0 = format!("{}{text}", last.0).into();
+        last.1.extend(
+            spans
+                .into_iter()
+                .map(|(r, k)| (r.start + at..r.end + at, k)),
+        );
+        let kept = lines.len() - 1;
+        lines.extend(piece);
+        return kept;
     }
     let kept = lines.len();
     lines.extend(piece);
@@ -285,17 +284,16 @@ impl Preview {
         if let Shown::Text {
             uncoloured, next, ..
         } = &mut self.shown
+            && let Some(text) = uncoloured.take()
         {
-            if let Some(text) = uncoloured.take() {
-                self.colour_jobs.push_back(ColourJob {
-                    start: 0,
-                    next: *next,
-                    text,
-                    line: 0,
-                    offset: 0,
-                });
-                self.colour_next(cx);
-            }
+            self.colour_jobs.push_back(ColourJob {
+                start: 0,
+                next: *next,
+                text,
+                line: 0,
+                offset: 0,
+            });
+            self.colour_next(cx);
         }
     }
 
@@ -427,11 +425,11 @@ impl Preview {
             return;
         };
         let head = (i, hit(layout, ev.position).min(text.len()));
-        if let Some(s) = self.sel.as_mut() {
-            if s.head != head {
-                s.head = head;
-                cx.notify();
-            }
+        if let Some(s) = self.sel.as_mut()
+            && s.head != head
+        {
+            s.head = head;
+            cx.notify();
         }
     }
 

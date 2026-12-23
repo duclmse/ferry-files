@@ -89,11 +89,11 @@ fn which(name: &str) -> Option<Which> {
     let file = file.to_ascii_lowercase();
     match file.as_str() {
         "cargo.lock" | "poetry.lock" | "uv.lock" | "pdm.lock" | "pipfile" => {
-            return Some(Which::Toml)
+            return Some(Which::Toml);
         }
         "composer.lock" | "pipfile.lock" | "flake.lock" | "deno.lock" | "bun.lock"
         | "package.resolved" | ".babelrc" | ".eslintrc" | ".jshintrc" | ".swcrc" => {
-            return Some(Which::Json)
+            return Some(Which::Json);
         }
         _ => {}
     }

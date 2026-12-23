@@ -3,8 +3,8 @@ use std::sync::atomic::Ordering;
 
 use crate::api::archive::ArchiveRegistry;
 use crate::error::Result;
-use crate::indexer::archive::{archive_entry_to_record, ArchiveCrawler};
-use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use crate::indexer::archive::{ArchiveCrawler, archive_entry_to_record};
+use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 use super::dzx_sidecars::build_dzx_sidecars;
 use super::metrics::IndexMetrics;
@@ -83,16 +83,16 @@ pub(super) fn crawl_archive_sync(
             if let Some(reg) = sidecars.registry {
                 reg.register(archive_path.to_path_buf());
             }
-            if let Some((dzx_dir, min_entry_bytes, max_concurrent_builds)) = sidecars.dzx {
-                if min_entry_bytes > 0 {
-                    build_dzx_sidecars(
-                        archive_path,
-                        &idx_path,
-                        dzx_dir,
-                        min_entry_bytes,
-                        max_concurrent_builds,
-                    );
-                }
+            if let Some((dzx_dir, min_entry_bytes, max_concurrent_builds)) = sidecars.dzx
+                && min_entry_bytes > 0
+            {
+                build_dzx_sidecars(
+                    archive_path,
+                    &idx_path,
+                    dzx_dir,
+                    min_entry_bytes,
+                    max_concurrent_builds,
+                );
             }
         }
     }

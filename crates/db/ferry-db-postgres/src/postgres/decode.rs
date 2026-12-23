@@ -303,11 +303,7 @@ pub(super) fn date(days: i32) -> String {
         i32::MIN => "-infinity".into(),
         d => {
             let (s, bc) = ymd(d as i64);
-            if bc {
-                format!("{s} BC")
-            } else {
-                s
-            }
+            if bc { format!("{s} BC") } else { s }
         }
     }
 }

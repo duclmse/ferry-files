@@ -2,7 +2,7 @@
 //! down (or dragged to its place), and whether the sidebar follows the active pane's folder.
 
 use super::*;
-use crate::app::{section_order, SECTIONS};
+use crate::app::{SECTIONS, section_order};
 
 /// A sidebar section being dragged to another place in the order: its key, and its name, shown
 /// under the pointer.

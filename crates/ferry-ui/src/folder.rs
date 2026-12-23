@@ -2,7 +2,7 @@
 //! each file. Nothing here touches GPUI, so it's tested on its own.
 
 pub use ferry_core::device::Entry;
-use ferry_core::device::{natural_lower, Device};
+use ferry_core::device::{Device, natural_lower};
 use std::cmp::Ordering;
 
 /// What a folder's files are sorted by.
@@ -166,11 +166,7 @@ fn compare_keyed(a: (&SortKeyed, &Entry), b: (&SortKeyed, &Entry), sort: Sort) -
         }
         .then_with(|| natural_lower(&a.0.lower, &b.0.lower))
         .then_with(|| a.1.name.cmp(&b.1.name));
-        if sort.down {
-            by.reverse()
-        } else {
-            by
-        }
+        if sort.down { by.reverse() } else { by }
     })
 }
 

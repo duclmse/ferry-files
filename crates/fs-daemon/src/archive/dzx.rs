@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use bytes::{Bytes, BytesMut};
 
-use crate::archive::{parse_local_header_offset, ByteSource, EntryMeta};
+use crate::archive::{ByteSource, EntryMeta, parse_local_header_offset};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -50,7 +50,7 @@ mod reader;
 mod tests;
 
 pub use builder::DzxBuilder;
-pub use reader::{read_range, DzxBlockData, DzxIndex};
+pub use reader::{DzxBlockData, DzxIndex, read_range};
 
 // ---------------------------------------------------------------------------
 // Path convention

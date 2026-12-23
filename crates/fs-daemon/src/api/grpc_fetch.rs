@@ -14,9 +14,9 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use sha2::Digest as _;
 use tonic::{Request, Response, Status};
 
+use super::grpc::FileSearchService;
 use super::grpc::proto::file_search_client::FileSearchClient;
 use super::grpc::proto::{FetchRequest, FileInfo, ReadFileRequest};
-use super::grpc::FileSearchService;
 use super::grpc_files::write_into;
 
 type Result<T> = std::result::Result<T, Status>;
@@ -80,7 +80,7 @@ async fn connect(req: &FetchRequest) -> Result<FileSearchClient<tonic::transport
         _ => {
             return Err(Status::invalid_argument(
                 "the other server's address starts with neither https:// nor http://",
-            ))
+            ));
         }
     };
     let host = uri

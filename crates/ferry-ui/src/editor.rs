@@ -11,10 +11,10 @@ use crate::widgets::icon_button;
 use ferry_core::find::FindOpts;
 use ferry_core::preview::highlight;
 use gpui::{
-    actions, canvas, div, prelude::*, px, App, Bounds, ClipboardItem, Context, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollStrategy, StyledText, Subscription, UTF16Selection,
-    UniformListScrollHandle, Window,
+    App, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollStrategy,
+    StyledText, Subscription, UTF16Selection, UniformListScrollHandle, Window, actions, canvas,
+    div, prelude::*, px,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -31,9 +31,9 @@ mod text;
 mod whole;
 mod wrap;
 
-use self::history::{bytes_of, History};
+use self::history::{History, bytes_of};
 use self::text::{
-    byte_at_column, column, piece_end, selection_counts, shown, visible, without_bom, Eol, PIECE,
+    Eol, PIECE, byte_at_column, column, piece_end, selection_counts, shown, visible, without_bom,
 };
 pub use self::text::{language, to_lf};
 
@@ -561,10 +561,10 @@ impl Editor {
         let Some((a, b)) = self.selection() else {
             return (0, 0);
         };
-        if let Some((pa, pb, e, n)) = self.picked.get() {
-            if (pa, pb, e) == (a, b, self.edits) {
-                return n;
-            }
+        if let Some((pa, pb, e, n)) = self.picked.get()
+            && (pa, pb, e) == (a, b, self.edits)
+        {
+            return n;
         }
         let n = selection_counts(&self.lines, a, b);
         self.picked.set(Some((a, b, self.edits, n)));

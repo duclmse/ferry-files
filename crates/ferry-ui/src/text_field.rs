@@ -6,11 +6,11 @@
 use crate::icons::Icon;
 use crate::theme::theme;
 use gpui::{
-    actions, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, ContentMask,
-    Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, Window,
+    App, Bounds, ClipboardItem, ContentMask, Context, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
+    fill, point, prelude::*, px, size,
 };
 use std::ops::Range;
 
@@ -1150,10 +1150,10 @@ impl Element for Line {
                 window,
                 cx,
             );
-            if focus.is_focused(window) {
-                if let Some(c) = caret {
-                    window.paint_quad(c);
-                }
+            if focus.is_focused(window)
+                && let Some(c) = caret
+            {
+                window.paint_quad(c);
             }
         });
         self.field.update(cx, |f, _| {

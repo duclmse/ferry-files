@@ -131,7 +131,7 @@ impl Pretend {
                     Some(false) if dir => {
                         return Err(format!(
                             "A file is already at {b}, where the folder would go."
-                        ))
+                        ));
                     }
                     Some(_) if !dir => return Err(format!("{b} is already there. Not replaced.")),
                     _ => {}

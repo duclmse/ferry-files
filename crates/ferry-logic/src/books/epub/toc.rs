@@ -403,16 +403,15 @@ impl List {
         );
         if self.ncx {
             let depth = self.nodes.iter().map(|n| n.depth).max().unwrap_or(1);
-            if let Ok(toks) = xml::tokenize(&text) {
-                if let Some((_, at)) = toks
+            if let Ok(toks) = xml::tokenize(&text)
+                && let Some((_, at)) = toks
                     .iter()
                     .find(|t| {
                         t.is_start() && t.local() == "meta" && t.attr("name") == Some("dtb:depth")
                     })
                     .and_then(|t| t.attr_at("content"))
-                {
-                    text = xml::splice(&text, vec![(at.0, at.1, depth.to_string())]);
-                }
+            {
+                text = xml::splice(&text, vec![(at.0, at.1, depth.to_string())]);
             }
         }
         xml::check(&text).map_err(|e| {
@@ -465,14 +464,12 @@ impl Book {
             .items
             .iter()
             .find(|i| i.props.split_whitespace().any(|x| x == "nav"))
-        {
-            if let Some(l) = self
+            && let Some(l) = self
                 .text(&nav.path)
                 .ok()
                 .and_then(|t| List::nav(&nav.path, t))
-            {
-                lists.push(l);
-            }
+        {
+            lists.push(l);
         }
         let ncx = p
             .toc_id
@@ -483,14 +480,13 @@ impl Book {
                     .iter()
                     .find(|i| i.media == "application/x-dtbncx+xml")
             });
-        if let Some(ncx) = ncx {
-            if let Some(l) = self
+        if let Some(ncx) = ncx
+            && let Some(l) = self
                 .text(&ncx.path)
                 .ok()
                 .and_then(|t| List::ncx(&ncx.path, t))
-            {
-                lists.push(l);
-            }
+        {
+            lists.push(l);
         }
         lists.extend(self.own_page(&p)?);
         Ok(lists)
@@ -676,15 +672,14 @@ impl Book {
         })?;
         let toks = xml::tokenize(&text)?;
         let bl = blocks(&text, &toks, path)?;
-        if let Some(names) = names {
-            if names.len() != bl.len()
+        if let Some(names) = names
+            && (names.len() != bl.len()
                 || names
                     .iter()
                     .zip(&bl)
-                    .any(|(n, b)| !n.eq_ignore_ascii_case(&b.2))
-            {
-                return Err("The visual view doesn't match this chapter's XHTML here. Add the entry from the Source view.".into());
-            }
+                    .any(|(n, b)| !n.eq_ignore_ascii_case(&b.2)))
+        {
+            return Err("The visual view doesn't match this chapter's XHTML here. Add the entry from the Source view.".into());
         }
         let k = cut_block(&text, &bl, cut).min(bl.len().saturating_sub(1));
         let start = bl.get(k).map(|b| b.0);
@@ -1142,7 +1137,7 @@ impl Book {
                     "The book's contents file, {}, has no list that can be read, \
                      so nothing was added.",
                     file_name(&i.path)
-                ))
+                ));
             }
             Some(i) if !i.path.is_empty() => i.path.clone(),
             _ => {

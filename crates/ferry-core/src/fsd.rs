@@ -9,8 +9,8 @@ use crate::device::Entry;
 use crate::platform::app_path;
 use fs_protocol::ipc_client::{IpcClient, IpcClientError};
 use fs_protocol::ipc_protocol::{
-    ConfigChange, DecodeError, IpcRequest as Request, IpcResponse as Response, Notice, NoticeKind,
-    SearchHitDto as SearchHit, NOTICE_FOLDERS, PROTOCOL_VERSION,
+    ConfigChange, DecodeError, IpcRequest as Request, IpcResponse as Response, NOTICE_FOLDERS,
+    Notice, NoticeKind, PROTOCOL_VERSION, SearchHitDto as SearchHit,
 };
 use std::path::Path;
 use std::time::Duration;
@@ -125,7 +125,9 @@ fn gather(dirs: &mut Option<Vec<String>>, n: Notice) {
 /// `plain_query_error` looks for.
 fn said(e: IpcClientError) -> String {
     match e {
-        IpcClientError::DaemonError { code, message } => format!("Ferry Service: {message} ({code})"),
+        IpcClientError::DaemonError { code, message } => {
+            format!("Ferry Service: {message} ({code})")
+        }
         IpcClientError::Decode(DecodeError::VersionMismatch(v)) => format!(
             "Ferry Service speaks protocol version {v} and Ferry Files version {PROTOCOL_VERSION}; update the older one"
         ),
@@ -133,7 +135,9 @@ fn said(e: IpcClientError) -> String {
             "Something else answered on Ferry Service's socket.".into()
         }
         IpcClientError::Decode(e) => format!("couldn't read Ferry Service's answer: {e}"),
-        IpcClientError::FrameTooLarge(n) => format!("Ferry Service's answer is too big ({n} bytes)"),
+        IpcClientError::FrameTooLarge(n) => {
+            format!("Ferry Service's answer is too big ({n} bytes)")
+        }
         e => format!("talking to Ferry Service: {e}"),
     }
 }
@@ -169,7 +173,7 @@ async fn find_in(text: &str, offset: u32, max: u32) -> Result<Found, String> {
     })?;
     match fsd.request(Request::Roots).await? {
         Response::Roots(r) if !r.crawled => {
-            return Err("Ferry Service is still indexing. Try again in a while.".into())
+            return Err("Ferry Service is still indexing. Try again in a while.".into());
         }
         Response::Roots(_) => {}
         _ => return Err("Ferry Service answered something else.".into()),
@@ -1384,7 +1388,9 @@ mod tests {
             ),
         )
         .unwrap();
-        std::env::set_var("FERRY_FSD_IPC", &ipc);
+        // SAFETY: this test runs alone (it is ignored, and named to run), and nothing of its own
+        // reads the environment yet.
+        unsafe { std::env::set_var("FERRY_FSD_IPC", &ipc) };
 
         /// Stops fsd however the test ends: cleanly first, as it saves its index.
         struct Running(std::process::Child, std::path::PathBuf, std::path::PathBuf);

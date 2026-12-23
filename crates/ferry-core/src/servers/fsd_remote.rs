@@ -11,10 +11,10 @@
 //! Paths are the app's: "/home/me" from a Mac or Linux, "/C:/Users/me" from Windows, whose
 //! drives are in "/".
 
-use crate::device::{basename, dirname, err, Result, Transport};
+use crate::device::{Result, Transport, basename, dirname, err};
 use crate::servers::web;
 use crate::*;
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -53,11 +53,7 @@ pub(super) fn native(path: &str) -> String {
     if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/')
     {
         let w = p.replace('/', "\\");
-        if w.len() == 2 {
-            format!("{w}\\")
-        } else {
-            w
-        }
+        if w.len() == 2 { format!("{w}\\") } else { w }
     } else {
         path.to_string()
     }
@@ -663,7 +659,9 @@ pub(super) fn under(dir: &str) -> String {
 }
 
 fn read_only<T>() -> Result<T> {
-    err("Files on a computer reached through Ferry can only be read. Copy them to this computer to change them.")
+    err(
+        "Files on a computer reached through Ferry can only be read. Copy them to this computer to change them.",
+    )
 }
 
 /// The login for `user`'s password, or a token, kept as `secret`.
@@ -675,7 +673,7 @@ pub(super) fn login(
     Ok(match (user, kept) {
         (Some(user), Some(password)) => Login::Account(user, password),
         (Some(_), None) => {
-            return Err("No password is saved for it. Type it in Settings > Connections.".into())
+            return Err("No password is saved for it. Type it in Settings > Connections.".into());
         }
         (None, Some(token)) => Login::Token(token),
         (None, None) => Login::None,

@@ -184,11 +184,11 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let [e] = self.chosen().as_slice() {
-            if !e.dir {
-                let e = e.clone();
-                self.play(e, true, cx);
-            }
+        if let [e] = self.chosen().as_slice()
+            && !e.dir
+        {
+            let e = e.clone();
+            self.play(e, true, cx);
         }
     }
 
@@ -392,11 +392,7 @@ impl Pane {
                 None => 0,
             };
         }
-        if down {
-            self.line()
-        } else {
-            -self.line()
-        }
+        if down { self.line() } else { -self.line() }
     }
 
     /// ↑ and ↓: an item, or in thumbnails a row of them.

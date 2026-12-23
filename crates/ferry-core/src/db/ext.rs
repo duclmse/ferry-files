@@ -6,9 +6,9 @@
 
 use super::{Applied, Backup, Driver, DriverInfo, Edit, Full, Node, Opened, Opts, Page, Query};
 use super::{Result, Session, Structure, TableRef};
+use ferry_db_protocol::Client;
 use ferry_db_protocol::export::Format;
 use ferry_db_protocol::wire::Request;
-use ferry_db_protocol::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -211,10 +211,10 @@ static INFO: Mutex<Option<HashMap<String, (Stamp, DriverInfo)>>> = Mutex::new(No
 /// by its file's, so it can't pass for another driver, and a field kind Ferry doesn't know
 /// becomes text.
 fn info(name: &str, path: &Path, stamp: Stamp) -> Result<DriverInfo> {
-    if let Some((s, i)) = lock(&INFO).get_or_insert_default().get(name) {
-        if *s == stamp {
-            return Ok(i.clone());
-        }
+    if let Some((s, i)) = lock(&INFO).get_or_insert_default().get(name)
+        && *s == stamp
+    {
+        return Ok(i.clone());
     }
     let mut info = start(name, path)?.info().clone();
     info.name = name.to_string();

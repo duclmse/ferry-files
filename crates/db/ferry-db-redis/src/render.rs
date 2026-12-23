@@ -1,7 +1,7 @@
 //! Redis replies as the grid shows them.
 
 use ferry_db_protocol::export::Val;
-use ferry_db_protocol::{sniff, Cell, Full, CUT};
+use ferry_db_protocol::{CUT, Cell, Full, sniff};
 use redis::Value;
 
 /// A value, turned into what the grid shows.

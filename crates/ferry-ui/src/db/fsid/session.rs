@@ -2,7 +2,7 @@
 //! statement, all reading the one index.
 
 use crate::db::fsid::index::Index;
-use crate::db::fsid::table::{self, connect, Source, Table};
+use crate::db::fsid::table::{self, Source, Table, connect};
 use ferry_core::db::export::{Dialect, Format, Val, Writer};
 use ferry_core::db::{
     Applied, Cell, Column, ColumnInfo, Edit, Full, Node, Opened, Page, Query, Result, Session,
@@ -13,7 +13,7 @@ use rusqlite::{Connection, ErrorCode, InterruptHandle};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Instant;
 
 const SCHEMA: &str = "main";
@@ -39,7 +39,7 @@ fn plain(e: rusqlite::Error, sql: &str) -> String {
     match e.sqlite_error_code() {
         Some(ErrorCode::OperationInterrupted) => return "Stopped.".into(),
         Some(ErrorCode::AuthorizationForStatementDenied) => {
-            return "This can only be read: use SELECT.".into()
+            return "This can only be read: use SELECT.".into();
         }
         _ => {}
     }

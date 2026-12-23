@@ -2,7 +2,7 @@
 //! hash (`api.http_password_hash`), as `/fs/read` can serve that file to whoever reaches the API.
 //! Ferry makes the hash and fsd checks a password against it, so both use this one.
 
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, SaltString};
+use argon2::password_hash::{PasswordHash, PasswordHasher, SaltString, rand_core::OsRng};
 use argon2::{Argon2, PasswordVerifier};
 
 /// The hash to keep for `password`, with a salt of its own (a PHC string, `$argon2id$…`).

@@ -17,19 +17,19 @@ use std::sync::Arc;
 
 #[cfg(feature = "http")]
 use axum::{
+    Json,
     extract::{ConnectInfo, Request, State},
     http::{
-        header::{AUTHORIZATION, WWW_AUTHENTICATE},
         HeaderMap, HeaderValue, Method, StatusCode,
+        header::{AUTHORIZATION, WWW_AUTHENTICATE},
     },
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 #[cfg(feature = "grpc")]
 use tokio::sync::RwLock;
 
-use crate::api::os_login::{Login, LoginError, Settings, LOGINS};
+use crate::api::os_login::{LOGINS, Login, LoginError, Settings};
 use crate::api::privacy::Hidden;
 #[cfg(feature = "http")]
 use crate::api::rest::{AppState, ErrorResponse};

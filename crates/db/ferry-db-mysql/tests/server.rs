@@ -130,9 +130,11 @@ fn the_driver_browses_and_changes_a_database() {
     assert_eq!(parts[0].name, "id");
     // MySQL 8 writes "int", MariaDB "int(11)".
     assert!(parts[0].detail.starts_with("int") && parts[0].detail.ends_with(" · key"));
-    assert!(parts
-        .iter()
-        .any(|n| n.kind == "index" && n.name == "t_name"));
+    assert!(
+        parts
+            .iter()
+            .any(|n| n.kind == "index" && n.name == "t_name")
+    );
 
     let t = TableRef {
         schema: db.name.clone(),

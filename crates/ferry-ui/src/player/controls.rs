@@ -2,7 +2,7 @@
 //! volume, subtitles, turning, pop-out and full screen. They run along the picture's bottom, or
 //! (Settings > Media) along the edge a turned video's bottom has gone to.
 
-use super::shape::{self, clock, Edge};
+use super::shape::{self, Edge, clock};
 use super::*;
 use crate::theme::Theme;
 use gpui::MouseMoveEvent;

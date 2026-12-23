@@ -7,7 +7,7 @@
 //! On macOS and Linux the connection is shared (ControlMaster), so the terminal's commands don't
 //! log in again.
 
-use crate::device::{basename, dirname, err, join, Result, Transport};
+use crate::device::{Result, Transport, basename, dirname, err, join};
 use crate::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -193,13 +193,19 @@ pub fn ssh_failed(addr: &Address, said: &str) -> String {
     if said.contains("Permission denied") && addr.secret.is_some() {
         format!("{host} didn't take the password. Check it in Settings > Connections.")
     } else if said.contains("Permission denied") && addr.key.is_some() {
-        format!("{host} didn't take the key file. Check its path, and add a passphrase in Settings > Connections if it has one.")
+        format!(
+            "{host} didn't take the key file. Check its path, and add a passphrase in Settings > Connections if it has one."
+        )
     } else if said.contains("Permission denied") {
-        format!("{host} wants a password or a key it knows. Add a password or a key file in Settings > Connections, or add your key with ssh-copy-id {host}.")
+        format!(
+            "{host} wants a password or a key it knows. Add a password or a key file in Settings > Connections, or add your key with ssh-copy-id {host}."
+        )
     } else if said.contains("Host key verification failed")
         || said.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
     {
-        format!("{host}'s key isn't the one in ~/.ssh/known_hosts. If the server was set up again, remove the old key with ssh-keygen -R and try again.")
+        format!(
+            "{host}'s key isn't the one in ~/.ssh/known_hosts. If the server was set up again, remove the old key with ssh-keygen -R and try again."
+        )
     } else if said.contains("Could not resolve")
         || said.contains("Connection refused")
         || said.contains("timed out")

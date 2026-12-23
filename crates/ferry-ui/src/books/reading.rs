@@ -5,9 +5,9 @@
 //! Ctrl elsewhere), Home and End move it, and Space is typed.
 
 use super::typing::Move;
-use super::{list_depth, picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
+use super::{BookView, Land, PICTURE, TEXT_KEY, TEXT_PX, list_depth, picture_block, resplice};
 use gpui::{
-    div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollEvent, SharedString, Window,
+    Context, Pixels, Rgba, ScrollEvent, SharedString, Window, div, list, prelude::*, px, rgb,
 };
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -55,7 +55,9 @@ gpui::actions!(
 );
 gpui::actions!(
     book,
-    [FindInBook, SaveBook, NextMatch, PrevMatch, Bigger, Smaller, UsualSize, PrevName]
+    [
+        FindInBook, SaveBook, NextMatch, PrevMatch, Bigger, Smaller, UsualSize, PrevName
+    ]
 );
 
 /// Contents' Find and Replace in the names: ⇧↩ goes to the name found before.

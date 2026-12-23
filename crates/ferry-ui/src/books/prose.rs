@@ -4,8 +4,9 @@
 //! only when the word alone is wider than the line.
 
 use gpui::{
-    px, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle,
     InspectorElementId, LayoutId, Pixels, Point, ShapedLine, SharedString, Size, TextRun, Window,
+    px,
 };
 use std::cell::RefCell;
 use std::ops::Range;

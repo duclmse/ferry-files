@@ -15,10 +15,10 @@ pub struct DriveInfo {
 #[cfg(windows)]
 pub fn list_drives() -> Vec<DriveInfo> {
     use windows::{
-        core::PCWSTR,
         Win32::Storage::FileSystem::{
             GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
         },
+        core::PCWSTR,
     };
 
     const DRIVE_REMOVABLE: u32 = 2;
@@ -171,9 +171,10 @@ mod tests {
         let v = list_volumes(&[here.clone(), here.join("not-there"), "/".into()]);
         assert_eq!(v[0].path, "/");
         assert_eq!(v[0].name, "/");
-        assert!(v
-            .iter()
-            .all(|v| v.total_bytes > 0 && v.free_bytes <= v.total_bytes));
+        assert!(
+            v.iter()
+                .all(|v| v.total_bytes > 0 && v.free_bytes <= v.total_bytes)
+        );
         let devs: Vec<u64> = v
             .iter()
             .map(|v| std::os::unix::fs::MetadataExt::dev(&std::fs::metadata(&v.path).unwrap()))

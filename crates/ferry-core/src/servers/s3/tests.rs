@@ -153,7 +153,10 @@ fn serve(
             let reply = if head.starts_with("HEAD ") {
                 format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n")
             } else {
-                format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                format!(
+                    "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
             };
             s.write_all(reply.as_bytes()).unwrap();
             reqs.push(Req {
@@ -177,15 +180,19 @@ fn lists_and_stats() {
             <CommonPrefixes><Prefix>a/sub/</Prefix></CommonPrefixes></ListBucketResult>";
     let one_key = "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a/sub/x</Key><Size>1</Size></Contents></ListBucketResult>";
     let (asked, at) = serve(vec![
-            ("200 OK", "", EMPTY_LIST),
-            ("200 OK", "", page1),
-            ("200 OK", "", page2),
-            ("200 OK", "Content-Length: 7\r\nETag: \"abc\"\r\nLast-Modified: Tue, 02 Jan 2024 03:04:05 GMT\r\n", ""),
-            ("404 Not Found", "Content-Length: 0\r\n", ""),
-            ("200 OK", "", one_key),
-            ("404 Not Found", "Content-Length: 0\r\n", ""),
-            ("200 OK", "", EMPTY_LIST),
-        ]);
+        ("200 OK", "", EMPTY_LIST),
+        ("200 OK", "", page1),
+        ("200 OK", "", page2),
+        (
+            "200 OK",
+            "Content-Length: 7\r\nETag: \"abc\"\r\nLast-Modified: Tue, 02 Jan 2024 03:04:05 GMT\r\n",
+            "",
+        ),
+        ("404 Not Found", "Content-Length: 0\r\n", ""),
+        ("200 OK", "", one_key),
+        ("404 Not Found", "Content-Length: 0\r\n", ""),
+        ("200 OK", "", EMPTY_LIST),
+    ]);
     let s3 = S3::open(&at, "", "bkt", "AK", "SK", false).unwrap();
     assert_eq!(s3.label(), "bkt");
     let items = s3.listdir("/a").unwrap();
@@ -439,10 +446,10 @@ fn uploads_big_objects_in_parts() {
     );
     let xml = String::from_utf8_lossy(&reqs[5].body).to_string();
     assert_eq!(
-            xml,
-            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"p1\"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>\"p2\"</ETag></Part>\
+        xml,
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"p1\"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>\"p2\"</ETag></Part>\
              <Part><PartNumber>3</PartNumber><ETag>\"p3\"</ETag></Part></CompleteMultipartUpload>"
-        );
+    );
     assert!(
         reqs[6].first().starts_with("PUT /bkt/small "),
         "{}",
@@ -688,10 +695,12 @@ fn says_what_went_wrong() {
         "",
         "<Error><Code>InvalidAccessKeyId</Code><Message>The key does not exist</Message></Error>",
     )]);
-    assert!(S3::open(&at, "", "bkt", "AK", "SK", false)
-        .err()
-        .unwrap()
-        .contains("access key"));
+    assert!(
+        S3::open(&at, "", "bkt", "AK", "SK", false)
+            .err()
+            .unwrap()
+            .contains("access key")
+    );
     asked.join().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -704,14 +713,18 @@ fn says_what_went_wrong() {
             .unwrap()
             .starts_with("Can't reach")
     );
-    assert!(S3::open("", "", "", "AK", "SK", false)
-        .err()
-        .unwrap()
-        .contains("bucket"));
-    assert!(S3::open("", "", "b", "AK", "", false)
-        .err()
-        .unwrap()
-        .contains("secret key"));
+    assert!(
+        S3::open("", "", "", "AK", "SK", false)
+            .err()
+            .unwrap()
+            .contains("bucket")
+    );
+    assert!(
+        S3::open("", "", "b", "AK", "", false)
+            .err()
+            .unwrap()
+            .contains("secret key")
+    );
     assert!(S3::open("https://host/folder", "", "b", "AK", "SK", false).is_err());
 }
 

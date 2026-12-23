@@ -5,20 +5,20 @@
 //! WPD objects are COM objects. Every call here first makes sure COM is set up on the calling
 //! thread (multithreaded), and the device is only used under its lock.
 
-use crate::device::{basename, dirname, err, join, DevError, Entry, Result, Space, Transport};
+use crate::device::{DevError, Entry, Result, Space, Transport, basename, dirname, err, join};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::core::{GUID, HSTRING, PWSTR};
 use windows::Win32::Devices::PortableDevices::*;
 use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
+use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IStream, CLSCTX_INPROC_SERVER,
-    COINIT_MULTITHREADED, STGC_DEFAULT, STGM_READ, STREAM_SEEK_SET,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    IStream, STGC_DEFAULT, STGM_READ, STREAM_SEEK_SET,
 };
 use windows::Win32::System::Variant::VT_DATE;
+use windows::core::{GUID, HSTRING, PWSTR};
 
 const CACHE_TTL: Duration = Duration::from_secs(3);
 /// The device itself, whose children are the storages.
@@ -575,10 +575,10 @@ impl Inner {
     /// Only complete listings are cached, so after a failure (or an item that couldn't be read)
     /// the next look tries the device again.
     fn listing(&mut self, parent: &str) -> Result<Listing> {
-        if let Some((at, l)) = self.cache.get(parent) {
-            if at.elapsed() < CACHE_TTL {
-                return Ok(l.clone());
-            }
+        if let Some((at, l)) = self.cache.get(parent)
+            && at.elapsed() < CACHE_TTL
+        {
+            return Ok(l.clone());
         }
         let l = self.link.children(parent)?;
         if l.unreadable == 0 {

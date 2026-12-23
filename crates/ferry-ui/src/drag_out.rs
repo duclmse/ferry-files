@@ -102,14 +102,14 @@ mod win {
     use gpui::{DispatchPhase, MouseButton, MouseMoveEvent, Window};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoTaskMemFree, IDataObject};
-    use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY};
+    use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
         BHID_DataObject, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
     };
+    use windows::core::PCWSTR;
 
     /// A drag out of Ferry is on.
     pub(super) static ON: AtomicBool = AtomicBool::new(false);

@@ -185,44 +185,46 @@ impl PlayerView {
             return;
         }
         self.ticking = true;
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(1000 / FPS as u64 / 2))
-                .await;
-            let more = this
-                .update(cx, |this, cx| {
-                    let on = this.since.is_some();
-                    if on {
-                        if this.noted.elapsed() > Duration::from_secs(5) {
-                            this.note_place();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1000 / FPS as u64 / 2))
+                    .await;
+                let more = this
+                    .update(cx, |this, cx| {
+                        let on = this.since.is_some();
+                        if on {
+                            if this.noted.elapsed() > Duration::from_secs(5) {
+                                this.note_place();
+                            }
+                            if this.resumed.is_some_and(|r| this.at() > r + 10.0) {
+                                this.resumed = None;
+                            }
+                            let fresh = this.next_frame();
+                            let sec = this.at().max(0.0) as u64;
+                            let moved = std::mem::replace(&mut this.sec, sec) != sec;
+                            let over = if this.duration() > 0.0 {
+                                this.at() >= this.duration()
+                            } else {
+                                this.ended
+                            };
+                            if over {
+                                this.pause();
+                            }
+                            // Only a new picture, a new second or words to follow need a paint.
+                            if fresh || moved || over || !this.subs_on.is_empty() {
+                                cx.notify();
+                            }
                         }
-                        if this.resumed.is_some_and(|r| this.at() > r + 10.0) {
-                            this.resumed = None;
+                        if !on {
+                            this.ticking = false;
                         }
-                        let fresh = this.next_frame();
-                        let sec = this.at().max(0.0) as u64;
-                        let moved = std::mem::replace(&mut this.sec, sec) != sec;
-                        let over = if this.duration() > 0.0 {
-                            this.at() >= this.duration()
-                        } else {
-                            this.ended
-                        };
-                        if over {
-                            this.pause();
-                        }
-                        // Only a new picture, a new second or words to follow need a paint.
-                        if fresh || moved || over || !this.subs_on.is_empty() {
-                            cx.notify();
-                        }
-                    }
-                    if !on {
-                        this.ticking = false;
-                    }
-                    on
-                })
-                .unwrap_or(false);
-            if !more {
-                break;
+                        on
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
             }
         })
         .detach();

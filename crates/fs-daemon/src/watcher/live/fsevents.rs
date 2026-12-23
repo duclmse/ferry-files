@@ -8,19 +8,19 @@
 //! (`journal::plan`). A dropped or rescan-everything event is reported as
 //! lost changes; the recovery replays the history from before it.
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use objc2_core_foundation::{CFMutableArray, CFRunLoop, CFString};
 use objc2_core_services as fse;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{unix_now, wait_for, Batch, Msg};
+use super::{Batch, Msg, unix_now, wait_for};
 use crate::indexer::crawler::IndexEvent;
 
 /// How long FSEvents holds events back to coalesce them; the batch window
@@ -216,16 +216,15 @@ fn run(
             let wait = wait_for(&(*state_ptr).batch, window);
             CFRunLoop::run_in_mode(Some(mode), wait.as_secs_f64(), true);
             let state = &mut *state_ptr;
-            if let Some(reason) = state.lost.take() {
-                if tx
+            if let Some(reason) = state.lost.take()
+                && tx
                     .send(Msg::Lost {
                         since: since.saturating_sub(LOST_MARGIN_SECS),
                         reason,
                     })
                     .is_err()
-                {
-                    break;
-                }
+            {
+                break;
             }
             if state
                 .batch

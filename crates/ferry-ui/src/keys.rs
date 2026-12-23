@@ -558,10 +558,10 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
                 continue;
             };
             let pred = Rc::new(pred);
-            if let Ok(action) = cx.build_action(cmd.action, None) {
-                if let Ok(on) = load(&k, action, &pred, cx) {
-                    extra.extend(on);
-                }
+            if let Ok(action) = cx.build_action(cmd.action, None)
+                && let Ok(on) = load(&k, action, &pred, cx)
+            {
+                extra.extend(on);
             }
         }
     }

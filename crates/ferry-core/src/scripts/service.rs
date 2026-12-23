@@ -144,7 +144,8 @@ pub fn setup(config: &Path) -> Result<bool, String> {
         .map_err(|e| format!("Can't read {}: {e}", config.display()))?;
     let s = Settings::read(&text)?;
     if let Some(ipc) = &s.ipc {
-        std::env::set_var("FERRY_FSD_IPC", ipc);
+        // SAFETY: called before any thread starts, as said above.
+        unsafe { std::env::set_var("FERRY_FSD_IPC", ipc) };
     }
     if !crate::platform::is_admin() {
         // Kept elsewhere only when the config says: a scratch fsd's, as in tests.
@@ -304,11 +305,12 @@ pub fn ask_computer(ask: &Ask) -> Result<Listed, String> {
 }
 
 /// `ferry-rules ask`: passes the request in `file` to fsd's extension at `ipc`, and gives its
-/// answer.
+/// answer. Call before any thread starts (it sets FERRY_FSD_IPC).
 #[cfg(feature = "fsd")]
 pub fn ask_fsd(ipc: Option<&Path>, file: &Path) -> Result<String, String> {
     if let Some(ipc) = ipc {
-        std::env::set_var("FERRY_FSD_IPC", ipc);
+        // SAFETY: called before any thread starts, as said above.
+        unsafe { std::env::set_var("FERRY_FSD_IPC", ipc) };
     }
     let text =
         std::fs::read_to_string(file).map_err(|e| format!("Can't read {}: {e}", file.display()))?;

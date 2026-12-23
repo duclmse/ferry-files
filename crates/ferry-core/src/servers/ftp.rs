@@ -2,7 +2,7 @@
 //! is kept and started again when the server has dropped it. Listings use MLSD where the server
 //! has it and LIST otherwise. Paths are the server's own ("/pub/a.txt").
 
-use crate::device::{basename, dirname, join, Result, Transport};
+use crate::device::{Result, Transport, basename, dirname, join};
 use crate::*;
 use std::io::{Cursor, Read};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -422,22 +422,21 @@ impl<T: TlsStream + Send + 'static> Ftp<T> {
             }));
         }
         let mut found = None;
-        if s.mlsx {
-            if let Ok(line) = s.ftp.mlst(Some(path)) {
-                if let Ok(f) = ListParser::parse_mlst(&line) {
-                    let mut it = item(&dirname(path), &f);
-                    it.entry.name = basename(path).to_string();
-                    it.entry.path = path.to_string();
-                    found = Some(it.entry);
-                }
-            }
+        if s.mlsx
+            && let Ok(line) = s.ftp.mlst(Some(path))
+            && let Ok(f) = ListParser::parse_mlst(&line)
+        {
+            let mut it = item(&dirname(path), &f);
+            it.entry.name = basename(path).to_string();
+            it.entry.path = path.to_string();
+            found = Some(it.entry);
         }
         if found.is_none() {
             let parent = dirname(path);
             let list = match Self::entries(s, &parent) {
                 Ok(l) => l,
                 Err(Fail::Ftp(FtpError::UnexpectedResponse(r))) if r.status.code() == 550 => {
-                    return Ok(None)
+                    return Ok(None);
                 }
                 Err(e) => return Err(e),
             };

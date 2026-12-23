@@ -4,9 +4,9 @@ use tokio::sync::RwLock;
 
 use crate::config::Config;
 use crate::error::{AppError, Result};
-use crate::store::{tantivy_store::TantivyStore, Condition, FileRecord, FileStore, Sort};
+use crate::store::{Condition, FileRecord, FileStore, Sort, tantivy_store::TantivyStore};
 
-use super::postfilter::{apply_post_filters, asks_store, filter_match, fuzzy_rank, FuzzyPrefilter};
+use super::postfilter::{FuzzyPrefilter, apply_post_filters, asks_store, filter_match, fuzzy_rank};
 use super::types::{EvalStrategy, PostFilter, QueryPlan, QueryResult};
 
 // ---------------------------------------------------------------------------

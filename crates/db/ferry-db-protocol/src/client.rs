@@ -1,15 +1,15 @@
 //! Ferry's side of the protocol: starts a driver, greets it, and makes calls on it, from any
 //! number of threads at once.
 
-use crate::wire::{self, mismatch, pb, Answer, Request};
-use crate::{DriverInfo, Result, PROTOCOL_VERSION};
+use crate::wire::{self, Answer, Request, mismatch, pb};
+use crate::{DriverInfo, PROTOCOL_VERSION, Result};
 use prost::Message;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 /// How long a driver has to answer the greeting and `hello`.
@@ -252,8 +252,8 @@ mod tests {
     use super::*;
     use crate::export::Format;
     use crate::{
-        serve_on, Applied, Cell, Column, Driver, Edit, Field, Full, Node, Opened, Page, Query,
-        Session, Structure, TableRef,
+        Applied, Cell, Column, Driver, Edit, Field, Full, Node, Opened, Page, Query, Session,
+        Structure, TableRef, serve_on,
     };
     use std::sync::atomic::AtomicBool;
 

@@ -85,8 +85,7 @@ fn reads_network_mounts() {
             ),
         ]
     );
-    let net =
-            "Status       Local     Remote                    Network\n-----\nOK           Z:        \\\\nas\\Photos              Microsoft Windows Network\n\
+    let net = "Status       Local     Remote                    Network\n-----\nOK           Z:        \\\\nas\\Photos              Microsoft Windows Network\n\
                    OK           Y:        \\\\nas\\export\\media        NFS Network\nThe command completed successfully.\n";
     assert_eq!(
         net_in_net_use(net),

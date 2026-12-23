@@ -195,7 +195,7 @@ async fn main() {
             }
         }
         Command::Stop { wait } => {
-            use fs_daemon::stop::{stop, Outcome};
+            use fs_daemon::stop::{Outcome, stop};
             let outcome = config::load(&cli.config)
                 .and_then(|cfg| stop(&cfg.data_dir, std::time::Duration::from_secs(wait)));
             match outcome {

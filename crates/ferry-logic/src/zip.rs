@@ -254,8 +254,8 @@ const MOST_INFLATED: usize = 1032;
 /// for them is made at once, as far as `data` could fill it: a directory that claims more
 /// (a damaged or hostile zip) doesn't get it until the data really unpacks to it.
 fn inflate(data: &[u8], size: usize) -> Result<Vec<u8>, Error> {
-    use miniz_oxide::inflate::core::{decompress, inflate_flags, DecompressorOxide};
     use miniz_oxide::inflate::TINFLStatus;
+    use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
     let wrong_size = || damaged("an entry unpacks to another size than its directory says");
     let mut out = vec![0; size.min(data.len().saturating_mul(MOST_INFLATED).max(64))];
     // Its state is 10 KB or so: on the heap, not WebAssembly's small stack.

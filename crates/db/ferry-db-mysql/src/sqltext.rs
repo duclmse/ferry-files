@@ -148,13 +148,14 @@ pub fn reads(sql: &str) -> Result<(), String> {
         ));
     }
     for w in toks.windows(2) {
-        if let [Tok::Word(a), Tok::Word(b)] = w {
-            if a == "INTO" && (b == "OUTFILE" || b == "DUMPFILE") {
-                return Err(format!(
-                    "This connection is read-only, so INTO {b} (which writes a file on the server) \
+        if let [Tok::Word(a), Tok::Word(b)] = w
+            && a == "INTO"
+            && (b == "OUTFILE" || b == "DUMPFILE")
+        {
+            return Err(format!(
+                "This connection is read-only, so INTO {b} (which writes a file on the server) \
                      isn't run."
-                ));
-            }
+            ));
         }
     }
     // WITH … DELETE / UPDATE: the statement's own verb is the first one outside brackets.

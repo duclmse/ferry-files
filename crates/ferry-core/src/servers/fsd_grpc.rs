@@ -11,9 +11,9 @@
 //! Paths are the app's, as `fsd_remote`'s are.
 
 use super::fsd_remote::{
-    app_path_of, entry, is_drive, native, places_of, search_query, under, Drive, Login, FIND_MAX,
+    Drive, FIND_MAX, Login, app_path_of, entry, is_drive, native, places_of, search_query, under,
 };
-use crate::device::{basename, dirname, err, Result, Space, Transport};
+use crate::device::{Result, Space, Transport, basename, dirname, err};
 use crate::*;
 use std::future::Future;
 use std::pin::Pin;
@@ -546,7 +546,7 @@ impl Transport for FsdGrpc {
         model: Option<fs_protocol::pictures::Model>,
         got: &mut dyn FnMut(crate::device::PictureHash) -> bool,
     ) -> bool {
-        use fs_protocol::pictures::{Hashed, HOW};
+        use fs_protocol::pictures::{HOW, Hashed};
         if self.no_hashes.load(Ordering::Relaxed) {
             return false;
         }
@@ -1017,9 +1017,10 @@ mod tests {
         let _ = std::fs::remove_file(&scratch);
         let _ = std::fs::remove_file(&back);
         // Moved in one step, into a folder.
-        assert!(fsd
-            .move_to(&moved, &format!("{dir}/sub/moved.txt"))
-            .unwrap());
+        assert!(
+            fsd.move_to(&moved, &format!("{dir}/sub/moved.txt"))
+                .unwrap()
+        );
         fsd.move_to(&format!("{dir}/sub/moved.txt"), &moved)
             .unwrap();
         // Found by fsd's index once it has seen the file, under the folder searched only.

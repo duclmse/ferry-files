@@ -13,11 +13,11 @@
 //! function bound is declared the same in both. Run it again when adding another version.
 //! Without the libraries, `decode` runs the ffmpeg program as before.
 
-use super::decode::{Decoding, Picture, CHANNELS, FPS, RATE};
-use super::serve::{self, Input};
 use super::Stream;
+use super::decode::{CHANNELS, Decoding, FPS, Picture, RATE};
+use super::serve::{self, Input};
 use libloading::Library;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -675,18 +675,20 @@ fn reaper() {
     STARTED.get_or_init(|| {
         let _ = std::thread::Builder::new()
             .name("libav-idle".into())
-            .spawn(|| loop {
-                std::thread::sleep(Duration::from_secs(1));
-                let gone: Vec<Session> = {
-                    let mut k = kept();
-                    let (old, new) = std::mem::take(&mut *k)
-                        .into_iter()
-                        .partition(|s| s.since.elapsed() >= IDLE);
-                    *k = new;
-                    old
-                };
-                // Closed without the lock held.
-                drop(gone);
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let gone: Vec<Session> = {
+                        let mut k = kept();
+                        let (old, new) = std::mem::take(&mut *k)
+                            .into_iter()
+                            .partition(|s| s.since.elapsed() >= IDLE);
+                        *k = new;
+                        old
+                    };
+                    // Closed without the lock held.
+                    drop(gone);
+                }
             });
     });
 }

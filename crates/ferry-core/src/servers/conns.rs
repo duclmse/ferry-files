@@ -870,9 +870,11 @@ mod tests {
     fn problems_are_said_before_connecting() {
         assert!(conn(ConnKind::Sftp, "", "", None, "").problem().is_some());
         assert!(conn(ConnKind::Smb, "nas", "", None, "").problem().is_some());
-        assert!(conn(ConnKind::S3, "s3.host", "", None, "bucket")
-            .problem()
-            .is_some());
+        assert!(
+            conn(ConnKind::S3, "s3.host", "", None, "bucket")
+                .problem()
+                .is_some()
+        );
         assert_eq!(conn(ConnKind::Sftp, "box", "me", None, "").problem(), None);
     }
 

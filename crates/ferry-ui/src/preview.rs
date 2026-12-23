@@ -2,9 +2,9 @@
 //! ferry-core's `preview::highlight`), or what's known about it. Read in the background through
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
-use self::ahead::{Kept, KEPT};
+use self::ahead::{KEPT, Kept};
 use self::pictures::{
-    clamp_pan, natural_size, step_zone, too_soft, PanDrag, BAR_GAP, BAR_ZONE, PAD,
+    BAR_GAP, BAR_ZONE, PAD, PanDrag, clamp_pan, natural_size, step_zone, too_soft,
 };
 use self::select::Sel;
 use crate::epub_peek::{EpubPeek, EpubPeekEvent};
@@ -13,14 +13,14 @@ use crate::hex::HexView;
 use crate::icons::Icon;
 use crate::pdf::{OpenedPdf, PdfPrefs, PdfView};
 use crate::scrollbar::Scrollbars;
-use crate::theme::{theme, Theme, MONO};
+use crate::theme::{MONO, Theme, theme};
 use ferry_core::device::{Device, Entry};
-use ferry_core::preview::text::{piece, PIECE, TEXT_CAP};
+use ferry_core::preview::text::{PIECE, TEXT_CAP, piece};
 use ferry_core::preview::{archive, highlight, media, thumbs};
 use gpui::{
-    div, img, list, prelude::*, px, uniform_list, AnyElement, Context, FontStyle, FontWeight,
-    HighlightStyle, Image, ImageFormat, ListAlignment, ListState, ObjectFit, SharedString,
-    StyledText, Window,
+    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, Image, ImageFormat, ListAlignment,
+    ListState, ObjectFit, SharedString, StyledText, Window, div, img, list, prelude::*, px,
+    uniform_list,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -43,17 +43,17 @@ mod text;
 mod title;
 mod zipped;
 
-use self::fonts::{font_data, FONT_EXTS, FONT_MAX};
+use self::fonts::{FONT_EXTS, FONT_MAX, font_data};
 use self::loading::{about, ext, picture_format};
-use self::photo_tools::{checkerboard, Backdrop, Tools};
+use self::photo_tools::{Backdrop, Tools, checkerboard};
+use self::pictures::{Pic, turn, turned_size};
 use self::pictures::{is_heif, is_raw};
-use self::pictures::{turn, turned_size, Pic};
 use self::text::text;
 pub(crate) use diffs::comparable;
 pub use find::bind_keys;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;
-pub use zipped::{zipped_picture, ZipFile};
+pub use zipped::{ZipFile, zipped_picture};
 mod menus;
 
 const LINE_H: f32 = 18.0;
@@ -565,10 +565,10 @@ impl Preview {
         }
         // Pixels kept to show again (`ahead`) stay on the atlas: freed when they leave that
         // instead, as an image drawn after it's freed throws GPUI's atlas out of count.
-        if let Some(r) = self.pic_render.take() {
-            if !self.ahead.holds(|(p, _)| p.is_pixels(&r)) {
-                self.doomed.push(r);
-            }
+        if let Some(r) = self.pic_render.take()
+            && !self.ahead.holds(|(p, _)| p.is_pixels(&r))
+        {
+            self.doomed.push(r);
         }
         if let Some((_, r)) = self.about_thumb.take() {
             self.doomed.push(r);
@@ -699,20 +699,21 @@ impl Preview {
         }
         // Its file renamed: the player followed it (`player::follow`), and plays on.
         let renamed = self.last.as_ref().is_some_and(|l| l.2.path != e.path);
-        if let Shown::Player(name, v) = &mut self.shown {
-            if renamed && v.read(cx).path() == e.path {
-                *name = e.name.clone();
-                self.showing = Some(id);
-                self.last = Some((key, dev, e));
-                cx.notify();
-                return;
-            }
+        if let Shown::Player(name, v) = &mut self.shown
+            && renamed
+            && v.read(cx).path() == e.path
+        {
+            *name = e.name.clone();
+            self.showing = Some(id);
+            self.last = Some((key, dev, e));
+            cx.notify();
+            return;
         }
         // A file opened from this ZIP's listing stays until the way back is taken.
-        if let Some((_, _, z)) = &self.zip_from {
-            if (&z.path, z.size, z.mtime) == (&e.path, e.size, e.mtime) {
-                return;
-            }
+        if let Some((_, _, z)) = &self.zip_from
+            && (&z.path, z.size, z.mtime) == (&e.path, e.size, e.mtime)
+        {
+            return;
         }
         self.context = None;
         self.zip_showing = None;

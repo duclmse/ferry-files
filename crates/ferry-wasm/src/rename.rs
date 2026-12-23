@@ -13,9 +13,9 @@
 //! A folder is only a key, which the page writes the same way for an item and its folder's
 //! other names.
 
-use crate::json::{obj, Json};
+use crate::json::{Json, obj};
 use ferry_logic::entry::Entry;
-use ferry_logic::rename::{plan, Rule, Swap};
+use ferry_logic::rename::{Rule, Swap, plan};
 use std::collections::{HashMap, HashSet};
 
 const PATTERN: u32 = 1;

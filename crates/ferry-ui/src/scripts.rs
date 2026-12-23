@@ -10,7 +10,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
 use ferry_core::scripts::{self, ScriptInfo};
-use gpui::{div, prelude::*, px, Context, Entity, EventEmitter, Subscription, Window};
+use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*, px};
 
 /// The scripts found last (the scripts folder and the places added), for the menus and the
 /// Developer view; found again in the background each time one of them is shown.
@@ -197,13 +197,13 @@ impl ScriptsView {
                 return div()
                     .text_color(t.muted)
                     .child("Looking for scripts…")
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Err(e)) => {
                 return div()
                     .text_color(t.danger)
                     .child(e.clone())
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Ok(v)) => v.clone(),
         };

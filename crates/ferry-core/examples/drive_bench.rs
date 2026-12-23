@@ -19,7 +19,7 @@
 //! while it looks), and the most memory the program had used by then. Ctrl-C stops a search and
 //! reports what it did. Without --dir, only the made-up hashes are grouped.
 use ferry_core::device::Device;
-use ferry_core::similar::{find_up_to, regroup, Model, Picture, DEFAULT_CLOSENESS};
+use ferry_core::similar::{DEFAULT_CLOSENESS, Model, Picture, find_up_to, regroup};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -112,11 +112,11 @@ fn search(folder: &str, max: usize, ai: Option<Model>, cache: &std::path::Path, 
                     p.push((ph, now));
                 }
             }
-            if let Ok(mut t) = told.lock() {
-                if now - *t >= Duration::from_secs(5) {
-                    *t = now;
-                    eprintln!("  {}  {text}", secs(now - start));
-                }
+            if let Ok(mut t) = told.lock()
+                && now - *t >= Duration::from_secs(5)
+            {
+                *t = now;
+                eprintln!("  {}  {text}", secs(now - start));
             }
         },
         |s| {

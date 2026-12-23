@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use tokio::sync::RwLock;
 
-use crate::config::{without_verbatim, Config};
+use crate::config::{Config, without_verbatim};
 use crate::config_edit::ConfigEditor;
 
 #[derive(Debug, thiserror::Error)]
@@ -138,10 +138,8 @@ impl WatchList {
             )
             .await?;
         }
-        if forget {
-            if let Ok(mut f) = self.forget.lock() {
-                f.push(gone);
-            }
+        if forget && let Ok(mut f) = self.forget.lock() {
+            f.push(gone);
         }
         Ok(self.store(paths).await)
     }
@@ -285,10 +283,10 @@ fn edit_text(
 /// A TOML string for `s`: a literal one, so Windows backslashes stay as
 /// they are, unless `s` holds a quote.
 fn literal(s: &str) -> toml_edit::Value {
-    if !s.contains(['\'', '\n', '\r']) {
-        if let Ok(v) = format!("'{s}'").parse() {
-            return v;
-        }
+    if !s.contains(['\'', '\n', '\r'])
+        && let Ok(v) = format!("'{s}'").parse()
+    {
+        return v;
     }
     toml_edit::Value::from(s)
 }
@@ -361,10 +359,11 @@ mod tests {
         let reread = crate::config::load(&file).unwrap();
         assert_eq!(reread.watch_paths, [resolved(dir.path())]);
         assert!(!reread.content_under(&resolved(&child).join("x.txt")));
-        assert!(!cfg
-            .read()
-            .await
-            .content_under(&resolved(&child).join("x.txt")));
+        assert!(
+            !cfg.read()
+                .await
+                .content_under(&resolved(&child).join("x.txt"))
+        );
 
         list.remove(&dir.path().to_string_lossy(), false)
             .await

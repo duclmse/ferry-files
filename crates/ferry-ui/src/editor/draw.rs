@@ -373,17 +373,18 @@ impl Editor {
                 part(a, b, on).map(|(x0, x1)| (x0, x1, gpui::rgba(0xffd40055)))
             })
             .collect();
-        if let Some(((l0, b0), (l1, b1))) = self.selection() {
-            if i >= l0 && i <= l1 {
-                let a = if i == l0 { b0 } else { 0 };
-                let (b, on) = if i == l1 {
-                    (b1, false)
-                } else {
-                    (full.len(), true)
-                };
-                if let Some((x0, x1)) = part(a, b, on) {
-                    marks.push((x0, x1, t.text_sel));
-                }
+        if let Some(((l0, b0), (l1, b1))) = self.selection()
+            && i >= l0
+            && i <= l1
+        {
+            let a = if i == l0 { b0 } else { 0 };
+            let (b, on) = if i == l1 {
+                (b1, false)
+            } else {
+                (full.len(), true)
+            };
+            if let Some((x0, x1)) = part(a, b, on) {
+                marks.push((x0, x1, t.text_sel));
             }
         }
         // Marks wholly out of view aren't drawn; the text area clips the rest.

@@ -26,9 +26,9 @@
 //! with 400 to prevent directory traversal.
 
 use axum::{
+    Router,
     middleware::from_fn_with_state,
     routing::{delete, get, post, put},
-    Router,
 };
 
 use crate::api::auth::require_token;
@@ -53,8 +53,8 @@ use write::{copy_handler, delete_handler, mkdir_handler, move_handler, write_han
 use zipfile::zip_handler;
 
 pub use crate::api::files::drives::DriveInfo;
-pub(crate) use common::parse_range;
 pub use common::ProgressEvent;
+pub(crate) use common::parse_range;
 
 // ---------------------------------------------------------------------------
 // Router

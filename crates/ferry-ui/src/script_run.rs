@@ -9,10 +9,10 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::scripts::{self, Question, ScriptProgress, ScriptReport};
-use futures::channel::mpsc::unbounded;
 use futures::StreamExt;
+use futures::channel::mpsc::unbounded;
 use gpui::{
-    div, prelude::*, px, Context, Entity, EventEmitter, SharedString, Subscription, Window,
+    Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 /// What a script runs on, and the device's id for the panes.

@@ -3,7 +3,7 @@
 use super::history::Kind;
 use super::text::clamp_pos;
 use super::*;
-use crate::widgets::{sized_icon, Tip};
+use crate::widgets::{Tip, sized_icon};
 
 /// How wide the find and replace boxes are.
 const BOX_W: f32 = 248.;
@@ -172,7 +172,7 @@ impl Editor {
         }
         self.find_stale = true;
         self.searching = true;
-        let (gen, text, opts) = (self.find_gen, self.text(), self.find_opts);
+        let (find_gen, text, opts) = (self.find_gen, self.text(), self.find_opts);
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
@@ -182,7 +182,7 @@ impl Editor {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.find_gen != gen {
+                if this.find_gen != find_gen {
                     return;
                 }
                 this.find_stale = false;
@@ -222,13 +222,13 @@ impl Editor {
         self.find_stale = true;
         self.searching = false;
         self.find_gen += 1;
-        let gen = self.find_gen;
+        let find_gen = self.find_gen;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(200))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.find_gen == gen {
+                if this.find_gen == find_gen {
                     this.find_all(cx);
                 }
             });
@@ -406,17 +406,19 @@ impl Editor {
                 .gap_0p5()
                 .child(field_box(
                     w,
-                    vec![opt(
-                        "find-keep",
-                        "AB",
-                        k(
-                            "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
-                            "Preserve case: Foo becomes Bar, FOO becomes BAR (Ctrl+Alt+P)",
-                        ),
-                        self.keep_case,
-                        |_, k| *k = !*k,
-                    )
-                    .into_any_element()],
+                    vec![
+                        opt(
+                            "find-keep",
+                            "AB",
+                            k(
+                                "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
+                                "Preserve case: Foo becomes Bar, FOO becomes BAR (Ctrl+Alt+P)",
+                            ),
+                            self.keep_case,
+                            |_, k| *k = !*k,
+                        )
+                        .into_any_element(),
+                    ],
                     false,
                 ))
                 .child(div().w(px(4.)))

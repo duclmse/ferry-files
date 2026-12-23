@@ -350,16 +350,17 @@ fn microdvd(text: &str) -> Vec<Raw> {
         let Some((b, body)) = frames(rest) else {
             continue;
         };
-        if i == 0 && a <= 1 && b <= 1 {
-            if let Some(f) = body
+        if i == 0
+            && a <= 1
+            && b <= 1
+            && let Some(f) = body
                 .trim()
                 .parse::<f64>()
                 .ok()
                 .filter(|f| *f > 1.0 && *f < 200.0)
-            {
-                fps = f;
-                continue;
-            }
+        {
+            fps = f;
+            continue;
         }
         let ms = |f: u64| (f as f64 * 1000.0 / fps).round() as u64;
         let body: Vec<String> = body.split('|').map(|l| clean(&strip_braces(l))).collect();
@@ -593,23 +594,34 @@ mod tests {
     fn turns_srt_into_vtt() {
         let srt = "\u{FEFF}1\r\n00:00:01,500 --> 00:00:03,000 X1:0\r\n<i>Hello</i> & <font color=\"red\">you</font>\r\n{\\an8}Two\r\n\r\n2\r\n01:02:03,4 --> 01:02:04,000\r\na < b\r\n";
         let vtt = to_vtt(srt.as_bytes(), "a.srt").unwrap();
-        assert_eq!(vtt, "WEBVTT\n\n00:00:01.500 --> 00:00:03.000\n<i>Hello</i> &amp; you\nTwo\n\n01:02:03.400 --> 01:02:04.000\na &lt; b\n\n");
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n00:00:01.500 --> 00:00:03.000\n<i>Hello</i> &amp; you\nTwo\n\n01:02:03.400 --> 01:02:04.000\na &lt; b\n\n"
+        );
     }
 
     #[test]
     fn turns_microdvd_into_vtt() {
         let sub = "{1}{1}25\n{25}{50}{y:i}One|Two\n{100}{125}Three\n";
-        assert_eq!(to_vtt(sub.as_bytes(), "a.sub").unwrap(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOne\nTwo\n\n00:00:04.000 --> 00:00:05.000\nThree\n\n");
+        assert_eq!(
+            to_vtt(sub.as_bytes(), "a.sub").unwrap(),
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOne\nTwo\n\n00:00:04.000 --> 00:00:05.000\nThree\n\n"
+        );
         // No frame rate given.
-        assert!(to_vtt(b"{0}{24}Hi", "a.sub")
-            .unwrap()
-            .contains("00:00:00.000 --> 00:00:01.001\nHi"));
+        assert!(
+            to_vtt(b"{0}{24}Hi", "a.sub")
+                .unwrap()
+                .contains("00:00:00.000 --> 00:00:01.001\nHi")
+        );
     }
 
     #[test]
     fn turns_subviewer_into_vtt() {
         let sub = "[INFORMATION]\n[TITLE]x\n[END INFORMATION]\n\n00:00:01.20,00:00:02.50\nOne[br]Two\n\n00:01:00.00,00:01:01.00\nThree\n";
-        assert_eq!(to_vtt(sub.as_bytes(), "a.sub").unwrap(), "WEBVTT\n\n00:00:01.200 --> 00:00:02.500\nOne\nTwo\n\n00:01:00.000 --> 00:01:01.000\nThree\n\n");
+        assert_eq!(
+            to_vtt(sub.as_bytes(), "a.sub").unwrap(),
+            "WEBVTT\n\n00:00:01.200 --> 00:00:02.500\nOne\nTwo\n\n00:01:00.000 --> 00:01:01.000\nThree\n\n"
+        );
     }
 
     #[test]
@@ -617,9 +629,11 @@ mod tests {
         assert_eq!(decode(b"caf\xe9 \x93x\x94"), "café “x”");
         assert_eq!(decode(&[0xFF, 0xFE, b'h', 0, b'i', 0]), "hi");
         assert_eq!(decode(&[0xFE, 0xFF, 0, b'h', 0, b'i']), "hi");
-        assert!(to_vtt(&[0, 0, 1, 0xBA, 0x44], "a.sub")
-            .unwrap_err()
-            .contains("VobSub"));
+        assert!(
+            to_vtt(&[0, 0, 1, 0xBA, 0x44], "a.sub")
+                .unwrap_err()
+                .contains("VobSub")
+        );
         assert!(to_vtt(b"nothing here", "a.srt").is_err());
         assert_eq!(
             to_vtt(b"WEBVTT\n\n00:01.000 --> 00:02.000\nx\n", "a.vtt").unwrap(),

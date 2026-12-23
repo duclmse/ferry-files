@@ -45,9 +45,9 @@ impl Background {
 #[cfg(windows)]
 fn throttle(on: bool) {
     use windows::Win32::System::Threading::{
-        GetCurrentThread, SetThreadInformation, ThreadPowerThrottling,
-        THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
-        THREAD_POWER_THROTTLING_STATE,
+        GetCurrentThread, SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+        ThreadPowerThrottling,
     };
     let state = THREAD_POWER_THROTTLING_STATE {
         Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,

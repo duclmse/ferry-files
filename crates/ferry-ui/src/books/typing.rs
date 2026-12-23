@@ -388,11 +388,7 @@ impl BookView {
             return (0, 0);
         };
         let (a, f) = (s.anchor, s.focus);
-        if back == (a <= f) {
-            a
-        } else {
-            f
-        }
+        if back == (a <= f) { a } else { f }
     }
 
     /// The next block of words before or after block `b`, past any pictures.

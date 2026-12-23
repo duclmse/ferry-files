@@ -8,7 +8,7 @@
 //! with nearest neighbours rather than bicubic, so it's written here: the model is short.
 
 use candle_core::{DType, Device, Module, Result, Tensor};
-use candle_nn::{layer_norm, linear, LayerNorm, Linear, VarBuilder};
+use candle_nn::{LayerNorm, Linear, VarBuilder, layer_norm, linear};
 
 /// The side of the square a picture is given at: 16×16 patches of 14.
 pub const SIDE: usize = 224;

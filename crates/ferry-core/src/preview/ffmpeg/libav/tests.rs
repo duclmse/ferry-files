@@ -186,9 +186,11 @@ fn a_video_decodes_here_as_the_ffmpeg_program_decodes_it() {
     let video = streams.iter().find(|s| s.codec_type == "video").unwrap();
     assert_eq!((video.width, video.height), (Some(160), Some(120)));
     assert_eq!(video.codec_name, "mpeg4");
-    assert!(streams
-        .iter()
-        .any(|s| s.codec_type == "audio" && s.codec_name == "flac"));
+    assert!(
+        streams
+            .iter()
+            .any(|s| s.codec_type == "audio" && s.codec_name == "flac")
+    );
 
     // From 0.5 s: 1.5 s at 30 frames a second, as the program's fps filter gives them.
     let (w, h) = (32u32, 24u32);

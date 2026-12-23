@@ -278,14 +278,14 @@ pub fn check(s: &str) -> Result<(), String> {
                         line_of(s, t.start),
                         t.name,
                         line_of(s, at)
-                    ))
+                    ));
                 }
                 None => {
                     return Err(format!(
                         "Line {}: </{}> has no start tag.",
                         line_of(s, t.start),
                         t.name
-                    ))
+                    ));
                 }
             },
             Kind::Text => {

@@ -2,7 +2,7 @@
 //! in it, for the preview's Search tab; and each page's text, to select. All read by PDFium
 //! (`pdfium.rs`): without it there's none of these, and no PDF preview.
 
-use crate::books::epub::{find_all, snippet, Book, Found, Hit, Query};
+use crate::books::epub::{Book, Found, Hit, Query, find_all, snippet};
 use serde::Serialize;
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -326,7 +326,7 @@ pub fn links(doc: &PdfDocument, n: usize) -> Result<Vec<super::pdfium::Link>, St
 
 #[cfg(test)]
 mod tests {
-    use lopdf::{dictionary, Bookmark, Document, Object, ObjectId};
+    use lopdf::{Bookmark, Document, Object, ObjectId, dictionary};
 
     #[test]
     fn page_sizes_are_named() {
@@ -406,11 +406,10 @@ mod tests {
             .collect();
         assert_eq!(got, [("One", 1, 1), ("One, part two", 2, 2), ("Two", 1, 3)]);
 
-        assert!(crate::preview::pdfium::open(
-            crate::preview::pdfium::pdfium().unwrap(),
-            b"not a pdf"
-        )
-        .is_err());
+        assert!(
+            crate::preview::pdfium::open(crate::preview::pdfium::pdfium().unwrap(), b"not a pdf")
+                .is_err()
+        );
     }
 
     /// A PDF with one page per text, in Courier.

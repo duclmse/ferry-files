@@ -227,7 +227,7 @@ pub fn separator(t: Theme) -> impl IntoElement {
 #[cfg(test)]
 mod submenu_tests {
     use super::*;
-    use gpui::{point, Modifiers, TestAppContext};
+    use gpui::{Modifiers, TestAppContext, point};
 
     /// An item with a submenu: whether that's open, and the clicks the item had.
     struct Host(bool, usize);

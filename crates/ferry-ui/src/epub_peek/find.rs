@@ -91,10 +91,10 @@ impl EpubPeek {
             opts: (q.match_case, q.whole_word, q.regex),
         };
         let mut cache = self.marks.borrow_mut();
-        if let Some((k, m)) = cache.as_ref() {
-            if *k == key {
-                return m.clone();
-            }
+        if let Some((k, m)) = cache.as_ref()
+            && *k == key
+        {
+            return m.clone();
         }
         let re = Book::regex(q).ok().flatten();
         let m = Rc::new(Marks::of(doc, |t| match_ranges(q, re.as_ref(), t)));

@@ -124,10 +124,11 @@ fn scripts_list_read_and_write_through_the_device() {
     assert_eq!(r.output, ["a.txt\t5", "c.txt"]);
     assert_eq!(r.changed, 3);
     assert_eq!(dev.read(&device::join(&dir, "c.txt")).unwrap().0, b"HELLO");
-    assert!(dev
-        .stat(&device::join(&dir, "sub"))
-        .unwrap()
-        .is_some_and(|e| e.dir));
+    assert!(
+        dev.stat(&device::join(&dir, "sub"))
+            .unwrap()
+            .is_some_and(|e| e.dir)
+    );
 }
 
 #[test]
@@ -279,10 +280,11 @@ fn the_cleanup_script_keeps_only_big_media() {
         .collect();
     // Folders aren't gone into unless asked, and sounds are media.
     assert_eq!(left, ["big.png", "song.mp3", "sub"], "{:?}", r.output);
-    assert!(dev
-        .stat(&device::join(&dir, "sub/tiny.png"))
-        .unwrap()
-        .is_some());
+    assert!(
+        dev.stat(&device::join(&dir, "sub/tiny.png"))
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(r.changed, 3);
 }
 
@@ -378,17 +380,19 @@ fn the_grayscale_script_moves_gray_pictures_three_levels_down() {
         quiet(),
     );
     assert_eq!(r.error, None, "{:?}", r.output);
-    assert!(r
-        .output
-        .contains(&"Would move x/a.png to Grayscale/x/a.png".to_string()));
+    assert!(
+        r.output
+            .contains(&"Would move x/a.png to Grayscale/x/a.png".to_string())
+    );
     assert_eq!(
         r.output.last().unwrap(),
         "Would move 3 grayscale pictures to Grayscale."
     );
-    assert!(dev
-        .stat(&device::join(&dir, "Grayscale"))
-        .unwrap()
-        .is_none());
+    assert!(
+        dev.stat(&device::join(&dir, "Grayscale"))
+            .unwrap()
+            .is_none()
+    );
     let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
     assert_eq!(r.error, None, "{:?}", r.output);
     let is = |p: &str| dev.stat(&device::join(&dir, p)).unwrap().is_some();
@@ -524,10 +528,11 @@ fn scripts_resize_the_pictures_in_a_rar_into_a_new_zip() {
             "never.zip wasn't made: zip:close() makes it.".into(),
         ]
     );
-    assert!(dev
-        .stat(&device::join(&dir, "never.zip"))
-        .unwrap()
-        .is_none());
+    assert!(
+        dev.stat(&device::join(&dir, "never.zip"))
+            .unwrap()
+            .is_none()
+    );
 
     let (zipped, _) = dev.read(&device::join(&dir, "small.zip")).unwrap();
     let mut z = zip::ZipArchive::new(Cursor::new(zipped)).unwrap();
@@ -654,7 +659,9 @@ fn the_resize_pictures_script_makes_them_smaller_by_the_side_asked() {
     assert_eq!(r.error, None);
     assert_eq!(
         r.output,
-        ["1600 huge isn't a size: “huge” isn't a size or a side. Type a whole number such as 1600, or 1600 width."]
+        [
+            "1600 huge isn't a size: “huge” isn't a size or a side. Type a whole number such as 1600, or 1600 width."
+        ]
     );
 }
 
@@ -2620,6 +2627,8 @@ fn scripts_require_modules_from_their_scripts_folder() {
     );
     assert_eq!(
         r.error.as_deref(),
-        Some("run.lua:11: There's no module missing: put missing.lua beside the script, in a folder above it in the scripts folder, or in a lib folder of one of them.")
+        Some(
+            "run.lua:11: There's no module missing: put missing.lua beside the script, in a folder above it in the scripts folder, or in a lib folder of one of them."
+        )
     );
 }

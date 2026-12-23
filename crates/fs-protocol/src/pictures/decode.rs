@@ -1,9 +1,9 @@
 //! Decoding a picture for its hash: a JPEG at down to 1/8 of its size in the decoder, which is
 //! plenty for 32×32, and every picture turned upright by its EXIF.
 
-use image::{metadata::Orientation, DynamicImage, GrayImage, RgbImage};
+use image::{DynamicImage, GrayImage, RgbImage, metadata::Orientation};
 
-use super::hash::{detail, phash, SIDE};
+use super::hash::{SIDE, detail, phash};
 
 /// The hash's version, kept with every hash: what `gray`, `phash` and `detail` make. Changing
 /// any of them (the resize filter included) changes this, so hashes made before aren't mixed in.

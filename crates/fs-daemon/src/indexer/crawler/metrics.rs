@@ -307,10 +307,11 @@ mod tests {
     fn a_root_moves_from_pending_through_crawling_to_ready() {
         let m = IndexMetrics::default();
         let roots = [PathBuf::from("/a"), PathBuf::from("/b")];
-        assert!(m
-            .roots(&roots)
-            .iter()
-            .all(|r| r.state == RootState::Pending));
+        assert!(
+            m.roots(&roots)
+                .iter()
+                .all(|r| r.state == RootState::Pending)
+        );
         let count = m.set_root("/a", RootState::Crawling, None);
         count.fetch_add(10, Ordering::Relaxed);
         let now = m.roots(&roots);

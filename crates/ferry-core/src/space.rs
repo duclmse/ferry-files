@@ -126,9 +126,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let gone = platform::app_path(&tmp.path().join("missing"));
         let go = AtomicBool::new(false);
-        assert!(map(&gone, &go, |_| {})
-            .unwrap_err()
-            .starts_with("Can't read"));
+        assert!(
+            map(&gone, &go, |_| {})
+                .unwrap_err()
+                .starts_with("Can't read")
+        );
     }
 
     #[test]

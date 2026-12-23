@@ -12,7 +12,7 @@ use ferry_core::dupes::{self, Dupe, Dupes};
 use ferry_core::similar::{self, Model, Picture};
 use ferry_core::state::AppState;
 use ferry_core::undo::Undo;
-use gpui::{div, prelude::*, px, uniform_list, App, Context, EventEmitter, SharedString, Window};
+use gpui::{App, Context, EventEmitter, SharedString, Window, div, prelude::*, px, uniform_list};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1481,22 +1481,24 @@ impl DupesView {
 
     /// Shows how far along it is while it looks.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            let more = this
-                .update(cx, |this, cx| {
-                    let s = this.so_far.lock().ok().and_then(|mut s| s.take());
-                    if let (Some(s), Some(_)) = (s, &this.stop) {
-                        this.show_so_far(s, cx);
-                    }
-                    cx.notify();
-                    this.stop.is_some()
-                })
-                .unwrap_or(false);
-            if !more {
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let more = this
+                    .update(cx, |this, cx| {
+                        let s = this.so_far.lock().ok().and_then(|mut s| s.take());
+                        if let (Some(s), Some(_)) = (s, &this.stop) {
+                            this.show_so_far(s, cx);
+                        }
+                        cx.notify();
+                        this.stop.is_some()
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
             }
         })
         .detach();
@@ -1845,7 +1847,9 @@ impl DupesView {
             });
             if let Some(label) = server {
                 self.note = Some((
-                    format!("{label}'s files can't be deleted permanently: Delete keeps a backup of them."),
+                    format!(
+                        "{label}'s files can't be deleted permanently: Delete keeps a backup of them."
+                    ),
                     true,
                 ));
                 cx.notify();
@@ -3583,10 +3587,11 @@ mod tests {
             v.chosen.insert((0, "/p/c.png".into()));
             v.delete(false, None, cx);
             assert!(!v.deleting);
-            assert!(v
-                .note
-                .as_ref()
-                .is_some_and(|n| n.0.contains("Search again")));
+            assert!(
+                v.note
+                    .as_ref()
+                    .is_some_and(|n| n.0.contains("Search again"))
+            );
         });
     }
 

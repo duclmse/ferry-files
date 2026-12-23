@@ -1,7 +1,7 @@
 [package]
 name = "ferry-wasm"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 publish = false
 description = "ferry-logic for fsd's web page: WebAssembly functions that take text or a file's bytes and give JSON"
 

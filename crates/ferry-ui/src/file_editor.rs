@@ -7,11 +7,11 @@ use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;
 use crate::theme::theme;
 use crate::widgets::{icon_button, word_button};
-use ferry_core::device::{basename, DevError, Device};
+use ferry_core::device::{DevError, Device, basename};
 use ferry_core::local_history;
 use gpui::{
-    div, prelude::*, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription,
-    Window,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
+    prelude::*,
 };
 use std::rc::Rc;
 use std::sync::Arc;

@@ -3,7 +3,7 @@
 
 pub use ferry_logic::rename::*;
 
-use crate::device::{basename, dirname, join, Device};
+use crate::device::{Device, basename, dirname, join};
 
 /// Renames each (path, new name) on `dev`, in an order where no item takes a name another still
 /// has; items swapping names go by way of a temporary name. A folder is renamed after the items

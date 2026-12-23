@@ -6,14 +6,14 @@
 //! differ there.
 
 use super::ai;
-use super::{picture, Model, Picture};
+use super::{Model, Picture, picture};
 use crate::device::Device;
 use ferry_logic::similar::align::{self, Fit, Look, Plane};
 use image::DynamicImage;
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Two patches count as a match at this likeness or more.
 const MATCH: f32 = 0.5;

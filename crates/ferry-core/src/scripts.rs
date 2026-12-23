@@ -456,10 +456,10 @@ static WAITING: Mutex<Option<(u32, std::sync::mpsc::Sender<Option<String>>)>> = 
 /// The user's answer to the script's question `id`: None for Cancel (or No).
 pub fn answer(id: u32, answer: Option<String>) {
     let mut w = WAITING.lock().unwrap_or_else(|e| e.into_inner());
-    if w.as_ref().is_some_and(|(at, _)| *at == id) {
-        if let Some((_, tx)) = w.take() {
-            let _ = tx.send(answer);
-        }
+    if w.as_ref().is_some_and(|(at, _)| *at == id)
+        && let Some((_, tx)) = w.take()
+    {
+        let _ = tx.send(answer);
     }
 }
 
@@ -480,7 +480,7 @@ pub fn asker(put: impl Fn(Question) + Send + Sync + 'static) -> Asker {
             match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(a) => break Ok(a),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if STOP.load(Ordering::SeqCst) => {
-                    break Err("Stopped.".to_string())
+                    break Err("Stopped.".to_string());
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => break Ok(None),

@@ -7,10 +7,10 @@ use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
-use ferry_core::space::{share, Space};
-use gpui::{div, prelude::*, px, Context, EventEmitter, SharedString, Window};
-use std::sync::atomic::{AtomicBool, Ordering};
+use ferry_core::space::{Space, share};
+use gpui::{Context, EventEmitter, SharedString, Window, div, prelude::*, px};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub enum SpaceEvent {
     Close,

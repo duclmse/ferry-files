@@ -5,7 +5,7 @@
 use super::*;
 use crate::scrollbar::WheelOnAxis;
 use crate::split::{self, From, Part};
-use ferry_core::db::{export::Format, Diagram, Edit, Structure};
+use ferry_core::db::{Diagram, Edit, Structure, export::Format};
 
 /// The Structure tab's Name and Type columns.
 const NAME: Part = column("db-structure-name");
@@ -308,14 +308,14 @@ impl DbView {
                     .p_4()
                     .text_color(t.muted)
                     .child("Reading…")
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Err(e)) => {
                 return div()
                     .p_4()
                     .text_color(t.danger)
                     .child(e.clone())
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Ok(s)) => s,
         };
@@ -408,14 +408,14 @@ impl DbView {
                     .p_4()
                     .text_color(t.muted)
                     .child("Reading…")
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Err(e)) => {
                 return div()
                     .p_4()
                     .text_color(t.danger)
                     .child(e.clone())
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Ok(d)) => d,
         };

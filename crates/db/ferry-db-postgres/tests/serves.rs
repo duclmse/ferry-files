@@ -1,7 +1,7 @@
 //! The built driver run as Ferry runs it: its own process, over its pipes. No server is needed.
 
-use ferry_db_protocol::wire::Request;
 use ferry_db_protocol::Client;
+use ferry_db_protocol::wire::Request;
 use std::path::Path;
 
 #[test]

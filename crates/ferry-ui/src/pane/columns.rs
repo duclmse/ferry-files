@@ -235,10 +235,10 @@ pub(super) fn measure_list(window: &mut Window, cx: &mut App) {
 pub(super) fn list_order(stored: &[String]) -> Vec<&'static str> {
     let mut v: Vec<&'static str> = vec![];
     for k in stored {
-        if let Some(c) = LIST_COLS.iter().find(|c| c.0 == k) {
-            if !v.contains(&c.0) {
-                v.push(c.0);
-            }
+        if let Some(c) = LIST_COLS.iter().find(|c| c.0 == k)
+            && !v.contains(&c.0)
+        {
+            v.push(c.0);
         }
     }
     v.extend(

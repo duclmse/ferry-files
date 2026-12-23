@@ -1,12 +1,12 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
 use super::matching::{
-    compile, dupe_number, dupe_text, meta_filter_matches, never, Compiled, Like, PathMemo,
+    Compiled, Like, PathMemo, compile, dupe_number, dupe_text, meta_filter_matches, never,
 };
-use super::name_filter::{Need, FILTER_BLOCK};
+use super::name_filter::{FILTER_BLOCK, Need};
 use super::sort::sort_numbers;
 use super::state::{EntryRef, IndexState, Reach};
 use super::{
@@ -473,10 +473,10 @@ impl MemoryStore {
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for e in state.iter().filter(|e| e.is_archive()) {
             e.with_archive_path(|a| {
-                if let Some(a) = a {
-                    if !seen.contains(a) {
-                        seen.insert(a.to_owned());
-                    }
+                if let Some(a) = a
+                    && !seen.contains(a)
+                {
+                    seen.insert(a.to_owned());
                 }
             });
         }

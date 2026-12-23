@@ -217,7 +217,7 @@ impl PlayerView {
         &self,
         priority: usize,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<impl IntoElement + use<>> {
         let at = self.subs_menu?;
         let t = theme(cx);
         let shown: Vec<usize> = self.subs_on.iter().map(|(i, _)| *i).collect();

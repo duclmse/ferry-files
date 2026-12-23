@@ -24,7 +24,7 @@ pub mod sample;
 pub use check::Issue;
 pub use part::{Cut, Moved};
 pub use search::{match_ranges, replace_in};
-pub use toc::{contents_rows, ContentsRow, Level, TocAdded, TocEntry};
+pub use toc::{ContentsRow, Level, TocAdded, TocEntry, contents_rows};
 
 pub struct Book {
     /// (path inside the zip, bytes), in the zip's order.
@@ -195,11 +195,7 @@ impl Package {
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
-        if ws.is_empty() {
-            "    ".into()
-        } else {
-            ws
-        }
+        if ws.is_empty() { "    ".into() } else { ws }
     }
 }
 
@@ -504,10 +500,10 @@ impl Book {
     pub fn with_chapters(get: &mut dyn FnMut(&str) -> Result<Vec<u8>>) -> Result<Book> {
         let mut book = Book::contents_only(get)?;
         for ch in book.chapters()? {
-            if book.file(&ch.path).is_none() {
-                if let Ok(data) = get(&ch.path) {
-                    book.files.push((ch.path, data));
-                }
+            if book.file(&ch.path).is_none()
+                && let Ok(data) = get(&ch.path)
+            {
+                book.files.push((ch.path, data));
             }
         }
         Ok(book)
@@ -588,10 +584,10 @@ impl Book {
         while i < toks.len() {
             let t = &toks[i];
             for (k, v) in &t.attrs {
-                if v == DC_NS {
-                    if let Some(prefix) = k.strip_prefix("xmlns:") {
-                        p.dc_prefix = prefix.to_string();
-                    }
+                if v == DC_NS
+                    && let Some(prefix) = k.strip_prefix("xmlns:")
+                {
+                    p.dc_prefix = prefix.to_string();
                 }
             }
             match (t.kind, t.local()) {
@@ -716,10 +712,13 @@ fn dedupe(edits: &mut Vec<(usize, usize, String)>) {
     edits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
     let mut out: Vec<(usize, usize, String)> = vec![];
     for e in edits.drain(..) {
-        if let Some(last) = out.last() {
-            if e.0 < last.1 && e.1 <= last.1 && e.0 >= last.0 && e.0 != e.1 {
-                continue;
-            }
+        if let Some(last) = out.last()
+            && e.0 < last.1
+            && e.1 <= last.1
+            && e.0 >= last.0
+            && e.0 != e.1
+        {
+            continue;
         }
         out.push(e);
     }

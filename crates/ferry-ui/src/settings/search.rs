@@ -79,11 +79,7 @@ impl SettingsView {
                 let f = cx.new(|cx| {
                     let mut f = TextField::new("", 0..0, cx);
                     f.set_hint(hint.to_string());
-                    if masked {
-                        f.masked()
-                    } else {
-                        f
-                    }
+                    if masked { f.masked() } else { f }
                 });
                 let sub = cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
                     FieldEvent::Submit(_) => this.save_account(cx),
@@ -1555,7 +1551,7 @@ fn http_words(h: &svc::FsdHttp, account: bool) -> String {
     let mut words = match (h.sign_in_for_all, h.os_login || h.token || account) {
         (true, false) => {
             return "No way to sign in is set up, so it refuses everything. Turn one on above."
-                .into()
+                .into();
         }
         (false, false) => format!(
             "{who} can search and read the files it indexes. Nobody can change them until a way \

@@ -9,10 +9,10 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, icon_toggle, strong_icon_button, Tip};
+use crate::widgets::{Tip, icon, icon_button, icon_toggle, strong_icon_button};
 use ferry_core::device::basename;
 use ferry_core::transfer::{CompareReport, SyncMode};
-use gpui::{div, prelude::*, px, Context, Entity, EventEmitter, Subscription, Window};
+use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*, px};
 use serde::{Deserialize, Serialize};
 
 /// The ways to sync: value (as saved), name, and what it does.

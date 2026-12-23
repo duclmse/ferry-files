@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use idevice::afc::opcode::AfcFopenMode;
 use idevice::afc::AfcClient;
+use idevice::afc::opcode::AfcFopenMode;
 use idevice::house_arrest::HouseArrestClient;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
@@ -21,7 +21,7 @@ use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
 use idevice::{IdeviceError, IdeviceService};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
-use crate::device::{basename, dirname, err, join, DevError, Entry, Result, Space, Transport};
+use crate::device::{DevError, Entry, Result, Space, Transport, basename, dirname, err, join};
 
 const LABEL: &str = "ferry-files";
 /// The folder apps' shared files show in.
@@ -592,7 +592,7 @@ impl Transport for IPhone {
                     .apps()?
                     .iter()
                     .map(|a| folder(&join(APPS, &a.name)))
-                    .collect())
+                    .collect());
             }
             Place::Media(p) => (None, p),
             Place::App { bundle, inner } => (Some(bundle), inner),

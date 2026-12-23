@@ -84,21 +84,25 @@ fn import_openapi3_basic() {
 
     let create = col.tests.iter().find(|t| t.name == "createUser").unwrap();
     assert_eq!(create.request.as_http().unwrap().method, "POST");
-    assert!(create
-        .request
-        .as_http()
-        .unwrap()
-        .body
-        .as_ref()
-        .unwrap()
-        .contains("Alice"));
-    assert!(create
-        .request
-        .as_http()
-        .unwrap()
-        .headers
-        .iter()
-        .any(|(k, _)| k == "Content-Type"));
+    assert!(
+        create
+            .request
+            .as_http()
+            .unwrap()
+            .body
+            .as_ref()
+            .unwrap()
+            .contains("Alice")
+    );
+    assert!(
+        create
+            .request
+            .as_http()
+            .unwrap()
+            .headers
+            .iter()
+            .any(|(k, _)| k == "Content-Type")
+    );
 }
 
 #[test]
@@ -125,14 +129,16 @@ fn import_swagger2_basic() {
     );
 
     let create = col.tests.iter().find(|t| t.name == "createItem").unwrap();
-    assert!(create
-        .request
-        .as_http()
-        .unwrap()
-        .body
-        .as_ref()
-        .unwrap()
-        .contains("My Item"));
+    assert!(
+        create
+            .request
+            .as_http()
+            .unwrap()
+            .body
+            .as_ref()
+            .unwrap()
+            .contains("My Item")
+    );
 }
 
 #[test]

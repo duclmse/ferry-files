@@ -16,8 +16,8 @@ use crate::widgets::{icon_button, toggle_button};
 use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
 use gpui::{
-    actions, div, prelude::*, px, uniform_list, Action, App, Context, Entity, EventEmitter,
-    Focusable, SharedString, Subscription, UniformListScrollHandle, Window,
+    Action, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription,
+    UniformListScrollHandle, Window, actions, div, prelude::*, px, uniform_list,
 };
 use std::sync::Mutex;
 

@@ -2,7 +2,7 @@
 //! given when it has none (docs/databases.md, "SQL scripts"). The scripts themselves are files,
 //! read and written with the file commands, through `Device`.
 
-use crate::device::{dirname, join, Device, Entry};
+use crate::device::{Device, Entry, dirname, join};
 
 pub fn format(sql: &str, driver: &str) -> String {
     use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};

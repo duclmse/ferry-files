@@ -27,11 +27,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(windows))]
 use std::sync::Mutex;
+#[cfg(not(windows))]
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{changed_event, deleted_event, CatchUp, IndexLookup, Position, MAX_REPLAY_PATHS};
+use super::{CatchUp, IndexLookup, MAX_REPLAY_PATHS, Position, changed_event, deleted_event};
 use crate::indexer::crawler::IndexEvent;
 
 /// Timestamps have one-second resolution in the index and on some
@@ -96,11 +96,11 @@ fn newest_time(meta: &std::fs::Metadata) -> i64 {
 #[cfg(windows)]
 fn dir_newest_time(path: &Path) -> Option<i64> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::Storage::FileSystem::{
         GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA,
     };
+    use windows::core::PCWSTR;
 
     let wide: Vec<u16> = path
         .as_os_str()

@@ -3,8 +3,8 @@
 //! pictures as data URLs. Only what's shown is read: the container, package and contents to
 //! open the book, then a chapter and its pictures at a time.
 
-use crate::json::{obj, Json};
-use crate::{data_url, File};
+use crate::json::{Json, obj};
+use crate::{File, data_url};
 use ferry_logic::books::epub::{self, Book};
 use ferry_logic::books::xml;
 
@@ -96,7 +96,7 @@ fn with_pictures(
 mod tests {
     use super::*;
     use crate::json::parsed;
-    use crate::{file_close, file_open, with_file, Answer, FILES};
+    use crate::{Answer, FILES, file_close, file_open, with_file};
     use ferry_logic::books::epub::sample::sample_bytes;
     use serde_json::Value;
 

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::http::{header::COOKIE, HeaderMap, HeaderValue, Method};
+use axum::http::{HeaderMap, HeaderValue, Method, header::COOKIE};
 
 use crate::api::auth::Caller;
 
@@ -57,14 +57,13 @@ impl Sessions {
         }
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, s| s.used.elapsed() < IDLE);
-        if map.len() >= MOST {
-            if let Some(oldest) = map
+        if map.len() >= MOST
+            && let Some(oldest) = map
                 .iter()
                 .min_by_key(|(_, s)| s.used)
                 .map(|(k, _)| k.clone())
-            {
-                map.remove(&oldest);
-            }
+        {
+            map.remove(&oldest);
         }
         map.insert(
             id.clone(),

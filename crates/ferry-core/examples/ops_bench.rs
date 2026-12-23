@@ -13,10 +13,10 @@ use ferry_core::dupes::find_dupes;
 use ferry_core::local::Local;
 use ferry_core::platform::app_path;
 use ferry_core::preview::thumbs;
-use ferry_core::transfer::{run_transfer, Opts};
+use ferry_core::transfer::{Opts, run_transfer};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 struct Args {

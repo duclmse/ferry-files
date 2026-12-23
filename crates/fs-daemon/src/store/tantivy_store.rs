@@ -3,7 +3,7 @@ use std::sync::{Mutex, RwLock, RwLockReadGuard};
 
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
-use tantivy::schema::{Field, Schema, Value, FAST, INDEXED, STORED, STRING, TEXT};
+use tantivy::schema::{FAST, Field, INDEXED, STORED, STRING, Schema, TEXT, Value};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
 
 use super::{FileRecord, MetaFilters, SearchHit};
@@ -377,15 +377,15 @@ impl TantivyStore {
             }
 
             // Post-filter: extension
-            if let Some(exts) = &filters.extensions {
-                if !exts.is_empty() {
-                    let ext = doc
-                        .get_first(self.f_ext)
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if !exts.iter().any(|e| e == ext) {
-                        continue;
-                    }
+            if let Some(exts) = &filters.extensions
+                && !exts.is_empty()
+            {
+                let ext = doc
+                    .get_first(self.f_ext)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !exts.iter().any(|e| e == ext) {
+                    continue;
                 }
             }
 
@@ -612,15 +612,15 @@ mod tests {
         let hits = store.search_fulltext("fs", 10, &filters).unwrap();
         let hit = hits.iter().find(|h| h.path == "/docs/readme.rs");
         assert!(hit.is_some(), "document should be found");
-        if let Some(h) = hit {
-            if let Some(snip) = &h.snippet {
-                // Tantivy may or may not produce a snippet for a short doc;
-                // if it does, it must use <mark> not <b>
-                assert!(
-                    !snip.contains("<b>"),
-                    "snippet must not contain raw <b> tags: {snip}"
-                );
-            }
+        if let Some(h) = hit
+            && let Some(snip) = &h.snippet
+        {
+            // Tantivy may or may not produce a snippet for a short doc;
+            // if it does, it must use <mark> not <b>
+            assert!(
+                !snip.contains("<b>"),
+                "snippet must not contain raw <b> tags: {snip}"
+            );
         }
     }
 

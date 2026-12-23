@@ -1,6 +1,6 @@
 //! adb transport: runs the `adb` command. Paths are real device paths like /sdcard/Download.
 
-use crate::device::{basename, dirname, err, join, DevError, Entry, Result, Transport};
+use crate::device::{DevError, Entry, Result, Transport, basename, dirname, err, join};
 use std::path::PathBuf;
 use std::process::Stdio;
 

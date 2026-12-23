@@ -25,7 +25,7 @@ pub(super) fn alias_target(p: &Path) -> Option<PathBuf> {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     type Ref = *const c_void;
     #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn CFURLCreateFromFileSystemRepresentation(
             alloc: Ref,
             buf: *const u8,
@@ -94,12 +94,12 @@ pub(super) fn alias_target(p: &Path) -> Option<PathBuf> {
 /// A Windows shortcut's (.lnk) target, through the shell's IShellLink.
 #[cfg(windows)]
 pub(super) fn alias_target(p: &Path) -> Option<PathBuf> {
-    use windows::core::{Interface, HSTRING};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
         STGM_READ,
     };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{HSTRING, Interface};
     let lnk = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"));
     if !lnk {
         return None;

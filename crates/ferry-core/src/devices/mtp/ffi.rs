@@ -7,8 +7,7 @@ use super::*;
 #[cfg(target_os = "macos")]
 pub const INSTALL: &str = "libmtp not found. Install it with: brew install libmtp";
 #[cfg(not(target_os = "macos"))]
-pub const INSTALL: &str =
-    "libmtp not found. Install it with your package manager (libmtp9 on Debian and Ubuntu, \
+pub const INSTALL: &str = "libmtp not found. Install it with your package manager (libmtp9 on Debian and Ubuntu, \
 libmtp on Fedora and Arch).";
 
 /// Where libmtp may be: next to the app first (a bundle carries its own), then where it's installed.
@@ -155,7 +154,7 @@ pub extern "C" fn progress_either(_sent: u64, _total: u64, data: *const c_void) 
     (flags.iter().any(|f| f.load(Ordering::Relaxed)) || QUITTING.load(Ordering::Relaxed)) as c_int
 }
 
-extern "C" {
+unsafe extern "C" {
     /// libmtp hands back buffers from malloc.
     pub fn free(p: *mut c_void);
 }

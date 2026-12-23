@@ -53,10 +53,12 @@ impl BookView {
                     )),
             )
             .children(match &self.issues {
-                Some(v) if v.is_empty() => vec![div()
-                    .text_color(t.ok)
-                    .child("Nothing wrong found.")
-                    .into_any_element()],
+                Some(v) if v.is_empty() => vec![
+                    div()
+                        .text_color(t.ok)
+                        .child("Nothing wrong found.")
+                        .into_any_element(),
+                ],
                 Some(v) => v
                     .iter()
                     .map(|i| {

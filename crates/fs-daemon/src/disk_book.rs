@@ -233,10 +233,10 @@ pub(crate) fn unescape_mount(s: &str) -> String {
 
 #[cfg(windows)]
 fn windows_volume_guid(path: &Path) -> Option<String> {
-    use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{
         GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
     };
+    use windows::core::PCWSTR;
     let wide: Vec<u16> = path
         .as_os_str()
         .to_string_lossy()

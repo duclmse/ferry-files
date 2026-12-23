@@ -14,22 +14,22 @@
 //! administrator (`client_peer`). Searches and change notices leave out
 //! what is inside other users' home folders (`super::privacy`).
 
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{Arc, atomic::Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{watch, RwLock};
+use tokio::sync::{RwLock, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
 use crate::extensions::Extensions;
 use crate::indexer::crawler::IndexMetrics;
 use crate::query::{evaluator, parser};
-use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 use fs_protocol::ipc_protocol::{
-    decode_payload, encode_frame, DecodeError, FolderSize, IpcEnvelope, IpcMessage, IpcRequest,
-    IpcResponse, NoticeKind, RootStatus, RootsResponse, RowsResponse, SearchHitDto, SearchResponse,
-    StatsResponse, MAX_FRAME_BYTES,
+    DecodeError, FolderSize, IpcEnvelope, IpcMessage, IpcRequest, IpcResponse, MAX_FRAME_BYTES,
+    NoticeKind, RootStatus, RootsResponse, RowsResponse, SearchHitDto, SearchResponse,
+    StatsResponse, decode_payload, encode_frame,
 };
 
 /// What `Info` tells a client about the daemon beyond its config: how it
@@ -820,7 +820,7 @@ fn client_peer(pipe: &tokio::net::windows::named_pipe::NamedPipeServer) -> Peer 
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
-        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };
     use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
     use windows::Win32::System::Threading::{
@@ -1038,12 +1038,12 @@ async fn extension_handler(
 #[cfg(windows)]
 mod pipe_security {
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
-    use windows::core::w;
-    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    use windows::core::w;
 
     /// SYSTEM and administrators: full control. Signed-in users: read and
     /// write, which is what a client's open asks for.
@@ -1076,7 +1076,7 @@ mod pipe_security {
         ) -> std::io::Result<NamedPipeServer> {
             let mut attrs = SECURITY_ATTRIBUTES {
                 nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: self.0 .0,
+                lpSecurityDescriptor: self.0.0,
                 bInheritHandle: false.into(),
             };
             // SAFETY: `attrs` and the descriptor it points to outlive the call.
@@ -1092,7 +1092,7 @@ mod pipe_security {
     impl Drop for AllUsers {
         fn drop(&mut self) {
             unsafe {
-                let _ = LocalFree(Some(HLOCAL(self.0 .0)));
+                let _ = LocalFree(Some(HLOCAL(self.0.0)));
             }
         }
     }

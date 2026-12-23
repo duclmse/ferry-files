@@ -56,7 +56,10 @@ fn serve(
                     break;
                 }
             }
-            let reply = format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let reply = format!(
+                "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             s.write_all(reply.as_bytes()).unwrap();
             lines.push(String::from_utf8_lossy(&got).to_string());
         }
@@ -358,7 +361,9 @@ const NONCE: &str = "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v";
 const CNONCE: &str = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ";
 
 fn challenge(algo: &str) -> Digest {
-    let line = format!("Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm={algo}, nonce=\"{NONCE}\", opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\"");
+    let line = format!(
+        "Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm={algo}, nonce=\"{NONCE}\", opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\""
+    );
     digest_challenge(&[&line]).unwrap()
 }
 
@@ -431,11 +436,19 @@ fn sent_params(req: &str) -> Vec<(String, String)> {
 #[test]
 fn logs_in_with_digest_and_retries_when_stale() {
     let (asked, at) = serve(vec![
-            ("401 Unauthorized", "WWW-Authenticate: Digest realm=\"nas\", nonce=\"n1\", qop=\"auth\", algorithm=SHA-256\r\n", ""),
-            ("207 Multi-Status", "", NEXTCLOUD),
-            ("401 Unauthorized", "WWW-Authenticate: Digest realm=\"nas\", nonce=\"n2\", qop=\"auth\", algorithm=SHA-256, stale=true\r\n", ""),
-            ("207 Multi-Status", "", NEXTCLOUD),
-        ]);
+        (
+            "401 Unauthorized",
+            "WWW-Authenticate: Digest realm=\"nas\", nonce=\"n1\", qop=\"auth\", algorithm=SHA-256\r\n",
+            "",
+        ),
+        ("207 Multi-Status", "", NEXTCLOUD),
+        (
+            "401 Unauthorized",
+            "WWW-Authenticate: Digest realm=\"nas\", nonce=\"n2\", qop=\"auth\", algorithm=SHA-256, stale=true\r\n",
+            "",
+        ),
+        ("207 Multi-Status", "", NEXTCLOUD),
+    ]);
     let dav = Dav::open(
         &format!("{at}/remote.php/dav/files/me"),
         Some(("me", "pw")),
@@ -583,40 +596,50 @@ fn says_what_went_wrong() {
     assert!(e.contains("user name and password"), "{e}");
     asked.join().unwrap();
     let (asked, at) = serve(vec![("401 Unauthorized", "", "")]);
-    assert!(Dav::open(&at, None, false)
-        .err()
-        .unwrap()
-        .contains("asks for a user name"));
+    assert!(
+        Dav::open(&at, None, false)
+            .err()
+            .unwrap()
+            .contains("asks for a user name")
+    );
     asked.join().unwrap();
     let (asked, at) = serve(vec![("404 Not Found", "", "")]);
-    assert!(Dav::open(&at, None, false)
-        .err()
-        .unwrap()
-        .contains("isn't a WebDAV folder"));
+    assert!(
+        Dav::open(&at, None, false)
+            .err()
+            .unwrap()
+            .contains("isn't a WebDAV folder")
+    );
     asked.join().unwrap();
     let (asked, at) = serve(vec![(
         "301 Moved Permanently",
         "Location: https://x.example/dav/\r\n",
         "",
     )]);
-    assert!(Dav::open(&at, None, false)
-        .err()
-        .unwrap()
-        .contains("https://x.example/dav/"));
+    assert!(
+        Dav::open(&at, None, false)
+            .err()
+            .unwrap()
+            .contains("https://x.example/dav/")
+    );
     asked.join().unwrap();
     let (asked, at) = serve(vec![("200 OK", "", "<html>hi</html>")]);
-    assert!(Dav::open(&at, None, false)
-        .err()
-        .unwrap()
-        .contains("isn't a WebDAV folder"));
+    assert!(
+        Dav::open(&at, None, false)
+            .err()
+            .unwrap()
+            .contains("isn't a WebDAV folder")
+    );
     asked.join().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    assert!(Dav::open(&format!("http://127.0.0.1:{port}"), None, false)
-        .err()
-        .unwrap()
-        .starts_with("Can't reach"));
+    assert!(
+        Dav::open(&format!("http://127.0.0.1:{port}"), None, false)
+            .err()
+            .unwrap()
+            .starts_with("Can't reach")
+    );
 }

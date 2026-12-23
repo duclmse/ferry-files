@@ -15,12 +15,13 @@ impl Preview {
         let mut compare_body =
             matches!(self.shown, Shown::Compare(_)).then(|| self.compare_view(window, t, cx));
         // A locked archive asks for its password once, as it fails.
-        if let Shown::Failed(why) = &self.shown {
-            if crate::password_ask::wanted(why) && self.password_for != self.asked {
-                self.password_for = self.asked;
-                let why = why.clone();
-                cx.defer_in(window, move |this, _, cx| this.ask_password(&why, cx));
-            }
+        if let Shown::Failed(why) = &self.shown
+            && crate::password_ask::wanted(why)
+            && self.password_for != self.asked
+        {
+            self.password_for = self.asked;
+            let why = why.clone();
+            cx.defer_in(window, move |this, _, cx| this.ask_password(&why, cx));
         }
         let body = match &self.shown {
             Shown::Nothing => crate::widgets::empty_state(
@@ -633,8 +634,8 @@ mod size_tests {
 #[cfg(test)]
 mod width_tests {
     use gpui::{
-        div, prelude::*, px, uniform_list, Context, ListHorizontalSizingBehavior,
-        UniformListScrollHandle, Window,
+        Context, ListHorizontalSizingBehavior, UniformListScrollHandle, Window, div, prelude::*,
+        px, uniform_list,
     };
 
     /// Lines as the preview lists them, unwrapped: the list measured at `measure`.

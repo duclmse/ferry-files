@@ -420,7 +420,7 @@ impl Preview {
         &self,
         t: Theme,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<impl IntoElement + use<>> {
         let c = self.tools.crop.as_ref()?;
         let at = c.sizes_menu?;
         let current = match c.size {

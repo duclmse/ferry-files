@@ -1,7 +1,7 @@
 //! Copying, moving, deleting and making folders for scripts, a file at a time through `Device`.
 
 use super::*;
-use crate::files::pack::{made, Kind};
+use crate::files::pack::{Kind, made};
 
 /// Counts what a script changed.
 pub(super) type Changed = Arc<std::sync::atomic::AtomicU32>;
@@ -60,7 +60,7 @@ pub(super) fn copy_tree(
         Some(_) => {
             return Err(format!(
                 "A file is already at {to}, where the folder would go."
-            ))
+            ));
         }
         None => {
             d.mkdir(to).map_err(|e| e.to_string())?;
@@ -150,7 +150,7 @@ fn move_by_copy(
         Some(_) => {
             return Err(format!(
                 "A file is already at {to}, where the folder would go."
-            ))
+            ));
         }
         None => {
             d.mkdir(to).map_err(|e| e.to_string())?;

@@ -44,10 +44,10 @@ pub fn to_trash(path: &Path) -> Result<(), String> {
                     e.localizedDescription()
                 )
             })?;
-        if let Some(at) = went.and_then(|u| u.path()) {
-            if let Ok(mut t) = TRASHED.lock() {
-                t.push((path.to_path_buf(), std::path::PathBuf::from(at.to_string())));
-            }
+        if let Some(at) = went.and_then(|u| u.path())
+            && let Ok(mut t) = TRASHED.lock()
+        {
+            t.push((path.to_path_buf(), std::path::PathBuf::from(at.to_string())));
         }
         Ok(())
     }

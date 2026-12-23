@@ -1,6 +1,6 @@
 //! Copies, moves and imports, run in the background with their progress and Stop.
 
-use super::notes::{row, Notes};
+use super::notes::{Notes, row};
 use super::*;
 use std::time::Instant;
 
@@ -284,10 +284,11 @@ impl Ferry {
                         },
                     );
                     // Folders combined: the one renamed goes once all it held has moved.
-                    if let (Ok(r), Some(dir)) = (&done, &then_remove) {
-                        if !r.cancelled && a.listdir(dir).is_ok_and(|k| k.is_empty()) {
-                            let _ = a.remove(dir);
-                        }
+                    if let (Ok(r), Some(dir)) = (&done, &then_remove)
+                        && !r.cancelled
+                        && a.listdir(dir).is_ok_and(|k| k.is_empty())
+                    {
+                        let _ = a.remove(dir);
                     }
                     done
                 })
@@ -492,18 +493,20 @@ impl Ferry {
 
     /// Shows the progress while any transfer runs.
     pub(super) fn tick(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            let more = this
-                .update(cx, |this, cx| {
-                    cx.notify();
-                    !this.jobs.is_empty()
-                })
-                .unwrap_or(false);
-            if !more {
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let more = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        !this.jobs.is_empty()
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
             }
         })
         .detach();

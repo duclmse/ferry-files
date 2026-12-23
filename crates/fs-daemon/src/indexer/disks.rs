@@ -29,14 +29,14 @@ fn group(keys: impl Iterator<Item = Option<u32>>) -> Vec<Vec<usize>> {
 #[cfg(windows)]
 fn disk_of(path: &std::path::Path) -> Option<u32> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, GetVolumePathNameW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetVolumePathNameW, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
     };
-    use windows::Win32::System::Ioctl::VOLUME_DISK_EXTENTS;
     use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::VOLUME_DISK_EXTENTS;
+    use windows::core::PCWSTR;
 
     let wide =
         |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };

@@ -196,7 +196,8 @@ impl Settings {
         match e.code() {
             Some("WRONGPASS") => return "The server refused the user or password.".into(),
             Some("NOAUTH") => {
-                return "The server needs a password. Type it, and the user if it has users.".into()
+                return "The server needs a password. Type it, and the user if it has users."
+                    .into();
             }
             _ => {}
         }

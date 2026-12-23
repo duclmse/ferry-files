@@ -53,8 +53,8 @@ mod widgets;
 mod wifi;
 
 use gpui::{
-    actions, px, size, App, AppContext, Bounds, Menu, MenuItem, TitlebarOptions, WindowBounds,
-    WindowOptions,
+    App, AppContext, Bounds, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions,
+    px, size,
 };
 use std::sync::Arc;
 

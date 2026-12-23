@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use dashmap::DashMap;
 
-use crate::archive::{dzx_path_for, DzxIndex, LocalFileSource};
-use crate::zidx::{zidx_path_for, ZidxIndex};
+use crate::archive::{DzxIndex, LocalFileSource, dzx_path_for};
+use crate::zidx::{ZidxIndex, zidx_path_for};
 
 // ---------------------------------------------------------------------------
 // Archive ID

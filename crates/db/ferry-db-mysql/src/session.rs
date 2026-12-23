@@ -1,8 +1,8 @@
 //! A MySQL session: the browsing connection, the SQL connection's thread, and cancelling.
 
-use crate::sqltext::{changes_rows, from, quote, reads};
-use crate::value::{decode, type_name, Kept, V};
 use crate::Settings;
+use crate::sqltext::{changes_rows, from, quote, reads};
+use crate::value::{Kept, V, decode, type_name};
 use ferry_db_protocol::export::{self, Dialect, Format, Val, Writer};
 use ferry_db_protocol::{
     Applied, ColumnInfo, Edit, ForeignKey, Full, IndexInfo, Node, Opened, Page, Query, Result,
@@ -652,10 +652,10 @@ impl Meta {
     ) -> Result<Opened> {
         let view = self.kind(&t)? == "view";
         let cols = self.columns(&t)?;
-        if let Some(s) = &sort {
-            if !cols.iter().any(|c| c.name == s.column) {
-                return Err(format!("There's no column called “{}”.", s.column));
-            }
+        if let Some(s) = &sort
+            && !cols.iter().any(|c| c.name == s.column)
+        {
+            return Err(format!("There's no column called “{}”.", s.column));
         }
         let mut pk: Vec<&ColumnInfo> = cols.iter().filter(|c| c.pk > 0).collect();
         pk.sort_by_key(|c| c.pk);

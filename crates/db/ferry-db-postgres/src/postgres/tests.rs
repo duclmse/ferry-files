@@ -335,9 +335,10 @@ fn the_tree_and_structure() {
     assert_eq!(tables[3].kind, "view");
     let cols = s.tree(&["public".into(), "tags".into()]).unwrap();
     assert_eq!(cols[0].detail, "text · key");
-    assert!(cols
-        .iter()
-        .any(|n| n.kind == "index" && n.name == "tags_pkey"));
+    assert!(
+        cols.iter()
+            .any(|n| n.kind == "index" && n.name == "tags_pkey")
+    );
     let st = s.structure(&table("public", "tags")).unwrap();
     assert_eq!(st.columns[1].pk, 2);
     assert_eq!(st.foreign[0].table, "notes");
@@ -505,9 +506,11 @@ fn nothing_is_changed() {
         e,
         "This connection is read-only, so it can't change the database."
     );
-    assert!(run("COMMIT")
-        .unwrap_err()
-        .starts_with("COMMIT isn't run here"));
+    assert!(
+        run("COMMIT")
+            .unwrap_err()
+            .starts_with("COMMIT isn't run here")
+    );
     assert!(run("SELECT 1; COMMIT").is_err());
     assert!(run("SET default_transaction_read_only = off").is_ok());
     assert!(run("INSERT INTO loose VALUES (99)").is_err());
@@ -596,9 +599,11 @@ fn changes_are_committed_when_allowed() {
     assert_eq!(s.count(&table("public", "loose")).unwrap(), 31);
     // A failing change is rolled back whole.
     assert!(run("INSERT INTO loose SELECT 1/0").is_err());
-    assert!(run("COMMIT")
-        .unwrap_err()
-        .contains("transaction of its own"));
+    assert!(
+        run("COMMIT")
+            .unwrap_err()
+            .contains("transaction of its own")
+    );
     let o = run("DELETE FROM loose WHERE v > 25 RETURNING v").unwrap();
     assert_eq!(o.page.rows.len(), 6);
     assert_eq!(s.count(&table("public", "loose")).unwrap(), 25);

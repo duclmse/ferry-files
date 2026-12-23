@@ -5,10 +5,10 @@
 //! temporary name and MOVE over the real one.
 
 use crate::books::xml;
-use crate::device::{basename, dirname, err, join, Result, Transport};
+use crate::device::{Result, Transport, basename, dirname, err, join};
 use crate::servers::web;
 use crate::*;
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::io::Read;
 use std::time::Duration;
 
@@ -484,19 +484,20 @@ impl Dav {
             let Err(web::Error::Status(401, r)) = res else {
                 return res;
             };
-            if !retried && self.login.is_some() {
-                if let Some(new) = digest_challenge(&web::headers(&r, "www-authenticate")) {
-                    let mut state = self.digest.lock().unwrap_or_else(|e| e.into_inner());
-                    // A new nonce, or the same Digest again after a stale one: worth another try.
-                    let worth = match state.as_ref() {
-                        None => true,
-                        Some(old) => new.stale || old.nonce != new.nonce,
-                    };
-                    if worth {
-                        *state = Some(new);
-                        retried = true;
-                        continue;
-                    }
+            if !retried
+                && self.login.is_some()
+                && let Some(new) = digest_challenge(&web::headers(&r, "www-authenticate"))
+            {
+                let mut state = self.digest.lock().unwrap_or_else(|e| e.into_inner());
+                // A new nonce, or the same Digest again after a stale one: worth another try.
+                let worth = match state.as_ref() {
+                    None => true,
+                    Some(old) => new.stale || old.nonce != new.nonce,
+                };
+                if worth {
+                    *state = Some(new);
+                    retried = true;
+                    continue;
                 }
             }
             return Err(web::Error::Status(401, r));

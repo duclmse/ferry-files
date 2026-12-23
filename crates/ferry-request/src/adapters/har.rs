@@ -523,11 +523,7 @@ fn url_path(url: &str) -> &str {
         None => "/",
     };
     let path = path.split('?').next().unwrap_or(path);
-    if path.is_empty() {
-        "/"
-    } else {
-        path
-    }
+    if path.is_empty() { "/" } else { path }
 }
 
 fn entry_name(entry: &HarEntry, pages: &[HarPage]) -> String {

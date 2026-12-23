@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 
@@ -19,7 +19,7 @@ use fs_daemon::config::Config;
 use fs_daemon::indexer::crawler::IndexMetrics;
 use fs_daemon::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
 use fs_daemon::store::memory_store::MemoryStore;
-use fs_daemon::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use fs_daemon::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 const ENTRIES: usize = 2_000_000;
 const FILES_PER_DIR: usize = 40;
@@ -89,8 +89,9 @@ fn populate(store: &MemoryStore) {
 
 fn config(dir: &std::path::Path) -> Arc<RwLock<Config>> {
     let dir = dir.to_string_lossy().replace('\\', "/");
-    let toml =
-        format!("watch_paths = [\"{dir}\"]\ndata_dir = \"{dir}/d\"\nlog_dir = \"{dir}/l\"\n\n[api]\nipc_path = \"{dir}/s\"\n");
+    let toml = format!(
+        "watch_paths = [\"{dir}\"]\ndata_dir = \"{dir}/d\"\nlog_dir = \"{dir}/l\"\n\n[api]\nipc_path = \"{dir}/s\"\n"
+    );
     Arc::new(RwLock::new(toml::from_str(&toml).expect("valid config")))
 }
 

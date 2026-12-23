@@ -2,7 +2,7 @@
 //! says (quoted fields may hold the separator, line breaks and doubled quotes), numbers on the
 //! right. A .csv's separator is guessed from its first lines, as a comma, semicolon or tab.
 
-use super::xlsx::{Cell, Kind, Sheet, Workbook, ROWS_MAX};
+use super::xlsx::{Cell, Kind, ROWS_MAX, Sheet, Workbook};
 
 /// Columns read, and a field's text is cut here, as for a spreadsheet.
 const COLS_MAX: usize = 1000;

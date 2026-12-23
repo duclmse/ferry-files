@@ -33,9 +33,10 @@ fn reads_a_http_file() {
         ("GET", "http://example.test/users/7")
     );
     let post = &r.list[1];
-    assert!(post
-        .headers
-        .contains(&("Content-Type".into(), "application/json".into())));
+    assert!(
+        post.headers
+            .contains(&("Content-Type".into(), "application/json".into()))
+    );
     assert_eq!(
         post.body.as_deref().map(str::trim),
         Some("{\"name\": \"a\"}")
@@ -64,11 +65,13 @@ fn a_body_keeps_its_at_lines() {
     let text = "POST http://x.test/a\nContent-Type: text/plain\n\n@not = a variable\n";
     let r = read(Format::Http, text, None).unwrap();
     assert!(r.vars.is_empty());
-    assert!(r.list[0]
-        .body
-        .as_deref()
-        .unwrap()
-        .contains("@not = a variable"));
+    assert!(
+        r.list[0]
+            .body
+            .as_deref()
+            .unwrap()
+            .contains("@not = a variable")
+    );
 }
 
 #[test]
@@ -475,7 +478,9 @@ fn runs_a_flow() {
 
     let wrong = |t: &str| read(Format::Flow, t, Some(&dir)).unwrap_err();
     assert_eq!(
-        wrong("step a {\n  file: next.http\n  depends_on: b\n}\nstep b {\n  file: next.http\n  depends_on: a\n}\n"),
+        wrong(
+            "step a {\n  file: next.http\n  depends_on: b\n}\nstep b {\n  file: next.http\n  depends_on: a\n}\n"
+        ),
         "Step a depends on itself, through the steps it depends on."
     );
     assert_eq!(
@@ -502,9 +507,11 @@ fn runs_a_flow() {
         wrong("step a { file: auth/sign.http\nentry: Nope }"),
         "Step a: auth/sign.http has no request named Nope."
     );
-    assert!(read(Format::Flow, "step a { file: next.http }", None)
-        .unwrap_err()
-        .contains("this computer's files"));
+    assert!(
+        read(Format::Flow, "step a { file: next.http }", None)
+            .unwrap_err()
+            .contains("this computer's files")
+    );
 
     // The JSON form, each step placed at its id.
     let json = r#"{"name": "j", "env": {"base": "http://h", "n": 1}, "nodes": [

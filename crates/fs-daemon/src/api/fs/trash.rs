@@ -2,16 +2,16 @@
 //! (`api::files::trash`).
 
 use axum::{
+    Json,
     extract::{Query, State},
     response::{IntoResponse, Response},
-    Json,
 };
 
 use crate::api::files::trash::put_back;
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, ensure_unprotected, internal, validate_path, OkResponse, PathParam,
+    OkResponse, PathParam, bad_request, ensure_unprotected, internal, validate_path,
 };
 
 // ---------------------------------------------------------------------------

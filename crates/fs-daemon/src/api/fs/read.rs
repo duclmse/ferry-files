@@ -1,19 +1,19 @@
 use std::path::Path;
 
 use axum::{
+    Json,
     body::Body,
     extract::{Query, State},
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
-    Json,
 };
 use tokio_util::io::ReaderStream;
 
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, drive_root, extract_meta, file_etag, if_match, internal, mime_for_path, not_found,
-    parse_ranges, validate_path, DirEntry, PathParam,
+    DirEntry, PathParam, bad_request, drive_root, extract_meta, file_etag, if_match, internal,
+    mime_for_path, not_found, parse_ranges, validate_path,
 };
 
 // ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ pub(super) async fn head_handler(
     let std_meta = match std::fs::metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return not_found(format!("path not found: {raw}")).into_response()
+            return not_found(format!("path not found: {raw}")).into_response();
         }
         Err(e) => return internal(e.to_string()).into_response(),
     };
@@ -85,7 +85,7 @@ pub(super) async fn read_handler(
         Ok(m) if m.is_dir() => return list_dir(&path).await,
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return not_found(format!("path not found: {raw}")).into_response()
+            return not_found(format!("path not found: {raw}")).into_response();
         }
         Err(e) => return internal(e.to_string()).into_response(),
     };
@@ -96,7 +96,7 @@ pub(super) async fn read_handler(
     let mut file = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return not_found(format!("file not found: {raw}")).into_response()
+            return not_found(format!("file not found: {raw}")).into_response();
         }
         Err(e) => return internal(e.to_string()).into_response(),
     };

@@ -2,9 +2,9 @@
 //! hunk found where its header says or a little way off, never with lines it doesn't name. A
 //! file's whole text before and after, for showing every line of it rather than the hunks.
 
-use super::patch::{hunk_head, FilePatch, Patch, Status};
+use super::patch::{FilePatch, Patch, Status, hunk_head};
 use super::{Kind, Row};
-use crate::device::{dirname, join, Device};
+use crate::device::{Device, dirname, join};
 
 /// A hunk as it's put in: the line it starts at in the old text (from 1; for a hunk that only
 /// adds, the line after which it adds), and its lines before and after.
@@ -201,7 +201,7 @@ pub fn check(dev: &Device, dir: &str, p: &Patch) -> Vec<Checked> {
                     return Checked {
                         state: State::Conflicts(why),
                         whole: None,
-                    }
+                    };
                 }
             };
             let state = state(f, old.as_deref(), new.as_deref());
@@ -379,9 +379,11 @@ mod tests {
             std::fs::read_to_string(crate::platform::native(&format!("{dir}/a.txt"))).unwrap(),
             "a\nb\nC\nd\ne\n"
         );
-        assert!(put(&dev, &dir, &p, false)
-            .unwrap_err()
-            .contains("in already"));
+        assert!(
+            put(&dev, &dir, &p, false)
+                .unwrap_err()
+                .contains("in already")
+        );
         put(&dev, &dir, &p, true).unwrap();
         assert_eq!(
             std::fs::read_to_string(crate::platform::native(&format!("{dir}/a.txt"))).unwrap(),

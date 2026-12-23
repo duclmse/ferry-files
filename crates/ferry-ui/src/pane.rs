@@ -7,19 +7,20 @@ use crate::drag_out::DragsOut;
 use crate::file_editor::{FileEditor, FileEvent};
 use crate::folder::{self, Entry, Group, Row, Sort, SortKey};
 use crate::icons::Icon;
-use crate::preview::{is_epub, Preview};
+use crate::preview::{Preview, is_epub};
 use crate::terminal::{TermEvent, TermView};
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
-use ferry_core::device::{basename, dirname, join, Device};
+use ferry_core::device::{Device, basename, dirname, join};
 use ferry_core::platform;
 use ferry_core::state::AppState;
 use ferry_core::undo::Undo;
 use gpui::{
-    actions, anchored, deferred, div, prelude::*, px, uniform_list, App, ClickEvent, Context,
-    Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window,
+    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
+    MouseDownEvent, Pixels, Point, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, actions, anchored, deferred, div, prelude::*, px,
+    uniform_list,
 };
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -49,7 +50,7 @@ mod view;
 mod words;
 
 use self::columns::*;
-pub use self::drag::{cancel_drag, folder_dragging, Dragged, FolderDrag};
+pub use self::drag::{Dragged, FolderDrag, cancel_drag, folder_dragging};
 #[cfg(test)]
 pub use self::helpers::typed_match;
 use self::helpers::*;
@@ -57,7 +58,7 @@ pub use self::helpers::{folder_name, next_picture};
 pub use self::keys::*;
 use self::terminal::*;
 use self::words::*;
-pub use self::words::{keys, trash_name, PROPERTIES, QUICK_LOOK};
+pub use self::words::{PROPERTIES, QUICK_LOOK, keys, trash_name};
 
 /// Most a search of the subfolders finds, and how long it looks.
 /// What fsd found for a Search tab: its query, results, where its next page starts and how long

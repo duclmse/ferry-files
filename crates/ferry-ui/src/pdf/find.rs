@@ -260,10 +260,10 @@ impl PdfView {
                     return;
                 }
                 this.marks.insert(i, boxes);
-                if this.pending {
-                    if let Some(k) = this.cur {
-                        this.goto_match(k, cx);
-                    }
+                if this.pending
+                    && let Some(k) = this.cur
+                {
+                    this.goto_match(k, cx);
                 }
                 cx.notify();
             });

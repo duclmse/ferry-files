@@ -5,10 +5,10 @@
 //!
 //! Paths are the app's ("/C:/Users/me"); "/" holds the drives.
 
-use crate::device::{basename, dirname, err, Result, Transport};
+use crate::device::{Result, Transport, basename, dirname, err};
 use crate::servers::web;
 use crate::*;
-use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -166,10 +166,14 @@ fn failed(e: web::Error, srv: &Server) -> String {
     let base = &srv.base;
     match e {
         web::Error::Status(401, _) if srv.auth.is_some() => {
-            format!("Everything at {base} didn't take the user name and password. Check them in Settings > Connections.")
+            format!(
+                "Everything at {base} didn't take the user name and password. Check them in Settings > Connections."
+            )
         }
         web::Error::Status(401, _) => {
-            format!("Everything at {base} asks for a user name and password. Add them in Settings > Connections.")
+            format!(
+                "Everything at {base} asks for a user name and password. Add them in Settings > Connections."
+            )
         }
         web::Error::Status(code, _) => format!("Everything at {base} answered with error {code}."),
         web::Error::Transport(_) => format!("Can't reach Everything at {base}."),
@@ -584,7 +588,9 @@ impl Transport for Everything {
 }
 
 fn read_only<T>() -> Result<T> {
-    err("Files on an Everything server can only be read. Copy them to this computer to change them.")
+    err(
+        "Files on an Everything server can only be read. Copy them to this computer to change them.",
+    )
 }
 
 /// Connects the Everything server at `server` as a drive.
@@ -847,20 +853,24 @@ mod tests {
     #[test]
     fn says_what_went_wrong() {
         let (asked, at) = serve(vec![("401 Unauthorized", "")]);
-        assert!(Everything::open(&at, None)
-            .err()
-            .unwrap()
-            .contains("user name and password"));
+        assert!(
+            Everything::open(&at, None)
+                .err()
+                .unwrap()
+                .contains("user name and password")
+        );
         asked.join().unwrap();
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        assert!(Everything::open(&format!("127.0.0.1:{port}"), None)
-            .err()
-            .unwrap()
-            .starts_with("Can't reach Everything"));
+        assert!(
+            Everything::open(&format!("127.0.0.1:{port}"), None)
+                .err()
+                .unwrap()
+                .starts_with("Can't reach Everything")
+        );
     }
 
     #[test]

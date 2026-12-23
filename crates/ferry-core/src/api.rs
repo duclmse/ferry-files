@@ -13,7 +13,7 @@ mod grpc;
 mod lua;
 pub use lua::{Ran, Script};
 
-use ferry_request::client_parser::{request_collection_with_spans, RequestSpans};
+use ferry_request::client_parser::{RequestSpans, request_collection_with_spans};
 use ferry_request::{
     BrunoAdapter, CurlAdapter, HarAdapter, OpenApiAdapter, OpenCollectionAdapter, PostmanAdapter,
     ProtocolRequest, RequestEntry, TestCase,
@@ -352,7 +352,7 @@ fn read_flow(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
                     return Err(format!(
                         "Step {}: {} isn't a request file Ferry reads.",
                         step.id, step.file
-                    ))
+                    ));
                 }
                 Some(f) => f,
             };
@@ -507,11 +507,11 @@ fn read_curl(text: &str) -> Requests {
         if start.is_none() && is_curl(body) {
             start = Some(pos);
         }
-        if let Some(s) = start {
-            if !body.ends_with('\\') {
-                close(s, end, &mut list);
-                start = None;
-            }
+        if let Some(s) = start
+            && !body.ends_with('\\')
+        {
+            close(s, end, &mut list);
+            start = None;
         }
         pos = end;
     }
@@ -1034,12 +1034,12 @@ impl Response {
         let json = self.headers.iter().any(|(k, v)| {
             k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().contains("json")
         });
-        if json && !self.cut {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&self.body) {
-                if let Ok(s) = serde_json::to_string_pretty(&v) {
-                    return s;
-                }
-            }
+        if json
+            && !self.cut
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&self.body)
+            && let Ok(s) = serde_json::to_string_pretty(&v)
+        {
+            return s;
         }
         self.body.clone()
     }
@@ -1078,10 +1078,9 @@ pub fn environments(dir: &Path) -> Vec<String> {
         } else if let Some(stem) = file
             .strip_suffix(".env.json")
             .or_else(|| file.strip_suffix(".env"))
+            && !stem.is_empty()
         {
-            if !stem.is_empty() {
-                names.push(stem.to_string());
-            }
+            names.push(stem.to_string());
         }
     }
     names.sort();
@@ -1211,7 +1210,7 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
                     pre: Some(Err(e)),
                     post: None,
                     captured: vec![],
-                }
+                };
             }
         },
         Some(Script::Unread(e)) => {

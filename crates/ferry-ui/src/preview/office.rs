@@ -8,14 +8,14 @@ use super::Shown;
 use crate::books::Picture;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::icon_button;
 use doc::DocView;
 use ferry_core::device::{Device, Entry};
 use ferry_core::preview::office::{self, Doc, Sheet, Workbook};
 use gpui::{
-    canvas, div, prelude::*, px, uniform_list, AnyElement, App, Context, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, UniformListScrollHandle, Window,
+    AnyElement, App, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, UniformListScrollHandle, Window, canvas, div, prelude::*, px, uniform_list,
 };
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -317,8 +317,8 @@ fn layout(s: &Sheet) -> (Vec<f32>, SheetState) {
 
 /// The cells in a selection as text for pasting: tabs between columns, a line for each row.
 fn tsv(s: &Sheet, sel: (At, At)) -> String {
-    let (r0, r1) = (sel.0 .0.min(sel.1 .0), sel.0 .0.max(sel.1 .0));
-    let (c0, c1) = (sel.0 .1.min(sel.1 .1), sel.0 .1.max(sel.1 .1));
+    let (r0, r1) = (sel.0.0.min(sel.1.0), sel.0.0.max(sel.1.0));
+    let (c0, c1) = (sel.0.1.min(sel.1.1), sel.0.1.max(sel.1.1));
     let mut out = String::new();
     for r in r0..=r1 {
         if r > r0 {
@@ -355,8 +355,8 @@ fn range_name(sel: (At, At)) -> String {
     if sel.0 == sel.1 {
         name(sel.0)
     } else {
-        let (r0, r1) = (sel.0 .0.min(sel.1 .0), sel.0 .0.max(sel.1 .0));
-        let (c0, c1) = (sel.0 .1.min(sel.1 .1), sel.0 .1.max(sel.1 .1));
+        let (r0, r1) = (sel.0.0.min(sel.1.0), sel.0.0.max(sel.1.0));
+        let (c0, c1) = (sel.0.1.min(sel.1.1), sel.0.1.max(sel.1.1));
         format!("{}:{}", name((r0, c0)), name((r1, c1)))
     }
 }
@@ -402,7 +402,7 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
             .map(|c| {
                 let w = col_x[c + 1] - col_x[c];
                 let first_x = col_x[first];
-                let on = sel.is_some_and(|s| c >= s.0 .1.min(s.1 .1) && c <= s.0 .1.max(s.1 .1));
+                let on = sel.is_some_and(|s| c >= s.0.1.min(s.1.1) && c <= s.0.1.max(s.1.1));
                 div()
                     .id(("col", c))
                     .flex_none()
@@ -462,23 +462,22 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
         .flex_none()
         .on_drag_move(
             cx.listener(|this, ev: &gpui::DragMoveEvent<SheetColGrip>, _, cx| {
-                if let Body::Sheets(v) = &mut this.body {
-                    if let Some((c, x0, w0)) = v.resizing {
-                        let w =
-                            (w0 + f32::from(ev.event.position.x) - x0).clamp(COL_MIN, COL_GRAB_MAX);
-                        v.set_col_width(c, w);
-                        cx.notify();
-                    }
+                if let Body::Sheets(v) = &mut this.body
+                    && let Some((c, x0, w0)) = v.resizing
+                {
+                    let w = (w0 + f32::from(ev.event.position.x) - x0).clamp(COL_MIN, COL_GRAB_MAX);
+                    v.set_col_width(c, w);
+                    cx.notify();
                 }
             }),
         )
         .on_mouse_up(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| {
-                if let Body::Sheets(v) = &mut this.body {
-                    if v.resizing.take().is_some() {
-                        cx.notify();
-                    }
+                if let Body::Sheets(v) = &mut this.body
+                    && v.resizing.take().is_some()
+                {
+                    cx.notify();
                 }
             }),
         )
@@ -673,10 +672,10 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
             3,
             move |i, _, cx| {
                 let _ = me.update(cx, |this, cx| {
-                    if let Body::Sheets(v) = &mut this.body {
-                        if v.at != i {
-                            v.switch(i);
-                        }
+                    if let Body::Sheets(v) = &mut this.body
+                        && v.at != i
+                    {
+                        v.switch(i);
                     }
                     cx.notify();
                 });
@@ -853,10 +852,10 @@ fn row(
 ) -> AnyElement {
     let (sr0, sr1, sc0, sc1) = match sel {
         Some(s) => (
-            s.0 .0.min(s.1 .0),
-            s.0 .0.max(s.1 .0),
-            s.0 .1.min(s.1 .1),
-            s.0 .1.max(s.1 .1),
+            s.0.0.min(s.1.0),
+            s.0.0.max(s.1.0),
+            s.0.1.min(s.1.1),
+            s.0.1.max(s.1.1),
         ),
         None => (1, 0, 1, 0),
     };
@@ -891,12 +890,10 @@ fn row(
             .when(c == first, |d| d.ml(px(GUTTER + col_x[first] - x)))
             .when(on, |d| d.bg(t.selected))
             .when(m.is_some() && !on, |d| d.bg(t.hover));
-        if origin {
-            if let Some(cell) = cell {
-                d = d
-                    .when(cell.right, |d| d.justify_end())
-                    .child(cell.text.clone());
-            }
+        if origin && let Some(cell) = cell {
+            d = d
+                .when(cell.right, |d| d.justify_end())
+                .child(cell.text.clone());
         }
         let cc = c;
         cells.push(
@@ -914,14 +911,13 @@ fn row(
                 if !ev.dragging() {
                     return;
                 }
-                if let Body::Sheets(v) = &mut view.body {
-                    if let Some((a, head)) = v.sel.as_mut() {
-                        if *head != (r, cc) {
-                            let _ = a;
-                            *head = (r, cc);
-                            cx.notify();
-                        }
-                    }
+                if let Body::Sheets(v) = &mut view.body
+                    && let Some((a, head)) = v.sel.as_mut()
+                    && *head != (r, cc)
+                {
+                    let _ = a;
+                    *head = (r, cc);
+                    cx.notify();
                 }
             }))
             .into_any_element(),

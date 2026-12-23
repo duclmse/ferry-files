@@ -11,10 +11,10 @@ use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
-use crate::settings::{prefs, Look, Prefs, ServerRow, SettingsEvent, SettingsView};
+use crate::settings::{Look, Prefs, ServerRow, SettingsEvent, SettingsView, prefs};
 use crate::store::{Saved, SavedPane, Workspace};
 use crate::sync::{Pair, SyncBar, SyncEvent, SyncSide};
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon, icon_button, word_button};
 use crate::wifi::{WifiEvent, WifiView};
 use ferry_core::device::{basename, dirname};
@@ -25,7 +25,7 @@ use ferry_core::servers::smb::{self, SmbMount};
 use ferry_core::state::AppState;
 use ferry_core::transfer::{self, Opts, Progress, TransferReport};
 use ferry_core::undo::{self, Undo};
-use gpui::{actions, div, prelude::*, px, Context, Entity, SharedString, Subscription, Window};
+use gpui::{Context, Entity, SharedString, Subscription, Window, actions, div, prelude::*, px};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -561,10 +561,10 @@ pub const SECTIONS: [(&str, &str); 7] = [
 pub fn section_order(stored: &[String]) -> Vec<&'static str> {
     let mut order: Vec<&'static str> = vec![];
     for k in stored {
-        if let Some(s) = SECTIONS.iter().find(|s| s.0 == k) {
-            if !order.contains(&s.0) {
-                order.push(s.0);
-            }
+        if let Some(s) = SECTIONS.iter().find(|s| s.0 == k)
+            && !order.contains(&s.0)
+        {
+            order.push(s.0);
         }
     }
     order.extend(
@@ -1005,11 +1005,7 @@ fn report_words(done: &Result<TransferReport, String>, moving: bool) -> (String,
 }
 
 fn files(n: u32) -> &'static str {
-    if n == 1 {
-        "item"
-    } else {
-        "items"
-    }
+    if n == 1 { "item" } else { "items" }
 }
 
 /// The two sides' split: the first side's share, each side at least 280 px.
@@ -1587,7 +1583,7 @@ mod tests {
         assert_eq!(super::moved_section(&o, "gone", "favs"), o);
     }
 
-    use super::{drop_after, move_between, reorder, Moved};
+    use super::{Moved, drop_after, move_between, reorder};
 
     /// Sides of tab names, and the one shown on each.
     fn sides(t: &[&[&'static str]], on: &[usize]) -> (Vec<Vec<&'static str>>, Vec<usize>) {

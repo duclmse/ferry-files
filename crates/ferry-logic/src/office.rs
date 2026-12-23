@@ -17,11 +17,11 @@ pub use picture_size::picture_size;
 mod scan;
 mod xlsx;
 
-pub use delimited::{is_delimited, read_delimited, separator, LineChars, Records, DELIMITED_MAX};
+pub use delimited::{DELIMITED_MAX, LineChars, Records, is_delimited, read_delimited, separator};
 pub use docx::{
     Align, Block, Doc, Line, ListMark, Page, Para, Pic, Picture, Run, Table, TableCell,
 };
-pub use xlsx::{Cell, Kind, Merge, More, Sheet, Workbook, ROWS_MAX};
+pub use xlsx::{Cell, Kind, Merge, More, ROWS_MAX, Sheet, Workbook};
 
 /// Whether a file of this extension (lower case) is read here.
 pub fn is_sheet(ext: &str) -> bool {
@@ -100,14 +100,14 @@ impl Budget {
                 return Err(format!(
                     "This {} is password protected, so it can't be previewed.",
                     self.what
-                ))
+                ));
             }
             Err(Error::TooBig(_)) => return Err(too_big(self.what, self.packed)),
             Err(_) => {
                 return Err(format!(
                     "This {} can't be read; it may be damaged.",
                     self.what
-                ))
+                ));
             }
         };
         self.left -= out.len() as u64;
@@ -146,7 +146,7 @@ pub fn read_doc_from(src: impl Source, packed: u64) -> Result<Doc, String> {
 
 /// A part's relationships (`_rels/x.rels`): id, target and whether the target is outside the file.
 fn rels(xml: &str) -> Vec<(String, String, bool)> {
-    use scan::{attr, Ev, Scan};
+    use scan::{Ev, Scan, attr};
     Scan::new(xml)
         .filter_map(|e| match e {
             Ev::Open {

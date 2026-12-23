@@ -18,13 +18,13 @@ use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{unix_now, wait_for, Batch, Msg};
+use super::{Batch, Msg, unix_now, wait_for};
 use crate::indexer::crawler::IndexEvent;
 
 const MASK: u64 = libc::FAN_CREATE
@@ -362,10 +362,10 @@ fn run(mut n: Notify, window: Duration, tx: &UnboundedSender<Msg>, stop: &Atomic
                 }
             }
         }
-        if let Some(reason) = lost {
-            if tx.send(Msg::Lost { since, reason }).is_err() {
-                return;
-            }
+        if let Some(reason) = lost
+            && tx.send(Msg::Lost { since, reason }).is_err()
+        {
+            return;
         }
         if batch
             .deadline(window)

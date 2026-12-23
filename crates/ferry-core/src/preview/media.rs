@@ -249,10 +249,13 @@ fn moov(moov: &[u8]) -> MediaInfo {
         } else {
             (u32_at(m, 12), u32_at(m, 16).map(u64::from))
         };
-        if let (Some(scale), Some(len)) = (scale, len) {
-            if scale > 0 && len > 0 && len != u32::MAX as u64 && len != u64::MAX {
-                info.duration = Some(len as f64 / scale as f64);
-            }
+        if let (Some(scale), Some(len)) = (scale, len)
+            && scale > 0
+            && len > 0
+            && len != u32::MAX as u64
+            && len != u64::MAX
+        {
+            info.duration = Some(len as f64 / scale as f64);
         }
     }
     // The first track with a picture.

@@ -1222,9 +1222,11 @@ fn bad_request_line_is_an_error() {
     assert_eq!(e.line, 4);
     assert!(e.message.contains("expected a request line"), "{e}");
     assert_eq!(parse_err("GETT\n").line, 1);
-    assert!(parse_err("GET\n")
-        .message
-        .contains("expected a request line"));
+    assert!(
+        parse_err("GET\n")
+            .message
+            .contains("expected a request line")
+    );
     assert!(parse_err("GET   \n").message.contains("missing URL"));
 }
 
@@ -1267,12 +1269,16 @@ fn text_after_script_end_is_an_error() {
 
 #[test]
 fn empty_script_marker_is_an_error() {
-    assert!(parse_err("GET http://x/a\n\n>\n")
-        .message
-        .contains("missing script"));
-    assert!(parse_err("<  \nGET http://x/a\n")
-        .message
-        .contains("missing script"));
+    assert!(
+        parse_err("GET http://x/a\n\n>\n")
+            .message
+            .contains("missing script")
+    );
+    assert!(
+        parse_err("<  \nGET http://x/a\n")
+            .message
+            .contains("missing script")
+    );
 }
 
 #[test]

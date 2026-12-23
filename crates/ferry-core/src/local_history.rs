@@ -166,10 +166,10 @@ fn record_in(
     let dir = r.folder(root);
     std::fs::create_dir_all(&dir)?;
     let mut index = read_index(&dir, r);
-    if let Some(last) = index.entries.last() {
-        if std::fs::read(dir.join(&last.id)).is_ok_and(|b| b == text) {
-            return Ok(());
-        }
+    if let Some(last) = index.entries.last()
+        && std::fs::read(dir.join(&last.id)).is_ok_and(|b| b == text)
+    {
+        return Ok(());
     }
     let merge = index
         .entries
@@ -183,10 +183,8 @@ fn record_in(
         source: source.into(),
         size: text.len() as u64,
     };
-    if merge {
-        if let Some(old) = index.entries.pop() {
-            let _ = std::fs::remove_file(dir.join(old.id));
-        }
+    if merge && let Some(old) = index.entries.pop() {
+        let _ = std::fs::remove_file(dir.join(old.id));
     }
     index.entries.push(entry);
     let over = index.entries.len().saturating_sub(limits.entries);

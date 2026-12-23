@@ -363,7 +363,7 @@ pub(super) fn api(
                     return Err(fail(format!(
                         "{path} is bigger than {} MB, too big to add to.",
                         READ_MAX / 1024 / 1024
-                    )))
+                    )));
                 }
                 Some(_) => d.read(&path).map_err(fail)?.0,
                 None => vec![],
@@ -605,7 +605,7 @@ pub(super) fn func<A: mlua::FromLuaMulti, R: mlua::IntoLuaMulti>(
         let mut out = match f(lua, a) {
             Ok(r) => r.into_lua_multi(lua)?,
             Err(mlua::Error::RuntimeError(m)) => {
-                return (false, lua.create_string(&m)?).into_lua_multi(lua)
+                return (false, lua.create_string(&m)?).into_lua_multi(lua);
             }
             Err(e) => return Err(e),
         };

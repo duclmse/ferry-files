@@ -1,15 +1,15 @@
 //! gRPC API server - Tonic implementation of the `FileSearch` service.
 
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{Arc, atomic::Ordering};
 
-use tokio::sync::{watch, RwLock};
+use tokio::sync::{RwLock, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
 use crate::config::Config;
 use crate::indexer::crawler::IndexMetrics;
 use crate::query::{evaluator, parser};
-use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 use super::dto::archive_entry;
 
@@ -21,12 +21,11 @@ pub mod proto {
 }
 
 use proto::{
-    change_config_request,
-    file_search_server::{FileSearch, FileSearchServer},
     ChangeConfigRequest, ConfigApplied, ConfigValue, GetConfigRequest, ListWatchPathsRequest,
     Notice as NoticeMsg, ReindexRequest, ReindexResponse, SearchRequest, SearchResponse,
     SearchResult, StatsRequest, StatsResponse, SubscribeRequest, WatchPathRequest,
-    WatchPathsResponse,
+    WatchPathsResponse, change_config_request,
+    file_search_server::{FileSearch, FileSearchServer},
 };
 
 // ---------------------------------------------------------------------------
@@ -257,7 +256,7 @@ impl FileSearch for FileSearchService {
             Some(Change::Replace(text)) => ConfigChange::Replace { text },
             Some(Change::Reload(true)) => ConfigChange::Reload,
             Some(Change::Reload(false)) | None => {
-                return Err(Status::invalid_argument("no change given"))
+                return Err(Status::invalid_argument("no change given"));
             }
         };
         let a = self

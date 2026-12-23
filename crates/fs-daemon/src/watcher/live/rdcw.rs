@@ -90,31 +90,31 @@ pub(super) use imp::start;
 mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use tokio::sync::mpsc::UnboundedSender;
-    use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_INVALID_PARAMETER, ERROR_IO_INCOMPLETE, ERROR_NOTIFY_ENUM_DIR, HANDLE,
         WAIT_TIMEOUT,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-        FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_ATTRIBUTES,
-        FILE_NOTIFY_CHANGE_CREATION, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
+        FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_CREATION,
+        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+        FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING, ReadDirectoryChangesW,
     };
-    use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
     use windows::Win32::System::IO::{
         CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
     };
+    use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
+    use windows::core::{HRESULT, PCWSTR};
 
     use super::super::device::{After, Guard};
-    use super::super::{pause, unix_now, wait_for, Batch, Msg, RETRY};
-    use super::{parse, Pairing};
+    use super::super::{Batch, Msg, RETRY, pause, unix_now, wait_for};
+    use super::{Pairing, parse};
 
     /// The most a network share accepts for one read.
     const NETWORK_BUFFER: usize = 64 * 1024;

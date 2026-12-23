@@ -4,14 +4,14 @@
 
 use crate::icons::Icon;
 use crate::pane::{Again, Pane, Said};
-use crate::scrollbar::div_with;
 use crate::scrollbar::WheelOnAxis;
+use crate::scrollbar::div_with;
 use crate::settings::prefs;
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon_button, word_button};
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, DragMoveEvent, EntityId, EventEmitter, ScrollHandle,
-    SharedString, Subscription, WeakEntity, Window,
+    AnyElement, Context, DragMoveEvent, EntityId, EventEmitter, ScrollHandle, SharedString,
+    Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -588,7 +588,7 @@ pub(super) fn row(t: Theme) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, size, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
 
     #[test]
     fn it_shows_itself_for_the_last_thing_said() {

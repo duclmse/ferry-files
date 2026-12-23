@@ -10,8 +10,8 @@ use crate::widgets::{dialog_box, dialog_title, field_box, word_button};
 use ferry_core::device::Device;
 use ferry_core::preview::password;
 use gpui::{
-    div, App, AppContext, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window,
+    App, AppContext, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Subscription, Window, div,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -119,7 +119,7 @@ fn answer(window: &mut Window, cx: &mut App) {
 }
 
 /// The dialog over a dimmed window, while a password is asked for.
-pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
+pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use<>> {
     let s = cx.try_global::<Asking>()?.0.as_ref()?;
     let (name, wrong) = (s.name.clone(), s.wrong);
     let field = match s.field.as_ref() {

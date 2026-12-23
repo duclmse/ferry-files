@@ -4,7 +4,7 @@
 //! show them before anything is renamed; `rename_all` renames in an order where no item takes a
 //! name another still has.
 
-use crate::entry::{dirname, Entry};
+use crate::entry::{Entry, dirname};
 use std::collections::{HashMap, HashSet};
 
 /// The cases the new names can end up in.

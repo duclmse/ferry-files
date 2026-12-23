@@ -3,7 +3,7 @@
 //! quotes, pictures, and table rows. It only reads: nothing here writes a chapter, and the book's
 //! styles are ignored. Links are read as written; `link_target` says where one goes.
 
-use super::epub::{resolve, ChapterRef};
+use super::epub::{ChapterRef, resolve};
 use super::xml::unescape;
 use std::ops::Range;
 

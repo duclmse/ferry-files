@@ -86,7 +86,7 @@ fn write_new(path: &Path, bytes: &[u8], secret: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "http")]
-pub use http::{server_config, TlsListener};
+pub use http::{TlsListener, server_config};
 
 #[cfg(feature = "http")]
 mod http {
@@ -94,10 +94,10 @@ mod http {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::mpsc;
-    use tokio_rustls::{server::TlsStream, TlsAcceptor};
+    use tokio_rustls::{TlsAcceptor, server::TlsStream};
     use tokio_util::sync::CancellationToken;
 
     use super::Pem;

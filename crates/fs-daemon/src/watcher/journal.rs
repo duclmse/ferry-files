@@ -332,7 +332,7 @@ fn deleted_event(path: PathBuf, formats: &[String]) -> IndexEvent {
 #[cfg(target_os = "macos")]
 mod fsevents {
     use std::collections::HashMap;
-    use std::ffi::{c_char, c_void, CStr};
+    use std::ffi::{CStr, c_char, c_void};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
@@ -579,12 +579,14 @@ mod tests {
         let k = kinds(&out);
         assert_eq!(k.len(), 3, "{k:?}");
         assert!(k.iter().any(|e| e.starts_with("ArchiveModified")));
-        assert!(k
-            .iter()
-            .any(|e| e.starts_with("Modified") && e.contains("kept.txt")));
-        assert!(k
-            .iter()
-            .any(|e| e.starts_with("Deleted") && e.contains("gone.txt")));
+        assert!(
+            k.iter()
+                .any(|e| e.starts_with("Modified") && e.contains("kept.txt"))
+        );
+        assert!(
+            k.iter()
+                .any(|e| e.starts_with("Deleted") && e.contains("gone.txt"))
+        );
     }
 
     #[test]
@@ -599,11 +601,7 @@ mod tests {
             &[root],
             &[],
             |d| {
-                if d == sub_s {
-                    children.clone()
-                } else {
-                    vec![]
-                }
+                if d == sub_s { children.clone() } else { vec![] }
             },
         );
         assert_eq!(kinds(&out).len(), 3);

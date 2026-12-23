@@ -291,11 +291,7 @@ impl Ferry {
             // favourite dragged there goes; while it's folded the heading shows it takes them.
             .when(key == "favs", |d| {
                 d.drag_over::<crate::pane::Dragged>(move |s, _, _, cx| {
-                    if folded {
-                        s.bg(theme(cx).selected)
-                    } else {
-                        s
-                    }
+                    if folded { s.bg(theme(cx).selected) } else { s }
                 })
                 .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)))
                 .on_drop(cx.listener(
@@ -737,7 +733,7 @@ impl Ferry {
         at: usize,
         cx: &mut Context<Self>,
     ) {
-        use crate::app::{moved_to, SideList};
+        use crate::app::{SideList, moved_to};
         let done = match list {
             SideList::Favs => moved_to(&mut self.favs, from, at),
             SideList::Workspaces => moved_to(&mut self.workspaces, from, at),
@@ -745,13 +741,13 @@ impl Ferry {
             SideList::Searches => moved_to(&mut self.searches, from, at),
             SideList::Servers => {
                 let done = moved_to(&mut self.servers, from, at);
-                if done {
-                    if let Err(e) = ferry_core::servers::conns::save(
+                if done
+                    && let Err(e) = ferry_core::servers::conns::save(
                         &ferry_core::servers::conns::file(),
                         &self.servers,
-                    ) {
-                        self.note = Some((e, true));
-                    }
+                    )
+                {
+                    self.note = Some((e, true));
                 }
                 done
             }

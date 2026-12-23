@@ -2,10 +2,10 @@
 //! config that checks them, and what makes ureq use it.
 
 use std::sync::{Arc, Mutex};
+use suppaftp::rustls::client::WebPkiServerVerifier;
 use suppaftp::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
 };
-use suppaftp::rustls::client::WebPkiServerVerifier;
 use suppaftp::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use suppaftp::rustls::{
     self, ClientConfig, ClientConnection, DigitallySignedStruct, RootCertStore, SignatureScheme,

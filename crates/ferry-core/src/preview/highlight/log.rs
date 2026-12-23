@@ -2,7 +2,7 @@
 //! numbers and web addresses. Each line is coloured on its own, so a piece needs nothing from the
 //! one before it.
 
-use super::{Colours, Kind, COLOUR_MAX, LONG_LINE};
+use super::{COLOUR_MAX, Colours, Kind, LONG_LINE};
 
 /// Whether a file of this name is a log, coloured as one without being asked: `app.log`,
 /// `app.log.1`, `app.log.gz` read as text.
@@ -65,12 +65,10 @@ fn colour_line(line: &str, runs: &mut Vec<(u8, u32)>) {
     while i < b.len() {
         let c = b[i];
         let after_word = i > 0 && is_word(b[i - 1]);
-        if !after_word {
-            if let Some(end) = time_at(b, i) {
-                mark(runs, &mut plain, i, end, Kind::Time);
-                i = end;
-                continue;
-            }
+        if !after_word && let Some(end) = time_at(b, i) {
+            mark(runs, &mut plain, i, end, Kind::Time);
+            i = end;
+            continue;
         }
         if c == b'"' {
             let end = b[i + 1..]
@@ -172,10 +170,9 @@ fn date_at(b: &[u8], i: usize) -> Option<usize> {
         && b.get(i + 2) == Some(&b'-')
         && digits(b, i + 3, 2)
         && b.get(i + 5) == Some(&b' ')
+        && let Some(end) = clock_at(b, i + 6)
     {
-        if let Some(end) = clock_at(b, i + 6) {
-            return Some(end);
-        }
+        return Some(end);
     }
     const MONTHS: [&[u8]; 12] = [
         b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov",

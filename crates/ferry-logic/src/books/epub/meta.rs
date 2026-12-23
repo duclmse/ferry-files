@@ -191,39 +191,37 @@ impl Book {
             .items
             .iter()
             .find(|i| i.props.split_whitespace().any(|x| x == "nav"))
-        {
-            if let Some((s, toks)) = self
+            && let Some((s, toks)) = self
                 .text(&nav.path)
                 .ok()
                 .and_then(|s| xml::tokenize(&s).ok().map(|t| (s, t)))
-            {
-                let navs: Vec<usize> = (0..toks.len())
-                    .filter(|&k| toks[k].kind == Kind::Open && toks[k].local() == "nav")
-                    .collect();
-                let toc = navs
-                    .iter()
-                    .copied()
-                    .find(|&k| {
-                        toks[k]
-                            .attr_local("type")
-                            .is_some_and(|v| v.split_whitespace().any(|x| x == "toc"))
-                    })
-                    .or(navs.first().copied());
-                if let Some(start) = toc {
-                    let end = xml::matching_close(&toks, start).unwrap_or(toks.len() - 1);
-                    for k in start..end {
-                        let t = &toks[k];
-                        if t.kind == Kind::Open && t.local() == "a" {
-                            if let (Some(href), Some(close)) =
-                                (t.attr("href"), xml::matching_close(&toks, k))
-                            {
-                                let label = squash(&xml::inner_text(&s, &toks[k + 1..close]));
-                                if let Some(path) = resolve(&nav.path, href) {
-                                    if !label.is_empty() {
-                                        out.entry(path).or_insert(label);
-                                    }
-                                }
-                            }
+        {
+            let navs: Vec<usize> = (0..toks.len())
+                .filter(|&k| toks[k].kind == Kind::Open && toks[k].local() == "nav")
+                .collect();
+            let toc = navs
+                .iter()
+                .copied()
+                .find(|&k| {
+                    toks[k]
+                        .attr_local("type")
+                        .is_some_and(|v| v.split_whitespace().any(|x| x == "toc"))
+                })
+                .or(navs.first().copied());
+            if let Some(start) = toc {
+                let end = xml::matching_close(&toks, start).unwrap_or(toks.len() - 1);
+                for k in start..end {
+                    let t = &toks[k];
+                    if t.kind == Kind::Open
+                        && t.local() == "a"
+                        && let (Some(href), Some(close)) =
+                            (t.attr("href"), xml::matching_close(&toks, k))
+                    {
+                        let label = squash(&xml::inner_text(&s, &toks[k + 1..close]));
+                        if let Some(path) = resolve(&nav.path, href)
+                            && !label.is_empty()
+                        {
+                            out.entry(path).or_insert(label);
                         }
                     }
                 }
@@ -241,25 +239,24 @@ impl Book {
                     .iter()
                     .find(|i| i.media == "application/x-dtbncx+xml")
             });
-        if let Some(ncx) = ncx {
-            if let Some((s, toks)) = self
+        if let Some(ncx) = ncx
+            && let Some((s, toks)) = self
                 .text(&ncx.path)
                 .ok()
                 .and_then(|s| xml::tokenize(&s).ok().map(|t| (s, t)))
-            {
-                let mut label = String::new();
-                for (k, t) in toks.iter().enumerate() {
-                    if t.kind == Kind::Open && t.local() == "text" {
-                        if let Some(close) = xml::matching_close(&toks, k) {
-                            label = squash(&xml::inner_text(&s, &toks[k + 1..close]));
-                        }
-                    } else if t.is_start() && t.local() == "content" {
-                        if let Some(path) = t.attr("src").and_then(|src| resolve(&ncx.path, src)) {
-                            if !label.is_empty() {
-                                out.entry(path).or_insert_with(|| label.clone());
-                            }
-                        }
+        {
+            let mut label = String::new();
+            for (k, t) in toks.iter().enumerate() {
+                if t.kind == Kind::Open && t.local() == "text" {
+                    if let Some(close) = xml::matching_close(&toks, k) {
+                        label = squash(&xml::inner_text(&s, &toks[k + 1..close]));
                     }
+                } else if t.is_start()
+                    && t.local() == "content"
+                    && let Some(path) = t.attr("src").and_then(|src| resolve(&ncx.path, src))
+                    && !label.is_empty()
+                {
+                    out.entry(path).or_insert_with(|| label.clone());
                 }
             }
         }
@@ -280,40 +277,36 @@ impl Book {
             .items
             .iter()
             .find(|i| i.props.split_whitespace().any(|x| x == "nav"))
-        {
-            if let Some((s, toks)) = self
+            && let Some((s, toks)) = self
                 .text(&nav.path)
                 .ok()
                 .and_then(|s| xml::tokenize(&s).ok().map(|t| (s, t)))
-            {
-                let navs: Vec<usize> = (0..toks.len())
-                    .filter(|&k| toks[k].kind == Kind::Open && toks[k].local() == "nav")
-                    .collect();
-                let toc = navs
-                    .iter()
-                    .copied()
-                    .find(|&k| {
-                        toks[k]
-                            .attr_local("type")
-                            .is_some_and(|v| v.split_whitespace().any(|x| x == "toc"))
-                    })
-                    .or(navs.first().copied());
-                if let Some(start) = toc {
-                    let end = xml::matching_close(&toks, start).unwrap_or(toks.len() - 1);
-                    let hit = (start..end).find_map(|k| {
-                        let t = &toks[k];
-                        let to = t.attr("href").and_then(|h| resolve(&nav.path, h));
-                        (t.kind == Kind::Open && t.local() == "a" && to.as_deref() == Some(path))
-                            .then(|| {
-                                xml::matching_close(&toks, k).map(|c| (t.end, toks[c].start))
-                            })?
-                    });
-                    if let Some((a, b)) = hit {
-                        changed.push((
-                            nav.path.clone(),
-                            xml::splice(&s, vec![(a, b, xml::escape_text(&label))]),
-                        ));
-                    }
+        {
+            let navs: Vec<usize> = (0..toks.len())
+                .filter(|&k| toks[k].kind == Kind::Open && toks[k].local() == "nav")
+                .collect();
+            let toc = navs
+                .iter()
+                .copied()
+                .find(|&k| {
+                    toks[k]
+                        .attr_local("type")
+                        .is_some_and(|v| v.split_whitespace().any(|x| x == "toc"))
+                })
+                .or(navs.first().copied());
+            if let Some(start) = toc {
+                let end = xml::matching_close(&toks, start).unwrap_or(toks.len() - 1);
+                let hit = (start..end).find_map(|k| {
+                    let t = &toks[k];
+                    let to = t.attr("href").and_then(|h| resolve(&nav.path, h));
+                    (t.kind == Kind::Open && t.local() == "a" && to.as_deref() == Some(path))
+                        .then(|| xml::matching_close(&toks, k).map(|c| (t.end, toks[c].start)))?
+                });
+                if let Some((a, b)) = hit {
+                    changed.push((
+                        nav.path.clone(),
+                        xml::splice(&s, vec![(a, b, xml::escape_text(&label))]),
+                    ));
                 }
             }
         }
@@ -326,31 +319,30 @@ impl Book {
                     .iter()
                     .find(|i| i.media == "application/x-dtbncx+xml")
             });
-        if let Some(ncx) = ncx {
-            if let Some((s, toks)) = self
+        if let Some(ncx) = ncx
+            && let Some((s, toks)) = self
                 .text(&ncx.path)
                 .ok()
                 .and_then(|s| xml::tokenize(&s).ok().map(|t| (s, t)))
-            {
-                let mut text = None;
-                for (k, t) in toks.iter().enumerate() {
-                    if t.kind == Kind::Open && t.local() == "text" {
-                        text = xml::matching_close(&toks, k).map(|c| (t.end, toks[c].start));
-                    } else if t.is_start()
-                        && t.local() == "content"
-                        && t.attr("src")
-                            .and_then(|src| resolve(&ncx.path, src))
-                            .as_deref()
-                            == Some(path)
-                    {
-                        if let Some((a, b)) = text {
-                            changed.push((
-                                ncx.path.clone(),
-                                xml::splice(&s, vec![(a, b, xml::escape_text(&label))]),
-                            ));
-                        }
-                        break;
+        {
+            let mut text = None;
+            for (k, t) in toks.iter().enumerate() {
+                if t.kind == Kind::Open && t.local() == "text" {
+                    text = xml::matching_close(&toks, k).map(|c| (t.end, toks[c].start));
+                } else if t.is_start()
+                    && t.local() == "content"
+                    && t.attr("src")
+                        .and_then(|src| resolve(&ncx.path, src))
+                        .as_deref()
+                        == Some(path)
+                {
+                    if let Some((a, b)) = text {
+                        changed.push((
+                            ncx.path.clone(),
+                            xml::splice(&s, vec![(a, b, xml::escape_text(&label))]),
+                        ));
                     }
+                    break;
                 }
             }
         }
@@ -421,12 +413,12 @@ impl Book {
         let mut i = k + 1;
         while i < c {
             let t = &toks[i];
-            if t.kind == Kind::Open {
-                if let Some(e) = xml::matching_close(&toks, i).filter(|&e| e < c && emptied(i, e)) {
-                    edits.push((t.start, toks[e].end, String::new()));
-                    i = e + 1;
-                    continue;
-                }
+            if t.kind == Kind::Open
+                && let Some(e) = xml::matching_close(&toks, i).filter(|&e| e < c && emptied(i, e))
+            {
+                edits.push((t.start, toks[e].end, String::new()));
+                i = e + 1;
+                continue;
             }
             if words(i) {
                 let text = &s[t.start..t.end];

@@ -15,7 +15,7 @@ pub fn system_thumb(path: &Path, px: u32) -> Option<image::DynamicImage> {
     // not be in (or may be in the other kind), so this runs on a thread of its own.
     std::thread::spawn(move || {
         use windows::Win32::System::Com::{
-            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
         };
         let inited = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         let img = unsafe { shell_thumb(&path, px) };
@@ -31,16 +31,16 @@ pub fn system_thumb(path: &Path, px: u32) -> Option<image::DynamicImage> {
 
 #[cfg(windows)]
 pub(super) unsafe fn shell_thumb(path: &Path, px: u32) -> Option<image::DynamicImage> {
-    use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW,
     };
     use windows::Win32::UI::Shell::{
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
         SIIGBF_THUMBNAILONLY,
     };
+    use windows::core::{HSTRING, PCWSTR};
     let wide = HSTRING::from(path.as_os_str());
     let f: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()?;

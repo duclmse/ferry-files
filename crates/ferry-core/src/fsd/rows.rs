@@ -144,7 +144,7 @@ fn term(c: &Cond) -> Option<String> {
     Some(match c {
         // The top folder, or a folder inside an archive, which fsd names otherwise.
         Cond::Folder(dir) if dir.trim_end_matches('/').is_empty() || dir.contains("!/") => {
-            return None
+            return None;
         }
         Cond::Folder(dir) => format!("parent:{}", quoted(&native_text(dir)?)?),
         Cond::Path(p) => {
@@ -173,12 +173,12 @@ fn term(c: &Cond) -> Option<String> {
         // fsd reads a name with a slash as a path, wildcards as patterns, and `x:` as a
         // modifier.
         Cond::Name(n) if n.is_empty() || n.contains(['/', '\\', '*', '?', '[', ':']) => {
-            return None
+            return None;
         }
         Cond::Name(n) => format!("wfn:{}", quoted(n)?),
         // fsd's `ext:` is lowercase and splits at `;`.
         Cond::Extension(x) if x.is_empty() || x.contains([';', ':']) || x != &x.to_lowercase() => {
-            return None
+            return None;
         }
         Cond::Extension(x) => format!("ext:{}", quoted(x)?),
         Cond::Kind(k) if k == "file" => "file:".into(),

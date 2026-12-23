@@ -546,10 +546,10 @@ impl Pane {
                     COLUMN_W,
                     note("Reading the archive…".into()),
                     cx,
-                )]
+                )];
             }
             Some(Err(e)) => {
-                return vec![self.col_frame("zip:0".into(), COLUMN_W, note(e.clone()), cx)]
+                return vec![self.col_frame("zip:0".into(), COLUMN_W, note(e.clone()), cx)];
             }
             Some(Ok((items, total))) => (items.len() as u64, *total),
         };
@@ -664,10 +664,12 @@ impl Pane {
             self.close_zip();
             return false;
         };
-        if let Some(z) = &self.zip {
-            if z.zip.path == e.path && z.zip.mtime == e.mtime && z.zip.size == e.size {
-                return z.shown.is_some();
-            }
+        if let Some(z) = &self.zip
+            && z.zip.path == e.path
+            && z.zip.mtime == e.mtime
+            && z.zip.size == e.size
+        {
+            return z.shown.is_some();
         }
         self.close_zip();
         self.zip_asked += 1;
@@ -698,22 +700,22 @@ impl Pane {
                         z.levels = vec![(String::new(), zip_items(items, ""))];
                     }
                     // A locked archive: its password, then it's read again.
-                    if let Err(why) = &got {
-                        if crate::password_ask::wanted(why) {
-                            let me = cx.weak_entity();
-                            crate::password_ask::ask_for(
-                                this.dev.clone(),
-                                &z.zip.path,
-                                why,
-                                move |_, cx| {
-                                    let _ = me.update(cx, |this, cx| {
-                                        this.close_zip();
-                                        this.show_preview(cx);
-                                    });
-                                },
-                                cx,
-                            );
-                        }
+                    if let Err(why) = &got
+                        && crate::password_ask::wanted(why)
+                    {
+                        let me = cx.weak_entity();
+                        crate::password_ask::ask_for(
+                            this.dev.clone(),
+                            &z.zip.path,
+                            why,
+                            move |_, cx| {
+                                let _ = me.update(cx, |this, cx| {
+                                    this.close_zip();
+                                    this.show_preview(cx);
+                                });
+                            },
+                            cx,
+                        );
                     }
                     z.got = Some(got);
                 }
@@ -845,20 +847,20 @@ impl Pane {
                 if this.zip_asked != asked {
                     return;
                 }
-                if let (Some(z), Err(why)) = (&this.zip, &made) {
-                    if crate::password_ask::wanted(why) {
-                        let me = cx.weak_entity();
-                        crate::password_ask::ask_for(
-                            this.dev.clone(),
-                            &z.zip.path,
-                            why,
-                            move |_, cx| {
-                                let again = again.clone();
-                                let _ = me.update(cx, |this, cx| this.zip_click(n, again, cx));
-                            },
-                            cx,
-                        );
-                    }
+                if let (Some(z), Err(why)) = (&this.zip, &made)
+                    && crate::password_ask::wanted(why)
+                {
+                    let me = cx.weak_entity();
+                    crate::password_ask::ask_for(
+                        this.dev.clone(),
+                        &z.zip.path,
+                        why,
+                        move |_, cx| {
+                            let again = again.clone();
+                            let _ = me.update(cx, |this, cx| this.zip_click(n, again, cx));
+                        },
+                        cx,
+                    );
                 }
                 if let Some(z) = &mut this.zip {
                     z.shown = Some(match made {

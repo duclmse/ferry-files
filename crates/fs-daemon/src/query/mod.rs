@@ -12,7 +12,7 @@ use tokio::sync::RwLock;
 
 use crate::config::Config;
 use crate::error::Result;
-use crate::store::{tantivy_store::TantivyStore, FileStore};
+use crate::store::{FileStore, tantivy_store::TantivyStore};
 
 pub use evaluator::{EvalStrategy, QueryResult};
 

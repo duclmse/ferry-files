@@ -6,13 +6,13 @@ use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::Theme;
-use crate::widgets::{icon, Tip};
+use crate::widgets::{Tip, icon};
 use ferry_core::device;
 use ferry_core::platform;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled,
+    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 /// The recent folders shown, at most.

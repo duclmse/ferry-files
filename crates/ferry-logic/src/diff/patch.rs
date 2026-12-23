@@ -339,10 +339,11 @@ deleted file mode 100644
     fn a_git_patch_is_read_file_by_file() {
         let p = parse(GIT);
         assert_eq!(p.intro[0], "From 1234 Mon Sep 17 00:00:00 2001");
-        assert!(p
-            .intro
-            .iter()
-            .any(|l| l.contains("Subject: [PATCH] Say hello")));
+        assert!(
+            p.intro
+                .iter()
+                .any(|l| l.contains("Subject: [PATCH] Say hello"))
+        );
         let names: Vec<(&str, &Status)> = p
             .files
             .iter()

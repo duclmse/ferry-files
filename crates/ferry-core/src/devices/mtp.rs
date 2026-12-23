@@ -1,9 +1,9 @@
 //! MTP transport over libmtp (loaded at runtime, so the app still starts without it).
 //! Paths look like /<storage description>/<folders...>/<file>, e.g. "/Internal storage/Download".
 
-use crate::device::{basename, dirname, err, join, DevError, Entry, Result, Transport};
+use crate::device::{DevError, Entry, Result, Transport, basename, dirname, err, join};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ mod held;
 mod link;
 
 use ffi::*;
-pub use ffi::{detect, stop_copies, Detected};
+pub use ffi::{Detected, detect, stop_copies};
 use held::*;
 use link::*;
 
@@ -86,10 +86,10 @@ struct Inner {
 
 impl Inner {
     fn children(&mut self, storage: u32, parent: u32) -> Vec<Child> {
-        if let Some((at, kids)) = self.cache.get(&(storage, parent)) {
-            if at.elapsed() < CACHE_TTL {
-                return kids.clone();
-            }
+        if let Some((at, kids)) = self.cache.get(&(storage, parent))
+            && at.elapsed() < CACHE_TTL
+        {
+            return kids.clone();
         }
         let kids = self.link.children(storage, parent);
         self.cache

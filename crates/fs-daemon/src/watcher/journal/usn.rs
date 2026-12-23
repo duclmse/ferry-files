@@ -237,11 +237,11 @@ pub(in crate::watcher) fn by_volume(
 }
 
 #[cfg(windows)]
-pub(super) use imp::{current, replay};
-#[cfg(windows)]
 pub(in crate::watcher) use imp::{
-    open_volume, open_volume_overlapped, path_of, query, request, volume_of, Handle,
+    Handle, open_volume, open_volume_overlapped, path_of, query, request, volume_of,
 };
+#[cfg(windows)]
+pub(super) use imp::{current, replay};
 
 #[cfg(windows)]
 mod imp {
@@ -249,25 +249,25 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_JOURNAL_ENTRY_DELETED, GENERIC_READ, HANDLE,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, ExtendedFileIdType, FileIdType, GetFinalPathNameByHandleW, GetVolumePathNameW,
-        OpenFileById, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-        FILE_ID_128, FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_NAME_NORMALIZED,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
-        OPEN_EXISTING, VOLUME_NAME_DOS,
+        CreateFileW, ExtendedFileIdType, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+        FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_128, FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0,
+        FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdType,
+        GETFINALPATHNAMEBYHANDLE_FLAGS, GetFinalPathNameByHandleW, GetVolumePathNameW,
+        OPEN_EXISTING, OpenFileById, VOLUME_NAME_DOS,
     };
+    use windows::Win32::System::IO::DeviceIoControl;
     use windows::Win32::System::Ioctl::{
         FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1,
         USN_JOURNAL_DATA_V0,
     };
-    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::core::PCWSTR;
 
     use super::{
-        by_volume, fold, map_to_root, parse, strip_verbatim, Record, UsnPos, INDEXED_REASONS,
+        INDEXED_REASONS, Record, UsnPos, by_volume, fold, map_to_root, parse, strip_verbatim,
     };
 
     /// FSCTL_READ_USN_JOURNAL output buffer; one call returns as many whole

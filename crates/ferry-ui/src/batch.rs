@@ -8,12 +8,12 @@ use crate::split::{self, From, Part};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{field_box, icon, icon_button, search_box, toggle_button, word_button};
-use ferry_core::device::{dirname, Device, Entry};
-use ferry_core::rename::{self, Row, Rule, Swap, CASES};
+use ferry_core::device::{Device, Entry, dirname};
+use ferry_core::rename::{self, CASES, Row, Rule, Swap};
 use ferry_core::undo::Undo;
 use gpui::{
-    div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, Focusable, SharedString,
-    Subscription, Window,
+    Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, prelude::*,
+    px, uniform_list,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -262,10 +262,10 @@ impl BatchView {
 impl Render for BatchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        if std::mem::take(&mut self.focus_first) {
-            if let Some(s) = self.swaps.first() {
-                window.focus(&s.find.focus_handle(cx), cx);
-            }
+        if std::mem::take(&mut self.focus_first)
+            && let Some(s) = self.swaps.first()
+        {
+            window.focus(&s.find.focus_handle(cx), cx);
         }
         // An option, in the box of the field it goes with.
         let toggle = |id: &'static str,

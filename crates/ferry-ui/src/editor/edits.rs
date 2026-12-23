@@ -1,6 +1,6 @@
 //! Typing, deleting, the clipboard, undo and redo.
 
-use super::history::{bytes_of, Kind, Splice};
+use super::history::{Kind, Splice, bytes_of};
 use super::text::{clamp_pos, shift_colours, shift_lines, shift_pos, shift_runs};
 use super::*;
 
@@ -251,10 +251,10 @@ impl Editor {
     fn shift_selected(&mut self, out: bool, cx: &mut Context<Self>) {
         let (lo, mut hi) = self.span();
         // A selection that ends at the start of a line doesn't take that line in.
-        if let Some(((l0, _), (l1, 0))) = self.selection() {
-            if l1 > l0 {
-                hi = l1 - 1;
-            }
+        if let Some(((l0, _), (l1, 0))) = self.selection()
+            && l1 > l0
+        {
+            hi = l1 - 1;
         }
         self.before_edit(lo, hi, Kind::Other);
         let deltas = shift_lines(&mut self.lines, lo, hi, out);

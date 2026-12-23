@@ -208,7 +208,7 @@ impl Server for Rest {
         api: &ApiConfig,
         stop: CancellationToken,
     ) -> Result<JoinHandle<()>, String> {
-        use crate::api::rest::{cors_layer, router, ServerStop};
+        use crate::api::rest::{ServerStop, cors_layer, router};
         let addr = wanted.addr;
         let tls = match tls_files(&wanted.tls).await? {
             Some(pem) => Some(crate::api::tls::server_config(&pem)?),

@@ -3,7 +3,7 @@
 
 use crate::device::{self, Device};
 use crate::msg;
-use crate::transfer::{run_items, Item, Opts, Progress, TransferReport};
+use crate::transfer::{Item, Opts, Progress, TransferReport, run_items};
 use std::sync::atomic::Ordering;
 
 /// Photos and videos, by extension.

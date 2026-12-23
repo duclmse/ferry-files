@@ -3,7 +3,7 @@
 use super::*;
 use crate::editor::Editor;
 use crate::file_editor::{FileEditor, FileEvent};
-use gpui::{point, size, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 
 /// A view with `sql` open as its script, the keyboard in it.
 fn view<'a>(

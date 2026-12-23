@@ -6,13 +6,13 @@ use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon_button, word_button};
 use ferry_core::servers::conns::{Auth, Conn, ConnKind};
 use ferry_core::servers::secrets::{self, Place};
 use gpui::{
-    div, prelude::*, px, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription,
-    Window,
+    App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 
 pub enum FormEvent {
@@ -146,7 +146,18 @@ impl ServerForm {
                 })
             })
             .collect();
-        let [label, address, host, port, user, share, region, domain, key_file, password] = fields;
+        let [
+            label,
+            address,
+            host,
+            port,
+            user,
+            share,
+            region,
+            domain,
+            key_file,
+            password,
+        ] = fields;
         window.focus(&if web { &address } else { &host }.focus_handle(cx), cx);
         let place = if conn.saved {
             secrets::place(&conn.id)

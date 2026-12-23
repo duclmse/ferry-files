@@ -1,7 +1,7 @@
 //! Two to four pictures side by side, zoomed and moved together: each fitted to its cell, then
 //! all zoomed by the same share and moved by the same offset.
 
-use super::pictures::{natural_size, whole_fit, Pic, MAX_ZOOM};
+use super::pictures::{MAX_ZOOM, Pic, natural_size, whole_fit};
 use super::*;
 
 /// One picture compared: its name, and once read, its pixels and the size its header gives (or

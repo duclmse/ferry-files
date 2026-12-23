@@ -9,8 +9,8 @@ use candle_core::{Device, Tensor};
 use image::DynamicImage;
 use sha2::{Digest, Sha256};
 
-use super::dino::{self, Dino, SIDE};
 use super::Model;
+use super::dino::{self, Dino, SIDE};
 
 /// Pictures given to the model at once.
 pub const BATCH: usize = 16;

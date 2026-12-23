@@ -156,10 +156,8 @@ fn touch(path: &Path) {
     let old = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > Duration::from_secs(86400)));
-    if old {
-        if let Ok(f) = std::fs::File::options().append(true).open(path) {
-            let _ = f.set_modified(SystemTime::now());
-        }
+    if old && let Ok(f) = std::fs::File::options().append(true).open(path) {
+        let _ = f.set_modified(SystemTime::now());
     }
 }
 
@@ -274,10 +272,10 @@ fn from_head(head: &[u8]) -> Option<DynamicImage> {
     if w.max(h) < MIN_EMBEDDED || h == 0 {
         return None;
     }
-    if let Some((pw, ph)) = x.size {
-        if ((w as f64 / h as f64) / (pw as f64 / ph as f64) - 1.0).abs() > 0.03 {
-            return None;
-        }
+    if let Some((pw, ph)) = x.size
+        && ((w as f64 / h as f64) / (pw as f64 / ph as f64) - 1.0).abs() > 0.03
+    {
+        return None;
     }
     Some(upright(img, x.orientation))
 }

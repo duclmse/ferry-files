@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::Ordering, mpsc, Arc};
+use std::sync::{Arc, atomic::Ordering, mpsc};
 
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use crate::api::archive::ArchiveRegistry;
 use crate::config::{Config, MftMode};
 use crate::error::{AppError, Result};
-use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 use super::archive::ArchiveCrawler;
 use super::content::content_limit;
@@ -21,9 +21,9 @@ mod metrics;
 #[cfg(test)]
 mod tests;
 
-pub use metrics::{next_notice, IndexEvent, IndexMetrics, Notice, RootProgress, RootState};
+pub use metrics::{IndexEvent, IndexMetrics, Notice, RootProgress, RootState, next_notice};
 
-use crawl::{crawl_archive_sync, SidecarConfig};
+use crawl::{SidecarConfig, crawl_archive_sync};
 use fsmeta::{build_file_record, is_hidden_name, record_from_mft, unix_now};
 
 // ---------------------------------------------------------------------------
@@ -101,13 +101,13 @@ impl SideWork {
             return;
         }
         let path = Path::new(&record.path);
-        if let Some(max_bytes) = content_limit(path, &self.cnt_cfg) {
-            if let Some(text) = super::content::read_content(path, max_bytes) {
-                let mut r = record.clone();
-                r.content_indexed = true;
-                if self.tantivy.upsert(&r, Some(&text)).is_ok() {
-                    self.metrics.content_indexed.fetch_add(1, Ordering::Relaxed);
-                }
+        if let Some(max_bytes) = content_limit(path, &self.cnt_cfg)
+            && let Some(text) = super::content::read_content(path, max_bytes)
+        {
+            let mut r = record.clone();
+            r.content_indexed = true;
+            if self.tantivy.upsert(&r, Some(&text)).is_ok() {
+                self.metrics.content_indexed.fetch_add(1, Ordering::Relaxed);
             }
         }
 
@@ -128,7 +128,9 @@ impl SideWork {
                         .as_deref()
                         .map(|d| (d, self.dzx_min_entry_bytes, self.dzx_max_concurrent_builds)),
                 },
-                self.tag.as_ref().map(|(root, gen)| (root.as_str(), *gen)),
+                self.tag
+                    .as_ref()
+                    .map(|(root, generation)| (root.as_str(), *generation)),
             ) {
                 tracing::warn!("archive crawl error for {}: {e}", path.display());
             }
@@ -182,14 +184,16 @@ fn spawn_side_workers(
             let rx = Arc::clone(&rx);
             let side_work = Arc::clone(side_work);
             let shutdown = shutdown.clone();
-            std::thread::spawn(move || loop {
-                let next = match rx.lock() {
-                    Ok(rx) => rx.recv(),
-                    Err(_) => return,
-                };
-                let Ok(record) = next else { return };
-                if !shutdown.is_cancelled() {
-                    side_work.run(&record);
+            std::thread::spawn(move || {
+                loop {
+                    let next = match rx.lock() {
+                        Ok(rx) => rx.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(record) = next else { return };
+                    if !shutdown.is_cancelled() {
+                        side_work.run(&record);
+                    }
                 }
             })
         })
@@ -228,11 +232,9 @@ fn crawl_from_mft(
     };
     // Only a root's first crawl adds its entries; later ones mostly update
     // entries in place, and reserving for them would double the store.
-    if first {
-        if let Ok((entries, name_bytes)) = index.count_under(root) {
-            // A tail is the name and the separator before it.
-            store.reserve(entries, name_bytes + entries);
-        }
+    if first && let Ok((entries, name_bytes)) = index.count_under(root) {
+        // A tail is the name and the separator before it.
+        store.reserve(entries, name_bytes + entries);
     }
     let read = started.elapsed();
     let now = unix_now();
@@ -417,7 +419,6 @@ pub async fn crawl_roots(
                 let writer_thread = {
                     let store_b = Arc::clone(&store_w);
                     let metrics_b = Arc::clone(&metrics_w);
-                    let gen = generation;
                     std::thread::spawn(move || {
                         let mut buf: Vec<(FileRecord, String)> = Vec::with_capacity(BATCH_SIZE);
                         let mut entries: u64 = 0;
@@ -425,7 +426,7 @@ pub async fn crawl_roots(
                         // One add per counter per batch, not per row.
                         let mut write = |buf: &mut Vec<(FileRecord, String)>| {
                             let t = std::time::Instant::now();
-                            if let Err(e) = store_b.batch_upsert_crawl(buf, gen) {
+                            if let Err(e) = store_b.batch_upsert_crawl(buf, generation) {
                                 tracing::warn!("batch_upsert_crawl error: {e}");
                             } else {
                                 let dirs = buf.iter().filter(|(r, _)| r.is_dir).count() as u64;

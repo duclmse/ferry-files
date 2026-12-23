@@ -60,9 +60,11 @@ fn import_bearer_auth() {
 }"#;
     let col = OpenCollectionAdapter::import(input).unwrap();
     let headers = &col.tests[0].request.as_http().unwrap().headers;
-    assert!(headers
-        .iter()
-        .any(|(k, v)| k == "Authorization" && v == "Bearer tok123"));
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer tok123")
+    );
 }
 
 #[test]

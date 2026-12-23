@@ -32,8 +32,14 @@ pub fn camera_apps_open() -> Vec<&'static str> {
 pub fn held_message(h: &crate::devices::usb::Holder) -> String {
     if CAMERA_HELPERS.contains(&h.name.as_str()) {
         match camera_apps_open().as_slice() {
-            [] => format!("Image Capture's helper ({}) keeps taking the phone: quit Image Capture and Photos, then connect again.", h.name),
-            apps => format!("{} is open and has the phone: quit it, then connect again.", apps.join(" and ")),
+            [] => format!(
+                "Image Capture's helper ({}) keeps taking the phone: quit Image Capture and Photos, then connect again.",
+                h.name
+            ),
+            apps => format!(
+                "{} is open and has the phone: quit it, then connect again.",
+                apps.join(" and ")
+            ),
         }
     } else if h.name == "ferry-files" {
         format!(

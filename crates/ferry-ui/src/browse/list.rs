@@ -4,13 +4,13 @@ use super::Browse;
 use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::split::{self, From, Part};
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::icon;
 use ferry_core::device::Entry;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, uniform_list, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled,
+    ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, StatefulInteractiveElement, Styled, div, px, uniform_list,
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -182,14 +182,14 @@ impl Browse {
     }
 
     fn rows(&self, t: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if let Some(e) = &self.error {
-            if self.entries.is_empty() {
-                return div()
-                    .p_3()
-                    .text_color(t.danger)
-                    .child(e.clone())
-                    .into_any_element();
-            }
+        if let Some(e) = &self.error
+            && self.entries.is_empty()
+        {
+            return div()
+                .p_3()
+                .text_color(t.danger)
+                .child(e.clone())
+                .into_any_element();
         }
         if self.entries.is_empty() {
             return div()

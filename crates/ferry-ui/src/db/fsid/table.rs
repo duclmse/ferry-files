@@ -2,7 +2,7 @@
 //! that read it.
 
 use crate::db::fsid::delimited::{Delimited, DelimitedTable};
-use crate::db::fsid::index::{self, folder, Entry, Find, Index, Reader};
+use crate::db::fsid::index::{self, Entry, Find, Index, Reader, folder};
 #[cfg(feature = "fsd")]
 use crate::db::fsid::live::LiveFiles;
 #[cfg(feature = "fsd")]
@@ -13,10 +13,10 @@ use rusqlite::vtab::{
     Context, CreateVTab, Filters, IndexConstraintOp, IndexInfo, Module, VTab, VTabConnection,
     VTabCursor, VTabKind,
 };
-use rusqlite::{ffi, Connection, Error, Result};
+use rusqlite::{Connection, Error, Result, ffi};
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::ffi::{c_int, CStr};
+use std::ffi::{CStr, c_int};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -378,7 +378,7 @@ impl FilesCursor<'_> {
                 return Ok(match u32::try_from(*i) {
                     Ok(i) if i < count => Rows::All(i..i + 1),
                     _ => Rows::All(0..0),
-                })
+                });
             }
             (By::Folder, Value::Text(s)) => (s.as_str(), Find::In),
             (By::Path, Value::Text(s)) => (s.as_str(), Find::At),

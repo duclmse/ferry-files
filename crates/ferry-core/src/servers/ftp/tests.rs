@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use suppaftp::rustls::client::danger::ServerCertVerifier;
 use suppaftp::rustls::client::WebPkiServerVerifier;
+use suppaftp::rustls::client::danger::ServerCertVerifier;
 use suppaftp::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use suppaftp::rustls::{self, RootCertStore};
 
@@ -225,17 +225,18 @@ fn children(
     };
     let mut out = vec![];
     for (p, d) in files {
-        if let Some(n) = p.strip_prefix(&prefix) {
-            if !n.contains('/') {
-                out.push(line(n, false, d.len()));
-            }
+        if let Some(n) = p.strip_prefix(&prefix)
+            && !n.contains('/')
+        {
+            out.push(line(n, false, d.len()));
         }
     }
     for p in dirs {
-        if let Some(n) = p.strip_prefix(&prefix) {
-            if !n.is_empty() && !n.contains('/') {
-                out.push(line(n, true, 0));
-            }
+        if let Some(n) = p.strip_prefix(&prefix)
+            && !n.is_empty()
+            && !n.contains('/')
+        {
+            out.push(line(n, true, 0));
         }
     }
     out
@@ -537,23 +538,25 @@ fn copies_to_and_from_files_on_this_computer() {
         )
     );
     // Cancelled, then the connection still works.
-    assert!(t
-        .read_to(
+    assert!(
+        t.read_to(
             "/big.bin",
             &to,
             &mut |_| {},
             &std::sync::atomic::AtomicBool::new(true)
         )
-        .is_err());
+        .is_err()
+    );
     std::fs::write(&back, &big[..1_000_000]).unwrap();
     let v = t.replace_from("/big.bin", &back, true).unwrap();
     assert_eq!(t.read("/big.bin").unwrap(), (big[..1_000_000].to_vec(), v));
-    assert!(f
-        .files
-        .lock()
-        .unwrap()
-        .keys()
-        .all(|k| !k.contains("ferry-")));
+    assert!(
+        f.files
+            .lock()
+            .unwrap()
+            .keys()
+            .all(|k| !k.contains("ferry-"))
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -564,12 +567,13 @@ fn replaces_and_edits() {
     let t = connect(&f);
     let v = t.replace("/a.txt", b"new contents", true).unwrap();
     assert_eq!(t.read("/a.txt").unwrap(), (b"new contents".to_vec(), v));
-    assert!(f
-        .files
-        .lock()
-        .unwrap()
-        .keys()
-        .all(|k| !k.contains("ferry-tmp")));
+    assert!(
+        f.files
+            .lock()
+            .unwrap()
+            .keys()
+            .all(|k| !k.contains("ferry-tmp"))
+    );
     t.replace("/b b.txt", b"fresh", false).unwrap();
     assert_eq!(f.files.lock().unwrap()["/b b.txt"], b"fresh");
     t.rename("/b b.txt", "c c.txt").unwrap();
@@ -727,7 +731,10 @@ fn trusts_a_certificate_on_first_use_and_then_only_that_one() {
 #[test]
 fn fingerprints_look_like_a_sha256() {
     // SHA-256 of nothing.
-    assert_eq!(fingerprint(b""), "E3:B0:C4:42:98:FC:1C:14:9A:FB:F4:C8:99:6F:B9:24:27:AE:41:E4:64:9B:93:4C:A4:95:99:1B:78:52:B8:55");
+    assert_eq!(
+        fingerprint(b""),
+        "E3:B0:C4:42:98:FC:1C:14:9A:FB:F4:C8:99:6F:B9:24:27:AE:41:E4:64:9B:93:4C:A4:95:99:1B:78:52:B8:55"
+    );
 }
 
 #[test]

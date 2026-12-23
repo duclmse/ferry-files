@@ -174,45 +174,44 @@ fn plan(
     // place is weighed against where the watch paths will be.
     let mut roots = roots.to_vec();
     for (at, id) in found {
-        if let Some(id) = id {
-            if let Some(i) = met.iter().position(|d| d.id.as_ref() == Some(id)) {
-                let was = met[i].path.clone();
-                // Mounted at its old place too (a second mount of it).
-                let also_there = found
-                    .iter()
-                    .any(|(p, i)| *p == was && i.as_ref() == Some(id));
-                if was == *at || also_there {
-                    continue;
-                }
-                if let Some(j) = met.iter().position(|d| d.path == *at) {
-                    if roots.contains(at) {
-                        if roots.contains(&was) {
-                            steps.push(Step::Blocked {
-                                from: was,
-                                to: at.clone(),
-                            });
-                        }
-                        continue;
-                    }
-                    met[j].path = PathBuf::new();
-                }
-                if roots.contains(&was) {
-                    let others: Vec<PathBuf> =
-                        roots.iter().filter(|r| **r != was).cloned().collect();
-                    if !free(at, &others) {
-                        continue;
-                    }
-                    for r in roots.iter_mut().filter(|r| **r == was) {
-                        *r = at.clone();
-                    }
-                    steps.push(Step::Move {
-                        from: was,
-                        to: at.clone(),
-                    });
-                }
-                met[i].path = at.clone();
+        if let Some(id) = id
+            && let Some(i) = met.iter().position(|d| d.id.as_ref() == Some(id))
+        {
+            let was = met[i].path.clone();
+            // Mounted at its old place too (a second mount of it).
+            let also_there = found
+                .iter()
+                .any(|(p, i)| *p == was && i.as_ref() == Some(id));
+            if was == *at || also_there {
                 continue;
             }
+            if let Some(j) = met.iter().position(|d| d.path == *at) {
+                if roots.contains(at) {
+                    if roots.contains(&was) {
+                        steps.push(Step::Blocked {
+                            from: was,
+                            to: at.clone(),
+                        });
+                    }
+                    continue;
+                }
+                met[j].path = PathBuf::new();
+            }
+            if roots.contains(&was) {
+                let others: Vec<PathBuf> = roots.iter().filter(|r| **r != was).cloned().collect();
+                if !free(at, &others) {
+                    continue;
+                }
+                for r in roots.iter_mut().filter(|r| **r == was) {
+                    *r = at.clone();
+                }
+                steps.push(Step::Move {
+                    from: was,
+                    to: at.clone(),
+                });
+            }
+            met[i].path = at.clone();
+            continue;
         }
         if let Some(d) = met.iter_mut().find(|d| d.path == *at) {
             match (&d.id, id) {
@@ -394,8 +393,8 @@ fn linux_disks(mounts: &str) -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn windows_disks() -> Vec<PathBuf> {
-    use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    use windows::core::PCWSTR;
     const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_FIXED: u32 = 3;
     let system = std::env::var("SystemDrive")
@@ -670,9 +669,11 @@ tmpfs /run/media tmpfs rw 0 0
         let dirs = startup_disk();
         assert!(dirs.iter().all(|d| d.is_dir()), "{dirs:?}");
         #[cfg(unix)]
-        assert!(!dirs
-            .iter()
-            .any(|d| d.starts_with("/proc") || d.starts_with("/Volumes")));
+        assert!(
+            !dirs
+                .iter()
+                .any(|d| d.starts_with("/proc") || d.starts_with("/Volumes"))
+        );
     }
 
     /// The disks this computer has mounted now: none of the system's own.

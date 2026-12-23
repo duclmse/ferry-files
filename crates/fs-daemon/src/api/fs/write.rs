@@ -2,12 +2,12 @@ use std::convert::Infallible;
 use std::path::Path;
 
 use axum::{
+    Json,
     extract::{Query, Request, State},
     response::{
-        sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
     },
-    Json,
 };
 use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
@@ -16,8 +16,8 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, conflict, ensure_unprotected, ensure_vacant, internal, not_found, validate_path,
-    OkResponse, PathParam, ProgressEvent, StreamParam,
+    OkResponse, PathParam, ProgressEvent, StreamParam, bad_request, conflict, ensure_unprotected,
+    ensure_vacant, internal, not_found, validate_path,
 };
 use crate::api::files::no_replace::{case_only, rename_new};
 use crate::api::files::{copy_recursive, write_new};
@@ -50,16 +50,16 @@ pub(super) async fn write_handler(
     }
     // Checked before the body is read, so a taken name doesn't cost the upload; create_new below
     // still catches a file that arrives meanwhile.
-    if !params.replace {
-        if let Err(e) = ensure_vacant(&path).await {
-            return e.into_response();
-        }
+    if !params.replace
+        && let Err(e) = ensure_vacant(&path).await
+    {
+        return e.into_response();
     }
 
-    if let Some(parent) = path.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
-            return internal(format!("could not create parent directories: {e}")).into_response();
-        }
+    if let Some(parent) = path.parent()
+        && let Err(e) = tokio::fs::create_dir_all(parent).await
+    {
+        return internal(format!("could not create parent directories: {e}")).into_response();
     }
 
     let bytes = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
@@ -76,7 +76,7 @@ pub(super) async fn write_handler(
     match written_to {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return conflict(&path).into_response()
+            return conflict(&path).into_response();
         }
         Err(e) => return internal(e.to_string()).into_response(),
     }
@@ -136,10 +136,10 @@ pub(super) async fn copy_handler(
         return e.into_response();
     }
     // Only the destination itself is checked: a copy is no single step the system could refuse.
-    if !qp.replace {
-        if let Err(e) = ensure_vacant(&dst).await {
-            return e.into_response();
-        }
+    if !qp.replace
+        && let Err(e) = ensure_vacant(&dst).await
+    {
+        return e.into_response();
     }
 
     if qp.stream {
@@ -192,16 +192,14 @@ pub(super) async fn move_handler(
             .await
             .unwrap_or(false)
     };
-    if !replace {
-        if let Err(e) = ensure_vacant(&dst).await {
-            return e.into_response();
-        }
+    if !replace && let Err(e) = ensure_vacant(&dst).await {
+        return e.into_response();
     }
 
-    if let Some(parent) = dst.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
-            return internal(format!("cannot create destination directory: {e}")).into_response();
-        }
+    if let Some(parent) = dst.parent()
+        && let Err(e) = tokio::fs::create_dir_all(parent).await
+    {
+        return internal(format!("cannot create destination directory: {e}")).into_response();
     }
 
     let rename = move |src: &Path, dst: &Path| {
@@ -247,10 +245,10 @@ pub(super) async fn move_handler(
         match renamed {
             Ok(Ok(())) => return Json(OkResponse { ok: true }).into_response(),
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                return not_found(format!("source not found: {}", src.display())).into_response()
+                return not_found(format!("source not found: {}", src.display())).into_response();
             }
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                return conflict(&dst).into_response()
+                return conflict(&dst).into_response();
             }
             Ok(Err(_)) => {} // fallthrough: cross-filesystem rename
             Err(e) => return e.into_response(),
@@ -293,7 +291,7 @@ pub(super) async fn delete_handler(
     let meta = match tokio::fs::metadata(&path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return not_found(format!("path not found: {raw}")).into_response()
+            return not_found(format!("path not found: {raw}")).into_response();
         }
         Err(e) => return internal(e.to_string()).into_response(),
     };

@@ -15,7 +15,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use rayon::prelude::*;
 
 use super::snapshot::{Packed, Snapshot, SnapshotRef, Tail, TailRef};
-use super::state::{Entry, Wide, WireEntry, NO_PARENT};
+use super::state::{Entry, NO_PARENT, Wide, WireEntry};
 
 pub(super) const VERSION: u16 = 6;
 pub(super) const HEADER: usize = 64;
@@ -542,8 +542,8 @@ pub(super) fn read(file: &mut File, head: &[u8; HEADER]) -> io::Result<Packed> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::memory_store::state::IndexState;
     use crate::store::FileRecord;
+    use crate::store::memory_store::state::IndexState;
 
     fn rec(path: &str, dir: bool, size: u64) -> FileRecord {
         FileRecord {

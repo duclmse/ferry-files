@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fs_protocol::ipc_protocol::Notice;
 use fs_protocol::pictures::Hashed;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -549,11 +549,10 @@ pub async fn follow(
                     existing(&data_dir).map(|s| s.follow(&these))
                 })
                 .await;
-                if let Ok(Some((followed, removed))) = done {
-                    if followed + removed > 0 {
+                if let Ok(Some((followed, removed))) = done
+                    && followed + removed > 0 {
                         tracing::debug!("picture hashes: {followed} followed, {removed} removed");
                     }
-                }
             }
         }
     }

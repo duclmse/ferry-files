@@ -9,7 +9,7 @@
 use super::*;
 use crate::scrollbar::WheelOnAxis;
 use crate::widgets::check_box;
-use ferry_core::db::{ext, DriverInfo, Ssh};
+use ferry_core::db::{DriverInfo, Ssh, ext};
 use ferry_core::servers::secrets::{self, Place};
 use gpui::{App, SharedString};
 use std::collections::HashMap;
@@ -356,14 +356,14 @@ impl ConnectView {
                 this.exts = exts;
                 // The kept connection being changed stays in the form; else the first
                 // server's when there is one, as SQLite files open from the pane.
-                if let Some(s) = this.editing.and_then(|i| this.saved.get(i)).cloned() {
-                    if let Some(at) = this.drivers.iter().position(|d| d.name == s.driver) {
-                        this.pick(at, Some(&s), cx);
-                        if std::mem::take(&mut this.connect_soon) {
-                            this.go(Go::Connect, cx);
-                        }
-                        return;
+                if let Some(s) = this.editing.and_then(|i| this.saved.get(i)).cloned()
+                    && let Some(at) = this.drivers.iter().position(|d| d.name == s.driver)
+                {
+                    this.pick(at, Some(&s), cx);
+                    if std::mem::take(&mut this.connect_soon) {
+                        this.go(Go::Connect, cx);
                     }
+                    return;
                 }
                 this.connect_soon = false;
                 let at = this

@@ -8,7 +8,7 @@
 //! per path: a file's name in the cache is its path's hash.
 
 use super::disk::Disk;
-use super::{damaged, le_u64, Body, Extra, Index, RECORD_BYTES};
+use super::{Body, Extra, Index, RECORD_BYTES, damaged, le_u64};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};

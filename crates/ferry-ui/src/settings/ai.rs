@@ -3,7 +3,7 @@
 //! removing it.
 
 use super::*;
-use ferry_core::similar::{self, ai, Model as Ai};
+use ferry_core::similar::{self, Model as Ai, ai};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,18 +26,20 @@ impl SettingsView {
         let stop = Arc::new(AtomicBool::new(false));
         let got = Arc::new(Mutex::new((0, m.bytes())));
         self.model.getting = Some((m, stop.clone(), got.clone()));
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            let more = this
-                .update(cx, |this, cx| {
-                    cx.notify();
-                    this.model.getting.is_some()
-                })
-                .unwrap_or(false);
-            if !more {
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let more = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        this.model.getting.is_some()
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
             }
         })
         .detach();
@@ -119,7 +121,7 @@ impl SettingsView {
 
     /// A model's row: its name, to choose it, whether it's downloaded, and a button to download,
     /// stop or remove it.
-    fn model_row(&self, m: Ai, used: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn model_row(&self, m: Ai, used: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = theme(cx);
         let mb = |n: u64| n.div_ceil(1_000_000);
         let id = |what: &str| SharedString::from(format!("ai-model-{what}-{}", m.key()));

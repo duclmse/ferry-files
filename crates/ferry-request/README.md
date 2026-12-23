@@ -24,8 +24,6 @@ isn't kept in step with hello_api.
 | `adapters::har`            | HAR files                                                                           |
 | `LUA_ASSERTIONS`           | `assert_framework.lua`: `expect`, `test` and the like for Lua post-scripts          |
 
-The crate is Rust 2024; the others are 2021.
-
 ## Tests
 
 ```sh

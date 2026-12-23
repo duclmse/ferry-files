@@ -30,10 +30,12 @@ impl Preview {
         };
         // Beside the name: the size, and a picture's width × height.
         let mut measures: Vec<String> = vec![];
-        if let Some((_, _, e)) = &self.last {
-            if !e.dir && title.is_some() && self.context.is_none() {
-                measures.push(folder::human_size(e.size));
-            }
+        if let Some((_, _, e)) = &self.last
+            && !e.dir
+            && title.is_some()
+            && self.context.is_none()
+        {
+            measures.push(folder::human_size(e.size));
         }
         if let (false, Shown::Picture(_, _, Some((w, h)))) = (waiting, &self.shown) {
             measures.push(format!("{w} × {h}"));

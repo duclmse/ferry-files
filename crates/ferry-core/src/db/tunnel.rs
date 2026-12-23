@@ -3,7 +3,7 @@
 //! session; its password comes from the keychain the way the SFTP connection's does.
 
 use super::{Applied, Edit, Full, Node, Opened, Page, Query, Result, Session, Structure, TableRef};
-use crate::servers::sftp::{ssh_failed, Address};
+use crate::servers::sftp::{Address, ssh_failed};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};

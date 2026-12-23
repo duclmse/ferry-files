@@ -113,19 +113,19 @@ impl PlayerView {
                     Kind::Thumb => this.hover.is_some() && this.drag.is_none(),
                     Kind::Scrub => this.drag.is_some(),
                 };
-                if let (Ok(bytes), true) = (got, wanted) {
-                    if let Some(f) = image::RgbaImage::from_raw(w, h, bytes) {
-                        let q = this.turns.load(Ordering::Relaxed);
-                        let f = turned(&f, q);
-                        match kind {
-                            Kind::Thumb => this.set_thumb(Some((
-                                at,
-                                Arc::new(RenderImage::new(vec![image::Frame::new(f)])),
-                            ))),
-                            Kind::Scrub => this.put_frame(f, q),
-                        }
-                        cx.notify();
+                if let (Ok(bytes), true) = (got, wanted)
+                    && let Some(f) = image::RgbaImage::from_raw(w, h, bytes)
+                {
+                    let q = this.turns.load(Ordering::Relaxed);
+                    let f = turned(&f, q);
+                    match kind {
+                        Kind::Thumb => this.set_thumb(Some((
+                            at,
+                            Arc::new(RenderImage::new(vec![image::Frame::new(f)])),
+                        ))),
+                        Kind::Scrub => this.put_frame(f, q),
                     }
+                    cx.notify();
                 }
                 if let Some(next) = this.stills.done() {
                     this.run_still(next, cx);

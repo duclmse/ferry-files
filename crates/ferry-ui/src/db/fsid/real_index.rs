@@ -135,7 +135,7 @@ fn an_index_in_both_versions() {
 #[test]
 #[ignore = "needs an index: FERRY_TEST_FSID"]
 fn reading_costs() {
-    use super::index::{folder, Find, Index, Reader};
+    use super::index::{Find, Index, Reader, folder};
     for var in ["FERRY_TEST_FSID", "FERRY_TEST_FSID_AGAIN"] {
         let Ok(path) = std::env::var(var) else {
             continue;

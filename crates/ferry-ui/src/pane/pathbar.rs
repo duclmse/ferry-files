@@ -18,7 +18,7 @@ pub(super) struct PathUi {
     shown: Vec<String>,
     picked: Option<usize>,
     /// Bumped by each listing or check, so an answer that comes late is dropped.
-    gen: u64,
+    lookup_gen: u64,
 }
 
 /// Whether what's typed in the address box, when it isn't a folder or file there, is words to
@@ -233,8 +233,8 @@ impl Pane {
         self.path_ui.names = None;
         self.path_ui.shown.clear();
         self.path_ui.picked = None;
-        self.path_ui.gen += 1;
-        let gen = self.path_ui.gen;
+        self.path_ui.lookup_gen += 1;
+        let lookup_gen = self.path_ui.lookup_gen;
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
@@ -242,7 +242,7 @@ impl Pane {
                 .spawn(async move { folder::read_with(&dev, &parent, true) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.path_ui.gen != gen {
+                if this.path_ui.lookup_gen != lookup_gen {
                     return;
                 }
                 // A folder that can't be read has none to offer.
@@ -351,8 +351,8 @@ impl Pane {
         }
         let to = self.typed_path(text);
         let words = searchable(text, self.src == "pc").then(|| text.trim().to_string());
-        self.path_ui.gen += 1;
-        let gen = self.path_ui.gen;
+        self.path_ui.lookup_gen += 1;
+        let lookup_gen = self.path_ui.lookup_gen;
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {
             let what = {
@@ -371,7 +371,7 @@ impl Pane {
                     .await
             };
             let _ = this.update(cx, |this, cx| {
-                if this.path_ui.gen != gen || this.typing.is_none() {
+                if this.path_ui.lookup_gen != lookup_gen || this.typing.is_none() {
                     return;
                 }
                 let src = this.src.clone();
@@ -719,7 +719,7 @@ impl Pane {
         l: &SubList,
         next: Option<String>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let t = theme(cx);
         let row = |id: ElementId, ic: Icon, color: Rgba, name: String| {
             div()
@@ -742,20 +742,24 @@ impl Pane {
                 )
         };
         let rows: Vec<gpui::AnyElement> = match &l.names {
-            None => vec![row(
-                "sub-list-wait".into(),
-                Icon::Blank,
-                t.muted,
-                "Reading…".into(),
-            )
-            .into_any_element()],
-            Some(names) if names.is_empty() => vec![row(
-                "sub-list-none".into(),
-                Icon::Blank,
-                t.muted,
-                "No folders in it".into(),
-            )
-            .into_any_element()],
+            None => vec![
+                row(
+                    "sub-list-wait".into(),
+                    Icon::Blank,
+                    t.muted,
+                    "Reading…".into(),
+                )
+                .into_any_element(),
+            ],
+            Some(names) if names.is_empty() => vec![
+                row(
+                    "sub-list-none".into(),
+                    Icon::Blank,
+                    t.muted,
+                    "No folders in it".into(),
+                )
+                .into_any_element(),
+            ],
             Some(names) => names
                 .iter()
                 .enumerate()

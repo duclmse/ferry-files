@@ -8,8 +8,8 @@
 use crate::pane::View;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
@@ -172,7 +172,7 @@ pub fn load(at: &Path) -> Saved {
                     at.display()
                 )),
                 ..Default::default()
-            }
+            };
         }
     };
     match serde_json::from_slice::<Saved>(&bytes) {
@@ -219,10 +219,10 @@ static SCHEDULED: AtomicBool = AtomicBool::new(false);
 pub fn flush() {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let saved = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(saved) = saved {
-        if let Err(e) = save(&file(), &saved) {
-            eprintln!("{e}");
-        }
+    if let Some(saved) = saved
+        && let Err(e) = save(&file(), &saved)
+    {
+        eprintln!("{e}");
     }
 }
 

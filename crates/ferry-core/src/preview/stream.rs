@@ -43,17 +43,19 @@ static COPIES: Copies = Mutex::new(Vec::new());
 fn watch(copies: &'static Copies) {
     let spawned = std::thread::Builder::new()
         .name("stream-idle".into())
-        .spawn(move || loop {
-            std::thread::sleep(IDLE / 4);
-            let mut all = lock(copies);
-            let old: Vec<_> = all
-                .extract_if(.., |(_, used)| used.elapsed() >= IDLE)
-                .collect();
-            let empty = all.is_empty();
-            drop(all);
-            drop(old);
-            if empty {
-                return;
+        .spawn(move || {
+            loop {
+                std::thread::sleep(IDLE / 4);
+                let mut all = lock(copies);
+                let old: Vec<_> = all
+                    .extract_if(.., |(_, used)| used.elapsed() >= IDLE)
+                    .collect();
+                let empty = all.is_empty();
+                drop(all);
+                drop(old);
+                if empty {
+                    return;
+                }
             }
         });
     if let Err(e) = spawned {
@@ -329,9 +331,11 @@ mod tests {
         // A copy of the wrong size fails.
         let short =
             |to: &Path, _: &AtomicBool| std::fs::write(to, b"0123").map_err(|e| e.to_string());
-        assert!(read_in(&MINE, &dir, "d", ".bin", 10, 8, 2, short)
-            .unwrap_err()
-            .contains("4 bytes"));
+        assert!(
+            read_in(&MINE, &dir, "d", ".bin", 10, 8, 2, short)
+                .unwrap_err()
+                .contains("4 bytes")
+        );
 
         lock(&MINE).clear();
         let _ = std::fs::remove_dir_all(&dir);

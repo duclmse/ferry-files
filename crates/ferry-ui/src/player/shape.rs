@@ -62,11 +62,7 @@ pub fn fraction(pos: f32, len: f32, reversed: bool) -> f64 {
         return 0.0;
     }
     let f = (pos / len).clamp(0.0, 1.0) as f64;
-    if reversed {
-        1.0 - f
-    } else {
-        f
-    }
+    if reversed { 1.0 - f } else { f }
 }
 
 /// The second a point `pos` along a bar of `len` stands for, in a video `duration` long.
@@ -98,11 +94,7 @@ pub fn thumb_second(t: f64, duration: f64) -> f64 {
 
 /// A video's picture size as it's seen: width and height swap when it's on its side.
 pub fn seen_size(w: u32, h: u32, turns: u8) -> (u32, u32) {
-    if turns % 2 == 1 {
-        (h, w)
-    } else {
-        (w, h)
-    }
+    if turns % 2 == 1 { (h, w) } else { (w, h) }
 }
 
 /// A pop-out window's size: the video (its size, 16:9 when not known) seen as turned, about 480

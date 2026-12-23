@@ -14,10 +14,10 @@ pub fn piece(mut data: Vec<u8>, start: u64, more: bool) -> (String, Option<u64>)
         match data.iter().rposition(|&b| b == b'\n') {
             Some(i) => data.truncate(i + 1),
             None => {
-                if let Err(e) = std::str::from_utf8(&data) {
-                    if e.error_len().is_none() {
-                        data.truncate(e.valid_up_to());
-                    }
+                if let Err(e) = std::str::from_utf8(&data)
+                    && e.error_len().is_none()
+                {
+                    data.truncate(e.valid_up_to());
                 }
             }
         }

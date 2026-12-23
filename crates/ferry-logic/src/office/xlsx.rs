@@ -1,8 +1,8 @@
 //! A workbook's sheets, with each cell as the text Excel would show (roughly): shared strings,
 //! numbers by their format, dates, booleans and the result a formula last had.
 
-use super::scan::{attr, Ev, Scan};
-use super::{rels, resolve, Budget, Zip, PART_MAX, SHEET_MAX};
+use super::scan::{Ev, Scan, attr};
+use super::{Budget, PART_MAX, SHEET_MAX, Zip, rels, resolve};
 use crate::books::xml::unescape;
 use std::collections::HashMap;
 
@@ -223,10 +223,9 @@ fn styles(xml: &str) -> Vec<Fmt> {
                 ..
             } => {
                 if let (Some(id), Some(code)) = (attr(attrs, "numFmtId"), attr(attrs, "formatCode"))
+                    && let Ok(id) = id.parse()
                 {
-                    if let Ok(id) = id.parse() {
-                        custom.insert(id, code);
-                    }
+                    custom.insert(id, code);
                 }
             }
             Ev::Open {
@@ -549,15 +548,17 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
             } => {
                 if let Some(r) = attr(attrs, "ref") {
                     let (a, b) = r.split_once(':').unwrap_or((&r, &r));
-                    if let (Some((c0, r0)), Some((c1, r1))) = (at(a), at(b)) {
-                        if r0 < ROWS_MAX && c0 < COLS_MAX && (r0, c0) != (r1, c1) {
-                            s.merges.push(Merge {
-                                r0,
-                                c0,
-                                r1: r1.min(ROWS_MAX - 1),
-                                c1: c1.min(COLS_MAX - 1),
-                            });
-                        }
+                    if let (Some((c0, r0)), Some((c1, r1))) = (at(a), at(b))
+                        && r0 < ROWS_MAX
+                        && c0 < COLS_MAX
+                        && (r0, c0) != (r1, c1)
+                    {
+                        s.merges.push(Merge {
+                            r0,
+                            c0,
+                            r1: r1.min(ROWS_MAX - 1),
+                            c1: c1.min(COLS_MAX - 1),
+                        });
                     }
                 }
             }

@@ -4,7 +4,7 @@
 //! chapter through the visual view's body, saves with the version check, reads the file back,
 //! and deletes the copy and the backups it made.
 use ferry_core::books::epub::{Book, Query};
-use ferry_core::device::{self, join, Device, Entry};
+use ferry_core::device::{self, Device, Entry, join};
 
 fn find_epub(dev: &Device, dir: &str, depth: u32) -> Option<Entry> {
     let entries = dev.listdir(dir).ok()?;

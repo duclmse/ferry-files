@@ -124,11 +124,11 @@ impl DbView {
             self.picking = false;
             return;
         }
-        if let Some(p) = self.pick.as_mut() {
-            if p.focus != (row, col) {
-                p.focus = (row, col);
-                cx.notify();
-            }
+        if let Some(p) = self.pick.as_mut()
+            && p.focus != (row, col)
+        {
+            p.focus = (row, col);
+            cx.notify();
         }
     }
 

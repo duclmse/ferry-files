@@ -50,10 +50,10 @@ pub fn stored_span(
     type Answer = (String, Option<(u64, u64)>);
     static LAST: Mutex<Option<Answer>> = Mutex::new(None);
     let key = key(dev, path, size, name);
-    if let Some((k, span)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if *k == key {
-            return Ok(*span);
-        }
+    if let Some((k, span)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *k == key
+    {
+        return Ok(*span);
     }
     let span = archive::stored_span(
         size,

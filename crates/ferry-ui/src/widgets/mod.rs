@@ -2,10 +2,10 @@
 //! dialogs and empty states, drawn to the rules in `theme.rs`.
 
 use crate::icons::Icon;
-use crate::theme::{size, theme, Theme};
+use crate::theme::{Theme, size, theme};
 use gpui::{
-    div, prelude::*, px, svg, AnyView, App, ClickEvent, Context, ElementId, FontWeight, Rgba,
-    SharedString, Window,
+    AnyView, App, ClickEvent, Context, ElementId, FontWeight, Rgba, SharedString, Window, div,
+    prelude::*, px, svg,
 };
 
 mod buttons;

@@ -17,10 +17,10 @@
 //! changed (nothing). Made pictures are a gradient with noise, so JPEG has work to do; one in ten
 //! is a smaller copy of another, to be grouped.
 use ferry_core::device::Device;
-use ferry_core::similar::{ai as model, find_with, Model, DEFAULT_CLOSENESS};
+use ferry_core::similar::{DEFAULT_CLOSENESS, Model, ai as model, find_with};
 use image::{Rgb, RgbImage};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 /// A scene of its own for each seed: a two-colour gradient, a few shapes, and noise.

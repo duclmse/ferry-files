@@ -6,11 +6,11 @@ use serde::Serialize;
 use std::fmt;
 
 pub use ferry_logic::entry::{
-    basename, dirname, join, name_order, natural_lower, sort_listing, Entry,
+    Entry, basename, dirname, join, name_order, natural_lower, sort_listing,
 };
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug)]
 pub enum DevError {
@@ -192,7 +192,7 @@ pub trait Transport: Send + Sync {
                 return err(format!(
                     "No such file: {}",
                     crate::platform::shown_on(self.kind(), path)
-                ))
+                ));
             }
         };
         let mut at = 0u64;
@@ -879,13 +879,13 @@ impl Device {
                 self.shown(&path)
             )));
         }
-        if let Some(base) = base_version {
-            if current.as_deref() != Some(base) {
-                return Err(DevError::Conflict(format!(
-                    "{} changed on the device since it was opened. Not overwritten.",
-                    self.shown(&path)
-                )));
-            }
+        if let Some(base) = base_version
+            && current.as_deref() != Some(base)
+        {
+            return Err(DevError::Conflict(format!(
+                "{} changed on the device since it was opened. Not overwritten.",
+                self.shown(&path)
+            )));
         }
         let parent = dirname(&path);
         if !self.t.stat(&parent)?.is_some_and(|e| e.dir) {
@@ -1024,7 +1024,9 @@ impl Device {
             return Ok(());
         }
         if !phone {
-            return err("A server's files can't be deleted permanently. Delete keeps a backup of them instead.");
+            return err(
+                "A server's files can't be deleted permanently. Delete keeps a backup of them instead.",
+            );
         }
         self.delete_tree(&path, st.dir)
     }
@@ -1154,10 +1156,10 @@ impl Device {
         copy: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
         let key = (self.place(), self.ident.clone(), path.to_string());
-        if reason == "replaced" {
-            if let Some(kept) = recent_backup(&key) {
-                return Ok(kept);
-            }
+        if reason == "replaced"
+            && let Some(kept) = recent_backup(&key)
+        {
+            return Ok(kept);
         }
         let dir = backup_dir();
         std::fs::create_dir_all(&dir)

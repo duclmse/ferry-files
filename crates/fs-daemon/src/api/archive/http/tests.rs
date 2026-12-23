@@ -1,11 +1,11 @@
 use super::*;
-use crate::api::archive::{archive_id, ArchiveRegistry};
+use crate::api::archive::{ArchiveRegistry, archive_id};
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-use crate::zidx::{zidx_path_for, ZidxBuilder};
+use crate::zidx::{ZidxBuilder, zidx_path_for};
 
 fn make_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
@@ -93,7 +93,7 @@ fn make_test_app_state(dir: &TempDir, registry: Arc<ArchiveRegistry>) -> AppStat
         IndexerConfig, MacroConfig, SearchConfig, StoreConfig,
     };
     use crate::indexer::crawler::IndexMetrics;
-    use crate::store::{tantivy_store::TantivyStore, FileStore};
+    use crate::store::{FileStore, tantivy_store::TantivyStore};
 
     let tantivy_dir = dir.path().join("tantivy");
     std::fs::create_dir_all(&tantivy_dir).unwrap();
@@ -272,10 +272,10 @@ async fn stream_file_handler_limits_concurrent_inflight_per_archive() {
                 .unwrap();
             let response = app.oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+
+            axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
-                .unwrap();
-            body
+                .unwrap()
         }));
     }
 

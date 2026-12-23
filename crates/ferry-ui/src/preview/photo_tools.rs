@@ -4,10 +4,10 @@
 //! resizing it into a copy, drawing it in tiles past what one texture holds, and making it the
 //! desktop picture.
 
-use super::pictures::{bgra_render, turn, ZOOM_STEP};
+use super::pictures::{ZOOM_STEP, bgra_render, turn};
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
-use ferry_core::preview::photo::{self, Resize, COPY_SIDE_MAX};
+use ferry_core::preview::photo::{self, COPY_SIDE_MAX, Resize};
 use gpui::Entity;
 use std::time::Duration;
 mod crop;
@@ -82,11 +82,7 @@ impl Backdrop {
 
 /// The slideshow's seconds a picture, as set.
 pub fn slide_secs(p: &crate::settings::Prefs) -> u32 {
-    if p.slide_secs == 0 {
-        4
-    } else {
-        p.slide_secs
-    }
+    if p.slide_secs == 0 { 4 } else { p.slide_secs }
 }
 
 /// The place the slideshow goes to after `place` of `n`: the next, the first after the last, or
@@ -100,11 +96,7 @@ pub fn slide_next(place: usize, n: usize, shuffle: bool, roll: u64) -> usize {
         let k = (roll % (n as u64 - 1)) as usize + 1;
         return if k >= place { k + 1 } else { k };
     }
-    if place >= n {
-        1
-    } else {
-        place + 1
-    }
+    if place >= n { 1 } else { place + 1 }
 }
 
 /// A number that's different each time, for the shuffled slideshow.

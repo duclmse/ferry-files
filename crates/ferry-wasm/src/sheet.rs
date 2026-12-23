@@ -1,6 +1,6 @@
 //! A workbook (a spreadsheet's sheets, or delimited text as one) as the page's table shows it.
 
-use crate::json::{obj, Json};
+use crate::json::{Json, obj};
 use ferry_logic::office::{Cell, Kind, Sheet, Workbook};
 
 /// `{"sheets": [{"name", "cols", "widths", "merges": [[r0, c0, r1, c1]], "moreRows", "rows"}]}`.

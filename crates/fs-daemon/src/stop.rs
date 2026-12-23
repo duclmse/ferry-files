@@ -74,12 +74,12 @@ mod imp {
     use std::path::Path;
 
     use tokio_util::sync::CancellationToken;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
-        CreateEventW, OpenEventW, OpenMutexW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
-        SYNCHRONIZATION_SYNCHRONIZE,
+        CreateEventW, EVENT_MODIFY_STATE, OpenEventW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
+        SetEvent, WaitForSingleObject,
     };
+    use windows::core::PCWSTR;
 
     use crate::error::AppError;
 
@@ -139,7 +139,7 @@ mod imp {
                     "not allowed to stop this fsd: a service is stopped from an elevated \
                      prompt (Stop-Service FsDaemon)"
                         .into(),
-                ))
+                ));
             }
             Err(_) => return Ok(false),
         };
@@ -167,7 +167,7 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     use nix::errno::Errno;
-    use nix::sys::signal::{kill, Signal};
+    use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
 
     use crate::error::AppError;

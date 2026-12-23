@@ -18,7 +18,7 @@ use std::sync::atomic::AtomicBool;
 #[cfg(feature = "archive")]
 use {
     crate::device,
-    crate::preview::archive::{Packed, LIST_MAX},
+    crate::preview::archive::{LIST_MAX, Packed},
     std::path::PathBuf,
 };
 
@@ -142,10 +142,10 @@ fn listing(
     type Kept = (String, Arc<ferry_ext_archive::Listing>);
     static LAST: Mutex<Option<Kept>> = Mutex::new(None);
     let key = format!("{}\n{path}\n{size}", dev.key());
-    if let Some((k, l)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if *k == key {
-            return Ok(l.clone());
-        }
+    if let Some((k, l)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *k == key
+    {
+        return Ok(l.clone());
     }
     let format = format_of(path)?;
     let l = match on_computer(dev, path) {

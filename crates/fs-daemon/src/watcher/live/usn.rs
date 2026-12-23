@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::super::journal::usn::{
-    Record, REASON_FILE_CREATE, REASON_FILE_DELETE, REASON_RENAME_NEW_NAME, REASON_RENAME_OLD_NAME,
+    REASON_FILE_CREATE, REASON_FILE_DELETE, REASON_RENAME_NEW_NAME, REASON_RENAME_OLD_NAME, Record,
 };
 use super::Batch;
 use crate::indexer::crawler::IndexEvent;
@@ -67,10 +67,10 @@ impl Tracker {
                 self.moved_to(r.frn, path.as_ref());
             } else if r.reason & REASON_FILE_DELETE != 0 {
                 self.dirs.remove(&r.frn);
-            } else if r.reason & REASON_FILE_CREATE != 0 {
-                if let Some(p) = &path {
-                    self.dirs.insert(r.frn, Some(p.clone()));
-                }
+            } else if r.reason & REASON_FILE_CREATE != 0
+                && let Some(p) = &path
+            {
+                self.dirs.insert(r.frn, Some(p.clone()));
             }
         }
         let Some(path) = path else {
@@ -139,28 +139,28 @@ pub(super) use imp::start;
 #[cfg(windows)]
 mod imp {
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use tokio::sync::mpsc::UnboundedSender;
-    use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{
         ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_JOURNAL_DELETE_IN_PROGRESS,
         ERROR_JOURNAL_ENTRY_DELETED, ERROR_JOURNAL_NOT_ACTIVE, WAIT_TIMEOUT,
     };
-    use windows::Win32::System::Ioctl::{FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1};
-    use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
     use windows::Win32::System::IO::{
         CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
     };
+    use windows::Win32::System::Ioctl::{FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1};
+    use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
+    use windows::core::{HRESULT, PCWSTR};
 
     use super::super::super::journal::usn::{
-        by_volume, map_to_root, open_volume, open_volume_overlapped, parse, path_of, query,
-        request, strip_verbatim, volume_of, Handle, Record,
+        Handle, Record, by_volume, map_to_root, open_volume, open_volume_overlapped, parse,
+        path_of, query, request, strip_verbatim, volume_of,
     };
     use super::super::device::{After, Guard};
-    use super::super::{pause, unix_now, wait_for, Batch, Msg, RETRY};
+    use super::super::{Batch, Msg, RETRY, pause, unix_now, wait_for};
     use super::Tracker;
 
     const READ_BUF: usize = 1 << 20;

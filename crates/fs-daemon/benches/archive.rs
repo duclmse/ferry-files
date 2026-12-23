@@ -47,7 +47,7 @@
 use std::io::Write as _;
 use std::path::PathBuf;
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
 use fs_daemon::archive::{ByteSource, LocalFileSource};
 use fs_daemon::zidx::{ZidxBuilder, ZidxIndex};

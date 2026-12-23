@@ -15,4 +15,4 @@ mod registry;
 
 #[cfg(feature = "http")]
 pub use http::router;
-pub use registry::{archive_id, ArchiveRegistry, ArchiveSummary};
+pub use registry::{ArchiveRegistry, ArchiveSummary, archive_id};

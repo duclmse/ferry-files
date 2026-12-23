@@ -198,7 +198,7 @@ impl SettingsView {
             Some(Err(e)) => {
                 return out
                     .child(div().text_color(t.danger).child(e.clone()))
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Ok(l)) => l,
         };
@@ -361,7 +361,7 @@ impl SettingsView {
                 return div()
                     .child(heading)
                     .child(div().text_color(t.danger).child(e.clone()))
-                    .into_any_element()
+                    .into_any_element();
             }
             Some(Ok((list, off))) => (list, *off),
         };

@@ -29,7 +29,7 @@ use tokio::sync::RwLock;
 
 use fs_daemon::config::Config;
 use fs_daemon::store::memory_store::MemoryStore;
-use fs_daemon::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use fs_daemon::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 const FILES_PER_DIR: usize = 40;
 const BATCH: usize = 10_000;

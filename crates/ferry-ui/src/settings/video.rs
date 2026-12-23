@@ -106,7 +106,7 @@ impl SettingsView {
 
     /// Subtitles' size, colour and box, each a row of choices, then a line as they'd show.
     fn sub_style_rows(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::player::{SubStyle, SUB_BOXES, SUB_COLORS, SUB_SIZES};
+        use crate::player::{SUB_BOXES, SUB_COLORS, SUB_SIZES, SubStyle};
         let t = theme(cx);
         let p = prefs(cx);
         let row = |label: &'static str| {

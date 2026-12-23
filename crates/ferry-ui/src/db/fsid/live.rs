@@ -4,17 +4,17 @@
 //! send more than a query wants, never fewer.
 
 use crate::db::fsid::index::folder;
-use crate::db::fsid::table::{create, known, FILES};
+use crate::db::fsid::table::{FILES, create, known};
 use ferry_core::fsd::rows::{self, Cond, Row, Rows};
 use rusqlite::types::{Null, Value};
 use rusqlite::vtab::{
     Context, CreateVTab, Filters, IndexConstraintOp, IndexInfo, VTab, VTabConnection, VTabCursor,
     VTabKind,
 };
-use rusqlite::{ffi, Error, Result};
+use rusqlite::{Error, Result, ffi};
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::ffi::{c_int, CStr};
+use std::ffi::{CStr, c_int};
 use std::marker::PhantomData;
 
 /// Rows asked of fsd at a time.

@@ -105,7 +105,7 @@ pub fn open(path: &Path) -> Result<FsidSession> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{find_driver, opens, DbView};
+    use crate::db::{DbView, find_driver, opens};
     use ferry_core::db::{Query, TableRef};
     use ferry_core::device::Device;
     use gpui::{AppContext, TestAppContext};

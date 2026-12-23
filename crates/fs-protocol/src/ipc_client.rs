@@ -8,8 +8,8 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::ipc_protocol::{
-    decode_payload, encode_frame, DecodeError, IpcEnvelope, IpcMessage, IpcRequest, IpcResponse,
-    MAX_FRAME_BYTES,
+    DecodeError, IpcEnvelope, IpcMessage, IpcRequest, IpcResponse, MAX_FRAME_BYTES, decode_payload,
+    encode_frame,
 };
 
 // ---------------------------------------------------------------------------
@@ -178,11 +178,13 @@ mod tests {
     fn is_connection_error_false_for_logical_variants() {
         assert!(!IpcClientError::UnexpectedMessage.is_connection_error());
         assert!(!IpcClientError::FrameTooLarge(1024).is_connection_error());
-        assert!(!IpcClientError::DaemonError {
-            code: "NOT_FOUND".into(),
-            message: "no such file".into(),
-        }
-        .is_connection_error());
+        assert!(
+            !IpcClientError::DaemonError {
+                code: "NOT_FOUND".into(),
+                message: "no such file".into(),
+            }
+            .is_connection_error()
+        );
     }
 
     #[test]

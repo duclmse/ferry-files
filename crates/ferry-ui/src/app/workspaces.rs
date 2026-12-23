@@ -83,14 +83,14 @@ impl Ferry {
         }
         let paths: Vec<String> = w.sides.iter().flatten().map(|p| p.path.clone()).collect();
         // Only the latest click lands: an older one that finishes later is dropped.
-        let gen = self.apply_gen.next();
+        let apply_gen = self.apply_gen.next();
         cx.spawn_in(window, async move |this, cx| {
             let gone = cx
                 .background_executor()
                 .spawn(async move { gone_paths(paths) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.apply_gen.is(gen) {
+                if !this.apply_gen.is(apply_gen) {
                     return;
                 }
                 // Edits made while the folders were looked at must not be lost.

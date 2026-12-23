@@ -17,8 +17,8 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::books::case;
-use ferry_core::books::epub::{contents_rows, match_ranges, replace_in, Book, ContentsRow, Query};
-use gpui::{div, prelude::*, px, Context, Focusable, Window};
+use ferry_core::books::epub::{Book, ContentsRow, Query, contents_rows, match_ranges, replace_in};
+use gpui::{Context, Focusable, Window, div, prelude::*, px};
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })

@@ -75,9 +75,9 @@ fn crawl_generation_remove_stale() {
     let store = make_store();
     store.upsert_file(&sample("/w/keep.rs"));
     store.upsert_file(&sample("/w/stale.rs"));
-    let gen = store.begin_crawl_generation();
-    store.batch_upsert_crawl(&[(sample("/w/keep.rs"), "/w".into())], gen);
-    let removed = store.remove_stale_for_root("/w", gen);
+    let generation = store.begin_crawl_generation();
+    store.batch_upsert_crawl(&[(sample("/w/keep.rs"), "/w".into())], generation);
+    let removed = store.remove_stale_for_root("/w", generation);
     assert_eq!(removed, 1);
     assert!(store.get_by_path("/w/keep.rs").unwrap().is_some());
     assert!(store.get_by_path("/w/stale.rs").unwrap().is_none());
@@ -374,8 +374,8 @@ fn a_snapshot_keeps_meta_generation_and_odd_records() {
         store.upsert_file(&odd);
         store.set_meta("last_crawl_time", "123");
         store.set_usn_checkpoint(42);
-        let gen = store.begin_crawl_generation();
-        store.batch_upsert_crawl(&[(sample("/w/x.rs"), "/w".into())], gen);
+        let generation = store.begin_crawl_generation();
+        store.batch_upsert_crawl(&[(sample("/w/x.rs"), "/w".into())], generation);
         store.flush_to_disk(dir.path()).unwrap();
     }
     let store = MemoryStore::new(dir.path()).unwrap();
@@ -383,10 +383,10 @@ fn a_snapshot_keeps_meta_generation_and_odd_records() {
     assert_eq!(store.get_usn_checkpoint(), 42);
     assert_same(store.get_by_path("/a/odd.rs").unwrap(), &odd);
     // The crawl generation counter survived, so the tagged entry is current.
-    let gen = store.begin_crawl_generation();
-    assert_eq!(gen, 2i64);
-    store.batch_upsert_crawl(&[(sample("/w/x.rs"), "/w".into())], gen);
-    assert_eq!(store.remove_stale_for_root("/w", gen), 0);
+    let generation = store.begin_crawl_generation();
+    assert_eq!(generation, 2i64);
+    store.batch_upsert_crawl(&[(sample("/w/x.rs"), "/w".into())], generation);
+    assert_eq!(store.remove_stale_for_root("/w", generation), 0);
 }
 
 #[test]
@@ -1157,10 +1157,12 @@ fn a_folder_with_many_matches_sorts_as_a_scan_does() {
     for i in 0..50_000u64 {
         store.upsert_file(&sized(&format!("/pad/g{i:05}"), i % 5));
     }
-    assert!(store
-        .read_state()
-        .subtree("/big", Reach::Children, 56_000 / 8)
-        .is_some());
+    assert!(
+        store
+            .read_state()
+            .subtree("/big", Reach::Children, 56_000 / 8)
+            .is_some()
+    );
     let within = [Condition::ParentIs("/big".into())];
     let everything = names(store.search_sorted(&[], BY_SIZE_DESC, 56_000).unwrap());
     let want: Vec<String> = everything

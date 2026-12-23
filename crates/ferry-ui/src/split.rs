@@ -4,7 +4,7 @@
 //! Every `on_drag_move` listener for a type hears every drag of that type, wherever the pointer
 //! is, so each part's listener checks the edge's key before it changes anything.
 
-use gpui::{div, prelude::*, px, App, Bounds, DragMoveEvent, Pixels, Point, Stateful, Window};
+use gpui::{App, Bounds, DragMoveEvent, Pixels, Point, Stateful, Window, div, prelude::*, px};
 
 gpui::actions!(ferry, [Remember]);
 

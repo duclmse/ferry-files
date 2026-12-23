@@ -9,19 +9,19 @@ mod places;
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon_button, word_button};
 use ferry_core::device::{self, Device, Entry};
 use ferry_core::platform;
 use futures::channel::oneshot;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, App, AppContext, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
+    App, AppContext, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
     FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point,
     Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    UniformListScrollHandle, Window,
+    UniformListScrollHandle, Window, div, px,
 };
-use list::{shown_entries, View};
+use list::{View, shown_entries};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -98,10 +98,10 @@ static KNOWN: Mutex<(Vec<String>, Vec<String>)> = Mutex::new((Vec::new(), Vec::n
 
 /// The app's favourites and recent folders (app paths), for the dialog's places.
 pub fn know(favs: &[String], recent: &[String]) {
-    if let Ok(mut k) = KNOWN.lock() {
-        if k.0 != favs || k.1 != recent {
-            *k = (favs.to_vec(), recent.to_vec());
-        }
+    if let Ok(mut k) = KNOWN.lock()
+        && (k.0 != favs || k.1 != recent)
+    {
+        *k = (favs.to_vec(), recent.to_vec());
     }
 }
 
@@ -379,11 +379,11 @@ impl Browse {
 
     /// Answers and closes the dialog.
     fn finish(&mut self, picked: Option<Vec<PathBuf>>, cx: &mut Context<Self>) {
-        if picked.is_some() {
-            if let Ok(mut d) = LAST_DIR.lock() {
-                d.insert(self.ask.key.clone(), self.dir.clone());
-                d.insert(String::new(), self.dir.clone());
-            }
+        if picked.is_some()
+            && let Ok(mut d) = LAST_DIR.lock()
+        {
+            d.insert(self.ask.key.clone(), self.dir.clone());
+            d.insert(String::new(), self.dir.clone());
         }
         self.answer(picked);
         let me = cx.entity_id();
@@ -510,11 +510,11 @@ impl Browse {
         self.picked = BTreeSet::from([i]);
         self.anchor = Some(i);
         self.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
-        if let (Some(f), Some(e)) = (&self.name_field, self.entries.get(i)) {
-            if !e.dir {
-                let name = e.name.clone();
-                f.update(cx, |f, cx| f.set_text(&name, cx));
-            }
+        if let (Some(f), Some(e)) = (&self.name_field, self.entries.get(i))
+            && !e.dir
+        {
+            let name = e.name.clone();
+            f.update(cx, |f, cx| f.set_text(&name, cx));
         }
         cx.notify();
     }
@@ -1145,10 +1145,11 @@ enum Pick {
 }
 
 fn pick_of(chosen: &[Entry], files: bool, dirs: bool) -> Pick {
-    if let [e] = chosen {
-        if e.dir && !dirs {
-            return Pick::Open(e.path.clone());
-        }
+    if let [e] = chosen
+        && e.dir
+        && !dirs
+    {
+        return Pick::Open(e.path.clone());
     }
     let took: Vec<String> = chosen
         .iter()
@@ -1209,17 +1210,23 @@ mod tests {
         assert_eq!(save_note("", "a.txt", None), None);
         assert_eq!(save_note("b.txt", "a.txt", None), None);
         assert_eq!(save_note("b.TXT", "a.txt", None), None);
-        assert!(save_note("b.md", "a.txt", None)
-            .unwrap()
-            .contains(".md, not .txt"));
+        assert!(
+            save_note("b.md", "a.txt", None)
+                .unwrap()
+                .contains(".md, not .txt")
+        );
         assert!(save_note("b", "a.txt", None).unwrap().contains("no .txt"));
         assert!(save_note("b", "notes", None).is_none());
-        assert!(save_note("b.txt", "a.txt", Some(false))
-            .unwrap()
-            .contains("replaces"));
-        assert!(save_note("b.txt", "a.txt", Some(true))
-            .unwrap()
-            .contains("folder"));
+        assert!(
+            save_note("b.txt", "a.txt", Some(false))
+                .unwrap()
+                .contains("replaces")
+        );
+        assert!(
+            save_note("b.txt", "a.txt", Some(true))
+                .unwrap()
+                .contains("folder")
+        );
     }
 
     #[test]

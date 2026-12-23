@@ -2,7 +2,7 @@
 //! same rules as on the phone: refuse if the file changed since it was opened, back up the old
 //! version. Paths are the app's ("/a/b"); `platform::native` turns them into the computer's.
 
-use crate::device::{basename, dirname, err, DevError, Entry, Result, Transport};
+use crate::device::{DevError, Entry, Result, Transport, basename, dirname, err};
 use crate::platform::{app_path, native, shown};
 use std::fs;
 use std::path::Path;
@@ -389,12 +389,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("shown"), b"").unwrap();
         std::fs::write(dir.join("flagged"), b"").unwrap();
-        assert!(std::process::Command::new("chflags")
-            .arg("hidden")
-            .arg(dir.join("flagged"))
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("chflags")
+                .arg("hidden")
+                .arg(dir.join("flagged"))
+                .status()
+                .unwrap()
+                .success()
+        );
         let dev = Device::new(Box::new(super::Local));
         let mut got: Vec<_> = dev
             .listdir(&crate::platform::app_path(&dir))

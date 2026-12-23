@@ -39,7 +39,7 @@ mod imp {
     fn is_elevated() -> bool {
         use windows::Win32::Foundation::{CloseHandle, HANDLE};
         use windows::Win32::Security::{
-            GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+            GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
         };
         use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
         // SAFETY: the token handle is closed before returning; `elevation`
@@ -91,9 +91,9 @@ mod imp {
     }
 
     pub(super) fn ask() -> Result<Asked, String> {
-        use windows::core::{w, HSTRING, PCWSTR};
-        use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
+        use windows::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
         use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        use windows::core::{HSTRING, PCWSTR, w};
 
         if is_elevated() {
             return Ok(Asked::Continue);

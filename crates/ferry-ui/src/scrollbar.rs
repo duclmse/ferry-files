@@ -12,11 +12,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, px, size, AnyElement, App, Bounds, DispatchPhase, Div, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, List,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, Size, Stateful, StatefulInteractiveElement, UniformList, UniformListScrollHandle,
-    Window,
+    AnyElement, App, Bounds, DispatchPhase, Div, Element, ElementId, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, List, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Size, Stateful,
+    StatefulInteractiveElement, UniformList, UniformListScrollHandle, Window, point, px, size,
 };
 
 /// How long the bars stay after the last scroll, then how long they take to fade.
@@ -422,19 +421,19 @@ impl Element for Scrolled {
         // Fading: a frame at a time. Shown: one redraw when the fade is due.
         if p.alpha > 0. && p.alpha < 1. {
             window.request_animation_frame();
-        } else if p.alpha >= 1. && bar.drag.get().is_none() {
-            if let Some(m) = bar.moved.get() {
-                if bar.woken_for.get() != Some(m) {
-                    bar.woken_for.set(Some(m));
-                    let wait = (m + SHOWN).saturating_duration_since(now);
-                    window
-                        .spawn(cx, async move |cx| {
-                            cx.background_executor().timer(wait).await;
-                            let _ = cx.update(|_, cx| cx.notify(view));
-                        })
-                        .detach();
-                }
-            }
+        } else if p.alpha >= 1.
+            && bar.drag.get().is_none()
+            && let Some(m) = bar.moved.get()
+            && bar.woken_for.get() != Some(m)
+        {
+            bar.woken_for.set(Some(m));
+            let wait = (m + SHOWN).saturating_duration_since(now);
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = cx.update(|_, cx| cx.notify(view));
+                })
+                .detach();
         }
 
         if p.alpha > 0. {
@@ -600,8 +599,8 @@ fn drag_to(b: &Shown, source: &Source, pos: Point<Pixels>, grab: Pixels, cx: &mu
 
 #[cfg(test)]
 mod tests {
-    use super::{uniform, WheelOnAxis};
-    use gpui::{div, prelude::*, px, uniform_list, Context, ScrollHandle, UniformListScrollHandle};
+    use super::{WheelOnAxis, uniform};
+    use gpui::{Context, ScrollHandle, UniformListScrollHandle, div, prelude::*, px, uniform_list};
 
     /// A list and a column that scroll up and down, side by side.
     struct Both {

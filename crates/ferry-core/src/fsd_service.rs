@@ -420,13 +420,12 @@ const RULES_SECTION: &str = "\n\
 /// out there); elsewhere a folder with its data, as the app's folder may be changed by others
 /// (/Applications is the admin group's), into which installing copies them.
 fn extensions_dir(dir: &Path) -> PathBuf {
-    if cfg!(windows) {
-        if let Some(d) = fsd_exe()
+    if cfg!(windows)
+        && let Some(d) = fsd_exe()
             .and_then(|e| e.parent().map(|p| p.join("extensions")))
             .filter(|d| d.is_dir())
-        {
-            return d;
-        }
+    {
+        return d;
     }
     dir.join("extensions")
 }
@@ -1309,10 +1308,10 @@ pub fn status_here() -> FsdStatus {
         warnings: vec![],
         logs: None,
     };
-    if s.ours {
-        if let Some(exe) = fsd_exe() {
-            s.warnings = service_warnings(&exe);
-        }
+    if s.ours
+        && let Some(exe) = fsd_exe()
+    {
+        s.warnings = service_warnings(&exe);
     }
     s
 }
@@ -1827,14 +1826,16 @@ mod tests {
         let file = site.path().join("page.html");
         std::fs::write(&file, "x").unwrap();
         for bad in ["web".to_string(), app_path(&file)] {
-            assert!(with_settings(
-                &text,
-                &FsdSettings {
-                    web_dir: Some(bad),
-                    ..s.clone()
-                }
-            )
-            .is_err());
+            assert!(
+                with_settings(
+                    &text,
+                    &FsdSettings {
+                        web_dir: Some(bad),
+                        ..s.clone()
+                    }
+                )
+                .is_err()
+            );
         }
         // Another port and a wildcard address: the browser goes to this computer's.
         let other = text.replace(
@@ -1977,15 +1978,21 @@ mod tests {
             http: FsdHttp::default(),
             http_user: None,
         };
-        assert!(with_settings("", &s(&[]))
-            .unwrap_err()
-            .contains("Add a folder"));
-        assert!(with_settings("", &s(&["me/docs"]))
-            .unwrap_err()
-            .contains("full path"));
-        assert!(with_settings("x = ", &s(&["/a"]))
-            .unwrap_err()
-            .contains("mistake"));
+        assert!(
+            with_settings("", &s(&[]))
+                .unwrap_err()
+                .contains("Add a folder")
+        );
+        assert!(
+            with_settings("", &s(&["me/docs"]))
+                .unwrap_err()
+                .contains("full path")
+        );
+        assert!(
+            with_settings("x = ", &s(&["/a"]))
+                .unwrap_err()
+                .contains("mistake")
+        );
     }
 
     #[test]

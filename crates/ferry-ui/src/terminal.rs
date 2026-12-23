@@ -4,16 +4,16 @@
 //! colours. Hiding the terminal keeps the shell running.
 
 use crate::icons::Icon;
-use crate::theme::{theme, Theme, MONO};
+use crate::theme::{MONO, Theme, theme};
 use crate::widgets::icon_button;
 use ferry_core::device::Device;
 use ferry_core::terminal;
-use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    actions, canvas, div, prelude::*, px, rgb, App, Bounds, ClipboardItem, Context, EventEmitter,
-    FocusHandle, Focusable, KeyBinding, KeyDownEvent, Keystroke, NoAction, Pixels, Rgba,
-    ScrollEvent, SharedString, Window,
+    App, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    KeyDownEvent, Keystroke, NoAction, Pixels, Rgba, ScrollEvent, SharedString, Window, actions,
+    canvas, div, prelude::*, px, rgb,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -826,11 +826,11 @@ fn runs(
         }
     }
     // Spaces at the end of a row, with no background, aren't drawn.
-    if let Some(last) = out.last_mut() {
-        if last.2.is_none() {
-            let trimmed = last.0.trim_end().len();
-            last.0.truncate(trimmed);
-        }
+    if let Some(last) = out.last_mut()
+        && last.2.is_none()
+    {
+        let trimmed = last.0.trim_end().len();
+        last.0.truncate(trimmed);
     }
     out
 }

@@ -10,7 +10,7 @@
 //! trial nothing is changed: `db:exec` says what it would run.
 
 use super::*;
-use crate::db::{guard, Backup, Cell, Opts, Query, Session};
+use crate::db::{Backup, Cell, Opts, Query, Session, guard};
 use std::path::PathBuf;
 
 /// Rows fetched at a time.

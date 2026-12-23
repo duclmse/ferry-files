@@ -12,8 +12,8 @@ use crate::widgets::{dialog_box, dialog_title, word_button, word_toggle};
 use ferry_core::transfer::{Choice, Choices, Clash};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, App, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    App, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -147,7 +147,7 @@ fn about(
 }
 
 /// The dialog over a dimmed window, while it asks.
-pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
+pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use<>> {
     let s = cx.try_global::<Asking>()?.0.as_ref()?;
     let focus = match s.focus.as_ref() {
         Some(f) => f.0.clone(),

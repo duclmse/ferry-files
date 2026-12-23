@@ -282,10 +282,11 @@ impl Pane {
     /// With no tab left, the Editor goes back to the view a file was opened from; picked itself,
     /// it stays, empty.
     fn leave_code(&mut self, cx: &mut Context<Self>) {
-        if self.docs.is_empty() && self.peek.is_none() {
-            if let Some(v) = self.from_view.emptied() {
-                self.set_view(v, cx);
-            }
+        if self.docs.is_empty()
+            && self.peek.is_none()
+            && let Some(v) = self.from_view.emptied()
+        {
+            self.set_view(v, cx);
         }
     }
 
@@ -795,18 +796,18 @@ impl Pane {
             }
         };
         for d in &mut self.docs {
-            if let Doc::File(e, _) = d {
-                if let Some(p) = moved(&e.path) {
-                    e.name = basename(&p).to_string();
-                    e.path = p;
-                }
-            }
-        }
-        if let Some((e, _)) = &mut self.peek {
-            if let Some(p) = moved(&e.path) {
+            if let Doc::File(e, _) = d
+                && let Some(p) = moved(&e.path)
+            {
                 e.name = basename(&p).to_string();
                 e.path = p;
             }
+        }
+        if let Some((e, _)) = &mut self.peek
+            && let Some(p) = moved(&e.path)
+        {
+            e.name = basename(&p).to_string();
+            e.path = p;
         }
         let mut histories = vec![];
         for ed in self.editors() {

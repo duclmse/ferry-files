@@ -93,10 +93,10 @@ pub fn machine_id() -> Option<String> {
     }
     #[cfg(windows)]
     {
-        use windows::core::w;
         use windows::Win32::System::Registry::{
-            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
+            HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
         };
+        use windows::core::w;
         let mut text = [0u16; 64];
         let mut size = std::mem::size_of_val(&text) as u32;
         // SAFETY: at most `size` bytes are written to `text`, with a zero at the end.
@@ -250,14 +250,12 @@ pub fn lasting_exe(exe: &Path) -> Result<PathBuf, String> {
         }
         return copy_for_service(exe);
     }
-    if cfg!(target_os = "linux") {
-        if let Some(mount) =
+    if cfg!(target_os = "linux")
+        && let Some(mount) =
             std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some())
-        {
-            if exe.starts_with(&mount) {
-                return copy_for_service(exe);
-            }
-        }
+        && exe.starts_with(&mount)
+    {
+        return copy_for_service(exe);
     }
     Ok(exe.to_path_buf())
 }
@@ -350,11 +348,7 @@ pub fn native(path: &str) -> PathBuf {
 /// "/C:/Users/me" on Windows, the same elsewhere. A path under a folder ("a/b") too.
 pub fn shown(path: &str) -> String {
     let s = native(path).display().to_string();
-    if s.is_empty() {
-        path.to_string()
-    } else {
-        s
-    }
+    if s.is_empty() { path.to_string() } else { s }
 }
 
 /// A path on device `src` for showing: the computer's as it writes them (`shown`), another
@@ -393,7 +387,7 @@ pub fn app_path(path: &Path) -> String {
 pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+        use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
         let wide = |p: &Path| -> Vec<u16> {
             p.as_os_str()
                 .to_string_lossy()
@@ -539,9 +533,8 @@ pub fn file_id(path: &Path) -> Option<(u64, u64)> {
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::Storage::FileSystem::{
-            CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            OPEN_EXISTING,
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, OPEN_EXISTING,
         };
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         // No access rights asked for: enough to read its id. Backup semantics open folders too.

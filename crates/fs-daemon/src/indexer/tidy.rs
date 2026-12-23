@@ -10,8 +10,8 @@
 //! path that the exclusions let in.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use fs_protocol::ipc_protocol::TidyReport;
@@ -19,10 +19,10 @@ use tokio::sync::RwLock;
 
 use crate::config::Config;
 use crate::error::Result;
-use crate::indexer::crawler::{remove_archive, remove_path, sweep_skipped, IndexMetrics};
+use crate::indexer::crawler::{IndexMetrics, remove_archive, remove_path, sweep_skipped};
 use crate::indexer::exclusions::ExclusionEngine;
 use crate::indexer::file_lists;
-use crate::store::{tantivy_store::TantivyStore, FileStore};
+use crate::store::{FileStore, tantivy_store::TantivyStore};
 
 /// Store meta key: Unix time the last tidy finished.
 const LAST_TIDY: &str = "last_tidy_secs";
@@ -187,8 +187,8 @@ fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::memory_store::MemoryStore;
     use crate::store::FileRecord;
+    use crate::store::memory_store::MemoryStore;
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
 

@@ -15,9 +15,9 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use criterion::{criterion_group, Criterion};
+use criterion::{Criterion, criterion_group};
 
-use fs_daemon::store::{memory_store::MemoryStore, FileRecord, FileStore};
+use fs_daemon::store::{FileRecord, FileStore, memory_store::MemoryStore};
 
 const ROWS: usize = 1_000_000;
 const BATCH: usize = 10_000;

@@ -13,14 +13,14 @@
 //! line was painted is kept for the mouse.
 
 use super::{Body, OfficeView};
-use crate::books::{glyph_starts, picture_of_format, runs_in, wrap_indented, Picture, PICTURE_PX};
+use crate::books::{PICTURE_PX, Picture, glyph_starts, picture_of_format, runs_in, wrap_indented};
 use crate::theme::Theme;
 use ferry_core::preview::office::{Align, Block, Doc, Line, Para, Pic, Run, Table};
 use ferry_core::preview::pdfium::openable;
 use gpui::{
-    canvas, div, fill, img, list, point, prelude::*, px, rgb, rgba, size, AnyElement, App, Bounds,
-    Context, Font, FontStyle, FontWeight, ImageFormat, ListAlignment, ListOffset, ListState,
-    Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
+    AnyElement, App, Bounds, Context, Font, FontStyle, FontWeight, ImageFormat, ListAlignment,
+    ListOffset, ListState, Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, TextRun,
+    UnderlineStyle, Window, canvas, div, fill, img, list, point, prelude::*, px, rgb, rgba, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -342,11 +342,11 @@ impl DocView {
     fn moved(&mut self, pos: Point<Pixels>) -> bool {
         if self.dragging.is_some() {
             let at = self.at_point(pos, true).map(|h| h.0);
-            if let (Some(sel), Some(at)) = (self.sel.as_mut(), at) {
-                if sel.focus != at {
-                    sel.focus = at;
-                    return true;
-                }
+            if let (Some(sel), Some(at)) = (self.sel.as_mut(), at)
+                && sel.focus != at
+            {
+                sel.focus = at;
+                return true;
             }
             return false;
         }
@@ -1060,20 +1060,20 @@ impl Lay<'_> {
             let top = flow.room(h + if k == 0 { keep } else { 0. });
             let last = k + 1 == ranges.len() || text.as_bytes().get(r.end) == Some(&b'\n');
             let pieces = line_pieces(text, &spans, &xs, r.clone(), avail, p.align, last);
-            if let Some((m, mx)) = marker.take() {
-                if let Some(sp) = sh.spans.first() {
-                    flow.here().marks.push(MarkLay {
-                        x: mx,
-                        baseline: top + base,
-                        text: m,
-                        size: self.text_px(sp.size),
-                        run: TextRun {
-                            underline: None,
-                            strikethrough: None,
-                            ..sp.runs[0].clone()
-                        },
-                    });
-                }
+            if let Some((m, mx)) = marker.take()
+                && let Some(sp) = sh.spans.first()
+            {
+                flow.here().marks.push(MarkLay {
+                    x: mx,
+                    baseline: top + base,
+                    text: m,
+                    size: self.text_px(sp.size),
+                    run: TextRun {
+                        underline: None,
+                        strikethrough: None,
+                        ..sp.runs[0].clone()
+                    },
+                });
             }
             flow.here().lines.push(LineLay {
                 top,
@@ -1281,10 +1281,10 @@ pub(super) fn view(
             }),
         )
         .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
-            if let Body::Doc(v) = &mut this.body {
-                if v.moved(ev.position) {
-                    cx.notify();
-                }
+            if let Body::Doc(v) = &mut this.body
+                && v.moved(ev.position)
+            {
+                cx.notify();
             }
         }))
         .on_mouse_up(
@@ -1446,10 +1446,11 @@ fn paint_page(ix: usize, p: &PageCx, o: Point<Pixels>, window: &mut Window, cx: 
                     );
                 }
                 // The space a tab or a justified line leaves between pieces.
-                if let Some((nx, nstart, _)) = drawn.get(k + 1) {
-                    if c.start <= end && c.end >= *nstart {
-                        mark(*x + line.width, *nx);
-                    }
+                if let Some((nx, nstart, _)) = drawn.get(k + 1)
+                    && c.start <= end
+                    && c.end >= *nstart
+                {
+                    mark(*x + line.width, *nx);
                 }
             }
         }

@@ -63,7 +63,7 @@ fn address(url: &str) -> Result<(bool, String, u16, String, String), String> {
         Some((s, _)) => {
             return Err(format!(
                 "A gRPC address starts with grpc:// (or grpcs:// for TLS), not {s}://."
-            ))
+            ));
         }
         None => (false, url),
     };
@@ -275,9 +275,11 @@ mod tests {
         assert!(a("grpcs://h/a.B/C").unwrap().0);
         assert_eq!(a("grpcs://h/a.B/C").unwrap().2, 443);
         assert_eq!(a("grpc://[::1]:9/a.B/C").unwrap().1, "::1");
-        assert!(a("grpc://h:1/Call")
-            .unwrap_err()
-            .contains("doesn't name its call"));
+        assert!(
+            a("grpc://h:1/Call")
+                .unwrap_err()
+                .contains("doesn't name its call")
+        );
         assert!(a("ftp://h/a/b").unwrap_err().starts_with("A gRPC address"));
         assert_eq!(http_status(tonic::Code::NotFound), 404);
     }
@@ -288,7 +290,7 @@ mod tests {
 /// HTTP's.
 #[cfg(test)]
 mod sent {
-    use super::super::{read, run, Format};
+    use super::super::{Format, read, run};
     use bytes::{BufMut, BytesMut};
     use std::collections::HashMap;
 
@@ -377,10 +379,12 @@ mod sent {
         assert_eq!((hello.status, hello.reason.as_str()), (200, "OK"));
         let body: serde_json::Value = serde_json::from_str(&hello.body).unwrap();
         assert_eq!(body, serde_json::json!({"message": "ann", "times": 3}));
-        assert!(hello
-            .headers
-            .iter()
-            .any(|(k, v)| k == "x-token" && v == "abc"));
+        assert!(
+            hello
+                .headers
+                .iter()
+                .any(|(k, v)| k == "x-token" && v == "abc")
+        );
         assert_eq!((fail.status, fail.reason.as_str()), (404, "gRPC NotFound"));
         assert!(fail.body.contains("nobody"), "{}", fail.body);
         let paths = srv.join().unwrap();

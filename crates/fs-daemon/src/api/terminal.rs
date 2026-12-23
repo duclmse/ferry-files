@@ -436,7 +436,7 @@ async fn serve(mut socket: WebSocket, ticket: Ticket, state: AppState, stop: Can
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::fs::tests::{make_test_state, TEST_TOKEN};
+    use crate::api::fs::tests::{TEST_TOKEN, make_test_state};
     use futures::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite;
 

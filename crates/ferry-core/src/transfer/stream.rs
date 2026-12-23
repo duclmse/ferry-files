@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::device::{DevError, Device, WriteResult};
 
@@ -75,7 +75,7 @@ impl Read for PipeIn<'_> {
                     return Err(std::io::Error::other(format!(
                         "Got {} of the original's {} bytes.",
                         self.got, self.size
-                    )))
+                    )));
                 }
             }
         }

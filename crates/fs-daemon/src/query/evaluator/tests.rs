@@ -16,47 +16,52 @@ fn parse_plan(q: &str) -> QueryPlan {
 #[test]
 fn plain_term_produces_name_like() {
     let p = parse_plan("main");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::NameLike(_))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::NameLike(_)))
+    );
     assert!(matches!(p.strategy, EvalStrategy::IndexOnly));
 }
 
 #[test]
 fn wildcard_produces_glob() {
     let p = parse_plan("*.rs");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::NameGlobNoCase(_))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::NameGlobNoCase(_)))
+    );
 }
 
 #[test]
 fn case_modifier_produces_case_sensitive_glob() {
     let p = parse_plan("case: *.rs");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::NameGlob(_))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::NameGlob(_)))
+    );
 }
 
 #[test]
 fn ext_produces_ext_in() {
     let p = parse_plan("ext:jpg;png");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::ExtIn(_))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::ExtIn(_)))
+    );
 }
 
 #[test]
 fn size_large_produces_size_range() {
     let p = parse_plan("size:large");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::SizeRange(_, _))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::SizeRange(_, _)))
+    );
 }
 
 #[test]
@@ -87,28 +92,31 @@ fn count_sets_limit() {
 #[test]
 fn archive_entry_only_condition() {
     let p = parse_plan("archive: *.rs");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::IsArchiveEntry)));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::IsArchiveEntry))
+    );
 }
 
 #[test]
 fn noarchive_post_filter() {
     let p = parse_plan("noarchive: *.log");
-    assert!(p
-        .post_filters
-        .iter()
-        .any(|f| matches!(f, PostFilter::ArchiveExclude)));
+    assert!(
+        p.post_filters
+            .iter()
+            .any(|f| matches!(f, PostFilter::ArchiveExclude))
+    );
 }
 
 #[test]
 fn archiveof_produces_condition() {
     let p = parse_plan("archiveof:project.zip");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::ArchiveOf(_))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::ArchiveOf(_)))
+    );
 }
 
 #[test]
@@ -121,20 +129,22 @@ fn select_strategy_disk_below_threshold() {
 #[test]
 fn dm_today_produces_mtime_range() {
     let p = parse_plan("dm:today");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::MtimeRange(_, _))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::MtimeRange(_, _)))
+    );
     assert!(matches!(p.strategy, EvalStrategy::IndexOnly));
 }
 
 #[test]
 fn size_gt_1mb_produces_size_op() {
     let p = parse_plan("size:>1mb");
-    assert!(p
-        .sql_conditions
-        .iter()
-        .any(|c| matches!(c, Condition::SizeOp(CmpOp::Gt, 1_048_576))));
+    assert!(
+        p.sql_conditions
+            .iter()
+            .any(|c| matches!(c, Condition::SizeOp(CmpOp::Gt, 1_048_576)))
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +153,7 @@ fn size_gt_1mb_produces_size_op() {
 
 mod boolean {
     use super::*;
-    use crate::store::{memory_store::MemoryStore, FileRecord, FileStore};
+    use crate::store::{FileRecord, FileStore, memory_store::MemoryStore};
 
     fn rec(path: &str, ext: Option<&str>, is_dir: bool) -> FileRecord {
         FileRecord {
@@ -231,10 +241,12 @@ mod boolean {
             hits.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
             ["notes.txt"]
         );
-        assert!(store
-            .fuzzy_search(&cond, 1000, &|_| true, &rank("main"))
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .fuzzy_search(&cond, 1000, &|_| true, &rank("main"))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// More non-matching names than the cap, before the match both in
@@ -307,16 +319,18 @@ mod boolean {
         assert_eq!(got(5, 500).len(), 5);
         // `child:` asks the store, so it is checked after the fetch.
         let p = parse_plan("!regex:skip_ child:x");
-        assert!(super::super::execute::fetch_filtered(
-            store,
-            &p.sql_conditions,
-            None,
-            &p.post_filters,
-            5,
-            500
-        )
-        .unwrap()
-        .is_empty());
+        assert!(
+            super::super::execute::fetch_filtered(
+                store,
+                &p.sql_conditions,
+                None,
+                &p.post_filters,
+                5,
+                500
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]
@@ -480,7 +494,7 @@ fn modifier_before_quoted_phrase() {
 
 mod modifiers_end_to_end {
     use super::*;
-    use crate::store::{memory_store::MemoryStore, FileRecord, FileStore};
+    use crate::store::{FileRecord, FileStore, memory_store::MemoryStore};
 
     fn rec(path: &str) -> FileRecord {
         FileRecord {
@@ -625,7 +639,7 @@ fn plain_extension_globs_are_narrowed_to_the_extension_index() {
 
 mod functions_end_to_end {
     use super::*;
-    use crate::store::{memory_store::MemoryStore, FileRecord, FileStore};
+    use crate::store::{FileRecord, FileStore, memory_store::MemoryStore};
 
     fn rec(path: &str, is_dir: bool) -> FileRecord {
         let name: String = path.rsplit('/').next().unwrap_or(path).into();

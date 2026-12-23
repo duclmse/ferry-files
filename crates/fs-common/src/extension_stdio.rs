@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::extension::Extension;
 
-pub use fs_protocol::extension::{ExtensionReply, HostMessage, EXTENSION_PROTOCOL_VERSION};
+pub use fs_protocol::extension::{EXTENSION_PROTOCOL_VERSION, ExtensionReply, HostMessage};
 
 /// Runs `ext` as a child of the daemon until told to stop.
 ///
@@ -32,7 +32,7 @@ fn ignore_termination_signals() {
     tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
     #[cfg(unix)]
     tokio::spawn(async {
-        use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{SignalKind, signal};
         if let Ok(mut term) = signal(SignalKind::terminate()) {
             while term.recv().await.is_some() {}
         }
@@ -120,7 +120,7 @@ async fn answer(
 mod tests {
     use super::*;
     use crate::extension::ExtensionFuture;
-    use tokio::io::{duplex, AsyncBufReadExt};
+    use tokio::io::{AsyncBufReadExt, duplex};
 
     struct Echo;
 

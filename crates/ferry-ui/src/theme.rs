@@ -16,7 +16,7 @@
 //! so white text on it reads at 4.5:1 or more). Orange keeps the values sampled from Arke.
 //! The neutral greys don't change with it.
 
-use gpui::{point, px, rgb, App, BoxShadow, Global, Hsla, Pixels, Rgba, WindowAppearance};
+use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, WindowAppearance, point, px, rgb};
 use serde::{Deserialize, Serialize};
 
 /// The colour of buttons, selections and the active pane's edge.
@@ -342,11 +342,7 @@ pub mod size {
 
     /// A list row, a sidebar item, a standard control.
     pub fn row() -> f32 {
-        if compact() {
-            26.
-        } else {
-            32.
-        }
+        if compact() { 26. } else { 32. }
     }
     /// A menu row, a segmented control.
     pub const CTL_MD: f32 = 30.;
@@ -362,11 +358,7 @@ pub mod size {
     pub const PREVIEW: f32 = 340.;
     /// The gap between the frame's edge and the paper.
     pub fn inset() -> f32 {
-        if compact() {
-            2.
-        } else {
-            4.
-        }
+        if compact() { 2. } else { 4. }
     }
 
     fn corner(r: f32) -> Pixels {

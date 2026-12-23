@@ -15,7 +15,7 @@ mod decode;
 mod model;
 
 pub use decode::{
-    decode, gray, hashed, jpeg_any, jpeg_small, raw_image, resized, upright, Hashed, HOW,
+    HOW, Hashed, decode, gray, hashed, jpeg_any, jpeg_small, raw_image, resized, upright,
 };
-pub use hash::{detail, phash, SIDE};
+pub use hash::{SIDE, detail, phash};
 pub use model::Model;

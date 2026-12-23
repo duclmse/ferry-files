@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use fs_protocol::pictures::ai::{self, Embedder, LoadError};
 use fs_protocol::pictures::Model;
+use fs_protocol::pictures::ai::{self, Embedder, LoadError};
 
-pub use fs_protocol::pictures::ai::{input, pack, BATCH};
+pub use fs_protocol::pictures::ai::{BATCH, input, pack};
 
 /// How long a loaded model is kept unused.
 const IDLE: Duration = Duration::from_secs(10 * 60);

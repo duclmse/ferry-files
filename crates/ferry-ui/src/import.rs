@@ -5,7 +5,7 @@
 use crate::icons::Icon;
 use crate::theme::theme;
 use crate::widgets::{check_box, icon, icon_button, word_button};
-use gpui::{div, prelude::*, px, Context, EventEmitter, Window};
+use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
 
 /// Folder patterns: value (as `run_import` takes it) and an example.
 pub const PATTERNS: [(&str, &str); 4] = [

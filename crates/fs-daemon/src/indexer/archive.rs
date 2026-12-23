@@ -435,8 +435,8 @@ mod tests {
     use crate::config::{ArchiveIndexConfig, ContentConfig};
     use std::io::Write;
     use tempfile::NamedTempFile;
-    use zip::write::{FileOptions, ZipWriter};
     use zip::CompressionMethod;
+    use zip::write::{FileOptions, ZipWriter};
 
     fn make_zip_with_entries(entries: &[(&str, &[u8])]) -> NamedTempFile {
         let mut f = NamedTempFile::new().unwrap();

@@ -2,7 +2,7 @@
 //! folder; RAR from two small archives of the `unrar` crate's tests (`tests/data`), as nothing
 //! may make one.
 
-use ferry_ext_archive::{extract, list, read, read_part, to_zip, Format, Item};
+use ferry_ext_archive::{Format, Item, extract, list, read, read_part, to_zip};
 use ferry_ext_archive::{extract_in, list_in, read_in, read_part_in, to_zip_in};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -102,9 +102,11 @@ fn tar_7z_are_listed_read_and_made_zips() {
         assert_eq!(read(&a, format, "/docs/hello.txt", 1000).unwrap(), HELLO);
         assert!(read(&a, format, "big.bin", 1000).is_err(), "over the cap");
         assert_eq!(read(&a, format, "big.bin", 1 << 20).unwrap(), big());
-        assert!(read(&a, format, "nope", 1000)
-            .unwrap_err()
-            .contains("isn't in"));
+        assert!(
+            read(&a, format, "nope", 1000)
+                .unwrap_err()
+                .contains("isn't in")
+        );
         assert!(read(&a, format, "docs", 1000).is_err(), "a folder");
 
         let (part, size) = read_part(&a, format, "big.bin", 1000, 10, 100).unwrap();

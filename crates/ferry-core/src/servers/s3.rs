@@ -4,7 +4,7 @@
 //! Paths are the app's: "/" is the bucket's top, "/a/b.txt" is the key "a/b.txt". S3 has no
 //! folders: a folder is a prefix, and one made empty is kept as a zero-byte key "a/b/".
 
-use crate::device::{basename, dirname, err, Result, Transport};
+use crate::device::{Result, Transport, basename, dirname, err};
 use crate::servers::web;
 use crate::*;
 use sha2::{Digest, Sha256};

@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend};
 
 use super::app::App;
 use super::render::render;
@@ -49,16 +49,17 @@ async fn event_loop(
         term.draw(|f| render(f, &mut app))?;
 
         // Fire debounced search if needed.
-        if let Some(last) = app.last_key_at {
-            if app.search_pending && last.elapsed() >= DEBOUNCE {
-                app.search_pending = false;
-                app.last_key_at = None;
-                let q = app.full_query();
-                if !q.is_empty() {
-                    search(&mut app, q).await;
-                } else {
-                    app.clear_hits();
-                }
+        if let Some(last) = app.last_key_at
+            && app.search_pending
+            && last.elapsed() >= DEBOUNCE
+        {
+            app.search_pending = false;
+            app.last_key_at = None;
+            let q = app.full_query();
+            if !q.is_empty() {
+                search(&mut app, q).await;
+            } else {
+                app.clear_hits();
             }
         }
 
@@ -67,10 +68,10 @@ async fn event_loop(
             continue;
         }
 
-        if let Event::Key(key) = event::read()? {
-            if handle_key(&mut app, key).await? {
-                break; // exit requested
-            }
+        if let Event::Key(key) = event::read()?
+            && handle_key(&mut app, key).await?
+        {
+            break; // exit requested
         }
     }
 

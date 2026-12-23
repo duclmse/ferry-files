@@ -123,10 +123,10 @@ impl Settings {
             t => return Err(format!("“{t}” isn't a TLS setting this driver knows.")),
         };
         let ca = Some(get("ca")).filter(|c| !c.is_empty()).map(PathBuf::from);
-        if let Some(ca) = &ca {
-            if !ca.is_file() {
-                return Err(format!("There's no CA certificate at {}.", ca.display()));
-            }
+        if let Some(ca) = &ca
+            && !ca.is_file()
+        {
+            return Err(format!("There's no CA certificate at {}.", ca.display()));
         }
         Ok(Settings {
             host,

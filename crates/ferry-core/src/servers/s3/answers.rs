@@ -2,7 +2,7 @@
 
 /// The text of each element that has some, with its path ("ListBucketResult/Contents/Key").
 pub fn leaves(xml: &str) -> std::result::Result<Vec<(String, String)>, String> {
-    use crate::books::xml::{tokenize, Kind};
+    use crate::books::xml::{Kind, tokenize};
     let mut stack: Vec<String> = vec![];
     let mut out = vec![];
     for t in tokenize(xml)? {

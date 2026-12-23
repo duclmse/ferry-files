@@ -8,7 +8,7 @@ use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::settings::{self, Folder};
-use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
+use gpui::{App, Context, EventEmitter, Global, SharedString, Window, div, prelude::*, px};
 use serde::{Deserialize, Serialize};
 
 mod ai;
@@ -24,7 +24,7 @@ mod search;
 mod sidebar;
 mod video;
 
-pub use commands::{offered as palette_commands, SettingsDo};
+pub use commands::{SettingsDo, offered as palette_commands};
 
 /// The light or dark look: as the system, or always one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

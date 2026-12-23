@@ -284,11 +284,7 @@ pub fn picture_facts(
 
 /// A picture's width and height after `turns` quarter turns.
 pub fn turned_size((w, h): (f32, f32), turns: u8) -> (f32, f32) {
-    if turns % 2 == 1 {
-        (h, w)
-    } else {
-        (w, h)
-    }
+    if turns % 2 == 1 { (h, w) } else { (w, h) }
 }
 
 /// Whether the preview shows `name` as a picture. HEIC, HEIF and AVIF are only with an ffmpeg to
@@ -887,7 +883,7 @@ impl Preview {
         &self,
         t: Theme,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<impl IntoElement + use<>> {
         let at = self.fit_menu?;
         let me = cx.entity().downgrade();
         let me2 = me.clone();

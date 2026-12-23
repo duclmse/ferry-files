@@ -69,10 +69,11 @@ pub fn backup_name(file: &str) -> String {
             _ => return file.to_string(),
         }
     }
-    if let Some((n, tail)) = rest.split_once('-') {
-        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
-            return tail.to_string();
-        }
+    if let Some((n, tail)) = rest.split_once('-')
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
+    {
+        return tail.to_string();
     }
     rest.to_string()
 }

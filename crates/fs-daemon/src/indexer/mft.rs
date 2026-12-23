@@ -910,7 +910,7 @@ fn drive_of(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn open_volume(drive: &str) -> Result<impl Volume, String> {
+fn open_volume(drive: &str) -> Result<impl Volume + use<>, String> {
     use std::os::windows::fs::{FileExt, OpenOptionsExt};
 
     struct Disk(std::fs::File);
@@ -919,12 +919,11 @@ fn open_volume(drive: &str) -> Result<impl Volume, String> {
         fn seek_penalty(&self) -> Option<bool> {
             use std::os::windows::io::AsRawHandle;
             use windows::Win32::Foundation::HANDLE;
-            use windows::Win32::System::Ioctl::{
-                PropertyStandardQuery, StorageDeviceSeekPenaltyProperty,
-                DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
-                STORAGE_PROPERTY_QUERY,
-            };
             use windows::Win32::System::IO::DeviceIoControl;
+            use windows::Win32::System::Ioctl::{
+                DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
+                PropertyStandardQuery, STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty,
+            };
 
             let query = STORAGE_PROPERTY_QUERY {
                 PropertyId: StorageDeviceSeekPenaltyProperty,

@@ -5,7 +5,8 @@ fn main() {
     {
         let protoc = protoc_bin_vendored::protoc_bin_path()
             .unwrap_or_else(|e| panic!("protoc-bin-vendored has no protoc for this computer: {e}"));
-        std::env::set_var("PROTOC", protoc);
+        // SAFETY: a build script runs on one thread.
+        unsafe { std::env::set_var("PROTOC", protoc) };
         tonic_prost_build::configure()
             .build_server(false)
             .build_client(true)

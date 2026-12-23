@@ -510,14 +510,18 @@ async fn sibling_sweep_removes_a_vanished_directory_with_its_contents() {
     )
     .await;
 
-    assert!(store
-        .get_by_path(&fresh.to_string_lossy())
-        .unwrap()
-        .is_some());
-    assert!(store
-        .get_by_path(&gone.to_string_lossy())
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .get_by_path(&fresh.to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .get_by_path(&gone.to_string_lossy())
+            .unwrap()
+            .is_none()
+    );
     assert!(
         store
             .get_by_path(&child.to_string_lossy())

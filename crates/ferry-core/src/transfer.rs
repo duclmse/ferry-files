@@ -587,24 +587,22 @@ fn run_items_on(
             }
             continue;
         }
-        if resume {
-            if let Ok(Some(e)) = b.stat(&it.to) {
-                // Replacing: a different file there is what's to be replaced, so it goes on.
-                if !e.dir && (e.size == it.size || !replace) {
-                    if e.size == it.size {
-                        report.already += 1;
-                    } else {
-                        report.skipped.push((
-                            name,
-                            "A different file with this name is already there.".into(),
-                        ));
-                    }
-                    // Its original stays, so the folders holding it aren't emptied.
-                    emptied.retain(|d| !it.from.starts_with(&format!("{d}/")));
-                    p.files_done += 1;
-                    p.bytes_done += it.size;
-                    continue;
+        if resume && let Ok(Some(e)) = b.stat(&it.to) {
+            // Replacing: a different file there is what's to be replaced, so it goes on.
+            if !e.dir && (e.size == it.size || !replace) {
+                if e.size == it.size {
+                    report.already += 1;
+                } else {
+                    report.skipped.push((
+                        name,
+                        "A different file with this name is already there.".into(),
+                    ));
                 }
+                // Its original stays, so the folders holding it aren't emptied.
+                emptied.retain(|d| !it.from.starts_with(&format!("{d}/")));
+                p.files_done += 1;
+                p.bytes_done += it.size;
+                continue;
             }
         }
         let max = *limit.get_or_insert_with(|| b.max_file_size(&device::dirname(&it.to)));

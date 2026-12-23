@@ -182,11 +182,11 @@ pub(super) fn decompress_block(
     use flate2::{Decompress, FlushDecompress, Status};
 
     let mut d = Decompress::new(false); // raw deflate
-                                        // Must be >= WINDOW_SIZE: with FlushDecompress::None, flate2 can consume the
-                                        // whole synthetic STORED-block preamble into its internal window in one call
-                                        // while only copying what fits in `output` - it won't drain the rest on a
-                                        // later call with empty input, so undersizing this stalls the preamble seed
-                                        // partway through and desyncs the decoder from the real block data that follows.
+    // Must be >= WINDOW_SIZE: with FlushDecompress::None, flate2 can consume the
+    // whole synthetic STORED-block preamble into its internal window in one call
+    // while only copying what fits in `output` - it won't drain the rest on a
+    // later call with empty input, so undersizing this stalls the preamble seed
+    // partway through and desyncs the decoder from the real block data that follows.
     let mut tmp_buf = [0u8; WINDOW_SIZE];
 
     // Non-first blocks need the LZ77 history from prior output.  Seed it by

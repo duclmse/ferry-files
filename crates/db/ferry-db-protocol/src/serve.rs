@@ -1,10 +1,10 @@
 //! The SDK: what an extension implements, and the loop that serves it on stdin and stdout.
 
 use crate::export::Format;
-use crate::wire::{self, pb, Answer, Request};
+use crate::wire::{self, Answer, Request, pb};
 use crate::{
-    Applied, DriverInfo, Edit, Full, Node, Opened, Page, Query, Result, Structure, TableRef,
-    PROTOCOL_VERSION,
+    Applied, DriverInfo, Edit, Full, Node, Opened, PROTOCOL_VERSION, Page, Query, Result,
+    Structure, TableRef,
 };
 use prost::Message;
 use std::collections::HashMap;

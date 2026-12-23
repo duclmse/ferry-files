@@ -35,15 +35,19 @@ pub fn watch_mounts(changed: impl Fn() + Send + 'static) -> bool {
             }
             std::thread::Builder::new()
                 .name("mount-watch".into())
-                .spawn(move || loop {
-                    let mut got: libc::kevent = std::mem::zeroed();
-                    let n = libc::kevent(kq, std::ptr::null(), 0, &mut got, 1, std::ptr::null());
-                    if n > 0 {
-                        changed();
-                    } else if n < 0
-                        && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                    {
-                        break;
+                .spawn(move || {
+                    loop {
+                        let mut got: libc::kevent = std::mem::zeroed();
+                        let n =
+                            libc::kevent(kq, std::ptr::null(), 0, &mut got, 1, std::ptr::null());
+                        if n > 0 {
+                            changed();
+                        } else if n < 0
+                            && std::io::Error::last_os_error().kind()
+                                != std::io::ErrorKind::Interrupted
+                        {
+                            break;
+                        }
                     }
                 })
                 .is_ok()
@@ -57,20 +61,22 @@ pub fn watch_mounts(changed: impl Fn() + Send + 'static) -> bool {
         };
         std::thread::Builder::new()
             .name("mount-watch".into())
-            .spawn(move || loop {
-                let mut p = libc::pollfd {
-                    fd: table.as_raw_fd(),
-                    events: libc::POLLPRI,
-                    revents: 0,
-                };
-                // SAFETY: one pollfd for a file this thread keeps open.
-                let n = unsafe { libc::poll(&mut p, 1, -1) };
-                if n > 0 && p.revents & (libc::POLLPRI | libc::POLLERR) != 0 {
-                    changed();
-                } else if n < 0
-                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                {
-                    break;
+            .spawn(move || {
+                loop {
+                    let mut p = libc::pollfd {
+                        fd: table.as_raw_fd(),
+                        events: libc::POLLPRI,
+                        revents: 0,
+                    };
+                    // SAFETY: one pollfd for a file this thread keeps open.
+                    let n = unsafe { libc::poll(&mut p, 1, -1) };
+                    if n > 0 && p.revents & (libc::POLLPRI | libc::POLLERR) != 0 {
+                        changed();
+                    } else if n < 0
+                        && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                    {
+                        break;
+                    }
                 }
             })
             .is_ok()
@@ -189,14 +195,14 @@ fn external_drive(_: &str) -> bool {
 fn external_drive(d: &str) -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::FileSystem::{
-        BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, GetDriveTypeW,
-        FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-    };
-    use windows::Win32::System::Ioctl::{
-        PropertyStandardQuery, StorageDeviceProperty, IOCTL_STORAGE_QUERY_PROPERTY,
-        STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
+        BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, OPEN_EXISTING,
     };
     use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::{
+        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
+        STORAGE_PROPERTY_QUERY, StorageDeviceProperty,
+    };
     // GetDriveTypeW's documented return values.
     const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_CDROM: u32 = 5;
@@ -571,7 +577,9 @@ pub fn eject(path: &str) -> Result<(), String> {
     {
         // File Explorer's own Eject, through the shell.
         let drive = path.trim_start_matches('/');
-        let script = format!("(New-Object -ComObject Shell.Application).Namespace(17).ParseName('{drive}').InvokeVerb('Eject')");
+        let script = format!(
+            "(New-Object -ComObject Shell.Application).Namespace(17).ParseName('{drive}').InvokeVerb('Eject')"
+        );
         let out = command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .output()

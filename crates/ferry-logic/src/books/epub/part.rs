@@ -3,7 +3,7 @@
 //! are spliced: only the part moved changes, and the rest keeps its exact bytes.
 
 use super::*;
-use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::collections::HashSet;
 
 /// Where the chapter is cut: the index of one of the top-level elements in its <body>, or a
@@ -68,11 +68,7 @@ pub fn cut_block(text: &str, bl: &[(usize, usize, String)], cut: Cut) -> usize {
         Cut::Offset(off, through) => {
             let off = real_offset(text, off);
             let k = bl.iter().position(|b| b.1 > off).unwrap_or(bl.len());
-            if through {
-                (k + 1).min(bl.len())
-            } else {
-                k
-            }
+            if through { (k + 1).min(bl.len()) } else { k }
         }
     }
 }
@@ -126,13 +122,13 @@ impl Book {
             (true, _) => {
                 return Err(
                     "This is the last chapter, so there's no next chapter to move it to.".into(),
-                )
+                );
             }
             (false, 0) => {
                 return Err(
                     "This is the first chapter, so there's no previous chapter to move it to."
                         .into(),
-                )
+                );
             }
             (false, _) => &chapters[at - 1],
         };
@@ -146,15 +142,14 @@ impl Book {
         let toks = xml::tokenize(&text)?;
         let (s, e) = Self::body_range(&toks, path)?;
         let bl = blocks(&text, &toks, path)?;
-        if let Some(names) = names {
-            if names.len() != bl.len()
+        if let Some(names) = names
+            && (names.len() != bl.len()
                 || names
                     .iter()
                     .zip(&bl)
-                    .any(|(n, b)| !n.eq_ignore_ascii_case(&b.2))
-            {
-                return Err("The visual view doesn't match this chapter's XHTML here. Do the move from the Source view.".into());
-            }
+                    .any(|(n, b)| !n.eq_ignore_ascii_case(&b.2)))
+        {
+            return Err("The visual view doesn't match this chapter's XHTML here. Do the move from the Source view.".into());
         }
         let k = cut_block(&text, &bl, cut);
         let inner = &text[s..e];

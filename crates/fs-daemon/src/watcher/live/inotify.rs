@@ -11,13 +11,13 @@ use std::collections::HashMap;
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{unix_now, wait_for, Batch, Msg};
+use super::{Batch, Msg, unix_now, wait_for};
 use crate::indexer::crawler::IndexEvent;
 
 const MASK: u32 = libc::IN_CREATE
@@ -316,10 +316,10 @@ fn run(mut w: Watches, since: u64, window: Duration, tx: &UnboundedSender<Msg>, 
         }
         // The second half of a move comes in the same read as the first.
         pairing.flush(&mut w, &mut batch);
-        if let Some(reason) = lost.or_else(|| w.failed.take()) {
-            if tx.send(Msg::Lost { since, reason }).is_err() {
-                return;
-            }
+        if let Some(reason) = lost.or_else(|| w.failed.take())
+            && tx.send(Msg::Lost { since, reason }).is_err()
+        {
+            return;
         }
         if batch
             .deadline(window)

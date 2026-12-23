@@ -21,7 +21,7 @@ use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet
 mod log;
 mod tree;
 pub use log::{colour_log, is_log};
-pub use tree::{colour_tree, grammar, Grammar, Parsed, TreeColoured};
+pub use tree::{Grammar, Parsed, TreeColoured, colour_tree, grammar};
 
 /// Lines longer than this stay plain.
 const LONG_LINE: usize = 5_000;
@@ -142,10 +142,11 @@ fn syntax_for<'a>(ss: &'a SyntaxSet, name: &str, first_line: &str) -> Option<&'a
     let plain = |s: &&SyntaxReference| s.name != "Plain Text";
     // A script with no extension is what its first line says: many grammars list plain words
     // ("build", "help") that are as likely a script's name.
-    if !file.contains('.') && first_line.starts_with("#!") {
-        if let Some(s) = ss.find_syntax_by_first_line(first_line).filter(plain) {
-            return Some(s);
-        }
+    if !file.contains('.')
+        && first_line.starts_with("#!")
+        && let Some(s) = ss.find_syntax_by_first_line(first_line).filter(plain)
+    {
+        return Some(s);
     }
     // Files known by a name that no grammar lists, or lists as another language.
     let by_name = match lower.as_str() {
@@ -206,7 +207,7 @@ fn syntax_for<'a>(ss: &'a SyntaxSet, name: &str, first_line: &str) -> Option<&'a
                 && n.as_bytes()[0].is_ascii_digit()
                 && !first_line.starts_with(['.', '\'']) =>
             {
-                return None
+                return None;
             }
             _ => e,
         })

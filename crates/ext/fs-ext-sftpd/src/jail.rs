@@ -73,7 +73,7 @@ impl Jail {
                 // A dangling symlink canonicalizes to NotFound like a missing
                 // file, so tell them apart before walking up.
                 Err(_) if existing.symlink_metadata().is_ok() => {
-                    return Err(StatusCode::PermissionDenied)
+                    return Err(StatusCode::PermissionDenied);
                 }
                 Err(_) => match existing.parent() {
                     Some(parent) if parent.starts_with(&self.root) => existing = parent,

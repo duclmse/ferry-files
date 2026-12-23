@@ -1,11 +1,11 @@
-use super::common::{parse_ranges, validate_path, MOST_RANGES};
+use super::common::{MOST_RANGES, parse_ranges, validate_path};
 use super::*;
 #[cfg(windows)]
 use crate::api::files::drives::list_drives;
 
 use axum::{
     body::Body,
-    http::{header, StatusCode},
+    http::{StatusCode, header},
 };
 
 fn pct(s: &str) -> String {
@@ -814,9 +814,11 @@ async fn copy_stream_counts_bytes_too() {
     assert_eq!(last["total"], 2);
     assert_eq!(last["bytes_total"], all);
     assert_eq!(last["bytes_done"], all);
-    assert!(events
-        .iter()
-        .all(|e| e["bytes_done"].as_u64().unwrap() <= all));
+    assert!(
+        events
+            .iter()
+            .all(|e| e["bytes_done"].as_u64().unwrap() <= all)
+    );
     assert_eq!(std::fs::read(dst.join("big.bin")).unwrap(), big);
 }
 
@@ -1201,7 +1203,7 @@ pub(crate) fn make_test_state() -> AppState {
         IndexerConfig, MacroConfig, SearchConfig, StoreConfig,
     };
     use crate::indexer::crawler::IndexMetrics;
-    use crate::store::{tantivy_store::TantivyStore, FileStore};
+    use crate::store::{FileStore, tantivy_store::TantivyStore};
     use std::sync::Arc;
 
     let tmp = tempfile::TempDir::new().unwrap();
@@ -1429,7 +1431,7 @@ async fn signed_in_status(
 
 #[tokio::test]
 async fn a_signed_in_user_only_searches_and_an_administrator_does_anything() {
-    use crate::api::os_login::{Login, Settings, LOGINS};
+    use crate::api::os_login::{LOGINS, Login, Settings};
     let state = make_test_state();
     {
         let mut cfg = state.config.write().await;

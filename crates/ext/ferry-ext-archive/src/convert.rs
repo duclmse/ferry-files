@@ -6,13 +6,13 @@ use std::io::{Read, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
+use zip::write::SimpleFileOptions;
 
+use crate::{Format, IN_MEMORY, ReadSeek, length, open};
 use crate::{
     clean, file_name, gz_name, gz_reader, rar_error, scratch, seven_error, tar_error, tar_reader,
 };
-use crate::{length, open, Format, ReadSeek, IN_MEMORY};
 
 /// RAR's method number for a file held as it is.
 const RAR_STORED: u32 = 0x30;
@@ -32,10 +32,11 @@ pub fn zip_name(name: &str) -> String {
     .map_or(name.len(), |x| name.len() - x.len());
     let mut stem = &name[..cut];
     // "x.part1" or "x.part01" of "x.part1.rar".
-    if let Some(at) = stem.to_ascii_lowercase().rfind(".part") {
-        if stem[at + 5..].bytes().all(|b| b.is_ascii_digit()) && stem.len() > at + 5 {
-            stem = &stem[..at];
-        }
+    if let Some(at) = stem.to_ascii_lowercase().rfind(".part")
+        && stem[at + 5..].bytes().all(|b| b.is_ascii_digit())
+        && stem.len() > at + 5
+    {
+        stem = &stem[..at];
     }
     let stem = if stem.is_empty() { "archive" } else { stem };
     format!("{stem}.{}", if comic { "cbz" } else { "zip" })

@@ -165,7 +165,7 @@ impl Preview {
         &self,
         t: Theme,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<impl IntoElement + use<>> {
         use crate::widgets::{menu_box, menu_item, separator};
         let at = self.tools.menu?;
         let tick = |on: bool| if on { Icon::Check } else { Icon::Blank };

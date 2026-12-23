@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use super::decoder::create_decoder;
-use super::meta::{parse_local_header_offset, EntryMeta};
+use super::meta::{EntryMeta, parse_local_header_offset};
 use super::source::ByteSource;
 
 /// Streaming entry extractor.

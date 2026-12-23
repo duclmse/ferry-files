@@ -204,11 +204,11 @@ impl Ferry {
                     }
                 }
                 // A server connected with the old settings is disconnected first.
-                if let Some(old) = &old {
-                    if let Some(info) = this.server_info(old) {
-                        let id = info.id.clone();
-                        this.disconnect(id, cx);
-                    }
+                if let Some(old) = &old
+                    && let Some(info) = this.server_info(old)
+                {
+                    let id = info.id.clone();
+                    this.disconnect(id, cx);
                 }
                 match this.servers.iter_mut().find(|x| x.id == c.id) {
                     Some(x) => *x = c.clone(),

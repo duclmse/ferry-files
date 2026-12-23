@@ -5,8 +5,8 @@
 //! instead; this cuts it when it is placed, at its real width.
 
 use gpui::{
-    px, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-    ShapedLine, SharedString, Style, Window,
+    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    ShapedLine, SharedString, Style, Window, px,
 };
 
 pub struct Fitted {

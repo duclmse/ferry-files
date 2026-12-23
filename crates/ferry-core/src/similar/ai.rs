@@ -6,7 +6,7 @@
 //! The model is downloaded when the user asks for it, from Hugging Face at a fixed revision,
 //! and checked against its SHA-256 each time it's loaded.
 
-pub use fs_protocol::pictures::ai::{input, pack, point, unit, unpack, whole, BATCH, GRID};
+pub use fs_protocol::pictures::ai::{BATCH, GRID, input, pack, point, unit, unpack, whole};
 
 use super::{Look, Model};
 use candle_core::{Device, Tensor};

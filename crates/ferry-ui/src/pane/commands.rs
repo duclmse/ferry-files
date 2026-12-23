@@ -123,11 +123,12 @@ impl Pane {
     pub(super) fn counting(&mut self, doing: String, meter: Arc<Meter>, cx: &mut Context<Self>) {
         self.notice = Some(Notice::Counting(doing, meter.clone()));
         cx.notify();
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(150))
-                .await;
-            let on = this.update(cx, |this, cx| {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let on = this.update(cx, |this, cx| {
                 let on =
                     matches!(&this.notice, Some(Notice::Counting(_, m)) if Arc::ptr_eq(m, &meter));
                 if on {
@@ -135,8 +136,9 @@ impl Pane {
                 }
                 on
             });
-            if !matches!(on, Ok(true)) {
-                break;
+                if !matches!(on, Ok(true)) {
+                    break;
+                }
             }
         })
         .detach();
@@ -570,11 +572,10 @@ impl Pane {
                 if stopped && done == 0 {
                     return Ok((Some("Stopped: nothing was deleted.".into()), None));
                 }
-                if let Some(e) = &failed {
-                    if trashed == 0 && gone.is_empty() {
+                if let Some(e) = &failed
+                    && trashed == 0 && gone.is_empty() {
                         return Err(e.clone());
                     }
-                }
                 let what = match items.as_slice() {
                     [e] => e.name.clone(),
                     _ => format!("{n} items"),
@@ -669,12 +670,12 @@ impl Pane {
 
     /// Pastes into the one folder picked (its menu's Paste into).
     pub(super) fn paste_into(&mut self, _: &PasteInto, _: &mut Window, cx: &mut Context<Self>) {
-        if let [e] = self.chosen().as_slice() {
-            if e.dir {
-                cx.emit(PaneEvent::Paste {
-                    into: Some(e.path.clone()),
-                });
-            }
+        if let [e] = self.chosen().as_slice()
+            && e.dir
+        {
+            cx.emit(PaneEvent::Paste {
+                into: Some(e.path.clone()),
+            });
         }
     }
 
@@ -1010,10 +1011,10 @@ impl Pane {
 
     /// Opens the selected folder in a new tab.
     pub(super) fn open_in_tab(&mut self, _: &OpenInTab, _: &mut Window, cx: &mut Context<Self>) {
-        if let [e] = self.chosen().as_slice() {
-            if e.dir {
-                cx.emit(PaneEvent::OpenTab(e.path.clone()));
-            }
+        if let [e] = self.chosen().as_slice()
+            && e.dir
+        {
+            cx.emit(PaneEvent::OpenTab(e.path.clone()));
         }
     }
 }

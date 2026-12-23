@@ -1,6 +1,6 @@
 //! Tests for the pane's helpers: columns, counts, steps and typed names.
 
-use super::{col_w, list_order, ListWidths, COL_MAX, COL_MIN};
+use super::{COL_MAX, COL_MIN, ListWidths, col_w, list_order};
 use gpui::AppContext;
 
 #[test]
@@ -1268,7 +1268,7 @@ fn a_script_is_in_its_folder_and_those_around_it() {
 /// Esc during a drag ends it: let go over a folder afterwards, nothing is dropped.
 #[gpui::test]
 fn esc_cancels_a_drag(cx: &mut gpui::TestAppContext) {
-    use gpui::{div, prelude::*, Context, Window};
+    use gpui::{Context, Window, div, prelude::*};
     struct Host(gpui::Entity<super::Pane>);
     impl gpui::Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

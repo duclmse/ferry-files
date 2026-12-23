@@ -240,11 +240,11 @@ pub fn askpass() {
         return;
     };
     let prompt = std::env::args().nth(1).unwrap_or_default().to_lowercase();
-    if prompt.contains("password") || prompt.contains("passphrase") {
-        if let Some(p) = get(&id) {
-            println!("{p}");
-            std::process::exit(0);
-        }
+    if (prompt.contains("password") || prompt.contains("passphrase"))
+        && let Some(p) = get(&id)
+    {
+        println!("{p}");
+        std::process::exit(0);
     }
     std::process::exit(1);
 }
@@ -447,9 +447,11 @@ mod tests {
     #[test]
     fn a_damaged_file_is_not_written_over() {
         std::fs::write(file(), b"{ half").unwrap();
-        assert!(set("conn-a", "pw", Place::Ferry)
-            .unwrap_err()
-            .contains("damaged"));
+        assert!(
+            set("conn-a", "pw", Place::Ferry)
+                .unwrap_err()
+                .contains("damaged")
+        );
         assert_eq!(std::fs::read(file()).unwrap(), b"{ half");
     }
 }

@@ -19,11 +19,11 @@ mod sheet;
 
 use ferry_logic::find::FindOpts;
 use ferry_logic::zip::{Pieces, Shared, Zip};
-use json::{obj, Json};
+use json::{Json, obj};
 use std::cell::RefCell;
 
 /// Room for `len` bytes, for the page to write into.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: usize) -> *mut u8 {
     let mut v = Vec::<u8>::with_capacity(len);
     let p = v.as_mut_ptr();
@@ -35,7 +35,7 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
 ///
 /// # Safety
 /// `p` and `len` are what `alloc` was asked for or an answer was given as, freed once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dealloc(p: *mut u8, len: usize) {
     // SAFETY: as the caller promises, `p` came from a Vec of capacity `len`.
     drop(unsafe { Vec::from_raw_parts(p, 0, len) });
@@ -147,7 +147,7 @@ pub fn complete_json(text: &str) -> Json {
 ///
 /// # Safety
 /// As `take_text`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn complete(p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     give(complete_json(&unsafe { take_text(p, len) }).into())
@@ -174,7 +174,7 @@ pub fn fsd_query_json(text: &str, flags: u32) -> Json {
 ///
 /// # Safety
 /// As `take_text`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fsd_query(flags: u32, p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     give(fsd_query_json(&unsafe { take_text(p, len) }, flags).into())
@@ -194,7 +194,7 @@ pub fn name_order_json(names: &str) -> Json {
 ///
 /// # Safety
 /// As `take_text`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn name_order(p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     give(name_order_json(&unsafe { take_text(p, len) }).into())
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn name_order(p: *mut u8, len: usize) -> u64 {
 ///
 /// # Safety
 /// As `take_text`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rename_plan(p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     answer(rename::rename_plan_json(&unsafe { take_text(p, len) }).map(Answer::from))
@@ -308,7 +308,7 @@ impl File {
 }
 
 /// Opens a file of `len` bytes to read in pieces; its number.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn file_open(len: f64) -> usize {
     let pieces = Shared::default();
     *pieces.0.borrow_mut() = Pieces::new(len as u64);
@@ -325,7 +325,7 @@ pub extern "C" fn file_open(len: f64) -> usize {
 ///
 /// # Safety
 /// As `take_bytes`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn file_put(n: usize, start: f64, p: *mut u8, len: usize) {
     // SAFETY: passed on as the caller promises.
     let bytes = unsafe { take_bytes(p, len) };
@@ -336,7 +336,7 @@ pub unsafe extern "C" fn file_put(n: usize, start: f64, p: *mut u8, len: usize) 
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn file_close(n: usize) {
     FILES.with_borrow_mut(|files| {
         if let Some(f) = files.0.get_mut(n) {
@@ -347,7 +347,7 @@ pub extern "C" fn file_close(n: usize) {
 
 /// The entries of the zip that file `n` is, but folders: `{"entries": [{"index", "filename",
 /// "compression", "compressedSize", "uncompressedSize"}]}`, as the page's zip viewer has them.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn zip_list(n: usize) -> u64 {
     answer(with_file(n, |f| {
         let zip = f.zip()?;
@@ -371,7 +371,7 @@ pub extern "C" fn zip_list(n: usize) -> u64 {
 }
 
 /// Entry `index` of the zip that file `n` is, unpacked, as bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn zip_read(n: usize, index: usize) -> u64 {
     answer(with_file(n, |f| {
         let zip = f.zip()?;
@@ -391,7 +391,7 @@ pub extern "C" fn zip_read(n: usize, index: usize) -> u64 {
 ///
 /// # Safety
 /// As `take_bytes`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn zip_unpack(
     method: u32,
     size: f64,
@@ -414,7 +414,7 @@ pub unsafe extern "C" fn zip_unpack(
 ///
 /// # Safety
 /// As `take_bytes`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn delimited(tsv: u32, p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     let bytes = unsafe { take_bytes(p, len) };
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn delimited(tsv: u32, p: *mut u8, len: usize) -> u64 {
 }
 
 /// A Word document (file `n`) as HTML: `{"html"}`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn docx(n: usize) -> u64 {
     answer(with_file(n, |f| {
         // The parts read before the text's pictures, each needing the one before.
@@ -448,7 +448,7 @@ pub extern "C" fn docx(n: usize) -> u64 {
 }
 
 /// A spreadsheet (file `n`): its sheets as `sheet::json` gives them.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn xlsx(n: usize) -> u64 {
     answer(with_file(n, |f| {
         // All the parts it reads, fetched together: the sheets are named only in the workbook.
@@ -468,7 +468,7 @@ pub extern "C" fn xlsx(n: usize) -> u64 {
 }
 
 /// Opens file `n` as an EPUB book: `{"title", "creators", "chapters"}`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn epub_open(n: usize) -> u64 {
     answer(with_file(n, |f| epub::open(f).map(Answer::from)))
 }
@@ -477,7 +477,7 @@ pub extern "C" fn epub_open(n: usize) -> u64 {
 ///
 /// # Safety
 /// As `take_text`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn epub_chapter(n: usize, p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     let path = unsafe { take_text(p, len) };
@@ -488,7 +488,7 @@ pub unsafe extern "C" fn epub_chapter(n: usize, p: *mut u8, len: usize) -> u64 {
 
 /// Starts reading a tar archive's entries; its number. The first step wants the first header:
 /// 512 bytes, nothing skipped.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tar_open() -> usize {
     TARS.with_borrow_mut(|t| t.add(ferry_logic::tar::Scan::new()))
 }
@@ -498,7 +498,7 @@ pub extern "C" fn tar_open() -> usize {
 ///
 /// # Safety
 /// As `take_bytes`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tar_step(n: usize, p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     let b = unsafe { take_bytes(p, len) };
@@ -517,7 +517,7 @@ pub unsafe extern "C" fn tar_step(n: usize, p: *mut u8, len: usize) -> u64 {
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tar_close(n: usize) {
     TARS.with_borrow_mut(|t| {
         if let Some(s) = t.0.get_mut(n) {
@@ -530,7 +530,7 @@ pub extern "C" fn tar_close(n: usize) {
 mod tests {
     use super::*;
     use crate::json::parsed;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[test]
     fn data_urls_pad_as_base64_does() {

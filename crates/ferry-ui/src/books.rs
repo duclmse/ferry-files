@@ -9,12 +9,12 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon_button, toggle_button, word_button};
 use ferry_core::books::epub::{
-    media_guess, Book, ChapterRef, ContentsRow, Issue, Meta, Query, Stats, TocEntry,
+    Book, ChapterRef, ContentsRow, Issue, Meta, Query, Stats, TocEntry, media_guess,
 };
 use ferry_core::device::Device;
 use ferry_core::find::FindOpts;
 use gpui::{
-    div, prelude::*, px, App, Context, Entity, EventEmitter, SharedString, Subscription, Window,
+    App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,11 +34,11 @@ mod save;
 mod select;
 mod text;
 mod typing;
-pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
+pub use prose::{ProseLayout, prose, runs_in, starts as glyph_starts, wrap_indented};
 pub use reading::bind_keys;
 pub use text::{
-    blocks, free_all, list_depth, picture_block, picture_of, picture_of_format, picture_of_type,
-    picture_paths, resplice, Picture, COVER_PX, PICTURE, PICTURE_PX,
+    COVER_PX, PICTURE, PICTURE_PX, Picture, blocks, free_all, list_depth, picture_block,
+    picture_of, picture_of_format, picture_of_type, picture_paths, resplice,
 };
 
 /// Each chapter and its text (None: not readable as text).
@@ -426,7 +426,7 @@ impl BookView {
         self.at = i;
         self.mark_at = None;
         self.show_gen += 1;
-        let gen = self.show_gen;
+        let show_gen = self.show_gen;
         // The book isn't `Send`: only the chapter's bytes leave the UI thread, and the reading of
         // its HTML, the blocks and each picture's decoding happen in the background.
         let data = book.borrow().file(&ch.path).map(<[u8]>::to_vec);
@@ -449,7 +449,7 @@ impl BookView {
                 })
                 .await;
             let Ok(Some(files)) = this.update(cx, |this, cx| {
-                if this.show_gen != gen {
+                if this.show_gen != show_gen {
                     return None;
                 }
                 // The same chapter again keeps the pictures it still shows, so they don't blink
@@ -507,7 +507,7 @@ impl BookView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.show_gen != gen {
+                if this.show_gen != show_gen {
                     // Not shown any more: its textures were never put on the screen.
                     return;
                 }

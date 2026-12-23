@@ -93,14 +93,13 @@ fn read_tiff(t: &[u8], base: usize) -> Option<Exif> {
             .zip(get(&sub, 0xA003))
             .filter(|&(w, h)| w > 0 && h > 0);
     }
-    if next != 0 {
-        if let Some((ifd1, _)) = dir(next) {
-            if let Some((o, n)) = get(&ifd1, 0x0201).zip(get(&ifd1, 0x0202)) {
-                let (o, n) = (o as usize, n as usize);
-                if n > 0 && t.get(o..o + n).is_some() {
-                    x.thumb = Some((base + o, n));
-                }
-            }
+    if next != 0
+        && let Some((ifd1, _)) = dir(next)
+        && let Some((o, n)) = get(&ifd1, 0x0201).zip(get(&ifd1, 0x0202))
+    {
+        let (o, n) = (o as usize, n as usize);
+        if n > 0 && t.get(o..o + n).is_some() {
+            x.thumb = Some((base + o, n));
         }
     }
     Some(x)

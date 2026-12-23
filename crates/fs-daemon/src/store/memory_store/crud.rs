@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use super::state::{IndexState, MemoryPart};
-use super::{blocks, snapshot};
 use super::{FileRecord, MemoryStore, RecordView};
+use super::{blocks, snapshot};
 use crate::error::{AppError, Result};
 
 // ---------------------------------------------------------------------------
@@ -456,18 +456,20 @@ fn read_compressed(
     // A few chunks ahead is enough to keep both threads busy.
     let (tx, rx) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(4);
     std::thread::scope(|scope| {
-        scope.spawn(move || loop {
-            let mut chunk = Vec::with_capacity(CHUNK as usize);
-            match (&mut decoder).take(CHUNK).read_to_end(&mut chunk) {
-                Ok(0) => return,
-                Ok(_) => {
-                    if tx.send(Ok(chunk)).is_err() {
+        scope.spawn(move || {
+            loop {
+                let mut chunk = Vec::with_capacity(CHUNK as usize);
+                match (&mut decoder).take(CHUNK).read_to_end(&mut chunk) {
+                    Ok(0) => return,
+                    Ok(_) => {
+                        if tx.send(Ok(chunk)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
                         return;
                     }
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    return;
                 }
             }
         });

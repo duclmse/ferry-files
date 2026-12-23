@@ -301,7 +301,9 @@ mod tests {
     #[test]
     fn nested_lists_keep_their_depth() {
         use super::{blocks, list_depth};
-        let b = blocks("<h1>Contents</h1><ol><li><a>One</a><ol><li>Two</li></ol></li><li>Three</li></ol><p>End</p>");
+        let b = blocks(
+            "<h1>Contents</h1><ol><li><a>One</a><ol><li>Two</li></ol></li><li>Three</li></ol><p>End</p>",
+        );
         let got: Vec<(&str, u8)> = b
             .iter()
             .map(|(l, w)| (w.as_str(), list_depth(*l)))
@@ -368,7 +370,7 @@ mod tests {
 #[cfg(test)]
 mod resplice_tests {
     use super::*;
-    use gpui::{px, ListOffset};
+    use gpui::{ListOffset, px};
 
     #[test]
     fn scroll_top_is_kept_or_clamped() {

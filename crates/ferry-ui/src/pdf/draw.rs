@@ -167,17 +167,17 @@ impl PdfView {
         if !self.rough.contains_key(&i) {
             self.want(i, Kind::Rough, cx);
         }
-        if !self.moving {
-            if let Some(v) = self.layout.visible(i, self.view_y, self.pan, area) {
-                let view = turn_box(v, (4 - turns) % 4);
-                // Pixels across the unturned page, and down it.
-                let across = if turns % 2 == 1 { h } else { w };
-                let dw = (across * window.scale_factor()).round().max(16.0) as u32;
-                let [uw, uh] = self.sizes[i];
-                let dh = (dw as f32 * uh / uw.max(1.0)).round().max(1.0) as u32;
-                if !self.pages.get(&i).is_some_and(|d| d.shot.serves(dw, view)) {
-                    self.want(i, Kind::Sharp(Shot::of(dw, dh, view)), cx);
-                }
+        if !self.moving
+            && let Some(v) = self.layout.visible(i, self.view_y, self.pan, area)
+        {
+            let view = turn_box(v, (4 - turns) % 4);
+            // Pixels across the unturned page, and down it.
+            let across = if turns % 2 == 1 { h } else { w };
+            let dw = (across * window.scale_factor()).round().max(16.0) as u32;
+            let [uw, uh] = self.sizes[i];
+            let dh = (dw as f32 * uh / uw.max(1.0)).round().max(1.0) as u32;
+            if !self.pages.get(&i).is_some_and(|d| d.shot.serves(dw, view)) {
+                self.want(i, Kind::Sharp(Shot::of(dw, dh, view)), cx);
             }
         }
         self.want_marks(i, cx);

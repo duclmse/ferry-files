@@ -9,8 +9,8 @@ use crate::theme::{size, theme};
 use crate::widgets::{dialog_box, dialog_title, icon, word_button};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, App, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    App, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -125,7 +125,7 @@ fn answer(window: &mut Window, cx: &mut App) {
 }
 
 /// The question over a dimmed window, if one is asked.
-pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
+pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use<>> {
     let ask = cx.try_global::<Asking>()?.0.as_ref()?.ask.clone();
     // The button that does it takes the focus once, when first drawn, so keys come here.
     let focus = match cx

@@ -59,7 +59,7 @@ fn bits<const K: usize>(gray: &[u8; SIDE * SIDE]) -> Vec<u64> {
     let mut out = vec![0u64; (K * K).div_ceil(64)];
     // Above it by more than rounding: a flat picture's frequencies are all 0 give or take
     // that, which would otherwise make its bits up from noise.
-    for (i, _) in f.iter().enumerate().filter(|(_, &c)| c - median > 1e-6) {
+    for (i, _) in f.iter().enumerate().filter(|&(_, &c)| c - median > 1e-6) {
         out[i / 64] |= 1 << (i % 64);
     }
     out

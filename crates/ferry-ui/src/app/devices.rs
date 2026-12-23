@@ -99,103 +99,105 @@ impl Ferry {
         let mut follow_ups = 0u8;
         // Devices that came on USB since the last look: their serial numbers, and when.
         let mut plugged: Vec<(Option<String>, Instant)> = vec![];
-        cx.spawn(async move |this, cx| loop {
-            let Ok(st) = this.update(cx, |this, _| this.st.clone()) else {
-                break;
-            };
-            let followed = on[Watcher::Usb as usize]
-                && on[Watcher::Mounts as usize]
-                && (on[Watcher::Adb as usize] || !adb_wanted);
-            let scan = scans > 0 || !followed;
-            scans = scans.saturating_sub(1);
-            let found = cx
-                .background_executor()
-                .spawn(async move {
-                    let d = if scan {
-                        connect::look(&st)
-                    } else {
-                        connect::look_unplugged(&st)
-                    };
-                    (d, connect::connections(&st), crate::offline::disks())
-                })
-                .await;
-            let (found, offline) = ((found.0, found.1), found.2);
-            let Ok((shares, auto)) =
-                this.update(cx, |this, cx| (this.share_addrs(), prefs(cx).auto_connect))
-            else {
-                break;
-            };
-            // The mount table is read only when there are shares to match it against.
-            let mounts = if shares.is_empty() {
-                vec![]
-            } else {
-                cx.background_executor()
-                    .spawn(async move { smb::mounts(&shares) })
-                    .await
-            };
-            // Nothing is drawn again when nothing changed (a disconnection is always acted on).
-            // `found` reads the automatic connecting choice too: turning it on acts on what is listed.
-            let now = format!("{:?}", (&found.0, &found.1, &mounts, auto, &offline));
-            let changed = now != last || !found.0.gone.is_empty();
-            last = now;
-            let Ok(active) = this.update(cx, |this, cx| {
-                if changed {
-                    this.mounts = mounts;
-                    cx.set_global(crate::offline::Known(offline.clone()));
-                    this.offline = offline;
-                    this.found(found.0, found.1, cx);
-                }
-                this.plugged_in(std::mem::take(&mut plugged), cx);
-                this.window
-                    .update(cx, |_, window, _| window.is_window_active())
-                    .unwrap_or(true)
-            }) else {
-                break;
-            };
-            let wait = if !followed {
-                look_every(active)
-            } else if follow_ups > 0 {
-                follow_ups -= 1;
-                FOLLOW_UP
-            } else {
-                SAFETY_NET
-            };
-            let wait = cx.background_executor().timer(wait);
-            let mut heard = vec![];
-            futures::select! {
-                ev = rx.next().fuse() => if let Some(ev) = ev {
-                    heard.push(ev);
-                    // A burst of changes (a phone switching modes) is looked at once it's over.
-                    loop {
-                        futures::select! {
-                            more = rx.next().fuse() => match more {
-                                Some(ev) => heard.push(ev),
-                                None => break,
-                            },
-                            _ = cx.background_executor().timer(SETTLE).fuse() => break,
-                        }
-                    }
-                },
-                _ = wait.fuse() => {}
-            }
-            for ev in heard {
-                match ev {
-                    Heard::Changed(w) => {
-                        if w == Watcher::Usb {
-                            scans = 2;
-                        }
-                        follow_ups = 1;
-                    }
-                    Heard::Plugged(serial, at) => plugged.push((serial, at)),
-                    Heard::Stopped(w) if on[w as usize] => {
-                        eprintln!("Stopped following {}.", w.what());
-                        scans = scans.max(1);
-                        on[w as usize] = restarts < RESTARTS && {
-                            restarts += 1;
-                            start(w, &tx)
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(st) = this.update(cx, |this, _| this.st.clone()) else {
+                    break;
+                };
+                let followed = on[Watcher::Usb as usize]
+                    && on[Watcher::Mounts as usize]
+                    && (on[Watcher::Adb as usize] || !adb_wanted);
+                let scan = scans > 0 || !followed;
+                scans = scans.saturating_sub(1);
+                let found = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let d = if scan {
+                            connect::look(&st)
+                        } else {
+                            connect::look_unplugged(&st)
                         };
+                        (d, connect::connections(&st), crate::offline::disks())
+                    })
+                    .await;
+                let (found, offline) = ((found.0, found.1), found.2);
+                let Ok((shares, auto)) =
+                    this.update(cx, |this, cx| (this.share_addrs(), prefs(cx).auto_connect))
+                else {
+                    break;
+                };
+                // The mount table is read only when there are shares to match it against.
+                let mounts = if shares.is_empty() {
+                    vec![]
+                } else {
+                    cx.background_executor()
+                        .spawn(async move { smb::mounts(&shares) })
+                        .await
+                };
+                // Nothing is drawn again when nothing changed (a disconnection is always acted on).
+                // `found` reads the automatic connecting choice too: turning it on acts on what is listed.
+                let now = format!("{:?}", (&found.0, &found.1, &mounts, auto, &offline));
+                let changed = now != last || !found.0.gone.is_empty();
+                last = now;
+                let Ok(active) = this.update(cx, |this, cx| {
+                    if changed {
+                        this.mounts = mounts;
+                        cx.set_global(crate::offline::Known(offline.clone()));
+                        this.offline = offline;
+                        this.found(found.0, found.1, cx);
                     }
-                    Heard::Stopped(_) => {}
+                    this.plugged_in(std::mem::take(&mut plugged), cx);
+                    this.window
+                        .update(cx, |_, window, _| window.is_window_active())
+                        .unwrap_or(true)
+                }) else {
+                    break;
+                };
+                let wait = if !followed {
+                    look_every(active)
+                } else if follow_ups > 0 {
+                    follow_ups -= 1;
+                    FOLLOW_UP
+                } else {
+                    SAFETY_NET
+                };
+                let wait = cx.background_executor().timer(wait);
+                let mut heard = vec![];
+                futures::select! {
+                    ev = rx.next().fuse() => if let Some(ev) = ev {
+                        heard.push(ev);
+                        // A burst of changes (a phone switching modes) is looked at once it's over.
+                        loop {
+                            futures::select! {
+                                more = rx.next().fuse() => match more {
+                                    Some(ev) => heard.push(ev),
+                                    None => break,
+                                },
+                                _ = cx.background_executor().timer(SETTLE).fuse() => break,
+                            }
+                        }
+                    },
+                    _ = wait.fuse() => {}
+                }
+                for ev in heard {
+                    match ev {
+                        Heard::Changed(w) => {
+                            if w == Watcher::Usb {
+                                scans = 2;
+                            }
+                            follow_ups = 1;
+                        }
+                        Heard::Plugged(serial, at) => plugged.push((serial, at)),
+                        Heard::Stopped(w) if on[w as usize] => {
+                            eprintln!("Stopped following {}.", w.what());
+                            scans = scans.max(1);
+                            on[w as usize] = restarts < RESTARTS && {
+                                restarts += 1;
+                                start(w, &tx)
+                            };
+                        }
+                        Heard::Stopped(_) => {}
+                    }
                 }
             }
         })
@@ -236,10 +238,10 @@ impl Ferry {
         self.devices = devices;
         // Devices connected since the last look start the rules for them.
         for c in conns.iter().filter(|c| c.id != "pc") {
-            if !self.conns.iter().any(|o| o.id == c.id) {
-                if let Ok(dev) = self.st.source(Some(&c.id)) {
-                    crate::rules::device(dev, c.default_dir.clone(), cx);
-                }
+            if !self.conns.iter().any(|o| o.id == c.id)
+                && let Ok(dev) = self.st.source(Some(&c.id))
+            {
+                crate::rules::device(dev, c.default_dir.clone(), cx);
             }
         }
         self.conns = conns;

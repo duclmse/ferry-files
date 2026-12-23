@@ -237,7 +237,7 @@ pub(super) fn tiled(o: &Opened, g: P) -> Result<Decoded, String> {
         .iter()
         .map(|(s, _, _)| {
             let pkt = packets.iter().find(|p| p.0 == index_of(*s));
-            (SendP(*s), pkt.map(|p| SendP(p.1 .0)))
+            (SendP(*s), pkt.map(|p| SendP(p.1.0)))
         })
         .collect();
     let per_thread = jobs.len().div_ceil(8).max(1);

@@ -5,7 +5,7 @@ use std::hash::BuildHasher;
 use hashbrown::{DefaultHashBuilder, HashTable};
 use serde::{Deserialize, Serialize};
 
-use super::name_filter::{self, Bloom, NameFilters, Need, FILTER_BLOCK};
+use super::name_filter::{self, Bloom, FILTER_BLOCK, NameFilters, Need};
 use super::snapshot::{Snapshot, SnapshotRef};
 use super::sort::SortIndexes;
 use super::{FileRecord, RecordView, SortKey};
@@ -1287,10 +1287,10 @@ impl IndexState {
             hint.at = p;
             return (p, cut);
         }
-        if let Some(archive) = head.strip_suffix('!') {
-            if let Some(p) = self.find_any(archive) {
-                return (p, archive.len());
-            }
+        if let Some(archive) = head.strip_suffix('!')
+            && let Some(p) = self.find_any(archive)
+        {
+            return (p, archive.len());
         }
         (NO_PARENT, 0)
     }
@@ -1476,7 +1476,7 @@ impl IndexState {
             self.entries
                 .iter()
                 .zip(&map)
-                .filter(|(_, &m)| m != NO_PARENT)
+                .filter(|&(_, &m)| m != NO_PARENT)
                 .map(|(e, _)| e.tail_len as usize)
                 .sum(),
         );

@@ -2,15 +2,15 @@
 
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch, RwLock};
+use tokio::sync::{RwLock, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::api::archive::ArchiveRegistry;
 #[cfg(feature = "grpc")]
@@ -19,11 +19,11 @@ use crate::api::grpc::FileSearchService;
 use crate::api::rest::AppState;
 use crate::config;
 use crate::error::AppError;
-use crate::indexer::crawler::{crawl_roots, process_events, IndexEvent, IndexMetrics, Scope};
+use crate::indexer::crawler::{IndexEvent, IndexMetrics, Scope, crawl_roots, process_events};
 use crate::indexer::exclusions::ExclusionEngine;
 #[cfg(feature = "http")]
 use crate::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
-use crate::store::{tantivy_store::TantivyStore, FileStore};
+use crate::store::{FileStore, tantivy_store::TantivyStore};
 use crate::watcher;
 use crate::zidx::zidx_path_for;
 
@@ -65,11 +65,11 @@ pub(crate) fn instance_mutex_name(data_dir: &std::path::Path) -> String {
 #[cfg(windows)]
 mod win_guard {
     use super::AppError;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, E_ACCESSDENIED, HANDLE,
+        CloseHandle, E_ACCESSDENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE,
     };
     use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::PCWSTR;
 
     pub struct InstanceGuard(HANDLE);
 
@@ -683,7 +683,7 @@ pub async fn run_with_options(
 async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
     {
-        use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{SignalKind, signal};
         match (
             signal(SignalKind::terminate()),
             signal(SignalKind::interrupt()),

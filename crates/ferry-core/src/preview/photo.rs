@@ -203,19 +203,19 @@ fn details_of(raw: &[u8]) -> Vec<(&'static str, String)> {
         let deg = v.first()? + v.get(1).unwrap_or(&0.) / 60. + v.get(2).unwrap_or(&0.) / 3600.;
         Some((deg, text(&gps, refr).unwrap_or_default()))
     };
-    if let (Some((lat, ns)), Some((lon, ew))) = (coord(2, 1), coord(4, 3)) {
-        if lat != 0. || lon != 0. {
-            let mut s = format!(
-                "{lat:.5}° {}, {lon:.5}° {}",
-                if ns == "S" { "S" } else { "N" },
-                if ew == "W" { "W" } else { "E" }
-            );
-            if let Some(alt) = num(&gps, 6) {
-                let below = num(&gps, 5).is_some_and(|r| r == 1.);
-                s.push_str(&format!(", {}{alt:.0} m", if below { "−" } else { "" }));
-            }
-            out.push(("Place", s));
+    if let (Some((lat, ns)), Some((lon, ew))) = (coord(2, 1), coord(4, 3))
+        && (lat != 0. || lon != 0.)
+    {
+        let mut s = format!(
+            "{lat:.5}° {}, {lon:.5}° {}",
+            if ns == "S" { "S" } else { "N" },
+            if ew == "W" { "W" } else { "E" }
+        );
+        if let Some(alt) = num(&gps, 6) {
+            let below = num(&gps, 5).is_some_and(|r| r == 1.);
+            s.push_str(&format!(", {}{alt:.0} m", if below { "−" } else { "" }));
         }
+        out.push(("Place", s));
     }
     out
 }
@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn mirrored_and_flipped_turns_compose() {
-        use super::{flip, mirror, turn_by, turned_orientation, MIRROR};
+        use super::{MIRROR, flip, mirror, turn_by, turned_orientation};
         // Mirroring a plain picture: EXIF 2; flipping it: 4 (upside down mirrored).
         assert_eq!(turned_orientation(1, MIRROR), 2);
         assert_eq!(turned_orientation(1, flip(0)), 4);

@@ -848,10 +848,10 @@ const MAX_NESTING_DEPTH: u8 = 2;
 pub fn validate(cfg: &Config) -> Vec<String> {
     let mut errors = Vec::new();
 
-    if let Some(hash) = &cfg.api.auth_token_hash {
-        if blake3::Hash::from_hex(hash).is_err() {
-            errors.push("api.auth_token_hash must be a 64-character hex digest".into());
-        }
+    if let Some(hash) = &cfg.api.auth_token_hash
+        && blake3::Hash::from_hex(hash).is_err()
+    {
+        errors.push("api.auth_token_hash must be a 64-character hex digest".into());
     }
     if let Some(dir) = &cfg.api.web_dir {
         if !dir.is_absolute() {

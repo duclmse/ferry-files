@@ -16,7 +16,7 @@ mod types;
 pub mod wire;
 
 pub use client::Client;
-pub use serve::{serve, serve_on, Driver, Session};
+pub use serve::{Driver, Session, serve, serve_on};
 pub use types::*;
 
 /// The protocol's version. It changes whenever what's on the wire does, and a driver and Ferry

@@ -104,14 +104,14 @@ pub fn show(_: Accent) {}
 
 #[cfg(target_os = "windows")]
 mod win {
-    use super::{png, Accent};
+    use super::{Accent, png};
     use std::cell::Cell;
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, DestroyIcon, EnumWindows, GetClassNameW,
-        GetWindowThreadProcessId, SendMessageW, SetClassLongPtrW, GCLP_HICON, GCLP_HICONSM, HICON,
-        ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, WM_SETICON,
+        CreateIconFromResourceEx, DestroyIcon, EnumWindows, GCLP_HICON, GCLP_HICONSM,
+        GetClassNameW, GetWindowThreadProcessId, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR,
+        SM_CXICON, SM_CXSMICON, SendMessageW, SetClassLongPtrW, WM_SETICON,
     };
 
     /// GPUI's window class (`platform/windows/window.rs`), which every window of the app has.
@@ -196,7 +196,7 @@ mod win {
 
 #[cfg(target_os = "linux")]
 mod x11 {
-    use super::{rgba, Accent};
+    use super::{Accent, rgba};
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode, Window};
     use x11rb::wrapper::ConnectionExt as _;

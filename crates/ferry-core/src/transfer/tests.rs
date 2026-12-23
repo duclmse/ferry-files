@@ -493,9 +493,11 @@ fn the_default_read_to_copies_in_parts_with_progress_and_cancel() {
         .unwrap_err();
     assert_eq!(e.to_string(), "Cancelled.");
     // A missing file.
-    assert!(Other
-        .read_to(&path.replace("src.bin", "nope"), &to, &mut |_| {}, &stop)
-        .is_err());
+    assert!(
+        Other
+            .read_to(&path.replace("src.bin", "nope"), &to, &mut |_| {}, &stop)
+            .is_err()
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -561,9 +563,11 @@ fn only_a_move_between_devices_backs_up_the_original() {
     // The original stays when the copy isn't there whole.
     std::fs::write(a.join("three.txt"), "three").unwrap();
     std::fs::write(c.join("three.txt"), "thr").unwrap();
-    assert!(other
-        .remove_moved(&s(&a.join("three.txt")), &s(&c.join("three.txt")))
-        .is_err());
+    assert!(
+        other
+            .remove_moved(&s(&a.join("three.txt")), &s(&c.join("three.txt")))
+            .is_err()
+    );
     assert!(a.join("three.txt").exists());
     let _ = std::fs::remove_dir_all(&root);
 }

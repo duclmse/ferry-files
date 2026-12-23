@@ -78,7 +78,7 @@ pub(super) fn build_predicate(kw: &str, written: &str, val: &str, mods: Modifier
                 return Err(AppError::Query(format!(
                     "`dupe:{val}`: the property must be name, size, dm or dc; \
                      narrow with separate terms (`dupe:size *.mp4`)"
-                )))
+                )));
             }
         }),
         "namedup" | "namedupe" | "sizedupe" | "sizedup" | "dmdupe" | "dmdup" | "dcdupe"
@@ -242,7 +242,7 @@ fn attrib_mask(s: &str) -> Result<u32> {
             _ => {
                 return Err(AppError::Query(format!(
                     "unknown attribute '{c}' in attrib:{s}"
-                )))
+                )));
             }
         };
     }

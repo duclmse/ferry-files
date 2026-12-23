@@ -7,20 +7,20 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::files;
+use super::grpc::FileSearchService;
 use super::grpc::proto::{
     DeleteRequest, Done, Drive, Drives, FileChunk, FileInfo, Listing, MoveRequest, PathRequest,
     PictureHash, PictureHashesRequest, ReadFileRequest, SmallPicture, ThumbnailRequest, Volume,
     Volumes, WriteChunk,
 };
-use super::grpc::FileSearchService;
 
 type Result<T> = std::result::Result<T, Status>;
 
@@ -478,9 +478,10 @@ async fn vectors(
     _: Option<Arc<files::hash_store::HashStore>>,
     _: tokio::sync::mpsc::Sender<Result<PictureHash>>,
 ) -> (Option<Vectors>, String) {
-    let why = model.map_or("", |_| {
-        "this fsd was built without the AI model (feature ai)"
-    });
+    let why = model.map_or(
+        "",
+        |_| "this fsd was built without the AI model (feature ai)",
+    );
     (None, why.to_string())
 }
 
@@ -491,7 +492,7 @@ async fn hashed(
     store: Option<Arc<files::hash_store::HashStore>>,
     want: Option<fs_protocol::pictures::Model>,
 ) -> (PictureHash, Option<ToEmbed>) {
-    use fs_protocol::pictures::{Hashed, HOW};
+    use fs_protocol::pictures::{HOW, Hashed};
     let failed = |path: String, why: String| PictureHash {
         path,
         error: why,
@@ -509,7 +510,7 @@ async fn hashed(
             return (
                 failed(asked, io_status(e, &path).message().to_string()),
                 None,
-            )
+            );
         }
     };
     let size = meta.size;
@@ -517,10 +518,10 @@ async fn hashed(
     let made = tokio::task::spawn_blocking(move || {
         let kept = store.as_ref().and_then(|s| s.get(&path, stamp, HOW));
         let vector = want.and_then(|m| store.as_ref()?.get_vector(&path, stamp, m.how()));
-        if let Some(h) = kept {
-            if want.is_none() || vector.is_some() {
-                return Ok((h, vector, None));
-            }
+        if let Some(h) = kept
+            && (want.is_none() || vector.is_some())
+        {
+            return Ok((h, vector, None));
         }
         let (img, w, ht) = files::hashing::decoded(&path, size)?;
         let h: Hashed = match kept {
@@ -650,7 +651,7 @@ fn move_blocking(src: &Path, dst: &Path, replace: bool) -> Result<()> {
     match renamed {
         Ok(()) => return Ok(()),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists) => {
-            return Err(io_status(e, dst))
+            return Err(io_status(e, dst));
         }
         // Another disk: copied below.
         Err(_) => {}

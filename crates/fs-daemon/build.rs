@@ -19,7 +19,8 @@ fn main() {
         // on Windows and other platforms that don't package it by default.
         let protoc = protoc_bin_vendored::protoc_bin_path()
             .expect("protoc-bin-vendored: could not locate bundled protoc binary");
-        std::env::set_var("PROTOC", protoc);
+        // SAFETY: a build script runs on one thread.
+        unsafe { std::env::set_var("PROTOC", protoc) };
 
         let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
@@ -46,21 +47,23 @@ fn web_page() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let file = here.join("web").join("index.html");
     println!("cargo:rerun-if-changed={}", file.display());
-    if !file.exists() {
-        if let Err(e) = build_page(&here.join("..").join("..").join("web"), &file) {
-            println!("cargo:warning=fsd is built without its web page ({e}): install Node.js, then run `npm ci` and `npm run build` in web/");
-            let stand_in = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("index.html");
-            std::fs::write(
-                &stand_in,
-                "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>fsd</title>\
+    if !file.exists()
+        && let Err(e) = build_page(&here.join("..").join("..").join("web"), &file)
+    {
+        println!(
+            "cargo:warning=fsd is built without its web page ({e}): install Node.js, then run `npm ci` and `npm run build` in web/"
+        );
+        let stand_in = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("index.html");
+        std::fs::write(
+            &stand_in,
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>fsd</title>\
                  <p>This fsd was built without its web page. Its API works. To get the page, run \
                  <code>npm ci</code> and <code>npm run build</code> in <code>web/</code>, then \
                  build fsd again.</p>",
-            )
-            .unwrap();
-            println!("cargo:rustc-env=FSD_PAGE={}", stand_in.display());
-            return;
-        }
+        )
+        .unwrap();
+        println!("cargo:rustc-env=FSD_PAGE={}", stand_in.display());
+        return;
     }
     println!("cargo:rustc-env=FSD_PAGE={}", file.display());
 }
@@ -103,14 +106,16 @@ fn logic_wasm() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let file = here.join("web").join("logic.wasm");
     println!("cargo:rerun-if-changed={}", file.display());
-    if !file.exists() {
-        if let Err(e) = build_wasm(&here, &file) {
-            println!("cargo:warning=fsd is built without its web page's logic.wasm ({e}): run `npm run wasm` in web/, or `rustup target add wasm32-unknown-unknown`");
-            let empty = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("logic.wasm");
-            std::fs::write(&empty, b"").unwrap();
-            println!("cargo:rustc-env=FSD_WASM={}", empty.display());
-            return;
-        }
+    if !file.exists()
+        && let Err(e) = build_wasm(&here, &file)
+    {
+        println!(
+            "cargo:warning=fsd is built without its web page's logic.wasm ({e}): run `npm run wasm` in web/, or `rustup target add wasm32-unknown-unknown`"
+        );
+        let empty = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("logic.wasm");
+        std::fs::write(&empty, b"").unwrap();
+        println!("cargo:rustc-env=FSD_WASM={}", empty.display());
+        return;
     }
     println!("cargo:rustc-env=FSD_WASM={}", file.display());
 }

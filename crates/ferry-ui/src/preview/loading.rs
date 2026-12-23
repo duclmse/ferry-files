@@ -45,11 +45,12 @@ impl Preview {
             cx.notify();
             return;
         }
-        if picture_next && self.forced.is_none() {
-            if let Some((image, dims)) = self.ahead.get(&id) {
-                self.picture_ready(Shown::Picture(e.name.clone(), image, dims), cx);
-                return;
-            }
+        if picture_next
+            && self.forced.is_none()
+            && let Some((image, dims)) = self.ahead.get(&id)
+        {
+            self.picture_ready(Shown::Picture(e.name.clone(), image, dims), cx);
+            return;
         }
         if !self.holding {
             self.shown = Shown::Loading(e.name.clone());
@@ -124,10 +125,10 @@ impl Preview {
                     this.find_again(cx);
                     let me = cx.entity().downgrade();
                     this.wrapped.set_scroll_handler(move |ev, _, cx| {
-                        if ev.visible_range.end + 40 >= ev.count {
-                            if let Some(me) = me.upgrade() {
-                                me.update(cx, |p, cx| p.more(cx));
-                            }
+                        if ev.visible_range.end + 40 >= ev.count
+                            && let Some(me) = me.upgrade()
+                        {
+                            me.update(cx, |p, cx| p.more(cx));
                         }
                     });
                 }
@@ -359,11 +360,11 @@ impl Preview {
             use futures::StreamExt;
             while let Some(c) = rx.next().await {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((p, counted)) = this.dir_size.as_mut() {
-                        if *p == path {
-                            *counted = Some(c);
-                            cx.notify();
-                        }
+                    if let Some((p, counted)) = this.dir_size.as_mut()
+                        && *p == path
+                    {
+                        *counted = Some(c);
+                        cx.notify();
                     }
                 });
             }
@@ -395,11 +396,11 @@ impl Preview {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.asked == asked {
-                    if let Some(r) = made {
-                        this.about_thumb = Some((path, r));
-                        cx.notify();
-                    }
+                if this.asked == asked
+                    && let Some(r) = made
+                {
+                    this.about_thumb = Some((path, r));
+                    cx.notify();
                 }
             });
         })
@@ -469,7 +470,7 @@ pub(super) fn read(
             return match diffs::read_patch(&dev, &e, true) {
                 Some(shown) => shown,
                 None => text(&dev, e, colour, true),
-            }
+            };
         }
         None => {}
     }

@@ -19,11 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub use ferry_db_protocol::{export, guard, Result};
 pub use ferry_db_protocol::{
     Applied, Cell, Column, ColumnInfo, DriverInfo, Edit, Field, ForeignKey, Full, IndexInfo, Node,
     Opened, Page, Query, Sort, Structure, TableRef,
 };
+pub use ferry_db_protocol::{Result, export, guard};
 
 /// Makes a backup of a database file on the computer before it's first changed: it's given the
 /// file, and something that writes the backup to the path it's given. Returns the backup's path.
@@ -358,9 +358,11 @@ mod tests {
         assert_eq!(tags.foreign.len(), 1);
         assert_eq!(tags.foreign[0].from, ["note_id"]);
         assert_eq!(tags.foreign[0].table, "notes");
-        assert!(d.tables[0]
-            .columns
-            .iter()
-            .any(|c| c.name == "id" && c.pk == 1));
+        assert!(
+            d.tables[0]
+                .columns
+                .iter()
+                .any(|c| c.name == "id" && c.pk == 1)
+        );
     }
 }

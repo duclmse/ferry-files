@@ -22,19 +22,19 @@
 //!   POST /terminal              a ticket for a shell, where api.terminal is on (token)
 //!   GET  /terminal/ws?ticket=   the shell, over a WebSocket
 
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{Arc, atomic::Ordering};
 
 use axum::http::HeaderValue;
 use axum::{
+    Extension, Json, Router,
     extract::{Query, State},
     http::StatusCode,
     middleware::from_fn_with_state,
     response::IntoResponse,
     routing::{get, post},
-    Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{watch, RwLock};
+use tokio::sync::{RwLock, watch};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
 use crate::api::archive::ArchiveRegistry;
@@ -43,7 +43,7 @@ use crate::config::Config;
 use crate::indexer::crawler::IndexMetrics;
 use crate::query::{evaluator, parser};
 use crate::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
-use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 use super::dto::archive_entry_opt;
 use super::open::{extract_and_open, open_with_os};
@@ -374,7 +374,7 @@ async fn search_handler(
         Some(q) if !q.is_empty() => q,
         _ => {
             return api_error(StatusCode::BAD_REQUEST, "missing query parameter 'q'")
-                .into_response()
+                .into_response();
         }
     };
 
@@ -697,7 +697,7 @@ async fn events_handler(
             Some(kind) => kinds.push(kind),
             None => {
                 return api_error(StatusCode::BAD_REQUEST, format!("unknown kind: {k}"))
-                    .into_response()
+                    .into_response();
             }
         }
     }
@@ -775,7 +775,7 @@ async fn session_post(
     State(state): State<AppState>,
     caller: Option<Extension<crate::api::auth::Caller>>,
 ) -> axum::response::Response {
-    use crate::api::session::{set_cookie, SESSIONS};
+    use crate::api::session::{SESSIONS, set_cookie};
     let caller = caller_of(caller);
     if matches!(caller, crate::api::auth::Caller::Anonymous) {
         return api_error(
@@ -794,7 +794,7 @@ async fn session_post(
 }
 
 async fn session_delete(headers: axum::http::HeaderMap) -> axum::response::Response {
-    use crate::api::session::{clear_cookie, cookie, SESSIONS};
+    use crate::api::session::{SESSIONS, clear_cookie, cookie};
     if let Some(id) = cookie(&headers) {
         SESSIONS.end(&id);
     }
@@ -854,7 +854,7 @@ async fn open_handler(
     match state.store.get_by_path(&body.path) {
         Ok(None) => return api_error(StatusCode::BAD_REQUEST, "path not in index").into_response(),
         Err(e) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
         Ok(Some(_)) => {}
     }
@@ -913,7 +913,7 @@ fn eval_strategy_mode(strategy: &evaluator::EvalStrategy) -> &'static str {
 mod tests {
     #[tokio::test]
     async fn cors_follows_the_configured_origins() {
-        use axum::{body::Body, http::Request, routing::get, Router};
+        use axum::{Router, body::Body, http::Request, routing::get};
         use tower::ServiceExt;
 
         async fn allowed(origins: &[&str], origin: &str) -> Option<String> {
@@ -943,7 +943,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_page_is_kept_by_browsers_and_checked_each_time() {
-        use axum::http::{header, HeaderMap, HeaderValue};
+        use axum::http::{HeaderMap, HeaderValue, header};
         let ask = |pairs: &[(header::HeaderName, &str)]| {
             let mut h = HeaderMap::new();
             for (k, v) in pairs {
@@ -981,7 +981,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_pages_module_is_its_own_file() {
-        use axum::http::{header, HeaderMap, HeaderValue};
+        use axum::http::{HeaderMap, HeaderValue, header};
         use std::io::Read as _;
         let mut h = HeaderMap::new();
         h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
@@ -1004,7 +1004,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_listed_origin_sees_a_files_size_and_version() {
-        use axum::{body::Body, http::Request, routing::get, Router};
+        use axum::{Router, body::Body, http::Request, routing::get};
         use tower::ServiceExt;
         let ui = "https://ui.example";
         let app = Router::new()

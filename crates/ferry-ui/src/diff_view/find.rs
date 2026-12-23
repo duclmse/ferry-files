@@ -4,7 +4,7 @@
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::find::FindOpts;
-use gpui::{actions, Entity, Subscription};
+use gpui::{Entity, Subscription, actions};
 
 actions!(
     diff_view,

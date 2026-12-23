@@ -2,14 +2,14 @@
 //! in a file, its pictures as raw BGRA frames at a fixed rate, and its sound as 16-bit stereo
 //! samples, each from any second on.
 
-use super::{probe, serve, tools, NO_FFMPEG};
+use super::{NO_FFMPEG, probe, serve, tools};
 use crate::device::Device;
 use crate::platform;
 use std::io::Read;
 use std::process::{Child, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
 
 /// Pictures or sound being decoded, read from `take_out` as they come; stopped when it's let go
 /// of. An ffmpeg process's output, or (feature `libav`) a thread of this program's.

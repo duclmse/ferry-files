@@ -7,8 +7,8 @@
 //! `COLOURED`), and a tint over the whole page, like yellowed paper, which is balanced away
 //! first (as a camera's white balance does) when it's no stronger than `TINT_MAX`.
 
-use image::imageops::FilterType;
 use image::RgbImage;
+use image::imageops::FilterType;
 
 /// Longest side the picture is shrunk to first: big enough that a small colour patch isn't
 /// blended away into the gray around it.
@@ -122,10 +122,11 @@ mod tests {
 
     fn page(paper: [u8; 3], patch: Option<Patch>) -> RgbImage {
         RgbImage::from_fn(400, 400, |x, y| {
-            if let Some((c, (x0, y0, x1, y1))) = patch {
-                if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
-                    return Rgb(c);
-                }
+            if let Some((c, (x0, y0, x1, y1))) = patch
+                && (x0..x1).contains(&x)
+                && (y0..y1).contains(&y)
+            {
+                return Rgb(c);
             }
             if x % 20 < 2 || y % 50 < 3 {
                 Rgb([10, 10, 10])

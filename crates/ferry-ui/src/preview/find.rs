@@ -5,7 +5,7 @@
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::find::FindOpts;
-use gpui::{actions, Entity, Focusable, ScrollStrategy, Subscription};
+use gpui::{Entity, Focusable, ScrollStrategy, Subscription, actions};
 
 actions!(
     preview_text,
@@ -51,7 +51,7 @@ pub(crate) struct TextFind {
     cur: Option<usize>,
     error: Option<String>,
     /// Counts searches, so a slow one's matches are dropped; and keys typed.
-    gen: u64,
+    search_gen: u64,
     typing: u64,
     _sub: Subscription,
 }
@@ -84,7 +84,7 @@ impl TextFind {
             capped: false,
             cur: None,
             error: None,
-            gen: 0,
+            search_gen: 0,
             typing: 0,
             _sub: sub,
         }
@@ -102,7 +102,7 @@ impl TextFind {
     /// Forgets the matches (another file is shown), keeping what was searched for, to search
     /// the next file's text for it.
     pub(crate) fn forget_hits(&mut self) {
-        self.gen += 1;
+        self.search_gen += 1;
         self.hits.clear();
         self.capped = false;
         self.cur = None;
@@ -242,8 +242,8 @@ impl Preview {
             .cur
             .and_then(|c| self.find.hits.get(c))
             .map(|h| (h.0, h.1.start));
-        self.find.gen += 1;
-        let stamp = self.find.gen;
+        self.find.search_gen += 1;
+        let search_gen = self.find.search_gen;
         let o = self.find.opts;
         let top = self.top_line(cx);
         cx.spawn(async move |this, cx| {
@@ -253,7 +253,7 @@ impl Preview {
                 .spawn(async move { find_in_lines(&lines, &q2, o) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.find.gen != stamp {
+                if this.find.search_gen != search_gen {
                     return;
                 }
                 match found {
@@ -307,11 +307,7 @@ impl Preview {
                     let top = self.top_line(cx);
                     self.find.hits.partition_point(|h| h.0 < top) % n
                 };
-                if by > 0 {
-                    first
-                } else {
-                    (first + n - 1) % n
-                }
+                if by > 0 { first } else { (first + n - 1) % n }
             }
         };
         self.goto_find(k, cx);

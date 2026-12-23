@@ -6,8 +6,8 @@
 use crate::device::{Device, Entry};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 /// A file in a group of duplicates; `at` is the index of the folder it was found under.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

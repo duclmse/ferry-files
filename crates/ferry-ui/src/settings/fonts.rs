@@ -2,11 +2,11 @@
 //! Each is picked from a menu of the computer's fonts, each name shown in its own font, and has
 //! a size beside it: typed, or stepped with the arrows beside the number.
 
-use super::{prefs, Prefs, SettingsView};
+use super::{Prefs, SettingsView, prefs};
 use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{size, theme};
-use gpui::{div, prelude::*, px, Context, Entity, Pixels, Point, SharedString, Subscription};
+use gpui::{Context, Entity, Pixels, Point, SharedString, Subscription, div, prelude::*, px};
 
 /// Which font a menu picks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,10 +88,10 @@ impl SettingsView {
             });
             let sub = cx.subscribe(&f, move |this, f, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Changed(text) => {
-                    if let Some(pt) = typed_size(text, which.range()) {
-                        if pt != which.size(&prefs(cx)) {
-                            this.set(move |p| which.set_size(p, pt), cx);
-                        }
+                    if let Some(pt) = typed_size(text, which.range())
+                        && pt != which.size(&prefs(cx))
+                    {
+                        this.set(move |p| which.set_size(p, pt), cx);
                     }
                 }
                 // Done typing: what's set is shown, as it may differ from what was typed.

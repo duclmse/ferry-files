@@ -802,12 +802,14 @@ async fn test_watch_paths_change_over_the_apis() {
     assert_eq!(roots.len(), 1, "{roots:?}");
     let file = fs_daemon::config::load(&daemon.config_path).unwrap();
     assert_eq!(file.watch_paths.len(), 1);
-    assert!(client
-        .request(IpcRequest::WatchAdd {
-            path: "relative".into()
-        })
-        .await
-        .is_err());
+    assert!(
+        client
+            .request(IpcRequest::WatchAdd {
+                path: "relative".into()
+            })
+            .await
+            .is_err()
+    );
 }
 
 /// A watch path holding the daemon's own data and log folders: they are not
@@ -1059,12 +1061,9 @@ async fn test_subscribers_hear_what_changes() {
     loop {
         if let Notice::Applied { events, folders } = next(&mut sub).await {
             assert!(events >= 1);
-            assert!(
-                folders
-                    .iter()
-                    .any(|f| f
-                        .ends_with(added.path().file_name().unwrap().to_string_lossy().as_ref()))
-            );
+            assert!(folders.iter().any(|f| {
+                f.ends_with(added.path().file_name().unwrap().to_string_lossy().as_ref())
+            }));
             break;
         }
     }

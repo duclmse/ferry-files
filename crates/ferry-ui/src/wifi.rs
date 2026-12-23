@@ -10,7 +10,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::devices::wifi::{self, Service};
-use gpui::{div, prelude::*, px, Context, Entity, EventEmitter, Focusable, Subscription, Window};
+use gpui::{Context, Entity, EventEmitter, Focusable, Subscription, Window, div, prelude::*, px};
 
 pub enum WifiEvent {
     Close,

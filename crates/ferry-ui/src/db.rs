@@ -6,13 +6,13 @@
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, MONO};
+use crate::theme::{MONO, theme};
 use crate::widgets::{icon, icon_button, word_button};
-use ferry_core::db::{self, guard, Cell, Opts, Query, Session, TableRef};
+use ferry_core::db::{self, Cell, Opts, Query, Session, TableRef, guard};
 use ferry_core::device::Device;
 use gpui::{
-    div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, SharedString, Subscription,
-    Window,
+    Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
+    uniform_list,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -141,7 +141,7 @@ pub struct DbView {
     rows: Vec<Vec<SharedString>>,
     cursor: Option<u32>,
     /// Bumped by each query opened, so a result that was overtaken is dropped.
-    gen: u64,
+    query_gen: u64,
     done: bool,
     /// How long the query shown took to give its first page, for the status bar.
     took: Option<std::time::Duration>,
@@ -312,7 +312,7 @@ impl DbView {
             columns: vec![],
             rows: vec![],
             cursor: None,
-            gen: 0,
+            query_gen: 0,
             done: true,
             took: None,
             sql,
@@ -456,8 +456,8 @@ impl DbView {
         if let Some(c) = self.cursor.take() {
             s.close_cursor(c);
         }
-        self.gen += 1;
-        let gen = self.gen;
+        self.query_gen += 1;
+        let query_gen = self.query_gen;
         self.busy = true;
         self.note = None;
         self.took = None;
@@ -476,7 +476,7 @@ impl DbView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.gen != gen {
+                if this.query_gen != query_gen {
                     // A newer query was opened meanwhile: this result is not shown, and its
                     // cursor is closed.
                     if let Some(c) = got.ok().and_then(|(o, _, _)| o.cursor) {
@@ -592,14 +592,14 @@ impl DbView {
             return;
         }
         self.busy = true;
-        let gen = self.gen;
+        let query_gen = self.query_gen;
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
                 .spawn(async move { s.fetch(c, PAGE) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.gen != gen {
+                if this.query_gen != query_gen {
                     return;
                 }
                 this.busy = false;
@@ -630,10 +630,10 @@ impl Render for DbView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, place) = (cx.entity_id(), "Database".to_string());
         self.teller.hand_on(id, &mut self.note, &place, cx);
-        if std::mem::take(&mut self.focus_script) {
-            if let Some(s) = &self.script {
-                s.ed.update(cx, |x, cx| x.focus(window, cx));
-            }
+        if std::mem::take(&mut self.focus_script)
+            && let Some(s) = &self.script
+        {
+            s.ed.update(cx, |x, cx| x.focus(window, cx));
         }
         let t = theme(cx);
         let ncols = self.columns.len();

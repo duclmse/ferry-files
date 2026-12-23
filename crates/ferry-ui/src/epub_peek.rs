@@ -4,23 +4,23 @@
 //! chapter's text, read by range from the book, and lists the matches beside the page; the chapter
 //! shown marks them.
 
-use crate::books::place;
 use crate::books::Picture;
+use crate::books::place;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon_button, toggle_button};
-use ferry_core::books::epub::{match_ranges, Book, ChapterRef, Found, Meta, Query};
+use ferry_core::books::epub::{Book, ChapterRef, Found, Meta, Query, match_ranges};
 use ferry_core::books::rich::{self, Block, Link, Para};
 use ferry_core::device::Device;
 use ferry_core::preview::peek;
 use gpui::{
-    canvas, combine_highlights, div, img, list, prelude::*, px, Bounds, ClipboardItem, Context,
-    Entity, EventEmitter, Focusable, FontStyle, HighlightStyle, ImageFormat, ListAlignment,
-    ListOffset, ListState, ObjectFit, Pixels, Point, ScrollHandle, SharedString, Subscription,
-    UnderlineStyle, Window,
+    Bounds, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontStyle, HighlightStyle,
+    ImageFormat, ListAlignment, ListOffset, ListState, ObjectFit, Pixels, Point, ScrollHandle,
+    SharedString, Subscription, UnderlineStyle, Window, canvas, combine_highlights, div, img, list,
+    prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1365,11 +1365,13 @@ mod tests {
             focus: d.end().unwrap(),
         };
         assert_eq!(d.selected(all), "One two\nThree\na\tb");
-        assert!(Sel {
-            anchor: (1, 1),
-            focus: (1, 1)
-        }
-        .is_empty());
+        assert!(
+            Sel {
+                anchor: (1, 1),
+                focus: (1, 1)
+            }
+            .is_empty()
+        );
     }
 
     #[test]

@@ -55,27 +55,29 @@ impl PlayerView {
         if std::mem::replace(&mut self.idling, true) {
             return;
         }
-        cx.spawn(async move |this, cx| loop {
-            let left = this
-                .update(cx, |this, _| {
-                    shape::IDLE.saturating_sub(this.moved.elapsed())
-                })
-                .unwrap_or_default();
-            cx.background_executor()
-                .timer(left + Duration::from_millis(20))
-                .await;
-            let done = this
-                .update(cx, |this, cx| {
-                    let rested = this.moved.elapsed() >= shape::IDLE;
-                    if rested {
-                        this.idling = false;
-                        cx.notify();
-                    }
-                    rested
-                })
-                .unwrap_or(true);
-            if done {
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let left = this
+                    .update(cx, |this, _| {
+                        shape::IDLE.saturating_sub(this.moved.elapsed())
+                    })
+                    .unwrap_or_default();
+                cx.background_executor()
+                    .timer(left + Duration::from_millis(20))
+                    .await;
+                let done = this
+                    .update(cx, |this, cx| {
+                        let rested = this.moved.elapsed() >= shape::IDLE;
+                        if rested {
+                            this.idling = false;
+                            cx.notify();
+                        }
+                        rested
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
             }
         })
         .detach();

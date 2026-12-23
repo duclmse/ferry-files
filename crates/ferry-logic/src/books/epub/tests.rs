@@ -1,6 +1,6 @@
 use super::*;
 
-use super::sample::{sample_bytes, NAV};
+use super::sample::{NAV, sample_bytes};
 
 fn sample() -> Book {
     Book::open(&sample_bytes(), "/sdcard/b.epub".into(), "v1".into()).unwrap()
@@ -87,12 +87,13 @@ fn edits_meta() {
     assert!(opf.contains(
         r#"<item id="c1" href="text/ch%201.xhtml" media-type="application/xhtml+xml"/>"#
     ));
-    assert!(b
-        .set_meta(&Meta {
+    assert!(
+        b.set_meta(&Meta {
             title: " ".into(),
             ..m
         })
-        .is_err());
+        .is_err()
+    );
     b.touch_modified();
     assert!(!b.text("OEBPS/content.opf").unwrap().contains("2020-01-01"));
 }
@@ -141,10 +142,11 @@ fn finds_and_replaces_text_only() {
         "{ch1}"
     );
     assert!(ch1.contains("p{color:cat}"));
-    assert!(b
-        .text("OEBPS/text/ch2.xhtml")
-        .unwrap()
-        .contains("Concatenate the dog."));
+    assert!(
+        b.text("OEBPS/text/ch2.xhtml")
+            .unwrap()
+            .contains("Concatenate the dog.")
+    );
     let q = Query {
         find: "THE".into(),
         replace: String::new(),
@@ -165,10 +167,11 @@ fn finds_and_replaces_text_only() {
     };
     assert_eq!(b.find(&q).unwrap().total, 1);
     assert_eq!(b.replace_all(&q).unwrap(), 1);
-    assert!(b
-        .text("OEBPS/text/ch 1.xhtml")
-        .unwrap()
-        .contains("<p>The dog and the hat."));
+    assert!(
+        b.text("OEBPS/text/ch 1.xhtml")
+            .unwrap()
+            .contains("<p>The dog and the hat.")
+    );
     // One at a time, going on after each replacement (so "dog" → "dogs" isn't replaced again).
     let q = Query {
         find: "dog".into(),
@@ -343,10 +346,11 @@ fn a_cover_is_removed_with_its_picture_unless_a_page_shows_it() {
     b.set_file("OEBPS/images/c.svg", b"<svg/>".to_vec());
     b.set_source(c2, r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>2</title></head><body><object data="../images/c.svg"/></body></html>"#).unwrap();
     assert_eq!(b.remove_cover().unwrap().as_deref(), Some(c2));
-    assert!(b
-        .text("OEBPS/content.opf")
-        .unwrap()
-        .contains(r#"properties="svg"/>"#));
+    assert!(
+        b.text("OEBPS/content.opf")
+            .unwrap()
+            .contains(r#"properties="svg"/>"#)
+    );
 }
 
 #[test]
@@ -355,20 +359,23 @@ fn moves_parts_between_chapters() {
     let (c1, c2) = ("OEBPS/text/ch 1.xhtml", "OEBPS/text/ch2.xhtml");
     assert_eq!(b.block_names(c1).unwrap(), ["p", "img", "style"]);
     // The first chapter has nothing before it, the last nothing after.
-    assert!(b
-        .move_part(c1, false, Cut::Block(1), None)
-        .unwrap_err()
-        .contains("first chapter"));
-    assert!(b
-        .move_part(c2, true, Cut::Block(0), None)
-        .unwrap_err()
-        .contains("last chapter"));
+    assert!(
+        b.move_part(c1, false, Cut::Block(1), None)
+            .unwrap_err()
+            .contains("first chapter")
+    );
+    assert!(
+        b.move_part(c2, true, Cut::Block(0), None)
+            .unwrap_err()
+            .contains("last chapter")
+    );
     // The visual view must see the same elements.
     let wrong = vec!["p".to_string()];
-    assert!(b
-        .move_part(c1, true, Cut::Block(1), Some(&wrong))
-        .unwrap_err()
-        .contains("Source"));
+    assert!(
+        b.move_part(c1, true, Cut::Block(1), Some(&wrong))
+            .unwrap_err()
+            .contains("Source")
+    );
 
     // The picture and the style, to the start of chapter two.
     let names = b.block_names(c1).unwrap();
@@ -460,10 +467,11 @@ fn renames_chapters_in_the_contents() {
     assert_eq!(b.chapters().unwrap()[0].label, "Start & end");
     let nav = b.text("OEBPS/nav.xhtml").unwrap();
     assert!(nav.contains(r#"<a href="text/ch%201.xhtml">Start &amp; end</a></li><li><a href="text/ch2.xhtml#s">Two</a>"#), "{nav}");
-    assert!(b
-        .text("OEBPS/toc.ncx")
-        .unwrap()
-        .contains("<text>Start &amp; end</text>"));
+    assert!(
+        b.text("OEBPS/toc.ncx")
+            .unwrap()
+            .contains("<text>Start &amp; end</text>")
+    );
     assert!(b.rename_chapter("OEBPS/text/ch2.xhtml", " ").is_err());
 }
 
@@ -497,10 +505,11 @@ fn adds_and_removes_contents_entries() {
     // A subsection at the h2: under chapter one, given an id, its text as its name.
     b.add_toc(c1, Cut::Block(1), None, "", Level::Subsection)
         .unwrap();
-    assert!(b
-        .text(c1)
-        .unwrap()
-        .contains(r#"<h2 id="toc-1">A part of it</h2>"#));
+    assert!(
+        b.text(c1)
+            .unwrap()
+            .contains(r#"<h2 id="toc-1">A part of it</h2>"#)
+    );
     let toc = b.toc().unwrap();
     assert_eq!(
         toc.iter()
@@ -532,10 +541,11 @@ fn adds_and_removes_contents_entries() {
         "{ncx}"
     );
     // The same place twice is refused.
-    assert!(b
-        .add_toc(c1, Cut::Block(1), None, "Again", Level::Chapter)
-        .unwrap_err()
-        .contains("already"));
+    assert!(
+        b.add_toc(c1, Cut::Block(1), None, "Again", Level::Chapter)
+            .unwrap_err()
+            .contains("already")
+    );
     // A paragraph with its own id, as a chapter beside the subsection, named as asked.
     b.add_toc(c1, Cut::Block(2), None, "Text", Level::Chapter)
         .unwrap();
@@ -663,10 +673,11 @@ fn contents_entries_are_renamed_in_the_nav_and_the_ncx() {
         "{nav}"
     );
     assert!(nav.contains(r#"<a href="text/ch%201.xhtml">Chapter <b>One</b></a>"#));
-    assert!(b
-        .text("OEBPS/toc.ncx")
-        .unwrap()
-        .contains("<text>Part &amp; parcel</text>"));
+    assert!(
+        b.text("OEBPS/toc.ncx")
+            .unwrap()
+            .contains("<text>Part &amp; parcel</text>")
+    );
     assert!(b.rename_toc(1, " ").is_err());
     assert!(b.rename_toc(9, "x").is_err());
 }
@@ -697,23 +708,26 @@ fn chapters_move_with_their_contents_entries() {
         ncx_outline(&b),
         pairs(&[("Two", 1), ("One", 1), ("A part of it", 2)])
     );
-    assert!(b
-        .text("OEBPS/toc.ncx")
-        .unwrap()
-        .contains(r#"<navPoint id="n2" playOrder="1">"#));
-    assert!(b
-        .move_chapter(c1, true)
-        .unwrap_err()
-        .contains("last chapter"));
+    assert!(
+        b.text("OEBPS/toc.ncx")
+            .unwrap()
+            .contains(r#"<navPoint id="n2" playOrder="1">"#)
+    );
+    assert!(
+        b.move_chapter(c1, true)
+            .unwrap_err()
+            .contains("last chapter")
+    );
     b.move_chapter(c1, false).unwrap();
     assert_eq!(
         outline(&b),
         pairs(&[("Chapter One", 1), ("A part of it", 2), ("Two", 1)])
     );
-    assert!(b
-        .move_chapter(c1, false)
-        .unwrap_err()
-        .contains("first chapter"));
+    assert!(
+        b.move_chapter(c1, false)
+            .unwrap_err()
+            .contains("first chapter")
+    );
 }
 
 #[test]
@@ -740,10 +754,11 @@ fn chapters_are_removed_with_their_contents_entries() {
     assert_eq!(ncx_outline(&b), pairs(&[("Two", 1)]));
     xml::check(&b.text("OEBPS/toc.ncx").unwrap()).unwrap();
     xml::check(&b.text("OEBPS/nav.xhtml").unwrap()).unwrap();
-    assert!(b
-        .remove_chapter("OEBPS/text/ch2.xhtml")
-        .unwrap_err()
-        .contains("only chapter"));
+    assert!(
+        b.remove_chapter("OEBPS/text/ch2.xhtml")
+            .unwrap_err()
+            .contains("only chapter")
+    );
 }
 
 #[test]
@@ -756,12 +771,14 @@ fn renames_a_heading_that_reads_as_the_entry() {
 <h1>Old one</h1>
 </body></html>"#;
     b.set_file("OEBPS/text/ch2.xhtml", ch.as_bytes().to_vec());
-    assert!(!b
-        .rename_heading("OEBPS/text/ch2.xhtml", "Other", "New")
-        .unwrap());
-    assert!(b
-        .rename_heading("OEBPS/text/ch2.xhtml", " Old one", "Fish & chips")
-        .unwrap());
+    assert!(
+        !b.rename_heading("OEBPS/text/ch2.xhtml", "Other", "New")
+            .unwrap()
+    );
+    assert!(
+        b.rename_heading("OEBPS/text/ch2.xhtml", " Old one", "Fish & chips")
+            .unwrap()
+    );
     let t = b.text("OEBPS/text/ch2.xhtml").unwrap();
     assert!(
         t.contains(r#"<h2 class="t"><a id="top"></a>Fish &amp; chips <span>  </span></h2>"#),
@@ -782,9 +799,10 @@ fn a_renamed_heading_keeps_no_empty_tags() {
 </body></html>"#;
     b.set_file("OEBPS/text/ch2.xhtml", ch.as_bytes().to_vec());
     let p = "OEBPS/text/ch2.xhtml";
-    assert!(b
-        .rename_heading(p, "Chapter One the start", "Chapter 1")
-        .unwrap());
+    assert!(
+        b.rename_heading(p, "Chapter One the start", "Chapter 1")
+            .unwrap()
+    );
     assert!(b.rename_heading(p, "Part Two", "Part 2").unwrap());
     let t = b.text(p).unwrap();
     assert!(
@@ -1214,11 +1232,12 @@ fn a_contents_page_out_of_sight_goes_after_the_cover() {
     let page = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body/></html>";
     b.set_file("OEBPS/Cover.xhtml", page.as_bytes().to_vec());
     assert_eq!(b.toc_page().as_deref(), Some("OEBPS/nav.xhtml"));
-    assert!(b
-        .chapters()
-        .unwrap()
-        .iter()
-        .all(|c| c.path != "OEBPS/nav.xhtml"));
+    assert!(
+        b.chapters()
+            .unwrap()
+            .iter()
+            .all(|c| c.path != "OEBPS/nav.xhtml")
+    );
     let done = b.add_chapters_to_toc().unwrap();
     assert_eq!(done.page.as_deref(), Some("OEBPS/nav.xhtml"));
     let order: Vec<String> = b.chapters().unwrap().into_iter().map(|c| c.path).collect();

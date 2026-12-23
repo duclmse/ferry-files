@@ -169,7 +169,7 @@ pub(super) async fn stream_file(
     let range = match req_headers.get(header::RANGE).map(|v| v.to_str()) {
         None => None,
         Some(Err(_)) => {
-            return (StatusCode::BAD_REQUEST, "invalid Range header encoding").into_response()
+            return (StatusCode::BAD_REQUEST, "invalid Range header encoding").into_response();
         }
         Some(Ok(s)) => match crate::api::fs::parse_range(s, node.uncompressed_size) {
             Some(r) => Some(r),
@@ -347,7 +347,7 @@ pub(super) async fn search_archive(
                         node: None,
                     }),
                 )
-                    .into_response()
+                    .into_response();
             }
         }
     };

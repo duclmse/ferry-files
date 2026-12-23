@@ -148,11 +148,12 @@ impl DiffView {
             return;
         }
         let Some(sel) = self.sel else { return };
-        if let Some((at, side)) = self.at_point(pos, Some(sel.side)) {
-            if side == sel.side && sel.focus != at {
-                self.sel = Some(Sel { focus: at, ..sel });
-                cx.notify();
-            }
+        if let Some((at, side)) = self.at_point(pos, Some(sel.side))
+            && side == sel.side
+            && sel.focus != at
+        {
+            self.sel = Some(Sel { focus: at, ..sel });
+            cx.notify();
         }
     }
 

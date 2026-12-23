@@ -7,17 +7,17 @@ use std::io::{self, BufReader};
 use std::path::Path;
 
 use axum::{
-    extract::Query,
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
     Json,
+    extract::Query,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use zip::{CompressionMethod, ZipArchive};
 
 use super::common::{
-    bad_request, extract_meta, file_etag, if_match, internal, not_found, validate_path, ErrorBody,
+    ErrorBody, bad_request, extract_meta, file_etag, if_match, internal, not_found, validate_path,
 };
 
 #[derive(Deserialize)]

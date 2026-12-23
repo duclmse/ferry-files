@@ -64,7 +64,7 @@ const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// refuse to start beside it. Returns a line about it for the user, unless it
 /// was the service itself.
 fn make_room(config: &Path, scope: Scope) -> Result<Option<String>> {
-    use crate::stop::{holder, is_running, stop, Outcome};
+    use crate::stop::{Outcome, holder, is_running, stop};
     let data_dir = crate::config::load(config)?.data_dir;
     // The service reads a relative path from the config's folder.
     let data_dir = work_dir(config).join(data_dir);
@@ -873,7 +873,7 @@ pub mod windows {
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
 
-    use super::{daemon_args, Scope, DESCRIPTION, SERVICE_NAME};
+    use super::{DESCRIPTION, SERVICE_NAME, Scope, daemon_args};
     use crate::daemon::RunOptions;
     use crate::error::{AppError, Result};
 
@@ -1266,10 +1266,12 @@ mod tests {
 
     #[test]
     fn user_unit_goes_under_xdg_config_home() {
-        // Only this test touches XDG_CONFIG_HOME.
-        std::env::set_var("XDG_CONFIG_HOME", "/tmp/xdg");
+        // SAFETY: only this test touches XDG_CONFIG_HOME, and Rust's own reads of the environment
+        // wait for its writes.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", "/tmp/xdg") };
         let p = systemd::unit_path(Scope::User).unwrap();
-        std::env::remove_var("XDG_CONFIG_HOME");
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
         assert_eq!(p, PathBuf::from("/tmp/xdg/systemd/user/fsd.service"));
         assert_eq!(
             systemd::unit_path(Scope::System).unwrap(),
@@ -1323,12 +1325,14 @@ mod tests {
         assert!(p.contains("<string>daemon</string>\n\t</array>"));
         assert!(p.contains("<key>WorkingDirectory</key><string>/Users/me/fs</string>"));
         assert!(!p.contains("--service"));
-        assert!(launchd::plist(
-            Path::new("/usr/local/bin/fsd"),
-            Path::new("/etc/fs/config.toml"),
-            Scope::System,
-            Path::new("/Library/Logs/fsd.log"),
-        )
-        .contains("<string>--service</string>"));
+        assert!(
+            launchd::plist(
+                Path::new("/usr/local/bin/fsd"),
+                Path::new("/etc/fs/config.toml"),
+                Scope::System,
+                Path::new("/Library/Logs/fsd.log"),
+            )
+            .contains("<string>--service</string>")
+        );
     }
 }

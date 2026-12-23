@@ -8,11 +8,11 @@
 //! an AI model looks too (`ai`, `docs/similar-pictures-plan.md` stage 2): it finds those, and
 //! pictures with their colours changed or text stamped on them, and its pairs join the hashes'.
 
-pub use ferry_logic::similar::changes::{changes, Change, Changes};
+pub use ferry_logic::similar::changes::{Change, Changes, changes};
 pub use ferry_logic::similar::{
-    cluster, detail_distance, distance, groups, groups_where, pairs_where, Near,
+    Near, cluster, detail_distance, distance, groups, groups_where, pairs_where,
 };
-pub use fs_protocol::pictures::{detail, gray, phash, SIDE};
+pub use fs_protocol::pictures::{SIDE, detail, gray, phash};
 
 #[cfg(feature = "ai")]
 pub mod ai;
@@ -70,11 +70,11 @@ pub mod ai {
 use crate::device::{Device, Entry};
 use crate::preview::thumbs;
 use image::DynamicImage;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Kinds of picture looked at, by extension, that the app decodes itself.
 const EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp"];
@@ -407,25 +407,24 @@ fn hash_of(dev: &Device, src: &str, e: &Entry, ai: bool) -> Option<Read> {
         return None;
     }
     if dev.kind() != "pc" {
-        if let Some(thumbs::Thumb::Image(t, _)) = thumbs::cached(src, &e.path, e.size, e.mtime) {
-            if let Ok(img) = image::load_from_memory(&t) {
-                let head = dev.read_range(&e.path, 0, HEAD).unwrap_or_default();
-                let (w, h) = ferry_logic::office::picture_size(&head).unwrap_or((0, 0));
-                let (w, h) = if thumbs::orientation(&head) >= 5 {
-                    (h, w)
-                } else {
-                    (w, h)
-                };
-                return Some(hashes(&img, w, h, ai));
-            }
+        if let Some(thumbs::Thumb::Image(t, _)) = thumbs::cached(src, &e.path, e.size, e.mtime)
+            && let Ok(img) = image::load_from_memory(&t)
+        {
+            let head = dev.read_range(&e.path, 0, HEAD).unwrap_or_default();
+            let (w, h) = ferry_logic::office::picture_size(&head).unwrap_or((0, 0));
+            let (w, h) = if thumbs::orientation(&head) >= 5 {
+                (h, w)
+            } else {
+                (w, h)
+            };
+            return Some(hashes(&img, w, h, ai));
         }
         // Made small where it is (fsd's gRPC server), so the photo doesn't cross the network.
-        if EXTS.contains(&ext(&e.name).as_str()) {
-            if let Some(t) = dev.thumbnail(&e.path, thumbs::SIZE) {
-                if let Ok(img) = image::load_from_memory(&t.bytes) {
-                    return Some(hashes(&img, t.width, t.height, ai));
-                }
-            }
+        if EXTS.contains(&ext(&e.name).as_str())
+            && let Some(t) = dev.thumbnail(&e.path, thumbs::SIZE)
+            && let Ok(img) = image::load_from_memory(&t.bytes)
+        {
+            return Some(hashes(&img, t.width, t.height, ai));
         }
     }
     let native = (dev.kind() == "pc").then(|| crate::platform::native(&e.path));
@@ -1177,7 +1176,7 @@ mod tests {
     /// a picture there is hashed from its thumbnail, with the size the server names.
     #[test]
     fn a_servers_picture_is_hashed_from_the_thumbnail_it_makes() {
-        use crate::device::{err, Result, SmallPicture, Transport};
+        use crate::device::{Result, SmallPicture, Transport, err};
         struct Shrinks(Vec<u8>);
         impl Transport for Shrinks {
             fn kind(&self) -> &'static str {
@@ -1255,7 +1254,7 @@ mod tests {
     /// hash is read instead, and a second search asks only for what the cache lacks.
     #[test]
     fn a_servers_pictures_are_hashed_where_they_are() {
-        use crate::device::{err, PictureHash, Result, Transport};
+        use crate::device::{PictureHash, Result, Transport, err};
         use fs_protocol::pictures::Hashed;
         use std::sync::Mutex;
         /// The paths it was asked to hash.

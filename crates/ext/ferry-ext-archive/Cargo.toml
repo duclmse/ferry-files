@@ -1,7 +1,7 @@
 [package]
 name    = "ferry-ext-archive"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "RAR, 7z and tar archives for Ferry: what's in one, a file read out of it, and the whole made a ZIP"
 

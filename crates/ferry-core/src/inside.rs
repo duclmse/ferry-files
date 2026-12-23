@@ -8,7 +8,7 @@
 //! compressed one is unpacked as it's read into a scratch file (`zipped::extracted`), so no
 //! size of it is held in memory, and that copy serves the ranges asked of it after.
 
-use crate::device::{basename, sort_listing, Device, Entry};
+use crate::device::{Device, Entry, basename, sort_listing};
 use crate::preview::{packed, zipped};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

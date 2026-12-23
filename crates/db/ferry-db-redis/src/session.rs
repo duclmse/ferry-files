@@ -1,9 +1,9 @@
 //! A Redis session: one connection runs the typed commands (so SELECT and MULTI carry from one to
 //! the next), the other browses the keys and saves edits.
 
-use crate::cmdline::{check, line, split};
-use crate::render::{bytes, collection, items, json, scalar, string_head, HEAD, V};
 use crate::Settings;
+use crate::cmdline::{check, line, split};
+use crate::render::{HEAD, V, bytes, collection, items, json, scalar, string_head};
 use ferry_db_protocol::export::{Dialect, Format, Val, Writer};
 use ferry_db_protocol::{
     Applied, Cell, Column, ColumnInfo, Edit, Full, Node, Opened, Page, Query, Result, Session,
@@ -268,10 +268,10 @@ impl RedisSession {
                 return Err("The server's reply to SCAN wasn't as expected.".into());
             };
             for k in items(found) {
-                if let Value::BulkString(k) = k {
-                    if c.seen.insert(k.clone()) {
-                        c.pending.push_back(k);
-                    }
+                if let Value::BulkString(k) = k
+                    && c.seen.insert(k.clone())
+                {
+                    c.pending.push_back(k);
                 }
             }
             c.scan = next as u64;
@@ -409,7 +409,7 @@ fn whole(b: &mut Browse, key: &[u8]) -> Result<V> {
         other => {
             return Err(format!(
                 "A {other} value can't be read here. Use its module's commands in the query box."
-            ))
+            ));
         }
     };
     Ok(V::Text(collection(&ty, &reply, false)))
@@ -892,7 +892,7 @@ fn plan(c: &KeysCursor, edits: &[Edit], keepttl: bool) -> Result<Plan> {
                                 "This server is older than Redis 6, so setting a value would drop \
                                  its TTL. Change it with SET in the query box instead."
                                     .into(),
-                            )
+                            );
                         }
                         VALUE => {
                             p.strings.push((key.clone(), what.clone()));
@@ -920,7 +920,7 @@ fn plan(c: &KeysCursor, edits: &[Edit], keepttl: bool) -> Result<Plan> {
                             return Err(
                                 "A key's type and size can't be typed: they follow its value."
                                     .into(),
-                            )
+                            );
                         }
                     }
                 }
@@ -1107,25 +1107,33 @@ mod tests {
     fn edits_that_cant_be_made_say_why() {
         let c = cursor(&["a"]);
         let bad = |e: Edit| plan(&c, &[e], true).unwrap_err();
-        assert!(bad(Edit::Update {
-            row: 0,
-            set: vec![(SIZE, Some("3".into()))]
-        })
-        .contains("size"));
-        assert!(bad(Edit::Update {
-            row: 0,
-            set: vec![(TTL, Some("soon".into()))]
-        })
-        .contains("seconds"));
-        assert!(bad(Edit::Update {
-            row: 5,
-            set: vec![(TTL, None)]
-        })
-        .contains("Row 6"));
-        assert!(bad(Edit::Insert {
-            values: vec![(KEY, Some("h".into())), (TYPE, Some("hash".into()))]
-        })
-        .contains("HSET"));
+        assert!(
+            bad(Edit::Update {
+                row: 0,
+                set: vec![(SIZE, Some("3".into()))]
+            })
+            .contains("size")
+        );
+        assert!(
+            bad(Edit::Update {
+                row: 0,
+                set: vec![(TTL, Some("soon".into()))]
+            })
+            .contains("seconds")
+        );
+        assert!(
+            bad(Edit::Update {
+                row: 5,
+                set: vec![(TTL, None)]
+            })
+            .contains("Row 6")
+        );
+        assert!(
+            bad(Edit::Insert {
+                values: vec![(KEY, Some("h".into())), (TYPE, Some("hash".into()))]
+            })
+            .contains("HSET")
+        );
         assert!(bad(Edit::Insert { values: vec![] }).contains("needs a key"));
         let old = plan(
             &c,
@@ -1142,10 +1150,12 @@ mod tests {
     fn databases_are_named_by_number() {
         assert_eq!(db_of("db3"), Ok(3));
         assert!(db_of("main").is_err());
-        assert!(table(&TableRef {
-            schema: "db0".into(),
-            name: "other".into()
-        })
-        .is_err());
+        assert!(
+            table(&TableRef {
+                schema: "db0".into(),
+                name: "other".into()
+            })
+            .is_err()
+        );
     }
 }

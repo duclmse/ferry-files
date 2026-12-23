@@ -95,7 +95,9 @@ pub(super) fn connect_error(e: &tokio_postgres::Error, s: &Settings) -> String {
         );
     }
     if why.contains("Connection refused") {
-        return format!("Nothing answered at {at}. Check the server and port, and that Postgres is running there.");
+        return format!(
+            "Nothing answered at {at}. Check the server and port, and that Postgres is running there."
+        );
     }
     if why.contains("timed out") || why.contains("timeout") {
         return format!(

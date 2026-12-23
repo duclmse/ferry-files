@@ -362,10 +362,10 @@ fn tiff(head: &[u8], size: u64, read: &mut ReadAt) -> Option<Preview> {
         if let Some(f) = get(0x014A) {
             todo.extend(t.all(f, read).into_iter().map(u64::from));
         }
-        if let (Some(w), Some(h)) = (value(0x0100), value(0x0101)) {
-            if pixels.is_none_or(|(pw, ph)| w as u64 * h as u64 > pw as u64 * ph as u64) {
-                pixels = Some((w, h));
-            }
+        if let (Some(w), Some(h)) = (value(0x0100), value(0x0101))
+            && pixels.is_none_or(|(pw, ph)| w as u64 * h as u64 > pw as u64 * ph as u64)
+        {
+            pixels = Some((w, h));
         }
         // A JPEG named as one: JPEGInterchangeFormat and its length.
         if let (Some(o), Some(n)) = (value(0x0201), value(0x0202)) {
@@ -375,14 +375,14 @@ fn tiff(head: &[u8], size: u64, read: &mut ReadAt) -> Option<Preview> {
         // the sensor's data (a colour filter array or linear raw).
         let jpeg = matches!(value(0x0103), Some(6 | 7));
         let sensor = matches!(value(0x0106), Some(32803 | 34892));
-        if jpeg && !sensor {
-            if let (Some(o), Some(n)) = (get(0x0111), get(0x0117)) {
-                if o.count == 1 && n.count == 1 {
-                    if let (Some(o), Some(n)) = (t.first(o), t.first(n)) {
-                        found.push((o as u64, n as u64));
-                    }
-                }
-            }
+        if jpeg
+            && !sensor
+            && let (Some(o), Some(n)) = (get(0x0111), get(0x0117))
+            && o.count == 1
+            && n.count == 1
+            && let (Some(o), Some(n)) = (t.first(o), t.first(n))
+        {
+            found.push((o as u64, n as u64));
         }
     }
     found.sort_unstable_by_key(|&(at, len)| (std::cmp::Reverse(len), at));

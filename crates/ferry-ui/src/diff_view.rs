@@ -19,14 +19,14 @@ pub fn bind_keys(cx: &mut App) {
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
-use crate::theme::{theme, Theme};
+use crate::theme::{Theme, theme};
 use crate::widgets::{icon, icon_button, icon_toggle};
 use ferry_core::diff::patch::{FilePatch, Patch, Status};
 use ferry_core::diff::sides::{self, Side};
 use ferry_core::diff::{Diff, Kind, Row};
 use gpui::{
-    div, prelude::*, px, uniform_list, App, Context, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    App, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ScrollStrategy, SharedString,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;

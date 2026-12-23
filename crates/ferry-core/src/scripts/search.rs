@@ -3,7 +3,7 @@
 //! (`ferry.show`).
 
 use super::*;
-use crate::files::find::{walk, Query, Walk, KINDS};
+use crate::files::find::{KINDS, Query, Walk, walk};
 use crate::find::{FindOpts, NameFilter};
 
 /// The search a script's items are results of.
@@ -253,26 +253,25 @@ fn find(
     let keep = |e: &Entry| query.as_ref().is_none_or(|q| q.fits(&e.name)) && wanted.fits(e);
     // A server with an index is asked first. When the answer is only part of it, the folders are
     // walked instead: what was left out may be what fits the other options.
-    if query.is_some() && how.depth.is_none() {
-        if let Some(r) = dev.search(dir, &name, opts.regex, opts.case, false, how.max) {
-            let (mut es, all) = r.map_err(fail)?;
-            if all {
-                es.retain(|e| keep(e) && (how.hidden || !(e.hidden || in_hidden(dir, &e.path))));
-                return Ok((es, true));
-            }
+    if query.is_some()
+        && how.depth.is_none()
+        && let Some(r) = dev.search(dir, &name, opts.regex, opts.case, false, how.max)
+    {
+        let (mut es, all) = r.map_err(fail)?;
+        if all {
+            es.retain(|e| keep(e) && (how.hidden || !(e.hidden || in_hidden(dir, &e.path))));
+            return Ok((es, true));
         }
     }
     #[cfg(feature = "fsd")]
     if let Some(text) = wanted
         .fsd_text(&name, opts)
         .filter(|_| how.depth.is_none() && dev.kind() == "pc" && !crate::inside::is_inside(dir))
-    {
-        if let Some(u) =
+        && let Some(u) =
             crate::fsd::find_under(dir, &text, how.hidden, keep, how.max, FROM_INDEX_TIME)
-        {
-            stopped(stop).map_err(fail)?;
-            return Ok((u.entries, u.complete));
-        }
+    {
+        stopped(stop).map_err(fail)?;
+        return Ok((u.entries, u.complete));
     }
     let w = walk(dev, dir, &how, keep, || stop.load(Ordering::Relaxed)).map_err(fail)?;
     stopped(stop).map_err(fail)?;

@@ -174,12 +174,12 @@ fn expand(with: &str, group: Group) -> String {
                     continue;
                 }
                 Some(b'<') => {
-                    if let Some(end) = with[i + 2..].find('>') {
-                        if let Some(g) = group(&with[i + 2..i + 2 + end]) {
-                            out.push_str(&g.unwrap_or_default());
-                            i += end + 3;
-                            continue;
-                        }
+                    if let Some(end) = with[i + 2..].find('>')
+                        && let Some(g) = group(&with[i + 2..i + 2 + end])
+                    {
+                        out.push_str(&g.unwrap_or_default());
+                        i += end + 3;
+                        continue;
                     }
                 }
                 Some(_) => {

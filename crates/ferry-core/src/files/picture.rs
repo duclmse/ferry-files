@@ -260,18 +260,22 @@ mod tests {
 
     #[test]
     fn what_isnt_a_picture_is_none() {
-        assert!(shrink(b"plain text", 100, Side::Longer, None, 80)
-            .unwrap()
-            .is_none());
+        assert!(
+            shrink(b"plain text", 100, Side::Longer, None, 80)
+                .unwrap()
+                .is_none()
+        );
         // A JPEG's start, cut short.
-        assert!(shrink(
-            &[0xFF, 0xD8, 0xFF, 0xE0, 0, 16],
-            100,
-            Side::Longer,
-            None,
-            80
-        )
-        .unwrap()
-        .is_none());
+        assert!(
+            shrink(
+                &[0xFF, 0xD8, 0xFF, 0xE0, 0, 16],
+                100,
+                Side::Longer,
+                None,
+                80
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 }

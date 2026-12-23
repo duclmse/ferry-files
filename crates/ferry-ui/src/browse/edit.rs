@@ -9,8 +9,8 @@ use crate::widgets::{danger_menu_item, icon, menu_box, menu_item, separator};
 use ferry_core::device;
 use ferry_core::platform;
 use gpui::{
-    anchored, deferred, div, AppContext, Context, Entity, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Styled, Subscription, Window,
+    AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Styled,
+    Subscription, Window, anchored, deferred, div,
 };
 
 /// A name being typed over the list.
@@ -83,7 +83,7 @@ impl Browse {
     /// extension chosen to be typed over.
     pub(super) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let one = match self.picked.iter().collect::<Vec<_>>().as_slice() {
-            [&i] => self.entries.get(i).cloned(),
+            &[&i] => self.entries.get(i).cloned(),
             _ => None,
         };
         let Some(e) = one else {

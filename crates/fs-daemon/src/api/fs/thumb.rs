@@ -8,12 +8,12 @@
 use axum::{
     body::Body,
     extract::{Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 
-use crate::api::files::thumbnail::{make, DECODING, MOST_FILE, SIZE};
+use crate::api::files::thumbnail::{DECODING, MOST_FILE, SIZE, make};
 use crate::api::rest::AppState;
 
 use super::common::{bad_request, extract_meta, file_etag, internal, not_found, validate_path};
@@ -41,7 +41,7 @@ pub(super) async fn thumb_handler(
     let meta = match std::fs::metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return not_found(format!("path not found: {raw}")).into_response()
+            return not_found(format!("path not found: {raw}")).into_response();
         }
         Err(e) => return internal(e.to_string()).into_response(),
     };

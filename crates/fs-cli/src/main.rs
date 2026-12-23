@@ -813,11 +813,11 @@ async fn run_logs(
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         // A new day's file: printed from its start.
-        if let Ok(newer) = newest_log(&dir) {
-            if newer != path {
-                path = newer;
-                at = 0;
-            }
+        if let Ok(newer) = newest_log(&dir)
+            && newer != path
+        {
+            path = newer;
+            at = 0;
         }
         let Ok(mut f) = std::fs::File::open(&path) else {
             continue;

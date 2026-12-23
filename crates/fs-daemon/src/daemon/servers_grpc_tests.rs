@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::api::grpc::proto::{
-    file_search_client::FileSearchClient, DeleteRequest, FetchRequest, MoveRequest, PathRequest,
-    PictureHashesRequest, ReadFileRequest, ThumbnailRequest, WriteChunk,
+    DeleteRequest, FetchRequest, MoveRequest, PathRequest, PictureHashesRequest, ReadFileRequest,
+    ThumbnailRequest, WriteChunk, file_search_client::FileSearchClient,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

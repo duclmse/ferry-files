@@ -245,23 +245,24 @@ fn parse_absolute_date_range(s: &str) -> Result<(i64, i64)> {
         return Ok((t, t));
     }
     for fmt in ["%Y-%m-%d", "%Y%m%d"] {
-        if s.len() == if fmt == "%Y%m%d" { 8 } else { 10 } {
-            if let Ok(d) = NaiveDate::parse_from_str(s, fmt) {
-                let next = d.succ_opt().ok_or_else(invalid)?;
-                return Ok((day_start(d), until(next)));
-            }
-        }
-    }
-    if s.len() == 7 && s.as_bytes()[4] == b'-' {
-        if let Ok(d) = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d") {
-            let (ny, nm) = if d.month() == 12 {
-                (d.year() + 1, 1)
-            } else {
-                (d.year(), d.month() + 1)
-            };
-            let next = NaiveDate::from_ymd_opt(ny, nm, 1).ok_or_else(invalid)?;
+        if s.len() == if fmt == "%Y%m%d" { 8 } else { 10 }
+            && let Ok(d) = NaiveDate::parse_from_str(s, fmt)
+        {
+            let next = d.succ_opt().ok_or_else(invalid)?;
             return Ok((day_start(d), until(next)));
         }
+    }
+    if s.len() == 7
+        && s.as_bytes()[4] == b'-'
+        && let Ok(d) = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d")
+    {
+        let (ny, nm) = if d.month() == 12 {
+            (d.year() + 1, 1)
+        } else {
+            (d.year(), d.month() + 1)
+        };
+        let next = NaiveDate::from_ymd_opt(ny, nm, 1).ok_or_else(invalid)?;
+        return Ok((day_start(d), until(next)));
     }
     if s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()) {
         let y: i32 = s.parse().map_err(|_| invalid())?;

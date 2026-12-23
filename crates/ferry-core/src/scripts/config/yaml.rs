@@ -110,7 +110,7 @@ impl Parser {
                     return Err(at(
                         j,
                         "this line isn't indented to fit with the lines above it",
-                    ))
+                    ));
                 }
             }
         }
@@ -497,7 +497,7 @@ impl Parser {
                         Data::Str(s) => s,
                         Data::Null => String::new(),
                         Data::List(_) | Data::Map(_) => {
-                            return Err(at(cur.0, "a key can't be a list or map"))
+                            return Err(at(cur.0, "a key can't be a list or map"));
                         }
                         other => other.text(),
                     };
@@ -655,26 +655,24 @@ fn resolve(t: &str) -> Data {
         "true" | "True" | "TRUE" => return Data::Bool(true),
         "false" | "False" | "FALSE" => return Data::Bool(false),
         ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => {
-            return Data::Float(f64::INFINITY)
+            return Data::Float(f64::INFINITY);
         }
         "-.inf" | "-.Inf" | "-.INF" => return Data::Float(f64::NEG_INFINITY),
         ".nan" | ".NaN" | ".NAN" => return Data::Float(f64::NAN),
         _ => {}
     }
     let digits = |s: &str, radix: u32| !s.is_empty() && s.chars().all(|c| c.is_digit(radix));
-    if let Some(h) = t.strip_prefix("0x") {
-        if digits(h, 16) {
-            if let Ok(n) = i64::from_str_radix(h, 16) {
-                return Data::Int(n);
-            }
-        }
+    if let Some(h) = t.strip_prefix("0x")
+        && digits(h, 16)
+        && let Ok(n) = i64::from_str_radix(h, 16)
+    {
+        return Data::Int(n);
     }
-    if let Some(o) = t.strip_prefix("0o") {
-        if digits(o, 8) {
-            if let Ok(n) = i64::from_str_radix(o, 8) {
-                return Data::Int(n);
-            }
-        }
+    if let Some(o) = t.strip_prefix("0o")
+        && digits(o, 8)
+        && let Ok(n) = i64::from_str_radix(o, 8)
+    {
+        return Data::Int(n);
     }
     let unsigned = t.strip_prefix(['-', '+']).unwrap_or(t);
     if digits(unsigned, 10) {
@@ -694,10 +692,11 @@ fn resolve(t: &str) -> Data {
         && !(whole.is_empty() && frac.is_empty())
         && (mant.contains('.') || exp.is_some());
     let exp_ok = exp.is_none_or(|e| digits(e.strip_prefix(['-', '+']).unwrap_or(e), 10));
-    if mant_ok && exp_ok {
-        if let Ok(f) = t.parse::<f64>() {
-            return Data::Float(f);
-        }
+    if mant_ok
+        && exp_ok
+        && let Ok(f) = t.parse::<f64>()
+    {
+        return Data::Float(f);
     }
     Data::Str(t.to_string())
 }

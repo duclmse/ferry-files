@@ -402,7 +402,7 @@ impl Trigger {
                     Some("battery") => Some(true),
                     Some("plugged") => Some(false),
                     Some(_) => {
-                        return Err(format!("“{line}”: power, power battery or power plugged."))
+                        return Err(format!("“{line}”: power, power battery or power plugged."));
                     }
                 },
             }),
@@ -1830,7 +1830,7 @@ pub fn before_delete(dev: &Arc<Device>, paths: &[String]) -> Result<(), String> 
             Err(e) | Ok((ScriptReport { error: Some(e), .. }, _)) => {
                 return Err(format!(
                     "Nothing was deleted: the rule {name} failed ({e}). Fix it or turn it off in Settings > Scripts."
-                ))
+                ));
             }
             Ok((
                 ScriptReport {
@@ -2552,10 +2552,10 @@ impl Work {
                 Ok(Some(e)) if !e.dir => {
                     if (e.size, e.mtime) != (w.size, w.mtime) {
                         (w.size, w.mtime, w.since) = (e.size, e.mtime, Instant::now());
-                    } else if w.since.elapsed() >= SETTLE {
-                        if let Some(w) = self.waiting.remove(&p) {
-                            ready.push((p, w));
-                        }
+                    } else if w.since.elapsed() >= SETTLE
+                        && let Some(w) = self.waiting.remove(&p)
+                    {
+                        ready.push((p, w));
                     }
                 }
                 _ => {
@@ -3354,9 +3354,11 @@ mod tests {
             Trigger::parse("cron */15 * * * *").map(|t| t.kind()),
             Ok("cron")
         );
-        assert!(Trigger::parse("cron \"61 * * * *\"")
-            .unwrap_err()
-            .contains("minute 61 isn't between 0 and 59"));
+        assert!(
+            Trigger::parse("cron \"61 * * * *\"")
+                .unwrap_err()
+                .contains("minute 61 isn't between 0 and 59")
+        );
         assert!(Trigger::parse("cron").is_err());
         use chrono::TimeZone;
         let at = |d, h, m| {

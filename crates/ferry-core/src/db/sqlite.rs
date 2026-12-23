@@ -26,7 +26,7 @@ use rusqlite::{Connection, ErrorCode, InterruptHandle, OpenFlags, Statement};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long unfinished results of typed SQL are kept without being read.
@@ -438,10 +438,10 @@ impl<'c> Worker<'c> {
 
     fn let_go_idle(&mut self) {
         for c in self.cursors.values_mut() {
-            if let Cursor::Sql(s) = c {
-                if s.used.elapsed() >= IDLE {
-                    s.stop("These results were let go of after two minutes unread, so the database wasn't held. Run the query again for the rest.");
-                }
+            if let Cursor::Sql(s) = c
+                && s.used.elapsed() >= IDLE
+            {
+                s.stop("These results were let go of after two minutes unread, so the database wasn't held. Run the query again for the rest.");
             }
         }
     }
@@ -770,10 +770,10 @@ impl<'c> Worker<'c> {
     ) -> Result<Opened> {
         let (_, rowid) = self.kind(t)?;
         let cols = self.columns(t)?;
-        if let Some(s) = &sort {
-            if !cols.iter().any(|c| c.name == s.column) {
-                return Err(format!("There's no column called “{}”.", s.column));
-            }
+        if let Some(s) = &sort
+            && !cols.iter().any(|c| c.name == s.column)
+        {
+            return Err(format!("There's no column called “{}”.", s.column));
         }
         let key = if rowid {
             // The rowid by a name no column has taken.
@@ -985,7 +985,9 @@ impl<'c> Worker<'c> {
                     .map_err(|e| format!("{what}: {}", plain(e)))?;
                 if n != 1 {
                     return Err(if n == 0 {
-                        format!("{what} isn't there any more, so nothing was saved. Refresh to see the table as it is now.")
+                        format!(
+                            "{what} isn't there any more, so nothing was saved. Refresh to see the table as it is now."
+                        )
                     } else {
                         format!("{what} matches {n} rows, so nothing was saved.")
                     });
@@ -1303,12 +1305,12 @@ fn plain(e: rusqlite::Error) -> String {
 
 /// As `plain`, naming the line of `sql` a syntax error is on.
 fn plain_in(e: rusqlite::Error, sql: &str) -> String {
-    if let rusqlite::Error::SqlInputError { offset, .. } = &e {
-        if *offset >= 0 {
-            let at = (*offset as usize).min(sql.len());
-            let line = sql.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1;
-            return format!("Line {line}: {}", plain(e));
-        }
+    if let rusqlite::Error::SqlInputError { offset, .. } = &e
+        && *offset >= 0
+    {
+        let at = (*offset as usize).min(sql.len());
+        let line = sql.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+        return format!("Line {line}: {}", plain(e));
     }
     plain(e)
 }
@@ -1405,9 +1407,10 @@ mod tests {
             (id.name.as_str(), id.kind.as_str(), id.detail.as_str()),
             ("id", "column", "INTEGER · key")
         );
-        assert!(cols
-            .iter()
-            .any(|n| n.kind == "index" && n.name == "notes_by_score" && n.detail == "score"));
+        assert!(
+            cols.iter()
+                .any(|n| n.kind == "index" && n.name == "notes_by_score" && n.detail == "score")
+        );
     }
 
     #[test]

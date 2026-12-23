@@ -187,10 +187,10 @@ impl ExclusionEngine {
         let mut cache = CACHE
             .lock()
             .map_err(|_| AppError::Config("exclusion cache poisoned".into()))?;
-        if let Some((cached, engine)) = cache.as_ref() {
-            if *cached == key {
-                return Ok(Arc::clone(engine));
-            }
+        if let Some((cached, engine)) = cache.as_ref()
+            && *cached == key
+        {
+            return Ok(Arc::clone(engine));
         }
         let engine = Arc::new(Self::for_config(cfg)?);
         *cache = Some((key, Arc::clone(&engine)));
@@ -621,9 +621,11 @@ log_dir = '{data_dir}/logs'"
     fn shared_engine_follows_pattern_changes() {
         let a = config(&["**/a/**"], "/d");
         let b = config(&["**/b/**"], "/d");
-        assert!(ExclusionEngine::shared(&a)
-            .unwrap()
-            .should_exclude(Path::new("/x/a/f"), false));
+        assert!(
+            ExclusionEngine::shared(&a)
+                .unwrap()
+                .should_exclude(Path::new("/x/a/f"), false)
+        );
         let eng = ExclusionEngine::shared(&b).unwrap();
         assert!(!eng.should_exclude(Path::new("/x/a/f"), false));
         assert!(eng.should_exclude(Path::new("/x/b/f"), false));
@@ -658,9 +660,11 @@ log_dir = '{data_dir}/logs'"
         assert!(!eng.should_exclude(&root.join("database.txt"), false));
         assert!(!eng.should_exclude(&root.join("src").join("data"), false));
         // The pattern-only engine leaves them in.
-        assert!(!ExclusionEngine::new(&cfg.exclusions)
-            .unwrap()
-            .should_exclude(&root.join("data").join("index.fsid"), false));
+        assert!(
+            !ExclusionEngine::new(&cfg.exclusions)
+                .unwrap()
+                .should_exclude(&root.join("data").join("index.fsid"), false)
+        );
     }
 
     #[test]

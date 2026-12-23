@@ -85,10 +85,9 @@ pub fn archive_called(typed: &str) -> Result<String, String> {
         .checked_sub(4)
         .filter(|at| typed.is_char_boundary(*at) && typed[*at..].eq_ignore_ascii_case(".zip"))
         .map(|at| &typed[..at])
+        && Kind::of(stem) != Kind::Zip
     {
-        if Kind::of(stem) != Kind::Zip {
-            typed = stem;
-        }
+        typed = stem;
     }
     let kind = Kind::of(typed);
     let ext = kind.ext_len(typed);

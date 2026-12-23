@@ -194,15 +194,15 @@ pub fn parse_holders(text: &str, bus: u32, address: u32, vendor: u16, product: u
             "UsbExclusiveOwner" => {
                 // "pid 13235, ptpcamerad"
                 let v = value.trim().trim_matches('"');
-                if let Some((pid, name)) = v.strip_prefix("pid ").and_then(|r| r.split_once(", ")) {
-                    if let Ok(pid) = pid.parse() {
-                        let h = Holder {
-                            pid,
-                            name: name.to_string(),
-                        };
-                        if !d.holders.contains(&h) {
-                            d.holders.push(h);
-                        }
+                if let Some((pid, name)) = v.strip_prefix("pid ").and_then(|r| r.split_once(", "))
+                    && let Ok(pid) = pid.parse()
+                {
+                    let h = Holder {
+                        pid,
+                        name: name.to_string(),
+                    };
+                    if !d.holders.contains(&h) {
+                        d.holders.push(h);
                     }
                 }
             }

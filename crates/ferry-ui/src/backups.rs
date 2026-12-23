@@ -11,8 +11,8 @@ use ferry_core::device::BackupNote;
 use ferry_core::safety::{self, Backup};
 use ferry_core::state::AppState;
 use gpui::{
-    div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, SharedString, Subscription,
-    Window,
+    Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
+    uniform_list,
 };
 use std::sync::Arc;
 

@@ -32,22 +32,22 @@ use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
 use audio::play_sound;
 use ferry_core::device::Device;
-use ferry_core::preview::ffmpeg::decode::{self, Info, CHANNELS, FPS, RATE};
+use ferry_core::preview::ffmpeg::decode::{self, CHANNELS, FPS, Info, RATE};
 use ferry_core::preview::subs;
 pub use follow::{follow, follow_all, follow_moved, let_go_of, settle};
 use gpui::{
-    actions, canvas, div, img, prelude::*, px, App, Bounds, Context, EventEmitter, FocusHandle,
-    MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,
+    App, Bounds, Context, EventEmitter, FocusHandle, MouseButton, MouseDownEvent, ObjectFit,
+    Pixels, RenderImage, Window, actions, canvas, div, img, prelude::*, px,
 };
 use resume::{remember, resume_at};
-use shape::{clock, Edge, Latest};
+use shape::{Edge, Latest, clock};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The biggest picture decoded; it's drawn shrunk or grown to fit.

@@ -104,11 +104,11 @@ impl EpubPeek {
                 }
                 return;
             }
-            if let (Some(sel), Some(at)) = (self.sel.as_mut(), at) {
-                if sel.focus != at {
-                    sel.focus = at;
-                    cx.notify();
-                }
+            if let (Some(sel), Some(at)) = (self.sel.as_mut(), at)
+                && sel.focus != at
+            {
+                sel.focus = at;
+                cx.notify();
             }
             return;
         }
@@ -137,10 +137,10 @@ impl EpubPeek {
     }
 
     pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
-        if let (Some(sel), Some(Ok(doc))) = (self.sel, &self.text) {
-            if !sel.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(doc.selected(sel)));
-            }
+        if let (Some(sel), Some(Ok(doc))) = (self.sel, &self.text)
+            && !sel.is_empty()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(doc.selected(sel)));
         }
     }
 

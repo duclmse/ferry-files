@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use axum::{http::StatusCode, Json};
+use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::api::rest::AppState;

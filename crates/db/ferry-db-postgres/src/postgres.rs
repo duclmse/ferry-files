@@ -26,15 +26,15 @@
 use bytes::BytesMut;
 use ferry_db_protocol::export::{self, Dialect, Format, Val, Writer};
 use ferry_db_protocol::{
-    guard, Applied, Cell, Column, ColumnInfo, Driver, DriverInfo, Edit, Field, ForeignKey, Full,
-    IndexInfo, Node, Opened, Page, Query, Result, Session, Sort, Structure, TableRef,
+    Applied, Cell, Column, ColumnInfo, Driver, DriverInfo, Edit, Field, ForeignKey, Full,
+    IndexInfo, Node, Opened, Page, Query, Result, Session, Sort, Structure, TableRef, guard,
 };
 
 /// A statement to run for an edit: its SQL, its values (text, then the key as it came), how it's
 /// shown, and the row it's for.
 type Statement = (String, Vec<Option<String>>, Vec<RawParam>, String, String);
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::WebPkiServerVerifier;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
@@ -46,7 +46,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tokio_postgres::error::{ErrorPosition, SqlState};
-use tokio_postgres::types::{to_sql_checked, FromSql, IsNull, Kind, ToSql, Type};
+use tokio_postgres::types::{FromSql, IsNull, Kind, ToSql, Type, to_sql_checked};
 use tokio_postgres::{CancelToken, Client, Portal, Row, Transaction};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
@@ -688,10 +688,10 @@ impl State {
 
     fn let_go_idle(&mut self) {
         for c in self.cursors.values_mut() {
-            if let Cursor::Sql(s) = c {
-                if s.used.elapsed() >= IDLE {
-                    s.stop("These results were let go of after ten minutes unread, so the server wasn't held. Run the query again for the rest.");
-                }
+            if let Cursor::Sql(s) = c
+                && s.used.elapsed() >= IDLE
+            {
+                s.stop("These results were let go of after ten minutes unread, so the server wasn't held. Run the query again for the rest.");
             }
         }
     }
@@ -749,11 +749,9 @@ impl State {
     async fn handle(&mut self, tx: &Transaction<'_>, req: Req) {
         // While other results hold the transaction, a request that fails mustn't end it.
         let guard = self.holding();
-        if guard {
-            if let Err(e) = tx.batch_execute("SAVEPOINT ferry").await {
-                req.fail(plain(&e));
-                return;
-            }
+        if guard && let Err(e) = tx.batch_execute("SAVEPOINT ferry").await {
+            req.fail(plain(&e));
+            return;
         }
         fn send<T>(r: Reply<T>, v: Result<T>) -> bool {
             let ok = v.is_ok();
@@ -914,9 +912,13 @@ impl State {
         }
         if let Some(w) = ends_transaction(sql) {
             return Err(if self.allow {
-                format!("{w} isn't run here: Ferry runs each change in a transaction of its own, and commits it when it works.")
+                format!(
+                    "{w} isn't run here: Ferry runs each change in a transaction of its own, and commits it when it works."
+                )
             } else {
-                format!("{w} isn't run here: this connection is read-only, and Ferry keeps the transaction it reads in.")
+                format!(
+                    "{w} isn't run here: this connection is read-only, and Ferry keeps the transaction it reads in."
+                )
             });
         }
         let stmt = tx.prepare(sql).await.map_err(|e| plain_in(&e, sql))?;
@@ -988,10 +990,10 @@ impl State {
     ) -> Result<Opened> {
         let (oid, kind) = relation(tx, t).await?;
         let cols = columns(tx, oid).await?;
-        if let Some(s) = &sort {
-            if !cols.iter().any(|c| c.name == s.column) {
-                return Err(format!("There's no column called “{}”.", s.column));
-            }
+        if let Some(s) = &sort
+            && !cols.iter().any(|c| c.name == s.column)
+        {
+            return Err(format!("There's no column called “{}”.", s.column));
         }
         let mut pk: Vec<&ColumnInfo> = cols.iter().filter(|c| c.pk > 0).collect();
         pk.sort_by_key(|c| c.pk);
@@ -1244,7 +1246,9 @@ impl State {
                 .map_err(|e| format!("{what}: {}", plain(&e)))?;
             if n != 1 {
                 return Err(if n == 0 {
-                    format!("{what} isn't there any more, so nothing was saved. Refresh to see the table as it is now.")
+                    format!(
+                        "{what} isn't there any more, so nothing was saved. Refresh to see the table as it is now."
+                    )
                 } else {
                     format!("{what} matches {n} rows, so nothing was saved.")
                 });

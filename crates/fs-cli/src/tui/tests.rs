@@ -278,7 +278,7 @@ fn reset_stats_zeroes_counters() {
 
 #[test]
 fn render_tags_only_archive_rows_with_zip() {
-    use ratatui::{backend::TestBackend, Terminal};
+    use ratatui::{Terminal, backend::TestBackend};
 
     let mut app = make_app();
     app.load_hits(

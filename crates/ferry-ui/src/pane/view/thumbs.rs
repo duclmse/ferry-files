@@ -391,11 +391,11 @@ impl Pane {
                 let mut items = vec![];
                 let mut seen = None;
                 for s in rows.clone() {
-                    if let Some((start, a, b)) = row_at(&slots, s) {
-                        if seen != Some(start) {
-                            seen = Some(start);
-                            items.extend(a..b);
-                        }
+                    if let Some((start, a, b)) = row_at(&slots, s)
+                        && seen != Some(start)
+                    {
+                        seen = Some(start);
+                        items.extend(a..b);
                     }
                 }
                 items
@@ -564,11 +564,11 @@ fn two_lines(
     // Where `s` first breaks in `width`, if it does.
     let mut breaks = |s: &str| {
         let parts = [gpui::LineFragment::text(s)];
-        let ix = wrapper
+
+        wrapper
             .wrap_line(&parts, px(width), gpui::IndentAdjustment::SameIndent)
             .next()
-            .map(|b| b.ix);
-        ix
+            .map(|b| b.ix)
     };
     // The wrapper breaks between characters: back to the start of the letter it fell in.
     let letter_start = |s: &str, ix: usize| {

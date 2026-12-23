@@ -54,7 +54,7 @@ impl BookView {
         self.stats = b.stats().ok();
         drop(b);
         self.cover_gen += 1;
-        let gen = self.cover_gen;
+        let cover_gen = self.cover_gen;
         let Some((bytes, path)) = bytes else {
             self.retired.extend(self.cover.take());
             return;
@@ -65,7 +65,7 @@ impl BookView {
                 .spawn(async move { picture_of(&path, bytes, INFO_COVER_PX) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.cover_gen == gen {
+                if this.cover_gen == cover_gen {
                     this.retired.extend(std::mem::replace(&mut this.cover, pic));
                     cx.notify();
                 }

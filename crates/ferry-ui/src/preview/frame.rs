@@ -101,11 +101,11 @@ impl Preview {
             self.want_tiles(turns, cx);
         }
         // A paused GIF's frame is turned as the picture is.
-        if let Some((i, turns, _)) = &self.tools.frame {
-            if *turns != self.turns {
-                let i = *i;
-                self.show_frame(i, cx);
-            }
+        if let Some((i, turns, _)) = &self.tools.frame
+            && *turns != self.turns
+        {
+            let i = *i;
+            self.show_frame(i, cx);
         }
         self.want_details(cx);
         self.want_strip(cx);

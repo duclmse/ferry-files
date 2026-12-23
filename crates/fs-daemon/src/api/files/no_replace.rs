@@ -24,7 +24,7 @@ pub fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn os_rename_new(src: &Path, dst: &Path) -> Option<io::Result<()>> {
     use nix::errno::Errno;
-    use nix::fcntl::{renameat2, RenameFlags, AT_FDCWD};
+    use nix::fcntl::{AT_FDCWD, RenameFlags, renameat2};
     match renameat2(AT_FDCWD, src, AT_FDCWD, dst, RenameFlags::RENAME_NOREPLACE) {
         Ok(()) => Some(Ok(())),
         Err(Errno::EINVAL | Errno::ENOSYS | Errno::EOPNOTSUPP) => None,
@@ -53,8 +53,8 @@ fn os_rename_new(src: &Path, dst: &Path) -> Option<io::Result<()>> {
 
 #[cfg(windows)]
 fn os_rename_new(src: &Path, dst: &Path) -> Option<io::Result<()>> {
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
     use windows::core::HSTRING;
-    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
     // SAFETY: both are NUL-terminated wide strings that outlive the call.
     let r = unsafe {
         MoveFileExW(
@@ -121,10 +121,12 @@ mod tests {
             std::fs::write(&a, "a").unwrap();
             std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
             assert!(rename_new(&a, &link).is_err());
-            assert!(std::fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink());
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
         }
     }
 }

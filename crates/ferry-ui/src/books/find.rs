@@ -52,13 +52,13 @@ impl BookView {
     /// runs here, as the book isn't `Send`.) A newer key, or a search now, cancels this one.
     pub(super) fn search_soon(&mut self, cx: &mut Context<Self>) {
         self.find_gen += 1;
-        let gen = self.find_gen;
+        let find_gen = self.find_gen;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(250))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.find_gen == gen {
+                if this.find_gen == find_gen {
                     this.search(cx)
                 }
             });
@@ -84,10 +84,10 @@ impl BookView {
     /// searching again as the words change doesn't read every chapter again; None, and why, when
     /// the book's chapters can't be listed.
     fn chapter_texts(&mut self, book: &Book) -> Result<Arc<ChapterTexts>, String> {
-        if let Some((rev, t)) = &self.find_text {
-            if *rev == book.rev {
-                return Ok(t.clone());
-            }
+        if let Some((rev, t)) = &self.find_text
+            && *rev == book.rev
+        {
+            return Ok(t.clone());
         }
         let chapters = book.chapters().map_err(|e| e.to_string())?;
         let texts = Arc::new(
@@ -107,7 +107,7 @@ impl BookView {
     /// what goes); `say` puts the count in the note. A newer search drops this one's results.
     fn search_with(&mut self, say: bool, cx: &mut Context<Self>) {
         self.find_gen += 1;
-        let gen = self.find_gen;
+        let find_gen = self.find_gen;
         // A new search starts from an empty list; finding again after a change (`say` false)
         // keeps the list as it is until the new one comes, so it doesn't blink.
         if say {
@@ -145,7 +145,7 @@ impl BookView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.find_gen != gen {
+                if this.find_gen != find_gen {
                     return;
                 }
                 match found {

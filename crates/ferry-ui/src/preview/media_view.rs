@@ -44,15 +44,15 @@ impl Preview {
     /// Plays the file at `path`, opened: at once when the player is on it already, else once
     /// its player is made.
     pub fn play_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Shown::Player(_, v) = &self.shown {
-            if v.read(cx).path() == path {
-                v.update(cx, |p, cx| {
-                    if !p.playing() {
-                        p.toggle(cx);
-                    }
-                });
-                return;
-            }
+        if let Shown::Player(_, v) = &self.shown
+            && v.read(cx).path() == path
+        {
+            v.update(cx, |p, cx| {
+                if !p.playing() {
+                    p.toggle(cx);
+                }
+            });
+            return;
         }
         self.play_next = Some(path.to_string());
     }

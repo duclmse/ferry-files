@@ -5,10 +5,10 @@
 use super::FileEditor;
 use crate::editor::Editor;
 use crate::icons::Icon;
-use crate::theme::{theme, MONO};
+use crate::theme::{MONO, theme};
 use crate::widgets::icon_button;
 use ferry_core::api::{self, Format, Response};
-use gpui::{div, prelude::*, px, Context, Entity, SharedString};
+use gpui::{Context, Entity, SharedString, div, prelude::*, px};
 
 gpui::actions!(requests, [RunRequests]);
 
@@ -341,12 +341,12 @@ impl FileEditor {
 
     /// Shows answer `n` of the run.
     fn show_answer(&mut self, n: usize, show: Show, cx: &mut Context<Self>) {
-        if let Some(a) = self.answers.as_mut() {
-            if a.shown != n || a.show != show {
-                a.shown = n;
-                a.show = show;
-                a.body = None;
-            }
+        if let Some(a) = self.answers.as_mut()
+            && (a.shown != n || a.show != show)
+        {
+            a.shown = n;
+            a.show = show;
+            a.body = None;
         }
         cx.notify();
     }

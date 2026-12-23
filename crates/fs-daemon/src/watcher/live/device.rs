@@ -134,15 +134,15 @@ pub(super) use imp::Guard;
 mod imp {
     use std::sync::Arc;
 
-    use windows::core::GUID;
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
-        CM_Register_Notification, CM_Unregister_Notification, CM_NOTIFY_ACTION,
-        CM_NOTIFY_ACTION_DEVICECUSTOMEVENT, CM_NOTIFY_ACTION_DEVICEQUERYREMOVE,
+        CM_NOTIFY_ACTION, CM_NOTIFY_ACTION_DEVICECUSTOMEVENT, CM_NOTIFY_ACTION_DEVICEQUERYREMOVE,
         CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED, CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE,
         CM_NOTIFY_ACTION_DEVICEREMOVEPENDING, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER,
-        CM_NOTIFY_FILTER_0_1, CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE, CR_SUCCESS, HCMNOTIFICATION,
+        CM_NOTIFY_FILTER_0_1, CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE, CM_Register_Notification,
+        CM_Unregister_Notification, CR_SUCCESS, HCMNOTIFICATION,
     };
     use windows::Win32::Foundation::HANDLE;
+    use windows::core::GUID;
 
     use super::{After, Event, Shared};
 

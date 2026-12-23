@@ -123,7 +123,7 @@ pub fn notice_for(
     notice: fs_protocol::ipc_protocol::Notice,
     hidden: &Hidden,
 ) -> Option<fs_protocol::ipc_protocol::Notice> {
-    use fs_protocol::ipc_protocol::{Notice, NOTICE_FOLDERS};
+    use fs_protocol::ipc_protocol::{NOTICE_FOLDERS, Notice};
     match notice {
         Notice::Applied { events, folders } if !hidden.is_none() => {
             let full = folders.len() >= NOTICE_FOLDERS;
@@ -138,11 +138,7 @@ pub fn notice_for(
 }
 
 fn separator(dir: &str) -> char {
-    if dir.contains('\\') {
-        '\\'
-    } else {
-        '/'
-    }
+    if dir.contains('\\') { '\\' } else { '/' }
 }
 
 /// ASCII case is ignored, as the store's `LIKE` does, so both agree.
@@ -219,12 +215,12 @@ pub fn is_own_uid(uid: u32) -> bool {
 pub mod win {
     use std::path::PathBuf;
 
-    use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::core::{PCWSTR, PWSTR};
 
     const PROFILE_LIST: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
 
@@ -383,7 +379,7 @@ mod tests {
 
     #[test]
     fn notices_name_only_the_folders_shown() {
-        use fs_protocol::ipc_protocol::{Notice, NOTICE_FOLDERS};
+        use fs_protocol::ipc_protocol::{NOTICE_FOLDERS, Notice};
         let h = Hidden::new(UNIX, Some("/Users/ann"));
         let applied = |folders: &[&str]| Notice::Applied {
             events: 3,

@@ -2,8 +2,8 @@
 //! page breaks and the pictures they use. Headers, footers, notes, comments, text boxes and
 //! tracked deletions are left out.
 
-use super::scan::{attr, Ev, Scan};
-use super::{rels, resolve, Budget, Zip, PART_MAX};
+use super::scan::{Ev, Scan, attr};
+use super::{Budget, PART_MAX, Zip, rels, resolve};
 use crate::books::xml::unescape;
 use std::collections::HashMap;
 
@@ -250,24 +250,23 @@ fn tree(xml: &str) -> El {
             Ev::Close(_) => {
                 if skipped > 0 {
                     skipped -= 1;
-                } else if stack.len() > 1 {
-                    if let Some(done) = stack.pop() {
-                        if let Some(top) = stack.last_mut() {
-                            top.kids.push(Kid::El(done));
-                        }
-                    }
+                } else if stack.len() > 1
+                    && let Some(done) = stack.pop()
+                    && let Some(top) = stack.last_mut()
+                {
+                    top.kids.push(Kid::El(done));
                 }
             }
             Ev::Text(t) | Ev::Raw(t) if skipped == 0 => {
-                if let Some(top) = stack.last_mut() {
-                    if matches!(top.name.as_str(), "t" | "instrText") {
-                        let t = if matches!(e, Ev::Raw(_)) {
-                            t.to_string()
-                        } else {
-                            unescape(t)
-                        };
-                        top.kids.push(Kid::Text(t));
-                    }
+                if let Some(top) = stack.last_mut()
+                    && matches!(top.name.as_str(), "t" | "instrText")
+                {
+                    let t = if matches!(e, Ev::Raw(_)) {
+                        t.to_string()
+                    } else {
+                        unescape(t)
+                    };
+                    top.kids.push(Kid::Text(t));
                 }
             }
             _ => {}
@@ -514,10 +513,10 @@ impl Styles {
             if n == "title" {
                 return 1;
             }
-            if let Some(d) = n.strip_prefix("heading ") {
-                if let Ok(d) = d.trim().parse::<u8>() {
-                    return d.clamp(1, 6);
-                }
+            if let Some(d) = n.strip_prefix("heading ")
+                && let Ok(d) = d.trim().parse::<u8>()
+            {
+                return d.clamp(1, 6);
             }
         }
         0
@@ -592,14 +591,14 @@ fn styles(xml: Option<&str>, theme: Fonts) -> Styles {
         if let Some(p) = s.child("pPr") {
             st.para = ParaProps::of(p);
         }
-        if let Some(n) = s.child("pPr").and_then(|p| p.child("numPr")) {
-            if let Some(num) = n.child("numId").and_then(|e| e.attr("val")) {
-                let lvl = n
-                    .child("ilvl")
-                    .and_then(|e| e.attr("val")?.parse().ok())
-                    .unwrap_or(0);
-                st.num = Some((num, lvl));
-            }
+        if let Some(n) = s.child("pPr").and_then(|p| p.child("numPr"))
+            && let Some(num) = n.child("numId").and_then(|e| e.attr("val"))
+        {
+            let lvl = n
+                .child("ilvl")
+                .and_then(|e| e.attr("val")?.parse().ok())
+                .unwrap_or(0);
+            st.num = Some((num, lvl));
         }
         out.by_id.insert(id, st);
     }
@@ -833,11 +832,12 @@ fn page(sect: &El) -> Page {
             .filter(|v| v.is_finite())
     };
     let size = sect.child("pgSz");
-    if let (Some(w), Some(h)) = (pt(size, "w"), pt(size, "h")) {
-        if (72.0..=4000.0).contains(&w) && (72.0..=4000.0).contains(&h) {
-            out.width = w;
-            out.height = h;
-        }
+    if let (Some(w), Some(h)) = (pt(size, "w"), pt(size, "h"))
+        && (72.0..=4000.0).contains(&w)
+        && (72.0..=4000.0).contains(&h)
+    {
+        out.width = w;
+        out.height = h;
     }
     let mar = sect.child("pgMar");
     let fit = |v: Option<f32>, d: f32| v.map_or(d, |v| v.abs().min(out.width / 3.0));
@@ -931,10 +931,10 @@ fn paragraph(p: &El, cx: &mut Cx, out: &mut Vec<Block>) -> Result<(), String> {
         style: style.clone(),
         ..Default::default()
     };
-    if let Some(ppr) = ppr {
-        if ppr.flag("pageBreakBefore") == Some(true) {
-            out.push(Block::PageBreak);
-        }
+    if let Some(ppr) = ppr
+        && ppr.flag("pageBreakBefore") == Some(true)
+    {
+        out.push(Block::PageBreak);
     }
     // A list item: its own numbering, or its style's.
     let num = ppr
@@ -948,10 +948,10 @@ fn paragraph(p: &El, cx: &mut Cx, out: &mut Vec<Block>) -> Result<(), String> {
             Some((id, lvl))
         })
         .or_else(|| cx.styles.num(&style));
-    if let Some((id, lvl)) = num {
-        if id != "0" {
-            para.list = cx.numbering.next(&id, lvl);
-        }
+    if let Some((id, lvl)) = num
+        && id != "0"
+    {
+        para.list = cx.numbering.next(&id, lvl);
     }
     let mut run = RunCx {
         base,
@@ -1115,21 +1115,20 @@ fn run(
 
 /// Adds a run, joined to the last one when they look the same.
 fn push(para: &mut Para, run: Run) {
-    if let Some(last) = para.runs.last_mut() {
-        if run.pic.is_none()
-            && last.pic.is_none()
-            && last.bold == run.bold
-            && last.italic == run.italic
-            && last.underline == run.underline
-            && last.strike == run.strike
-            && last.size == run.size
-            && last.font == run.font
-            && last.color == run.color
-            && last.link == run.link
-        {
-            last.text.push_str(&run.text);
-            return;
-        }
+    if let Some(last) = para.runs.last_mut()
+        && run.pic.is_none()
+        && last.pic.is_none()
+        && last.bold == run.bold
+        && last.italic == run.italic
+        && last.underline == run.underline
+        && last.strike == run.strike
+        && last.size == run.size
+        && last.font == run.font
+        && last.color == run.color
+        && last.link == run.link
+    {
+        last.text.push_str(&run.text);
+        return;
     }
     para.runs.push(run);
 }

@@ -99,20 +99,20 @@ fn run(out: &mut String, r: &Run, doc: &Doc) {
             esc(l)
         );
     }
-    if let Some(pic) = &r.pic {
-        if let Some(p) = doc.pictures.get(pic.index) {
-            let mut style = String::new();
-            if let Some(w) = pic.width {
-                let _ = write!(style, "width:{}px;", num(w));
-            } else if let Some((w, _)) = p.size {
-                let _ = write!(style, "width:{w}px;");
-            }
-            let _ = write!(
-                out,
-                r#"<img alt="" style="{style}" src="{}">"#,
-                data_url(media(p.ext), &p.bytes)
-            );
+    if let Some(pic) = &r.pic
+        && let Some(p) = doc.pictures.get(pic.index)
+    {
+        let mut style = String::new();
+        if let Some(w) = pic.width {
+            let _ = write!(style, "width:{}px;", num(w));
+        } else if let Some((w, _)) = p.size {
+            let _ = write!(style, "width:{w}px;");
         }
+        let _ = write!(
+            out,
+            r#"<img alt="" style="{style}" src="{}">"#,
+            data_url(media(p.ext), &p.bytes)
+        );
     }
     if !r.text.is_empty() {
         let mut style = String::new();
@@ -132,10 +132,10 @@ fn run(out: &mut String, r: &Run, doc: &Doc) {
         if !lines.is_empty() {
             let _ = write!(style, "text-decoration:{};", lines.join(" "));
         }
-        if let Some(s) = r.size {
-            if doc.base > 0.0 {
-                let _ = write!(style, "font-size:{}em;", num(s / doc.base));
-            }
+        if let Some(s) = r.size
+            && doc.base > 0.0
+        {
+            let _ = write!(style, "font-size:{}em;", num(s / doc.base));
         }
         if let Some(f) = &r.font {
             // A font's name inside quotes: anything that could end them is left out.

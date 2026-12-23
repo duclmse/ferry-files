@@ -4,11 +4,11 @@
 //! by a list's height, so a huge file scrolls as a small one does.
 
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, MONO};
+use crate::theme::{MONO, theme};
 use ferry_core::device::Device;
 use gpui::{
-    canvas, div, prelude::*, px, Bounds, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString, Subscription, Window,
+    Bounds, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};

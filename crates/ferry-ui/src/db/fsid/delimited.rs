@@ -10,14 +10,14 @@
 
 use crate::db::fsid::table::create;
 use ferry_core::db::Result as DbResult;
-use ferry_core::preview::office::{separator, LineChars, Records};
+use ferry_core::preview::office::{LineChars, Records, separator};
 use rusqlite::types::Null;
 use rusqlite::vtab::{
     Context, CreateVTab, Filters, IndexInfo, VTab, VTabConnection, VTabCursor, VTabKind,
 };
-use rusqlite::{ffi, Error, Result};
+use rusqlite::{Error, Result, ffi};
 use std::borrow::Cow;
-use std::ffi::{c_int, CStr};
+use std::ffi::{CStr, c_int};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::marker::PhantomData;
@@ -309,15 +309,16 @@ unsafe impl VTabCursor for DelimitedCursor<'_> {
         }
         // A value that isn't of its column's type stays text, as SQLite keeps one.
         let ty = self.types.get(i).copied().unwrap_or(Ty::Text);
-        if ty == Ty::Integer {
-            if let Ok(v) = t.parse::<i64>() {
-                return ctx.set_result(v);
-            }
+        if ty == Ty::Integer
+            && let Ok(v) = t.parse::<i64>()
+        {
+            return ctx.set_result(v);
         }
-        if ty != Ty::Text && number(t) {
-            if let Ok(v) = t.parse::<f64>() {
-                return ctx.set_result(v);
-            }
+        if ty != Ty::Text
+            && number(t)
+            && let Ok(v) = t.parse::<f64>()
+        {
+            return ctx.set_result(v);
         }
         ctx.set_result(field)
     }

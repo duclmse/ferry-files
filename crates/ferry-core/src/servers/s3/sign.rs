@@ -2,7 +2,7 @@
 
 use super::*;
 use hmac::{Hmac, KeyInit, Mac};
-use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 /// What stays as it is in an encoded name: letters, digits and - _ . ~
 pub const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC

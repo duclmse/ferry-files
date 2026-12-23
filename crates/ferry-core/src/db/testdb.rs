@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 
 /// Rows in `notes`: more than two pages of 500, so paging has a middle page and a short last one.
 pub const NOTES: i64 = 1234;

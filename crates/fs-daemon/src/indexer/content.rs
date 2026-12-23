@@ -27,10 +27,10 @@ pub fn content_limit(path: &Path, cfg: &ContentConfig) -> Option<u64> {
         .and_then(|e| e.to_str())
         .map(|e| e.to_lowercase());
 
-    if let Some(ref ext) = ext {
-        if let Some(&limit) = cfg.extension_limits.get(ext.as_str()) {
-            return if limit == 0 { None } else { Some(limit) };
-        }
+    if let Some(ref ext) = ext
+        && let Some(&limit) = cfg.extension_limits.get(ext.as_str())
+    {
+        return if limit == 0 { None } else { Some(limit) };
     }
     if let Some(&limit) = cfg.extension_limits.get("*") {
         return if limit == 0 { None } else { Some(limit) };

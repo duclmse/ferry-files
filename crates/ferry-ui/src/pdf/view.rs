@@ -1,7 +1,7 @@
 //! Where the reader is: laying the pages out, zoom, panning, turning the pages, going to a page,
 //! night, and where the PDF is left.
 
-use super::geom::{fit_scale, turn_point, Fit};
+use super::geom::{Fit, fit_scale, turn_point};
 use super::places::{How, Place};
 use super::*;
 use std::time::Duration;
@@ -10,11 +10,7 @@ impl PdfView {
     /// Page `i`'s width and height in points as shown: swapped when turned on its side.
     pub(super) fn shown(&self, i: usize) -> [f32; 2] {
         let [w, h] = self.sizes[i];
-        if self.turns % 2 == 1 {
-            [h, w]
-        } else {
-            [w, h]
-        }
+        if self.turns % 2 == 1 { [h, w] } else { [w, h] }
     }
 
     /// The widest page in points as shown; only the turns change it, so it's kept.

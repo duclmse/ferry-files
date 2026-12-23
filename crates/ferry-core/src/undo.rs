@@ -4,7 +4,7 @@
 
 use crate::device::{basename, dirname, join};
 use crate::state::AppState;
-use crate::transfer::{run_transfer, Opts};
+use crate::transfer::{Opts, run_transfer};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +95,7 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                     return Err(format!(
                         "{} has been written to since. Delete it yourself if you mean to.",
                         basename(path)
-                    ))
+                    ));
                 }
                 Some(_) => {}
             }

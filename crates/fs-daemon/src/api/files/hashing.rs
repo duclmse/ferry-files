@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use fs_protocol::pictures::{self, raw, Hashed};
+use fs_protocol::pictures::{self, Hashed, raw};
 
 /// Pictures decoded no larger than this across for their hash: a JPEG at down to 1/8 of its
 /// size, as Ferry decodes one.

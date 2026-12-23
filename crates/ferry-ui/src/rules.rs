@@ -3,8 +3,8 @@
 //! rules say, which goes to the window's notifications.
 
 use ferry_core::device::Device;
-use ferry_core::scripts::rules::{self, Ran, Runner};
 use ferry_core::scripts::On;
+use ferry_core::scripts::rules::{self, Ran, Runner};
 use gpui::{App, EntityId, Global};
 use std::sync::Arc;
 
@@ -33,9 +33,11 @@ pub fn start(pc: Arc<Device>, cx: &mut App) {
     cx.set_global(Rules(runner));
     // Folder rules' folders are looked at now and then too: fsd may not be running, or not
     // built in, and tells of changes only while it is.
-    cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(LOOK_EVERY).await;
-        cx.update(|cx| folders(None, cx));
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LOOK_EVERY).await;
+            cx.update(|cx| folders(None, cx));
+        }
     })
     .detach();
     cx.spawn(async move |cx| {

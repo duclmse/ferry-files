@@ -23,40 +23,42 @@ impl Preview {
         self.tools.slide_run += 1;
         let run = self.tools.slide_run;
         self.tools.slide = Some(run);
-        cx.spawn(async move |this, cx| loop {
-            let secs = this
-                .update(cx, |_, cx| slide_secs(crate::settings::prefs_ref(cx)))
-                .unwrap_or(4);
-            cx.background_executor()
-                .timer(Duration::from_secs(secs as u64))
-                .await;
-            let go = this
-                .update(cx, |this, cx| {
-                    if this.tools.slide != Some(run) {
-                        return false;
-                    }
-                    if !this.full {
-                        this.tools.slide = None;
-                        cx.notify();
-                        return false;
-                    }
-                    let shuffle = crate::settings::prefs_ref(cx).slide_shuffle;
-                    match this.place {
-                        Some((i, n)) if this.context.is_none() => {
-                            let to = slide_next(i, n, shuffle, roll());
-                            if to == i + 1 {
-                                cx.emit(PreviewEvent::Step(1));
-                            } else {
-                                cx.emit(PreviewEvent::GoTo(to));
-                            }
+        cx.spawn(async move |this, cx| {
+            loop {
+                let secs = this
+                    .update(cx, |_, cx| slide_secs(crate::settings::prefs_ref(cx)))
+                    .unwrap_or(4);
+                cx.background_executor()
+                    .timer(Duration::from_secs(secs as u64))
+                    .await;
+                let go = this
+                    .update(cx, |this, cx| {
+                        if this.tools.slide != Some(run) {
+                            return false;
                         }
-                        _ => cx.emit(PreviewEvent::Step(1)),
-                    }
-                    true
-                })
-                .unwrap_or(false);
-            if !go {
-                break;
+                        if !this.full {
+                            this.tools.slide = None;
+                            cx.notify();
+                            return false;
+                        }
+                        let shuffle = crate::settings::prefs_ref(cx).slide_shuffle;
+                        match this.place {
+                            Some((i, n)) if this.context.is_none() => {
+                                let to = slide_next(i, n, shuffle, roll());
+                                if to == i + 1 {
+                                    cx.emit(PreviewEvent::Step(1));
+                                } else {
+                                    cx.emit(PreviewEvent::GoTo(to));
+                                }
+                            }
+                            _ => cx.emit(PreviewEvent::Step(1)),
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !go {
+                    break;
+                }
             }
         })
         .detach();
@@ -67,10 +69,10 @@ impl Preview {
     /// are freed. The one shown out of the strip's view brings it back around it.
     pub(in crate::preview) fn set_strip(&mut self, strip: (usize, Vec<Entry>)) {
         self.tools.strip = strip;
-        if let (Some(at), Some((i, _))) = (self.tools.strip_at, self.place) {
-            if i < at || i >= at + STRIP_SHOWN {
-                self.tools.strip_at = None;
-            }
+        if let (Some(at), Some((i, _))) = (self.tools.strip_at, self.place)
+            && (i < at || i >= at + STRIP_SHOWN)
+        {
+            self.tools.strip_at = None;
         }
         self.free_strip_thumbs();
     }
@@ -321,10 +323,10 @@ impl Preview {
         } else {
             turn(&still, self.turns)
         };
-        if let Some(still) = still {
-            if let Some((_, _, old)) = self.tools.frame.replace((i, self.turns, Arc::new(still))) {
-                self.doomed.push(old);
-            }
+        if let Some(still) = still
+            && let Some((_, _, old)) = self.tools.frame.replace((i, self.turns, Arc::new(still)))
+        {
+            self.doomed.push(old);
         }
         cx.notify();
     }

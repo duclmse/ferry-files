@@ -51,11 +51,11 @@ fn angle_group() {
 #[test]
 fn ext_function() {
     let e = parse_ok("ext:jpg;png;gif");
-    if let Expr::Predicate(p) = e {
-        if let PredicateKind::Function(Function::Ext(exts)) = p.kind {
-            assert_eq!(exts, vec!["jpg", "png", "gif"]);
-            return;
-        }
+    if let Expr::Predicate(p) = e
+        && let PredicateKind::Function(Function::Ext(exts)) = p.kind
+    {
+        assert_eq!(exts, vec!["jpg", "png", "gif"]);
+        return;
     }
     panic!("expected Ext function");
 }
@@ -73,10 +73,10 @@ fn type_macro_audio() {
 #[test]
 fn dm_today() {
     let e = parse_ok("dm:today");
-    if let Expr::Predicate(p) = e {
-        if let PredicateKind::Function(Function::DateModified(DateExpr::Constant(_))) = p.kind {
-            return;
-        }
+    if let Expr::Predicate(p) = e
+        && let PredicateKind::Function(Function::DateModified(DateExpr::Constant(_))) = p.kind
+    {
+        return;
     }
     panic!("expected DateModified(Constant)");
 }
@@ -84,10 +84,10 @@ fn dm_today() {
 #[test]
 fn size_large() {
     let e = parse_ok("size:large");
-    if let Expr::Predicate(p) = e {
-        if let PredicateKind::Function(Function::Size(_)) = p.kind {
-            return;
-        }
+    if let Expr::Predicate(p) = e
+        && let PredicateKind::Function(Function::Size(_)) = p.kind
+    {
+        return;
     }
     panic!("expected Size function");
 }
@@ -203,11 +203,11 @@ fn count_function() {
 fn size_gt_1mb() {
     use crate::query::ast::RangeExpr;
     let e = parse_ok("size:>1mb");
-    if let Expr::Predicate(p) = e {
-        if let PredicateKind::Function(Function::Size(RangeExpr::Gt(v))) = p.kind {
-            assert_eq!(v, 1_048_576);
-            return;
-        }
+    if let Expr::Predicate(p) = e
+        && let PredicateKind::Function(Function::Size(RangeExpr::Gt(v))) = p.kind
+    {
+        assert_eq!(v, 1_048_576);
+        return;
     }
     panic!("expected Size(Gt(1048576))");
 }

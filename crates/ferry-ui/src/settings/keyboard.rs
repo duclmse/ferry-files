@@ -39,15 +39,15 @@ struct KeyColResize;
 impl SettingsView {
     /// Gives the box that finds commands the keyboard, once it's drawn.
     pub(super) fn focus_key_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.keyboard.focus_query) {
-            if let Some((f, _)) = &self.keyboard.query {
-                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
-            }
+        if std::mem::take(&mut self.keyboard.focus_query)
+            && let Some((f, _)) = &self.keyboard.query
+        {
+            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
         }
-        if std::mem::take(&mut self.keyboard.focus_context) {
-            if let Some((_, f, _)) = &self.keyboard.context_edit {
-                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
-            }
+        if std::mem::take(&mut self.keyboard.focus_context)
+            && let Some((_, f, _)) = &self.keyboard.context_edit
+        {
+            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
         }
     }
 
@@ -89,12 +89,13 @@ impl SettingsView {
             return;
         };
         let own = keys::own_context(c);
-        if !ctx.is_empty() && ctx != own {
-            if let Err(e) = keys::check_context(&ctx) {
-                self.note = Some((format!("Ferry can't read that context: {e}"), true));
-                cx.notify();
-                return;
-            }
+        if !ctx.is_empty()
+            && ctx != own
+            && let Err(e) = keys::check_context(&ctx)
+        {
+            self.note = Some((format!("Ferry can't read that context: {e}"), true));
+            cx.notify();
+            return;
         }
         self.set(
             move |p| {

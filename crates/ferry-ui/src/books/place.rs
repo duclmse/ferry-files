@@ -4,7 +4,7 @@
 
 use super::{BookView, Mode};
 use ferry_core::books::place::{find, key, xhtml_words};
-use gpui::{px, App, Context, ListOffset, SharedString};
+use gpui::{App, Context, ListOffset, SharedString, px};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 

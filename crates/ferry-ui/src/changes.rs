@@ -7,7 +7,7 @@ use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
-use gpui::{div, prelude::*, px, Context, EventEmitter, Window};
+use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
 
 /// Changes asked for at a time.
 const MOST: u32 = 2_000;

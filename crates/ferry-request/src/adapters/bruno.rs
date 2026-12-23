@@ -1,6 +1,6 @@
 //! Bruno `.bru` file format import and export adapter.
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::path::Path;
 
 use super::bru_parser::{parse_kv, parse_sections};

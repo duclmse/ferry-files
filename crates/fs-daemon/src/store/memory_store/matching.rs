@@ -34,40 +34,41 @@ pub(super) fn dupe_number(e: &EntryRef<'_>, kind: DupeKind) -> i64 {
 }
 
 pub(super) fn meta_filter_matches<R: RecordView + ?Sized>(r: &R, f: &MetaFilters) -> bool {
-    if let Some(min) = f.min_size {
-        if r.size_bytes() < min {
-            return false;
-        }
+    if let Some(min) = f.min_size
+        && r.size_bytes() < min
+    {
+        return false;
     }
-    if let Some(max) = f.max_size {
-        if r.size_bytes() > max {
-            return false;
-        }
+    if let Some(max) = f.max_size
+        && r.size_bytes() > max
+    {
+        return false;
     }
-    if let Some(after) = f.after {
-        if r.mtime() < after {
-            return false;
-        }
+    if let Some(after) = f.after
+        && r.mtime() < after
+    {
+        return false;
     }
-    if let Some(before) = f.before {
-        if r.mtime() > before {
-            return false;
-        }
+    if let Some(before) = f.before
+        && r.mtime() > before
+    {
+        return false;
     }
-    if let Some(is_dir) = f.is_dir {
-        if r.is_dir() != is_dir {
-            return false;
-        }
+    if let Some(is_dir) = f.is_dir
+        && r.is_dir() != is_dir
+    {
+        return false;
     }
-    if let Some(exts) = &f.extensions {
-        if !exts.is_empty() && !r.extension().is_some_and(|e| exts.iter().any(|x| x == e)) {
-            return false;
-        }
+    if let Some(exts) = &f.extensions
+        && !exts.is_empty()
+        && !r.extension().is_some_and(|e| exts.iter().any(|x| x == e))
+    {
+        return false;
     }
-    if let Some(prefix) = &f.path_prefix {
-        if !r.path_is_under(prefix) {
-            return false;
-        }
+    if let Some(prefix) = &f.path_prefix
+        && !r.path_is_under(prefix)
+    {
+        return false;
     }
     true
 }

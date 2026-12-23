@@ -172,7 +172,7 @@ fn to_json(v: &Value, deep: usize) -> mlua::Result<Json> {
                             return Err(fail(format!(
                                 "ferry.state keeps tables with string or number keys, not {}.",
                                 other.type_name()
-                            )))
+                            )));
                         }
                     };
                     m.insert(k, to_json(&v, deep + 1)?);
@@ -184,7 +184,7 @@ fn to_json(v: &Value, deep: usize) -> mlua::Result<Json> {
             return Err(fail(format!(
                 "ferry.state keeps strings, numbers, booleans and tables, not a {}.",
                 other.type_name()
-            )))
+            )));
         }
     })
 }

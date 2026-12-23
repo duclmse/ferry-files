@@ -248,9 +248,11 @@ fn reading_from_a_reader_matches_reading_from_bytes() {
     assert_eq!(a.sheets.len(), b.sheets.len());
     assert_eq!(a.sheets[0].rows[0][0].text, b.sheets[0].rows[0][0].text);
     let old = vec![0xD0, 0xCF, 0x11, 0xE0, 0, 0];
-    assert!(read_doc_from(Cursor::new(old), 6)
-        .unwrap_err()
-        .contains("password"));
+    assert!(
+        read_doc_from(Cursor::new(old), 6)
+            .unwrap_err()
+            .contains("password")
+    );
 }
 
 #[test]

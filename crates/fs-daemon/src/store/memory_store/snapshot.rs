@@ -310,8 +310,8 @@ impl<R: Read> Chunks<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::memory_store::state::IndexState;
     use crate::store::FileRecord;
+    use crate::store::memory_store::state::IndexState;
 
     fn load(out: &[u8]) -> IndexState {
         let (s, wides) = read_packed(out, out.len() as u64).unwrap();

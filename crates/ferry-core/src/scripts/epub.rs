@@ -6,7 +6,7 @@
 //! leaves the book as it was. In a trial the edits are made in memory and saving only says so.
 
 use super::*;
-use crate::books::epub::{media_guess, Book, ChapterRef, Meta, Query};
+use crate::books::epub::{Book, ChapterRef, Meta, Query, media_guess};
 
 /// Biggest book opened: it's held in memory whole, unpacked.
 const BOOK_MAX: u64 = 512 * 1024 * 1024;

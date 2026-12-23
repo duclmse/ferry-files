@@ -174,7 +174,7 @@ impl Logins {
 
 #[cfg(unix)]
 mod imp {
-    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::ffi::{CString, c_char, c_int, c_void};
     use std::sync::OnceLock;
 
     use super::{Login, LoginError, Settings};
@@ -405,13 +405,13 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
-        CreateWellKnownSid, EqualSid, GetTokenInformation, LogonUserW, TokenGroups,
-        WinBuiltinAdministratorsSid, WinBuiltinGuestsSid, LOGON32_LOGON_NETWORK,
-        LOGON32_PROVIDER_DEFAULT, PSID, SECURITY_MAX_SID_SIZE, TOKEN_GROUPS, WELL_KNOWN_SID_TYPE,
+        CreateWellKnownSid, EqualSid, GetTokenInformation, LOGON32_LOGON_NETWORK,
+        LOGON32_PROVIDER_DEFAULT, LogonUserW, PSID, SECURITY_MAX_SID_SIZE, TOKEN_GROUPS,
+        TokenGroups, WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid, WinBuiltinGuestsSid,
     };
+    use windows::core::PCWSTR;
 
     use super::{Login, LoginError, Settings};
     use crate::api::privacy::win;
@@ -590,17 +590,21 @@ mod tests {
         let s = Settings::default();
         for i in 0..=REMEMBERED {
             let user = format!("u{i}");
-            assert!(logins
-                .run_check(&user, "pw", &s, |_, _, _| Ok(ann()))
-                .is_ok());
+            assert!(
+                logins
+                    .run_check(&user, "pw", &s, |_, _, _| Ok(ann()))
+                    .is_ok()
+            );
         }
         assert_eq!(
             logins.remembered.lock().map(|m| m.len()).ok(),
             Some(REMEMBERED)
         );
-        assert!(logins
-            .remembered(&format!("u{REMEMBERED}"), "pw", &s)
-            .is_some());
+        assert!(
+            logins
+                .remembered(&format!("u{REMEMBERED}"), "pw", &s)
+                .is_some()
+        );
     }
 
     // Asks the system's PAM, so it isn't run by default: `cargo test -p

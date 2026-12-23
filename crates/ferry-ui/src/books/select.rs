@@ -177,11 +177,11 @@ impl BookView {
             }
             return;
         }
-        if let (Some(sel), Some(at)) = (self.sel.as_mut(), at) {
-            if sel.focus != at {
-                sel.focus = at;
-                cx.notify();
-            }
+        if let (Some(sel), Some(at)) = (self.sel.as_mut(), at)
+            && sel.focus != at
+        {
+            sel.focus = at;
+            cx.notify();
         }
     }
 
@@ -230,10 +230,12 @@ mod tests {
         assert_eq!(selected(&text, s), "tle\nOne two\nTh");
         assert_eq!(s.range(1, 7), Some(0..7));
         assert_eq!(s.range(3, 5), Some(0..2));
-        assert!(Sel {
-            anchor: (1, 1),
-            focus: (1, 1)
-        }
-        .is_empty());
+        assert!(
+            Sel {
+                anchor: (1, 1),
+                focus: (1, 1)
+            }
+            .is_empty()
+        );
     }
 }

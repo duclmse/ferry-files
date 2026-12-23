@@ -837,12 +837,16 @@ mod tests {
         assert_eq!(l.total, 1);
         assert_eq!((l.items[0].name.as_str(), l.items[0].size), ("app.log", 11));
         assert_eq!(read(&path, f, "app.log", 11).unwrap(), b"hello world");
-        assert!(read(&path, f, "app.log", 10)
-            .unwrap_err()
-            .contains("Too big"));
-        assert!(read(&path, f, "other", 99)
-            .unwrap_err()
-            .contains("isn't in"));
+        assert!(
+            read(&path, f, "app.log", 10)
+                .unwrap_err()
+                .contains("Too big")
+        );
+        assert!(
+            read(&path, f, "other", 99)
+                .unwrap_err()
+                .contains("isn't in")
+        );
         assert_eq!(
             read_part(&path, f, "app.log", 4, 4, 99).unwrap(),
             (b"o wo".to_vec(), 11)
