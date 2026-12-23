@@ -8,7 +8,13 @@ fn main() {
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libcmt.lib");
     }
     // The crates fsd is built from, as scripts/ferry.sh's `fsd_stale` lists them.
-    build_version(&[".", "../fs-common", "../fs-protocol", "../../Cargo.lock"]);
+    build_version(&[
+        ".",
+        "../fs-common",
+        "../fs-protocol",
+        "../ferry-zip",
+        "../../Cargo.lock",
+    ]);
     #[cfg(feature = "http")]
     web_page();
     logic_wasm();

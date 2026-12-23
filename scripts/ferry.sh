@@ -280,7 +280,7 @@ fsd_stale() {
   [ -x "$built" ] || return 0
   # Built with other features (libs/fsd/features says which; none means unknown).
   [ "$(cat "$libs/fsd/features" 2>/dev/null)" = "$features" ] || return 0
-  [ -n "$(find "$root/crates/fs-daemon" "$root/crates/fs-common" "$root/crates/fs-protocol" \
+  [ -n "$(find "$root/crates/fs-daemon" "$root/crates/fs-common" "$root/crates/fs-protocol" "$root/crates/ferry-zip" \
     "$root/Cargo.lock" -newer "$built" -type f -print -quit)" ]
 }
 
@@ -1056,6 +1056,7 @@ web_fresh() {
   local older="$page" sources
   sources=("$root"/web/src "$root"/web/scripts "$root"/web/package.json "$root"/web/vite.config.js
     "$root"/crates/ferry-logic/src "$root"/crates/ferry-logic/Cargo.toml
+    "$root"/crates/ferry-zip/src "$root"/crates/ferry-zip/Cargo.toml
     "$root"/crates/ferry-wasm/src "$root"/crates/ferry-wasm/Cargo.toml)
   [ "$wasm" -ot "$older" ] && older="$wasm"
   if [ ! -f "$page" ] || [ ! -f "$wasm" ] ||

@@ -48,7 +48,6 @@ dependencies = [
  "cipher 0.5.2",
  "cpubits",
  "cpufeatures 0.3.1",
- "zeroize",
 ]
 
 [[package]]
@@ -824,7 +823,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
- "zeroize",
 ]
 
 [[package]]
@@ -2015,7 +2013,6 @@ dependencies = [
  "const-oid 0.10.3",
  "crypto-common 0.2.2",
  "ctutils",
- "zeroize",
 ]
 
 [[package]]
@@ -2467,6 +2464,7 @@ dependencies = [
  "ferry-ext-archive",
  "ferry-logic",
  "ferry-request",
+ "ferry-zip",
  "flate2",
  "fs-protocol",
  "futures-core",
@@ -2535,7 +2533,6 @@ dependencies = [
  "ureq",
  "webpki-roots",
  "windows",
- "zip",
 ]
 
 [[package]]
@@ -2589,12 +2586,12 @@ name = "ferry-ext-archive"
 version = "0.1.0"
 dependencies = [
  "bzip2",
+ "ferry-zip",
  "flate2",
  "sevenz-rust",
  "tar",
  "tempfile",
  "unrar",
- "zip",
 ]
 
 [[package]]
@@ -2602,12 +2599,11 @@ name = "ferry-logic"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "miniz_oxide 0.8.9",
+ "ferry-zip",
  "percent-encoding",
  "regex",
  "serde",
  "similar",
- "zip",
 ]
 
 [[package]]
@@ -2627,6 +2623,17 @@ version = "0.1.0"
 dependencies = [
  "ferry-logic",
  "serde_json",
+]
+
+[[package]]
+name = "ferry-zip"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "hmac 0.13.0",
+ "miniz_oxide 0.8.9",
+ "pbkdf2 0.13.0",
+ "sha1 0.11.0",
 ]
 
 [[package]]
@@ -2799,6 +2806,7 @@ dependencies = [
  "criterion",
  "dashmap",
  "encoding_rs",
+ "ferry-zip",
  "flate2",
  "fs-common",
  "fs-protocol",
@@ -2855,7 +2863,6 @@ dependencies = [
  "uuid",
  "windows",
  "windows-service",
- "zip",
  "zstd",
 ]
 
@@ -10025,22 +10032,16 @@ version = "9.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
 dependencies = [
- "aes 0.9.4",
  "constant_time_eq 0.6.2",
  "crc32fast",
- "flate2",
  "getrandom 0.4.3",
- "hmac 0.13.0",
  "indexmap",
  "libc",
  "memchr",
  "nix 0.32.0",
- "pbkdf2 0.13.0",
- "sha1 0.11.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
- "zopfli",
 ]
 
 [[package]]
@@ -10054,18 +10055,6 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zopfli"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
-dependencies = [
- "bumpalo",
- "crc32fast",
- "log",
- "simd-adler32",
-]
 
 [[package]]
 name = "zstd"

@@ -69,13 +69,13 @@ impl StringPool {
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn compression_method_to_u16(m: zip::CompressionMethod) -> u16 {
-    // Map known ZIP spec compression codes. zip doesn't expose a public
-    // From/Into<u16> impl, so we match on the enum variants available.
-    match m {
-        zip::CompressionMethod::Stored => 0,
-        zip::CompressionMethod::Deflated => 8,
-        _ => 0,
+/// How `e` is packed. Only what the archive routes can send as it is or inflated is indexed: a
+/// `.zidx` can't say an entry is encrypted, so its bytes would be served as they are.
+fn method_of(e: &ferry_zip::Entry) -> Result<u16, ferry_zip::Error> {
+    match e.method {
+        _ if e.encrypted() => Err(ferry_zip::Error::Encrypted),
+        m @ (0 | 8) => Ok(m),
+        m => Err(ferry_zip::Error::Method(m)),
     }
 }
 
@@ -230,9 +230,9 @@ impl ZidxBuilder {
         // ── Step 1: enumerate ZIP entries ──────────────────────────────────
         let file = std::fs::File::open(zip_path)?;
         let reader = std::io::BufReader::with_capacity(65536, file);
-        let mut archive = zip::ZipArchive::new(reader)?;
+        let archive = ferry_zip::Zip::open(reader)?;
 
-        let total = archive.len();
+        let total = archive.entries.len();
         if total > u32::MAX as usize {
             return Err(ZidxError::TooLarge(total));
         }
@@ -240,28 +240,18 @@ impl ZidxBuilder {
         // ── Step 2: build tree ─────────────────────────────────────────────
         let mut root = make_dir_node("/");
 
-        for i in 0..total {
-            let entry = archive.by_index(i)?;
+        for entry in &archive.entries {
             // Normalise path: replace backslashes used by some ZIP writers.
-            let raw_name = entry.name()?.replace('\\', "/");
-            let is_dir = entry.is_dir();
-            // zip 2.x exposes CompressionMethod as an opaque struct with no
-            // public From<..> impl; map known constants to their ZIP spec values.
-            let compression = compression_method_to_u16(entry.compression());
-            let compressed_size = entry.compressed_size();
-            let uncompressed_size = entry.size();
-            let local_header_offset = entry.header_start();
-            drop(entry);
-
+            let raw_name = entry.name.replace('\\', "/");
             let parts = split_path(&raw_name);
             insert(
                 &mut root,
                 &parts,
-                is_dir,
-                compression,
-                compressed_size,
-                uncompressed_size,
-                local_header_offset,
+                raw_name.ends_with('/'),
+                method_of(entry)?,
+                entry.packed,
+                entry.size,
+                entry.offset,
             );
         }
 
@@ -331,16 +321,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        let mut zw = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::FileOptions::<()>::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        for (name, data) in entries {
-            zw.start_file(*name, opts).unwrap();
-            zw.write_all(data).unwrap();
-        }
-        zw.finish().unwrap();
-        buf.into_inner()
+        ferry_zip::write(entries.iter().map(|(name, data)| (*name, *data, false))).unwrap()
     }
 
     fn build_and_open(
@@ -416,6 +397,19 @@ mod tests {
         let (_dir, zip_path, idx_path) = build_and_open(&[]);
         let count = ZidxBuilder::build(&zip_path, &idx_path).unwrap();
         assert_eq!(count, 1, "empty ZIP → root only");
+    }
+
+    #[test]
+    fn a_zip_with_locked_files_is_refused() {
+        let dir = TempDir::new().unwrap();
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferry-zip/tests/data");
+        for name in ["zipcrypto.zip", "aes256.zip"] {
+            let idx = dir.path().join("locked.zidx");
+            assert!(
+                ZidxBuilder::build(&data.join(name), &idx).is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

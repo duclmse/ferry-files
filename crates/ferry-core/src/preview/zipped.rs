@@ -205,41 +205,38 @@ mod tests {
     }
 
     /// A locked file asks for the password, says when the one given is wrong, and is read with
-    /// the right one.
+    /// the right one, whichever way it's locked.
     #[test]
     fn a_locked_zip_is_read_with_its_password() {
-        use std::io::Write;
         let dir = std::env::temp_dir().join(format!("ferry-locked-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let zip_path = dir.join("locked.zip");
-        {
-            let f = std::fs::File::create(&zip_path).unwrap();
-            let mut z = zip::ZipWriter::new(f);
-            let opts = zip::write::SimpleFileOptions::default()
-                .with_aes_encryption(zip::AesMode::Aes256, "sesame");
-            z.start_file("a.txt", opts).unwrap();
-            z.write_all(b"inside").unwrap();
-            z.finish().unwrap();
+        let made = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferry-zip/tests/data");
+        for name in ["zipcrypto.zip", "aes128.zip", "aes256.zip"] {
+            let zip_path = dir.join(name);
+            std::fs::copy(made.join(name), &zip_path).unwrap();
+            let dev = Device::new(Box::new(crate::local::Local));
+            let p = crate::platform::app_path(&zip_path);
+            let size = std::fs::metadata(&zip_path).unwrap().len();
+            let read = || read_inner(&dev, &p, size, "short.txt", 1 << 20);
+            let e = read().unwrap_err();
+            assert!(password::asks(&e) && !password::wrong(&e), "{name}: {e}");
+            password::remember(&dev, &p, "nope");
+            let e = read().unwrap_err();
+            assert!(password::wrong(&e), "{name}: {e}");
+            password::remember(&dev, &p, "sesame");
+            let got = read();
+            let out = extracted(&dev, &p, size, "docs/words.txt", &dir.join("out"));
+            password::forget(&dev, &p);
+            assert_eq!(got.unwrap(), b"inside", "{name}");
+            let words = std::fs::read_to_string(out.unwrap()).unwrap();
+            assert_eq!(words.lines().count(), 400, "{name}");
+            assert!(words.starts_with("line 0 of the words\n"), "{name}");
         }
-        let dev = Device::new(Box::new(crate::local::Local));
-        let p = crate::platform::app_path(&zip_path);
-        let size = std::fs::metadata(&zip_path).unwrap().len();
-        let read = || read_inner(&dev, &p, size, "a.txt", 1 << 20);
-        let e = read().unwrap_err();
-        assert!(password::asks(&e) && !password::wrong(&e), "{e}");
-        password::remember(&dev, &p, "nope");
-        let e = read().unwrap_err();
-        assert!(password::wrong(&e), "{e}");
-        password::remember(&dev, &p, "sesame");
-        let got = read();
-        password::forget(&dev, &p);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(got.unwrap(), b"inside");
     }
 
     #[test]
     fn stored_and_compressed_files_are_copied_out_whole() {
-        use std::io::Write;
         let dir = std::env::temp_dir().join(format!("ferry-zipped-{}", std::process::id()));
         let out = dir.join("out");
         std::fs::create_dir_all(&dir).unwrap();
@@ -248,19 +245,8 @@ mod tests {
             .map(|i| (i * 31 % 253) as u8)
             .collect();
         let zip_path = dir.join("a.zip");
-        {
-            let f = std::fs::File::create(&zip_path).unwrap();
-            let mut z = zip::ZipWriter::new(f);
-            let stored = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            let deflated = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            z.start_file("s/big.bin", stored).unwrap();
-            z.write_all(&big).unwrap();
-            z.start_file("d/big.bin", deflated).unwrap();
-            z.write_all(&big).unwrap();
-            z.finish().unwrap();
-        }
+        let zip = ferry_zip::write([("s/big.bin", &big[..], false), ("d/big.bin", &big, true)]);
+        std::fs::write(&zip_path, zip.unwrap()).unwrap();
         let dev = Device::new(Box::new(crate::local::Local));
         let p = crate::platform::app_path(&zip_path);
         let size = std::fs::metadata(&zip_path).unwrap().len();

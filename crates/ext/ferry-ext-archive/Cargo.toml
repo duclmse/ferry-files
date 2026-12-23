@@ -13,7 +13,7 @@ sevenz-rust = { version = "0.6", features = ["aes256"] }
 tar         = "0.4"
 flate2      = "1"
 bzip2       = "0.6"
-zip         = { version = "9", default-features = false, features = ["deflate"] }
+ferry-zip   = { path = "../../ferry-zip" }
 
 [dev-dependencies]
 tempfile = "3"

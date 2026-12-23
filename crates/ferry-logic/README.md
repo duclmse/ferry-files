@@ -22,11 +22,7 @@ names, read searches, rename and show documents the same way:
 | `diff`      | Two texts compared line by line, patch files, and both side by side                                               |
 | `office`    | Word documents (.docx), spreadsheets (.xlsx, .xlsm) and delimited text (CSV, TSV), read for the preview           |
 | `tar`       | A tar's entries, a step at a time: each step says which bytes it needs next, so file data is skipped              |
-| `zip`       | Zip files read a part at a time and written whole; entries are stored or deflated, and encrypted ones are refused |
-
-`zip::Pieces` is a file of which only the parts fetched so far are known. A read
-past them fails and notes the ranges it lacked, for the page to fetch over HTTP
-and try again.
+| `zip`       | [ferry-zip](../ferry-zip/README.md), without its `aes` feature                                                    |
 
 ## Features
 
@@ -55,5 +51,3 @@ Both ways must build without warnings.
 cargo test -p ferry-logic
 cargo check -p ferry-logic --target wasm32-unknown-unknown   # needs that Rust target
 ```
-
-The `zip` crate is a dev-dependency only: the tests read what it writes.

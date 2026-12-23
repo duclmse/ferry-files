@@ -284,7 +284,7 @@ function Build-Fsd([string]$features, [bool]$rebuild = $false) {
     }
     if (-not $stale) {
         $at = (Get-Item $built).LastWriteTimeUtc
-        $sources = @('crates\fs-daemon', 'crates\fs-common', 'crates\fs-protocol') |
+        $sources = @('crates\fs-daemon', 'crates\fs-common', 'crates\fs-protocol', 'crates\ferry-zip') |
             ForEach-Object { Get-ChildItem -Recurse -File (Join-Path $root $_) }
         $sources += Get-Item (Join-Path $root 'Cargo.lock')
         $stale = [bool]($sources | Where-Object { $_.LastWriteTimeUtc -gt $at } | Select-Object -First 1)
@@ -795,7 +795,8 @@ function Update-Web {
     $page = Join-Path $root "crates\fs-daemon\web\index.html"
     $wasm = Join-Path $root "crates\fs-daemon\web\logic.wasm"
     $sources = @("web\src", "web\scripts", "web\package.json", "web\vite.config.js", "crates\ferry-logic\src",
-        "crates\ferry-logic\Cargo.toml", "crates\ferry-wasm\src", "crates\ferry-wasm\Cargo.toml"
+        "crates\ferry-logic\Cargo.toml", "crates\ferry-zip\src", "crates\ferry-zip\Cargo.toml",
+        "crates\ferry-wasm\src", "crates\ferry-wasm\Cargo.toml"
         ) | ForEach-Object { Join-Path $root $_ }
     $stale = -not ((Test-Path $page) -and (Test-Path $wasm))
     if (-not $stale) {

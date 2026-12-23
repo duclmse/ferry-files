@@ -26,7 +26,7 @@ pub enum ZidxError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
     #[error("ZIP error: {0}")]
-    Zip(#[from] zip::result::ZipError),
+    Zip(#[from] ferry_zip::Error),
     #[error("Archive too large: {0} entries exceeds u32::MAX")]
     TooLarge(usize),
     #[error("Invalid .zidx file: {0}")]

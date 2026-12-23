@@ -44,7 +44,6 @@
 //!   - Set `content_threads = 0` to skip content indexing during the first pass.
 //!   - Use `--release` build; debug builds are 5–10× slower for tree operations.
 
-use std::io::Write as _;
 use std::path::PathBuf;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
@@ -58,17 +57,10 @@ use fs_daemon::zidx::{ZidxBuilder, ZidxIndex};
 
 /// Build an in-memory ZIP with `n` stored entries ("file_0.txt" … "file_n.txt").
 fn make_zip_bytes(n: usize) -> Vec<u8> {
-    let mut buf = std::io::Cursor::new(Vec::new());
-    let mut zw = zip::ZipWriter::new(&mut buf);
-    let opts =
-        zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
-    for i in 0..n {
-        zw.start_file(format!("dir_{}/file_{i}.txt", i / 100), opts)
-            .unwrap();
-        zw.write_all(b"x").unwrap();
-    }
-    zw.finish().unwrap();
-    buf.into_inner()
+    let names: Vec<String> = (0..n)
+        .map(|i| format!("dir_{}/file_{i}.txt", i / 100))
+        .collect();
+    ferry_zip::write(names.iter().map(|name| (name.as_str(), &b"x"[..], false))).unwrap()
 }
 
 /// Write `n`-entry ZIP to a temp file; return (TempDir, zip_path, zidx_path).

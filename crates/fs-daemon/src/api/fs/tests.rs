@@ -1569,20 +1569,14 @@ async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
 
 /// A zip with a folder, a stored file and a deflated file.
 fn sample_zip() -> (tempfile::NamedTempFile, Vec<u8>) {
-    use std::io::Write;
     let big: Vec<u8> = (0..300_000u32).map(|i| (i % 97) as u8).collect();
     let tmp = tempfile::NamedTempFile::new().unwrap();
-    let mut w = zip::ZipWriter::new(std::fs::File::create(tmp.path()).unwrap());
-    let stored =
-        zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
-    let deflated = zip::write::FileOptions::<()>::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    w.add_directory("docs/", stored).unwrap();
-    w.start_file("docs/a.txt", stored).unwrap();
-    w.write_all(b"hello").unwrap();
-    w.start_file("big.bin", deflated).unwrap();
-    w.write_all(&big).unwrap();
-    w.finish().unwrap();
+    let zip = ferry_zip::write([
+        ("docs/", &b""[..], false),
+        ("docs/a.txt", b"hello", false),
+        ("big.bin", &big, true),
+    ]);
+    std::fs::write(tmp.path(), zip.unwrap()).unwrap();
     (tmp, big)
 }
 

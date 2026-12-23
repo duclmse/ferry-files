@@ -1,0 +1,18 @@
+[package]
+name = "ferry-zip"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Zip files for Ferry and fsd: read an entry at a time, with a password too, and written as they come"
+
+[features]
+# Entries locked with WinZip's AES. Without it, only the older ZipCrypto is read.
+aes = ["dep:aes", "dep:hmac", "dep:pbkdf2", "dep:sha1"]
+
+[dependencies]
+# Deflate, and nothing else of a zip.
+miniz_oxide = "0.8"
+aes = { version = "0.9", optional = true }
+hmac = { version = "0.13", optional = true }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"], optional = true }
+sha1 = { version = "0.11", default-features = false, optional = true }

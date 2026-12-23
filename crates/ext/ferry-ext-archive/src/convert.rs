@@ -6,8 +6,7 @@ use std::io::{Read, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use zip::CompressionMethod;
-use zip::write::SimpleFileOptions;
+use ferry_zip::How;
 
 use crate::{Format, IN_MEMORY, ReadSeek, length, open};
 use crate::{
@@ -40,15 +39,6 @@ pub fn zip_name(name: &str) -> String {
     }
     let stem = if stem.is_empty() { "archive" } else { stem };
     format!("{stem}.{}", if comic { "cbz" } else { "zip" })
-}
-
-fn opts(stored: bool) -> SimpleFileOptions {
-    let o = SimpleFileOptions::default().large_file(true);
-    if stored {
-        o.compression_method(CompressionMethod::Stored)
-    } else {
-        o.compression_method(CompressionMethod::Deflated)
-    }
 }
 
 const STOPPED: &str = "Stopped.";
@@ -105,7 +95,8 @@ fn made(dst: &Path, fill: impl FnOnce(&mut Zip) -> Result<u64, String>) -> Resul
     let got = (|| {
         let out =
             File::create(dst).map_err(|e| format!("Couldn't make {}: {e}", file_name(dst)))?;
-        let mut zip = zip::ZipWriter::new(std::io::BufWriter::with_capacity(256 * 1024, out));
+        let mut zip = Zip::new(std::io::BufWriter::with_capacity(256 * 1024, out))
+            .map_err(|e| e.to_string())?;
         let n = fill(&mut zip)?;
         let mut w = zip.finish().map_err(|e| e.to_string())?;
         w.flush().map_err(|e| e.to_string())?;
@@ -123,13 +114,19 @@ fn made(dst: &Path, fill: impl FnOnce(&mut Zip) -> Result<u64, String>) -> Resul
     })
 }
 
-type Zip = zip::ZipWriter<std::io::BufWriter<File>>;
+type Zip = ferry_zip::Writer<std::io::BufWriter<File>>;
 
 fn start(zip: &mut Zip, name: &str, dir: bool, stored: bool) -> Result<(), String> {
     if dir {
-        zip.add_directory(name, opts(true))
+        zip.folder(name, None)
     } else {
-        zip.start_file(name, opts(stored))
+        let how = How {
+            deflate: !stored,
+            modified: None,
+            // Its size isn't always known before it's unpacked.
+            big: true,
+        };
+        zip.start(name, how)
     }
     .map_err(|e| format!("{name}: {e}"))
 }

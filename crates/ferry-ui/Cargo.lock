@@ -1942,7 +1942,6 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
- "zeroize",
 ]
 
 [[package]]
@@ -2354,6 +2353,7 @@ dependencies = [
  "ferry-ext-archive",
  "ferry-logic",
  "ferry-request",
+ "ferry-zip",
  "flate2",
  "fs-protocol",
  "futures-core",
@@ -2418,7 +2418,6 @@ dependencies = [
  "ureq",
  "webpki-roots",
  "windows 0.62.2",
- "zip",
 ]
 
 [[package]]
@@ -2438,11 +2437,11 @@ name = "ferry-ext-archive"
 version = "0.1.0"
 dependencies = [
  "bzip2",
+ "ferry-zip",
  "flate2",
  "sevenz-rust",
  "tar",
  "unrar",
- "zip",
 ]
 
 [[package]]
@@ -2450,7 +2449,7 @@ name = "ferry-logic"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "miniz_oxide 0.8.9",
+ "ferry-zip",
  "percent-encoding",
  "regex",
  "serde",
@@ -2476,6 +2475,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "ferry-core",
+ "ferry-zip",
  "fs-protocol",
  "futures",
  "gpui",
@@ -2498,8 +2498,18 @@ dependencies = [
  "winresource",
  "wuff",
  "x11rb",
- "zip",
  "zstd",
+]
+
+[[package]]
+name = "ferry-zip"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "hmac",
+ "miniz_oxide 0.8.9",
+ "pbkdf2",
+ "sha1",
 ]
 
 [[package]]
@@ -10511,22 +10521,16 @@ version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
- "aes 0.9.4",
  "constant_time_eq",
  "crc32fast",
- "flate2",
  "getrandom 0.4.3",
- "hmac",
  "indexmap",
  "libc",
  "memchr",
  "nix 0.31.4",
- "pbkdf2",
- "sha1",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
- "zopfli",
 ]
 
 [[package]]
@@ -10549,18 +10553,6 @@ checksum = "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zopfli"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
-dependencies = [
- "bumpalo",
- "crc32fast",
- "log",
- "simd-adler32",
 ]
 
 [[package]]

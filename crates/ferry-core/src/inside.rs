@@ -429,20 +429,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let zip_path = dir.join("pack.zip");
-        {
-            use std::io::Write;
-            let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
-            let stored = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            let deflated = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            z.start_file("top.txt", stored).unwrap();
-            z.write_all(b"hello, top").unwrap();
+        let zip = ferry_zip::write([
+            ("top.txt", &b"hello, top"[..], false),
             // A folder named only by its file.
-            z.start_file("docs/deep/note.md", deflated).unwrap();
-            z.write_all(&b"compressed ".repeat(1000)).unwrap();
-            z.finish().unwrap();
-        }
+            ("docs/deep/note.md", &b"compressed ".repeat(1000), true),
+        ]);
+        std::fs::write(&zip_path, zip.unwrap()).unwrap();
         let mac = Device::new(Box::new(crate::local::Local));
         let zip = crate::platform::app_path(&zip_path);
         let top = folder_of(&zip);

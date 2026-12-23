@@ -237,22 +237,12 @@ impl ZidxIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
     use tempfile::TempDir;
 
     use crate::zidx::ZidxBuilder;
 
     fn make_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        let mut zw = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::FileOptions::<()>::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        for (name, data) in entries {
-            zw.start_file(*name, opts).unwrap();
-            zw.write_all(data).unwrap();
-        }
-        zw.finish().unwrap();
-        buf.into_inner()
+        ferry_zip::write(entries.iter().map(|(name, data)| (*name, *data, false))).unwrap()
     }
 
     fn fixture() -> (TempDir, std::path::PathBuf, ZidxIndex) {

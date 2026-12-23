@@ -3,7 +3,6 @@
 
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
-use std::io::Write;
 
 /// A book of two chapters: a short one, then a long one whose only match is near its end.
 fn book() -> Vec<u8> {
@@ -38,16 +37,11 @@ fn book() -> Vec<u8> {
         ),
         ("OEBPS/c2.xhtml", c2),
     ];
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let stored =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    w.start_file("mimetype", stored).unwrap();
-    w.write_all(b"application/epub+zip").unwrap();
-    for (name, text) in files {
-        w.start_file(name, stored).unwrap();
-        w.write_all(text.as_bytes()).unwrap();
-    }
-    w.finish().unwrap().into_inner()
+    let mimetype = ("mimetype", &b"application/epub+zip"[..], false);
+    let files = files
+        .iter()
+        .map(|(name, text)| (*name, text.as_bytes(), false));
+    ferry_zip::write([mimetype].into_iter().chain(files)).unwrap()
 }
 
 struct Host(gpui::Entity<BookView>);

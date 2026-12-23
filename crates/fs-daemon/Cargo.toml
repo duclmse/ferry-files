@@ -102,7 +102,7 @@ blake3      = { workspace = true }
 base64 = { version = "0.23", optional = true }
 
 # Archive inner-file indexing
-zip      = { version = "9", default-features = false, features = ["deflate"] }
+ferry-zip = { path = "../ferry-zip", features = ["aes"] }
 tempfile = "3"
 
 # Binary serialization (store snapshots)

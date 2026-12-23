@@ -858,13 +858,9 @@ mod tests {
         let zip = dir.join(zip_name("app.log.gz"));
         let stop = std::sync::atomic::AtomicBool::new(false);
         assert_eq!(to_zip(&path, f, &zip, &stop).unwrap(), 1);
-        let mut z = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
-        let mut got = String::new();
-        z.by_name("app.log")
-            .unwrap()
-            .read_to_string(&mut got)
-            .unwrap();
-        assert_eq!(got, "hello world");
+        let mut z = ferry_zip::Zip::open(File::open(&zip).unwrap()).unwrap();
+        let got = z.read_name("app.log", 100).unwrap().unwrap();
+        assert_eq!(got, b"hello world");
 
         // Cut short, or not gzip at all: said, and nothing half-unpacked left.
         let whole = gz(&vec![7; 100_000]);

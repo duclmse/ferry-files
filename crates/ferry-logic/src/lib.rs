@@ -12,8 +12,7 @@
 //! - `office`: Word documents, spreadsheets and CSV files read for the preview.
 //! - `similar`: pictures' perceptual hashes, and the groups of those alike.
 //! - `tar`: a tar archive's entries, read from its stream a step at a time.
-//! - `zip`: zip files read a part at a time (from bytes, a reader or parts fetched over HTTP) and
-//!   written.
+//! - `zip`: the ferry-zip crate, which reads zip files a part at a time and writes them.
 //!
 //! Zip files and what reads them (EPUB books, Office documents) are behind the `zip` feature, on
 //! unless turned off.
@@ -30,4 +29,4 @@ pub mod rename;
 pub mod similar;
 pub mod tar;
 #[cfg(feature = "zip")]
-pub mod zip;
+pub use ferry_zip as zip;

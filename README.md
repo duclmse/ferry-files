@@ -7,9 +7,9 @@ and finds any file on the computer as you type.
 
 ## Browse
 
-- **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W, ⇧⌘T reopens a closed
-  one; drag them between panes), as a list, thumbnails or columns. The list can
-  show a folder tree and group by name, kind, date or size. Pane sizes are
+- **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W, ⇧⌘T reopens a closed one;
+  drag them between panes), as a list, thumbnails or columns. The list can show
+  a folder tree and group by name, kind, date or size. Pane sizes are
   remembered.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), type a name's first letters to pick it, sort, show hidden files (⌘.).
@@ -19,16 +19,16 @@ and finds any file on the computer as you type.
 - **Phones**: Android over adb (USB or Wi-Fi) or MTP, iPhones and iPads over
   USB. They connect when plugged in.
 - **Servers**: SFTP, SMB, NFS, WebDAV, FTP and FTPS, S3 (AWS, R2, B2, MinIO),
-  Everything (voidtools) over HTTP, and fsd on another computer. Passwords,
-  keys and tokens stay in the system keychain, or, for the connections you choose,
-  in a file of Ferry's, encrypted so it only opens on this computer.
+  Everything (voidtools) over HTTP, and fsd on another computer. Passwords, keys
+  and tokens stay in the system keychain, or, for the connections you choose, in
+  a file of Ferry's, encrypted so it only opens on this computer.
 - **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar and gzip, read
   without unpacking. A locked one asks for its password, kept until Ferry quits.
-  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar,
-  tar.gz or tar.bz2 of a folder or of everything picked.
-- **Preview** beside the files: pictures (zoom, turn, flip, full screen),
-  video and audio streamed from any device (subtitles, pop-out window), text and
-  code in colour, hex, PDFs (search, selectable text, links), fonts and EPUBs.
+  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar, tar.gz
+  or tar.bz2 of a folder or of everything picked.
+- **Preview** beside the files: pictures (zoom, turn, flip, full screen), video
+  and audio streamed from any device (subtitles, pop-out window), text and code
+  in colour, hex, PDFs (search, selectable text, links), fonts and EPUBs.
 
 ## Transfer
 
@@ -37,13 +37,13 @@ and finds any file on the computer as you type.
   server. Copies merge folders, never replace a file, show progress and can be
   cancelled. A file over 4 GB isn't copied to a FAT32 disk.
 - **Drag out** the computer's own files to another app (a browser's upload, File
-  Explorer, Finder) on Windows, macOS and Wayland: they're offered to copy, never
-  to move. A phone's or server's files stay in the window.
+  Explorer, Finder) on Windows, macOS and Wayland: they're offered to copy,
+  never to move. A phone's or server's files stay in the window.
 - **Moves are careful**: a move to another disk reads each copy back before
   deleting the original; a move to another device backs the original up first.
 - **Sync** a folder to the other pane: copy what's missing, update what differs,
-  or mirror, from the bars under the two panes' paths, which say what will happen
-  first. Pairs can be saved.
+  or mirror, from the bars under the two panes' paths, which say what will
+  happen first. Pairs can be saved.
 - **Duplicates**: files with the same contents across folders, on any devices,
   in groups to pick the extra copies from.
 - **Rename many** (F2 with several picked): find and replace, regular
@@ -68,22 +68,29 @@ large files 1.16 s (`cp -R`: 1.75 s).
   (.efu) are searched too, and results can be saved as one.
 - **Search servers**: on an Everything or fsd server, the filter box searches
   the server's index under the folder or across all its drives.
-- **Command palette** (⇧⌘P): places, what's saved and files to find; `>` for commands, `@` for places, `#` for workspaces, database connections and sync pairs, `:` for files only with fsd, `/` or `~` for a folder by its path, `!` to run a script on what's selected, and `?` for the words that find files (`ext:`, `size:`…). With nothing typed it lists these; Tab and ⇧Tab move through the choices.
+- **Command palette** (⇧⌘P): places, what's saved and files to find; `>` for
+  commands, `@` for places, `#` for workspaces, database connections and sync
+  pairs, `:` for files only with fsd, `/` or `~` for a folder by its path, `!`
+  to run a script on what's selected, and `?` for the words that find files
+  (`ext:`, `size:`…). With nothing typed it lists these; Tab and ⇧Tab move
+  through the choices.
 
 ## More
 
 - **Editor**: text files on any device in tabs, with a folder tree, find and
   replace, and a timeline of earlier saves.
 - **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
-  PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and, when allowed, change data
-  ([docs/databases.md](docs/databases.md)).
-- **Requests**: in a `.http`, `.bru`, `.har` or `.curl` file, or a Postman, OpenCollection or
-  OpenAPI file, ⌘↵ sends the requests selected and shows their answers under the text; the
-  Developer view lists the request files ([docs/requests.md](docs/requests.md)).
+  PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,
+  when allowed, change data ([docs/databases.md](docs/databases.md)).
+- **Requests**: in a `.http`, `.bru`, `.har` or `.curl` file, or a Postman,
+  OpenCollection or OpenAPI file, ⌘↵ sends the requests selected and shows their
+  answers under the text; the Developer view lists the request files
+  ([docs/requests.md](docs/requests.md)).
 - **Terminal** on this computer, an adb phone or an SFTP server.
-- **Books**: read, check and edit EPUBs; the editor changes only what
-  you edit and keeps every other byte.
-- **Scripts**: Lua 5.4 on the files picked, books (EPUB), databases and searches included, writing only through the app
+- **Books**: read, check and edit EPUBs; the editor changes only what you edit
+  and keeps every other byte.
+- **Scripts**: Lua 5.4 on the files picked, books (EPUB), databases and searches
+  included, writing only through the app
   ([docs/scripting.md](docs/scripting.md); every function in
   [docs/scripting-api.md](docs/scripting-api.md)).
 
@@ -119,8 +126,7 @@ Windows and Linux, but macOS has seen the most use.
 ## Build and run
 
 Needs Rust, plus Xcode's command-line tools with the Metal toolchain on macOS
-([docs/gpui.md](docs/gpui.md)), or Vulkan and its development packages on
-Linux.
+([docs/gpui.md](docs/gpui.md)), or Vulkan and its development packages on Linux.
 
 ```sh
 scripts/ferry.sh run [--release] [--web]     # run it, with an fsd (and fsd's web page)
@@ -133,13 +139,13 @@ cd crates/ferry-ui && cargo test              # the app's tests
 ```
 
 The bundle goes in `crates/ferry-ui/target/<profile>/bundle/` (`Ferry.app` on
-macOS, a `Ferry` folder elsewhere). The build script fetches into `libs/` what
-a plain `cargo run` goes without:
+macOS, a `Ferry` folder elsewhere). The build script fetches into `libs/` what a
+plain `cargo run` goes without:
 
 - **fsd**, built from `crates/fs-daemon` and carried as `ferry-fsd`. Without it
   there's no search of the computer.
-- **PDFium** (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Without it there's
-  no PDF preview.
+- **PDFium** (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Without it
+  there's no PDF preview.
 - **ffmpeg**, an LGPL build. Without it, or one on the PATH, MKV, AVI, WMV and
   the like don't play.
 - **libmtp and libusb** from Homebrew, in the macOS bundle.
@@ -149,18 +155,20 @@ More commands, and the rules for changing the code, are in
 
 ## Layout
 
-| Crate | What it is |
-| --- | --- |
-| [`ferry-ui`](crates/ferry-ui/README.md) | The app's window (GPUI) |
-| [`ferry-core`](crates/ferry-core/README.md) | Everything else: devices, transfers, previews, search, databases |
-| [`ferry-logic`](crates/ferry-logic/README.md), `ferry-wasm` | Logic that needs nothing of the computer, and its WebAssembly for fsd's web page ([web/NOTES.md](web/NOTES.md)) |
-| [`ferry-request`](crates/ferry-request/README.md) | Request files (`.http`, Postman, Bruno, curl and the like), read and written |
-| [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md) | RAR, 7z and tar reading |
-| [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md) | Database driver protocol and drivers |
-| [`fs-daemon`](crates/fs-daemon/README.md) | fsd, the search daemon |
-| [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/ext/fs-ext-sftpd/README.md) | fsd's client, wire format, shared code and SFTP extension |
+| Crate                                                                                                                                                                                                                                      | What it is                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| [`ferry-ui`](crates/ferry-ui/README.md)                                                                                                                                                                                                    | The app's window (GPUI)                                                                                         |
+| [`ferry-core`](crates/ferry-core/README.md)                                                                                                                                                                                                | Everything else: devices, transfers, previews, search, databases                                                |
+| [`ferry-logic`](crates/ferry-logic/README.md), `ferry-wasm`                                                                                                                                                                                | Logic that needs nothing of the computer, and its WebAssembly for fsd's web page ([web/NOTES.md](web/NOTES.md)) |
+| [`ferry-zip`](crates/ferry-zip/README.md)                                                                                                                                                                                                  | Zip files, read and written by Ferry and fsd                                                                    |
+| [`ferry-request`](crates/ferry-request/README.md)                                                                                                                                                                                          | Request files (`.http`, Postman, Bruno, curl and the like), read and written                                    |
+| [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md)                                                                                                                                                                              | RAR, 7z and tar reading                                                                                         |
+| [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md) | Database driver protocol and drivers                                                                            |
+| [`fs-daemon`](crates/fs-daemon/README.md)                                                                                                                                                                                                  | fsd, the search daemon                                                                                          |
+| [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/ext/fs-ext-sftpd/README.md)                                                         | fsd's client, wire format, shared code and SFTP extension                                                       |
 
-[crates/README.md](crates/README.md) has the full list.
+[crates/README.md](crates/README.md) has the full list, and a diagram of which
+crate uses which.
 
 ## Licence
 

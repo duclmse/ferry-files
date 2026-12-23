@@ -121,40 +121,26 @@ mod tests {
     use std::io::Write as _;
     use tempfile::NamedTempFile;
 
-    fn make_zip(entries: &[(&str, &[u8], zip::CompressionMethod)]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        let mut zw = zip::ZipWriter::new(&mut buf);
-        for (name, data, method) in entries {
-            let opts = zip::write::FileOptions::<()>::default().compression_method(*method);
-            zw.start_file(*name, opts).unwrap();
-            zw.write_all(data).unwrap();
-        }
-        zw.finish().unwrap();
-        buf.into_inner()
+    /// Each entry's name, data and whether it's deflated.
+    fn make_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        ferry_zip::write(entries.iter().copied()).unwrap()
     }
 
     /// Write zip bytes to a temp file, return the file and its EntryMeta for the first entry.
-    fn zip_to_file_and_meta(
-        entries: &[(&str, &[u8], zip::CompressionMethod)],
-    ) -> (NamedTempFile, EntryMeta) {
+    fn zip_to_file_and_meta(entries: &[(&str, &[u8], bool)]) -> (NamedTempFile, EntryMeta) {
         let zip_bytes = make_zip(entries);
         let mut f = NamedTempFile::new().unwrap();
         f.write_all(&zip_bytes).unwrap();
         f.flush().unwrap();
 
-        let cursor = std::io::Cursor::new(zip_bytes);
-        let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let entry = archive.by_index(0).unwrap();
+        let zip = ferry_zip::Zip::open(std::io::Cursor::new(zip_bytes)).unwrap();
+        let entry = &zip.entries[0];
 
         let meta = EntryMeta {
-            compression: match entry.compression() {
-                zip::CompressionMethod::Stored => 0,
-                zip::CompressionMethod::Deflated => 8,
-                _ => 0,
-            },
-            compressed_size: entry.compressed_size(),
-            uncompressed_size: entry.size(),
-            local_header_offset: entry.header_start(),
+            compression: entry.method,
+            compressed_size: entry.packed,
+            uncompressed_size: entry.size,
+            local_header_offset: entry.offset,
         };
         (f, meta)
     }
@@ -171,8 +157,7 @@ mod tests {
     #[tokio::test]
     async fn stored_entry_roundtrip() {
         let content = b"hello from stored entry";
-        let (f, meta) =
-            zip_to_file_and_meta(&[("file.txt", content, zip::CompressionMethod::Stored)]);
+        let (f, meta) = zip_to_file_and_meta(&[("file.txt", content, false)]);
         let source =
             Arc::new(super::super::source::LocalFileSource::new(f.path().to_path_buf()).unwrap());
         let extractor = ZipStreamExtractor { source };
@@ -184,8 +169,7 @@ mod tests {
     #[tokio::test]
     async fn deflated_entry_roundtrip() {
         let content = b"compress me please ".repeat(50);
-        let (f, meta) =
-            zip_to_file_and_meta(&[("data.bin", &content, zip::CompressionMethod::Deflated)]);
+        let (f, meta) = zip_to_file_and_meta(&[("data.bin", &content, true)]);
         let source =
             Arc::new(super::super::source::LocalFileSource::new(f.path().to_path_buf()).unwrap());
         let extractor = ZipStreamExtractor { source };
@@ -197,8 +181,7 @@ mod tests {
     #[tokio::test]
     async fn total_size_matches_uncompressed_size() {
         let content = b"size check ".repeat(100);
-        let (f, meta) =
-            zip_to_file_and_meta(&[("check.bin", &content, zip::CompressionMethod::Deflated)]);
+        let (f, meta) = zip_to_file_and_meta(&[("check.bin", &content, true)]);
         let source =
             Arc::new(super::super::source::LocalFileSource::new(f.path().to_path_buf()).unwrap());
         let extractor = ZipStreamExtractor { source };
@@ -212,7 +195,7 @@ mod tests {
         use super::super::source::MmapSource;
 
         let content = b"data";
-        let zip_bytes = make_zip(&[("f.txt", content, zip::CompressionMethod::Stored)]);
+        let zip_bytes = make_zip(&[("f.txt", content, false)]);
         let mut corrupt = zip_bytes.clone();
         corrupt[0] = 0xFF;
 
@@ -243,8 +226,7 @@ mod tests {
         // Verify the extractor only reads ahead by the channel capacity (4 chunks).
         // Use a stored entry large enough to fill >4 chunks at 64 KB each: 5 × 64 KB.
         let content = vec![0xABu8; 5 * 64 * 1024];
-        let (f, meta) =
-            zip_to_file_and_meta(&[("big.bin", &content, zip::CompressionMethod::Stored)]);
+        let (f, meta) = zip_to_file_and_meta(&[("big.bin", &content, false)]);
         let source =
             Arc::new(super::super::source::LocalFileSource::new(f.path().to_path_buf()).unwrap());
         let extractor = ZipStreamExtractor { source };
@@ -258,8 +240,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let content = vec![0xCDu8; 5 * 64 * 1024];
-        let (f, meta) =
-            zip_to_file_and_meta(&[("big.bin", &content, zip::CompressionMethod::Stored)]);
+        let (f, meta) = zip_to_file_and_meta(&[("big.bin", &content, false)]);
         let source =
             Arc::new(super::super::source::LocalFileSource::new(f.path().to_path_buf()).unwrap());
         let extractor = ZipStreamExtractor { source };

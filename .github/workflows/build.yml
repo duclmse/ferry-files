@@ -62,7 +62,7 @@ jobs:
         run: bash scripts/ferry.sh libs pdfium
 
       - name: Backend tests
-        run: cargo test -p ferry-core -p ferry-request --features ferry-core/fsd
+        run: cargo test -p ferry-core -p ferry-request -p ferry-zip --features ferry-core/fsd,ferry-zip/aes
 
       # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
       - name: Database driver tests

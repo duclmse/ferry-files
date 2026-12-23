@@ -122,11 +122,10 @@ fn tar_7z_are_listed_read_and_made_zips() {
 
         let z = dir.path().join("a.zip");
         assert_eq!(to_zip(&a, format, &z, &AtomicBool::new(false)).unwrap(), 2);
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(&z).unwrap()).unwrap();
-        let mut got = Vec::new();
-        std::io::Read::read_to_end(&mut zip.by_name("big.bin").unwrap(), &mut got).unwrap();
+        let mut zip = ferry_zip::Zip::open(std::fs::File::open(&z).unwrap()).unwrap();
+        let got = zip.read_name("big.bin", 1 << 30).unwrap().unwrap();
         assert_eq!(got, big());
-        assert!(zip.by_name("docs/hello.txt").is_ok());
+        assert!(zip.find("docs/hello.txt").is_some());
 
         let stopped = dir.path().join("stopped.zip");
         assert!(to_zip(&a, format, &stopped, &AtomicBool::new(true)).is_err());
@@ -162,9 +161,8 @@ fn rar_is_listed_read_and_made_a_zip() {
         to_zip(&a, Format::Rar, &z, &AtomicBool::new(false)).unwrap(),
         1
     );
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(&z).unwrap()).unwrap();
-    let mut back = Vec::new();
-    std::io::Read::read_to_end(&mut zip.by_name("VERSION").unwrap(), &mut back).unwrap();
+    let mut zip = ferry_zip::Zip::open(std::fs::File::open(&z).unwrap()).unwrap();
+    let back = zip.read_name("VERSION", 1 << 30).unwrap().unwrap();
     assert_eq!(back, got);
 }
 

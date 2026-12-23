@@ -5,10 +5,10 @@
 //! trial nothing is built: the names are checked, and closing says it would make the ZIP.
 
 use super::*;
-use crate::files::pack::{pack_tmp, packed_already, zip_time};
+use crate::files::pack::{pack_tmp, zip_how};
 use std::io::Write;
 
-type Writer = zip::ZipWriter<std::io::BufWriter<std::fs::File>>;
+type Writer = ferry_zip::Writer<std::io::BufWriter<std::fs::File>>;
 
 /// What `ferry.new_zip` needs from the run.
 pub(super) struct Ctx {
@@ -106,10 +106,9 @@ pub(super) fn open_fn(lua: &Lua, cx: Arc<Ctx>) -> mlua::Result<mlua::Function> {
             let tmp = pack_tmp("script");
             let file = std::fs::File::create(&tmp)
                 .map_err(|e| fail(format!("Can't make the ZIP on this computer: {e}")))?;
-            (
-                Some(zip::ZipWriter::new(std::io::BufWriter::new(file))),
-                Some(tmp),
-            )
+            let z = Writer::new(std::io::BufWriter::new(file))
+                .map_err(|e| fail(format!("Can't make the ZIP on this computer: {e}")))?;
+            (Some(z), Some(tmp))
         };
         let o = Arc::new(Open {
             to,
@@ -175,20 +174,11 @@ fn handle(lua: &Lua, cx: Arc<Ctx>, o: Arc<Open>) -> mlua::Result<Table> {
             }
             let data = data.as_bytes();
             if let Some(w) = s.z.as_mut() {
-                let method = if packed_already(name) {
-                    zip::CompressionMethod::Stored
-                } else {
-                    zip::CompressionMethod::Deflated
-                };
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs() as i64);
-                let opts = zip::write::SimpleFileOptions::default()
-                    .compression_method(method)
-                    .last_modified_time(zip_time(now))
-                    .large_file(data.len() as u64 >= u64::from(u32::MAX));
-                w.start_file(name, opts)
-                    .and_then(|()| w.write_all(&data).map_err(Into::into))
+                w.start(name, zip_how(name, data.len() as u64, now))
+                    .and_then(|()| w.write_all(&data))
                     .map_err(|e| fail(format!("Can't add {name} to the ZIP: {e}")))?;
             }
             s.n += 1;

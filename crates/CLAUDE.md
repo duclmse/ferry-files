@@ -2,8 +2,8 @@
 
 These rules cover the fs crates, `crates/fs-*` and `crates/ext/fs-ext-sftpd`.
 `crates/db/*`, `crates/ext/ferry-ext-archive`, `crates/ferry-core`,
-`crates/ferry-logic`, `crates/ferry-wasm` and `crates/ferry-ui` are Ferry's and
-follow the root `AGENTS.md`.
+`crates/ferry-logic`, `crates/ferry-wasm`, `crates/ferry-zip` (which fsd reads
+zips with too) and `crates/ferry-ui` are Ferry's and follow the root `AGENTS.md`.
 
 ## Build commands
 

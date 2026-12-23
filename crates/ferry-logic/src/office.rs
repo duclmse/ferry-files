@@ -1,5 +1,5 @@
 //! Spreadsheets (.xlsx, .xlsm) and Word documents (.docx) for the preview: enough to show the
-//! content right, not to match Office. Both are ZIPs of XML, read here with the `zip` crate and a
+//! content right, not to match Office. Both are ZIPs of XML, read here with ferry-zip and a
 //! small scanner (`scan`), so there is no library to build and the file is read once, in memory,
 //! with every part capped (a small ZIP can unpack to gigabytes).
 //!

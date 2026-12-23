@@ -87,16 +87,13 @@ pub fn find_in(size: u64, read: &mut Read, query: &Query) -> Result<Found, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     fn book() -> Vec<u8> {
         let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Peeked</dc:title><meta name="cover" content="cv"/></metadata>
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="cv" href="c.png" media-type="image/png" properties="cover-image"/></manifest>
 <spine><itemref idref="a"/></spine></package>"#;
         let nav = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="a.xhtml">First</a></li></ol></nav></body></html>"#;
-        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let o = zip::write::SimpleFileOptions::default();
-        for (n, d) in [
+        let files = [
             ("mimetype", "application/epub+zip"),
             (
                 "META-INF/container.xml",
@@ -106,11 +103,8 @@ mod tests {
             ("nav.xhtml", nav),
             ("a.xhtml", "<html><body><p>Hi</p></body></html>"),
             ("c.png", "PNG"),
-        ] {
-            w.start_file(n, o).unwrap();
-            w.write_all(d.as_bytes()).unwrap();
-        }
-        w.finish().unwrap().into_inner()
+        ];
+        ferry_zip::write(files.map(|(n, d)| (n, d.as_bytes(), true))).unwrap()
     }
 
     #[test]

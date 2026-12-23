@@ -101,13 +101,9 @@ mod tests {
     }
 
     fn write_zip(dir: &std::path::Path) -> String {
-        use std::io::Write;
         let path = dir.join("bundle.zip");
-        let mut zw = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        zw.start_file("inner/lib.rs", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zw.write_all(b"pub fn hello() {}\n").unwrap();
-        zw.finish().unwrap();
+        let zip = ferry_zip::write([("inner/lib.rs", &b"pub fn hello() {}\n"[..], true)]);
+        std::fs::write(&path, zip.unwrap()).unwrap();
         path.to_string_lossy().into_owned()
     }
 

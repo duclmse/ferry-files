@@ -141,4 +141,4 @@ ferry-core = { path = "../ferry-core", features = ["test-support"] }
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11", "test-support"] }
 # Books written for the tests (selecting a book's text in its preview).
-zip = { version = "9", default-features = false, features = ["deflate"] }
+ferry-zip = { path = "../ferry-zip" }

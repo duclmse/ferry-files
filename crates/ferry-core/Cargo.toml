@@ -60,7 +60,7 @@ md5 = "0.8"
 # Duplicate files are told apart by their BLAKE3 hash: 1.8 GB/s a core on an M-series Mac (its
 # NEON code is built with the C compiler), where md5 did 0.6 GB/s.
 blake3 = "1"
-# Similar pictures' last results are kept deflated (`similar::last`); ferry-logic's zip uses it too.
+# Similar pictures' last results are kept deflated (`similar::last`); ferry-zip uses it too.
 miniz_oxide = "0.8"
 # The password of fsd's own HTTP user, hashed as fsd checks it (fs_protocol::password).
 argon2 = { version = "0.5", features = ["std"] }
@@ -71,7 +71,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = "2"
 # Opening files and addresses in their default apps.
 open = { version = "5", features = ["shellexecute-on-windows"] }
-zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
+ferry-zip = { path = "../ferry-zip", features = ["aes"] }
 # Archives made as tar, tar.gz and tar.bz2 (`files::pack`), all pure Rust.
 tar = "0.4"
 flate2 = "1"

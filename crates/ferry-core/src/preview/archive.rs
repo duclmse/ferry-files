@@ -2,6 +2,7 @@
 //! the file and that directory are read, never the files packed in it.
 
 use crate::preview::media::Read;
+use ferry_zip::{EntryReader, Error, Zip};
 use serde::Serialize;
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -96,13 +97,14 @@ pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
         let Some(name) = dir.get(name_at..name_at + name_len as usize) else {
             break;
         };
-        // Some Windows tools write \ between folders.
-        let name = String::from_utf8_lossy(name).replace('\\', "/");
+        let extra = dir
+            .get(name_at + name_len as usize..name_at + (name_len + extra_len) as usize)
+            .unwrap_or(&[]);
+        // Named as `ferry_zip` finds them. Some Windows tools write \ between folders.
+        let flags = u16_at(&dir, at + 8).unwrap_or(0) as u16;
+        let name = ferry_zip::name_of(name, flags, extra).replace('\\', "/");
         if size == 0xFFFF_FFFF {
             // The ZIP64 extra field starts with the unpacked size when it didn't fit.
-            let extra = dir
-                .get(name_at + name_len as usize..name_at + (name_len + extra_len) as usize)
-                .unwrap_or(&[]);
             let mut e = 0;
             while let (Some(id), Some(len)) = (u16_at(extra, e), u16_at(extra, e + 2)) {
                 if id == 1 {
@@ -123,7 +125,7 @@ pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
     Ok(Listing { items, total })
 }
 
-/// Reads a file through `read` a block at a time, for `zip::ZipArchive`.
+/// Reads a file through `read` a block at a time, for `ferry_zip::Zip`.
 struct Ranged<'r, 'a> {
     read: &'r mut Read<'a>,
     size: u64,
@@ -172,29 +174,33 @@ impl std::io::Seek for Ranged<'_, '_> {
     }
 }
 
-/// Where the file `name` lies in the ZIP, as (offset, length), when it's packed without
-/// compression or encryption: it can then be read in place. Only the directory is read.
-pub fn stored_span(size: u64, read: &mut Read, name: &str) -> Result<Option<(u64, u64)>, String> {
-    let r = Ranged {
+/// The ZIP `read` reads, its directory read.
+fn open<'r, 'a>(size: u64, read: &'r mut Read<'a>) -> Result<Zip<Ranged<'r, 'a>>, String> {
+    Zip::open(Ranged {
         read,
         size,
         at: 0,
         block: (0, Vec::new()),
-    };
-    let mut zip =
-        zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
-    let i = zip
-        .index_for_name(name)
-        .ok_or_else(|| format!("{name}: not in the archive."))?;
-    let f = zip.by_index_raw(i).map_err(|e| format!("{name}: {e}"))?;
-    // by_index_raw has read the local header, so the offset is known.
-    let start = f
-        .data_start()
-        .ok_or_else(|| format!("{name}: where its data starts is unknown."))?;
-    Ok(
-        (f.compression() == zip::CompressionMethod::Stored && !f.encrypted())
-            .then(|| (start, f.size())),
-    )
+    })
+    .map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))
+}
+
+/// Which entry of `zip` is the file `name`.
+fn find<R: std::io::Read + std::io::Seek>(zip: &Zip<R>, name: &str) -> Result<usize, String> {
+    zip.find(name)
+        .ok_or_else(|| format!("{name}: not in the archive."))
+}
+
+/// Where the file `name` lies in the ZIP, as (offset, length), when it's packed without
+/// compression or encryption: it can then be read in place. Only the directory is read.
+pub fn stored_span(size: u64, read: &mut Read, name: &str) -> Result<Option<(u64, u64)>, String> {
+    let mut zip = open(size, read)?;
+    let i = find(&zip, name)?;
+    if !zip.entries[i].plain() {
+        return Ok(None);
+    }
+    let start = zip.data_start(i).map_err(|e| zip_error(name, e))?;
+    Ok(Some((start, zip.entries[i].size)))
 }
 
 /// One file packed in the ZIP, unpacked; only its part of the ZIP (and the directory) is read.
@@ -211,39 +217,29 @@ pub fn unpack_to(
     name: &str,
     out: &mut dyn std::io::Write,
 ) -> Result<u64, String> {
-    let r = Ranged {
-        read,
-        size,
-        at: 0,
-        block: (0, Vec::new()),
-    };
-    let mut zip =
-        zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
-    let mut f = by_name(&mut zip, name)?;
-    std::io::copy(&mut f, out).map_err(|e| format!("{name}: {e}"))
+    let mut zip = open(size, read)?;
+    let i = find(&zip, name)?;
+    let mut f = reader(&mut zip, i, name)?;
+    std::io::copy(&mut f, out).map_err(|e| zip_error(name, e))
 }
 
-/// The file `name` in `zip`, with the password given for the archive (`password::with`).
-fn by_name<'a, R: std::io::Read + std::io::Seek>(
-    zip: &'a mut zip::ZipArchive<R>,
+/// Entry `i` of `zip`, the file `name`, with the password given for the archive
+/// (`password::with`).
+fn reader<'z, R: std::io::Read + std::io::Seek>(
+    zip: &'z mut Zip<R>,
+    i: usize,
     name: &str,
-) -> Result<zip::read::ZipFile<'a, R>, String> {
+) -> Result<EntryReader<'z, R>, String> {
     let pw = crate::preview::password::current();
-    match &pw {
-        Some(p) => zip.by_name_decrypt(name, p.as_bytes()),
-        None => zip.by_name(name),
-    }
-    .map_err(|e| zip_error(name, e))
+    zip.reader(i, pw.as_ref().map(|p| p.as_bytes()))
+        .map_err(|e| zip_error(name, e))
 }
 
-/// A ZIP error about the file `name`: a locked one in the words `password::asks` knows.
-fn zip_error(name: &str, e: zip::result::ZipError) -> String {
-    use zip::result::ZipError;
-    match e {
-        ZipError::UnsupportedArchive(m) if m == ZipError::PASSWORD_REQUIRED => {
-            crate::preview::password::locked(name)
-        }
-        ZipError::InvalidPassword => crate::preview::password::locked(name),
+/// A ZIP error about the file `name`: a locked one in the words `password::asks` knows. Reading
+/// can say the password is wrong too, not only opening.
+fn zip_error(name: &str, e: impl Into<Error>) -> String {
+    match e.into() {
+        Error::Encrypted | Error::WrongPassword => crate::preview::password::locked(name),
         e => format!("{name}: {e}"),
     }
 }
@@ -256,16 +252,10 @@ pub fn unpack_each<T>(
     max: u64,
     with: impl FnOnce(&mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> T,
 ) -> Result<T, String> {
-    let r = Ranged {
-        read,
-        size,
-        at: 0,
-        block: (0, Vec::new()),
-    };
-    let mut zip =
-        zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
+    let mut zip = open(size, read)?;
     let mut get = |name: &str| {
-        let mut f = by_name(&mut zip, name)?;
+        let i = find(&zip, name)?;
+        let mut f = reader(&mut zip, i, name)?;
         if f.size() > max {
             return Err(format!(
                 "Too big to show ({} MB unpacked).",
@@ -273,7 +263,7 @@ pub fn unpack_each<T>(
             ));
         }
         let mut out = Vec::with_capacity(f.size() as usize);
-        std::io::Read::read_to_end(&mut f, &mut out).map_err(|e| format!("{name}: {e}"))?;
+        std::io::Read::read_to_end(&mut f, &mut out).map_err(|e| zip_error(name, e))?;
         Ok(out)
     };
     Ok(with(&mut get))
@@ -291,25 +281,13 @@ pub fn unpack_part(
     max: u64,
 ) -> Result<(Vec<u8>, u64), String> {
     use std::io::Read as _;
-    let r = Ranged {
-        read,
-        size,
-        at: 0,
-        block: (0, Vec::new()),
-    };
-    let mut zip =
-        zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
-    let i = zip
-        .index_for_name(name)
-        .ok_or_else(|| format!("{name}: not in the archive."))?;
-    let (full, span) = {
-        let f = zip.by_index_raw(i).map_err(|e| format!("{name}: {e}"))?;
-        if f.is_dir() {
-            return Err(format!("{name}: a folder in the archive, not a file."));
-        }
-        let stored = f.compression() == zip::CompressionMethod::Stored && !f.encrypted();
-        (f.size(), f.data_start().filter(|_| stored))
-    };
+    let mut zip = open(size, read)?;
+    let i = find(&zip, name)?;
+    let e = &zip.entries[i];
+    if e.is_dir() {
+        return Err(format!("{name}: a folder in the archive, not a file."));
+    }
+    let (full, plain) = (e.size, e.plain());
     let want = len.min(full.saturating_sub(start));
     if want > max {
         return Err(format!(
@@ -321,43 +299,38 @@ pub fn unpack_part(
     if want == 0 {
         return Ok((Vec::new(), full));
     }
-    if let Some(at) = span {
+    if plain {
+        let at = zip.data_start(i).map_err(|e| zip_error(name, e))?;
         let r = zip.into_inner();
         return Ok(((r.read)(at + start, want)?, full));
     }
-    let pw = crate::preview::password::current();
-    let mut f = match &pw {
-        Some(p) => zip.by_index_decrypt(i, p.as_bytes()),
-        None => zip.by_index(i),
-    }
-    .map_err(|e| zip_error(name, e))?;
-    let bad = |e: std::io::Error| format!("{name}: {e}");
+    let mut f = reader(&mut zip, i, name)?;
+    let bad = |e: std::io::Error| zip_error(name, e);
     std::io::copy(&mut (&mut f).take(start), &mut std::io::sink()).map_err(bad)?;
     let mut out = Vec::with_capacity(want as usize);
     (&mut f).take(want).read_to_end(&mut out).map_err(bad)?;
+    if start + want == full {
+        // Its end is where the data is checked.
+        f.read(&mut [0]).map_err(bad)?;
+    }
     Ok((out, full))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Cursor, Write};
-
     #[test]
     fn lists_without_reading_the_files() {
-        let mut buf = Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            let o = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            z.add_directory("pics/", o).unwrap();
-            z.start_file("pics/a.txt", o).unwrap();
-            z.write_all(&[b'x'; 100_000]).unwrap();
-            z.start_file("é.txt", o).unwrap();
-            z.write_all(b"hi").unwrap();
-            z.set_comment("a comment").unwrap();
-            z.finish().unwrap();
-        }
-        let file = buf.into_inner();
+        let mut file = ferry_zip::write([
+            ("pics/", &b""[..], false),
+            ("pics/a.txt", &[b'x'; 100_000], false),
+            ("é.txt", b"hi", false),
+        ])
+        .unwrap();
+        // With a comment at its end, whose length is the last thing before it.
+        let comment = b"a comment";
+        let at = file.len() - 2;
+        file[at] = comment.len() as u8;
+        file.extend(comment);
         let mut read_bytes = 0;
         let mut read = |at: u64, len: u64| {
             let v: Vec<u8> = file
@@ -393,23 +366,13 @@ mod tests {
 
     #[test]
     fn reads_part_of_a_packed_file() {
-        let mut buf = Cursor::new(Vec::new());
         let text: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            for (name, how) in [
-                ("stored.bin", zip::CompressionMethod::Stored),
-                ("packed.bin", zip::CompressionMethod::Deflated),
-            ] {
-                let o = zip::write::SimpleFileOptions::default().compression_method(how);
-                z.start_file(name, o).unwrap();
-                z.write_all(&text).unwrap();
-            }
-            z.add_directory("d/", zip::write::SimpleFileOptions::default())
-                .unwrap();
-            z.finish().unwrap();
-        }
-        let file = buf.into_inner();
+        let file = ferry_zip::write([
+            ("stored.bin", &text[..], false),
+            ("packed.bin", &text, true),
+            ("d/", b"", false),
+        ])
+        .unwrap();
         let mut read = |at: u64, len: u64| {
             let from = (at as usize).min(file.len());
             let to = (at.saturating_add(len) as usize).min(file.len());
@@ -444,18 +407,11 @@ mod tests {
 
     #[test]
     fn unpacks_one_file() {
-        let mut buf = Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            let o = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            z.start_file("big.bin", o).unwrap();
-            z.write_all(&[7u8; 600_000]).unwrap();
-            z.start_file("dir/hi.txt", o).unwrap();
-            z.write_all(b"hello").unwrap();
-            z.finish().unwrap();
-        }
-        let file = buf.into_inner();
+        let file = ferry_zip::write([
+            ("big.bin", &[7u8; 600_000][..], true),
+            ("dir/hi.txt", b"hello", true),
+        ])
+        .unwrap();
         let mut read = |at: u64, len: u64| {
             Ok(file
                 .iter()
@@ -480,17 +436,8 @@ mod tests {
 
     #[test]
     fn lists_a_zip_with_something_before_it() {
-        let mut buf = Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            let o = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            z.start_file("a\\b.txt", o).unwrap();
-            z.write_all(b"hi").unwrap();
-            z.finish().unwrap();
-        }
         let mut file = vec![b'#'; 1000];
-        file.extend(buf.into_inner());
+        file.extend(ferry_zip::write([("a\\b.txt", &b"hi"[..], false)]).unwrap());
         let mut read = |at: u64, len: u64| {
             Ok(file
                 .iter()
@@ -506,23 +453,14 @@ mod tests {
 
     #[test]
     fn finds_stored_files_in_place() {
-        let mut buf = Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            let stored = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            let packed = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            z.start_file("small.txt", packed).unwrap();
-            z.write_all(&[b'a'; 5000]).unwrap();
-            z.start_file("clip.mp4", stored).unwrap();
-            z.write_all(&(0..300_000u32).map(|i| (i % 251) as u8).collect::<Vec<_>>())
-                .unwrap();
-            z.finish().unwrap();
-        }
+        let clip: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let zip = ferry_zip::write([
+            ("small.txt", &[b'a'; 5000][..], true),
+            ("clip.mp4", &clip, false),
+        ]);
         // With something before the ZIP, the offset is still where the bytes are in the file.
         let mut file = vec![b'#'; 700];
-        file.extend(buf.into_inner());
+        file.extend(zip.unwrap());
         let mut read = |at: u64, len: u64| {
             Ok(file
                 .iter()

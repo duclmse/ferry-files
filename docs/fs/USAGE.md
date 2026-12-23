@@ -778,7 +778,9 @@ inside each ZIP are indexed as virtual paths: `D:/a.zip!/docs/readme.md`.
   opening it.
 - `max_entries_per_archive` caps how many entries of one archive are listed.
 - `max_nesting_depth` (at most 2) indexes ZIPs inside ZIPs.
-- `passwords` are tried on encrypted entries.
+- `passwords` are tried on encrypted entries (ZipCrypto or WinZip's AES), to
+  index their text. Opening an inner file doesn't use them: a locked one can't
+  be opened from fsd.
 - `[archive_index.inner_extension_limits]` turns on full-text indexing for inner
   files, as `[content.extension_limits]` does for real ones.
 

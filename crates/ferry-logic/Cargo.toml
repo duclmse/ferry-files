@@ -9,7 +9,7 @@ description = "Ferry's logic that needs nothing of the computer it runs on, for 
 default = ["zip"]
 # Zip files (`zip`) and what reads them: EPUB books (`books::epub`, `books::rich`) and Office
 # documents (`office`).
-zip = ["dep:miniz_oxide", "dep:percent-encoding"]
+zip = ["dep:ferry-zip", "dep:percent-encoding"]
 # The sample book (`books::epub::sample`), for other crates' tests.
 test-support = ["zip"]
 
@@ -25,9 +25,5 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = { version = "2", optional = true }
 # The editor's Timeline compares a save with the text now, line by line.
 similar = { version = "2", default-features = false, features = ["text"] }
-# Deflate for zip files (`zip`), read in parts and written here.
-miniz_oxide = { version = "0.8", optional = true }
-
-[dev-dependencies]
-# Office tests' documents, and zips from another writer for `zip`'s tests.
-zip = { version = "9", default-features = false, features = ["deflate"] }
+# Zip files (`zip`), without AES, which the web page has no use for.
+ferry-zip = { path = "../ferry-zip", optional = true }

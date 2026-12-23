@@ -1,5 +1,4 @@
 use super::*;
-use crate::files::pack::zip_time;
 
 static NEVER: AtomicBool = AtomicBool::new(false);
 
@@ -457,7 +456,7 @@ fn scripts_read_whats_in_a_tar_as_in_a_zip() {
 #[cfg(feature = "archive")]
 #[test]
 fn scripts_resize_the_pictures_in_a_rar_into_a_new_zip() {
-    use std::io::{Cursor, Read};
+    use std::io::Cursor;
     let (_s, dir) = scratch("rar-resize");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
     let encoded = |img: image::DynamicImage, f: image::ImageFormat| {
@@ -535,17 +534,11 @@ fn scripts_resize_the_pictures_in_a_rar_into_a_new_zip() {
     );
 
     let (zipped, _) = dev.read(&device::join(&dir, "small.zip")).unwrap();
-    let mut z = zip::ZipArchive::new(Cursor::new(zipped)).unwrap();
-    let mut names: Vec<_> = (0..z.len())
-        .map(|i| z.by_index(i).unwrap().name().unwrap().to_string())
-        .collect();
+    let mut z = ferry_zip::Zip::open(Cursor::new(zipped)).unwrap();
+    let mut names: Vec<_> = z.entries.iter().map(|e| e.name.clone()).collect();
     names.sort();
     assert_eq!(names, ["ComicInfo.xml", "pages/01.jpg", "pages/02.png"]);
-    let mut read = |name: &str| {
-        let mut out = vec![];
-        z.by_name(name).unwrap().read_to_end(&mut out).unwrap();
-        out
-    };
+    let mut read = |name: &str| z.read_name(name, 1 << 30).unwrap().unwrap();
     let page = image::load_from_memory(&read("pages/01.jpg")).unwrap();
     assert_eq!((page.width(), page.height()), (64, 43));
     let page = image::load_from_memory(&read("pages/02.png")).unwrap();
@@ -669,7 +662,7 @@ fn the_resize_pictures_script_makes_them_smaller_by_the_side_asked() {
 #[cfg(feature = "archive")]
 #[test]
 fn the_convert_archives_script_makes_zips_with_smaller_pictures() {
-    use std::io::{Cursor, Read};
+    use std::io::Cursor;
     let (_s, dir) = scratch("convert-archives");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
     let at = |p: &str| device::join(&dir, p);
@@ -770,12 +763,8 @@ fn the_convert_archives_script_makes_zips_with_smaller_pictures() {
     );
     assert_eq!(zip_names(&at("logs.zip")), ["logs/a.txt"]);
     let f = std::fs::File::open(crate::platform::native(&at("book new.cbz"))).unwrap();
-    let mut z = zip::ZipArchive::new(f).unwrap();
-    let mut read = |name: &str| {
-        let mut out = vec![];
-        z.by_name(name).unwrap().read_to_end(&mut out).unwrap();
-        out
-    };
+    let mut z = ferry_zip::Zip::open(f).unwrap();
+    let mut read = |name: &str| z.read_name(name, 1 << 30).unwrap().unwrap();
     let size = |b: &[u8]| {
         let p = image::load_from_memory(b).unwrap();
         (p.width(), p.height())
@@ -797,7 +786,7 @@ fn the_convert_archives_script_makes_zips_with_smaller_pictures() {
 #[cfg(feature = "archive")]
 #[test]
 fn the_downloaded_archives_rule_shrinks_their_pictures() {
-    use std::io::{Cursor, Read, Write};
+    use std::io::Cursor;
     let (_s, dir) = scratch("shrink-downloads");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
     let at = |p: &str| device::join(&dir, p);
@@ -818,22 +807,13 @@ fn the_downloaded_archives_rule_shrinks_their_pictures() {
     };
     let wide = picture(3000, 120);
     let small = picture(200, 100);
-    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, data) in [
-        ("a/wide.png", &wide),
-        ("a/small.png", &small),
-        ("note.txt", &b"hi".to_vec()),
-    ] {
-        z.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        z.write_all(data).unwrap();
-    }
-    let big_zip = z.finish().unwrap().into_inner();
-    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    z.start_file("small.png", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    z.write_all(&small).unwrap();
-    let fits_zip = z.finish().unwrap().into_inner();
+    let big_zip = ferry_zip::write([
+        ("a/wide.png", &wide[..], true),
+        ("a/small.png", &small, true),
+        ("note.txt", b"hi", true),
+    ])
+    .unwrap();
+    let fits_zip = ferry_zip::write([("small.png", &small[..], true)]).unwrap();
     let rar = crate::preview::packed::tests::rar_of(&[("01.png", &picture(1000, 2600))]);
     dev.write(&at("pics.zip"), &big_zip, None, true).unwrap();
     dev.write(&at("fits.zip"), &fits_zip, None, true).unwrap();
@@ -885,19 +865,14 @@ fn the_downloaded_archives_rule_shrinks_their_pictures() {
         ["a/small.png", "a/wide.png", "note.txt"]
     );
     let f = std::fs::File::open(crate::platform::native(&at("pics.zip"))).unwrap();
-    let mut z = zip::ZipArchive::new(f).unwrap();
-    let mut read = |name: &str| {
-        let mut out = vec![];
-        z.by_name(name).unwrap().read_to_end(&mut out).unwrap();
-        out
-    };
+    let mut z = ferry_zip::Zip::open(f).unwrap();
+    let mut read = |name: &str| z.read_name(name, 1 << 30).unwrap().unwrap();
     assert_eq!(size_of(&read("a/wide.png")), (2560, 102));
     assert_eq!(read("a/small.png"), small);
     assert_eq!(read("note.txt"), b"hi");
     let f = std::fs::File::open(crate::platform::native(&at("comic.cbz"))).unwrap();
-    let mut z = zip::ZipArchive::new(f).unwrap();
-    let mut out = vec![];
-    z.by_name("01.png").unwrap().read_to_end(&mut out).unwrap();
+    let mut z = ferry_zip::Zip::open(f).unwrap();
+    let out = z.read_name("01.png", 1 << 30).unwrap().unwrap();
     assert_eq!(size_of(&out), (985, 2560));
     assert!(dev.stat(&at("comic.cbr")).unwrap().is_none());
     assert!(dev.stat(&at("pics (smaller).zip")).unwrap().is_none());
@@ -1012,25 +987,16 @@ fn scripts_choose_how_the_computers_own_paths_are_read() {
 
 #[test]
 fn scripts_read_whats_in_a_zip_a_range_at_a_time() {
-    use std::io::Write;
     let (_s, dir) = scratch("zip");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
-    let mut buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = zip::ZipWriter::new(&mut buf);
-        let o = |how| zip::write::SimpleFileOptions::default().compression_method(how);
-        z.add_directory("ch1/", o(zip::CompressionMethod::Stored))
-            .unwrap();
-        z.start_file("ch1/stored.txt", o(zip::CompressionMethod::Stored))
-            .unwrap();
-        z.write_all(b"plain text").unwrap();
-        z.start_file("ch1/packed.txt", o(zip::CompressionMethod::Deflated))
-            .unwrap();
-        z.write_all(&b"abc".repeat(100)).unwrap();
-        z.finish().unwrap();
-    }
+    let zip = ferry_zip::write([
+        ("ch1/", &b""[..], false),
+        ("ch1/stored.txt", b"plain text", false),
+        ("ch1/packed.txt", &b"abc".repeat(100), true),
+    ])
+    .unwrap();
     let a = device::join(&dir, "a.cbz");
-    dev.write(&a, buf.get_ref(), None, true).unwrap();
+    dev.write(&a, &zip, None, true).unwrap();
     let code = r#"
         local zip = ferry.items[1]
         local items, total = ferry.zip(zip)
@@ -1236,23 +1202,12 @@ fn scripts_read_json_toml_yaml_and_xml() {
 
 #[test]
 fn the_cbz_script_names_each_from_its_comicinfo_xml_or_info_yaml() {
-    use std::io::Write;
     let (_s, dir) = scratch("cbz-names");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
     let cbz = |name: &str, info: &[(&str, &str)]| {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            let o = zip::write::SimpleFileOptions::default();
-            z.start_file("001.jpg", o).unwrap();
-            z.write_all(b"x").unwrap();
-            for (at, text) in info {
-                z.start_file(*at, o).unwrap();
-                z.write_all(text.as_bytes()).unwrap();
-            }
-            z.finish().unwrap();
-        }
-        dev.write(&device::join(&dir, name), buf.get_ref(), None, true)
+        let files = [("001.jpg", "x")].into_iter().chain(info.iter().copied());
+        let zip = ferry_zip::write(files.map(|(at, text)| (at, text.as_bytes(), true))).unwrap();
+        dev.write(&device::join(&dir, name), &zip, None, true)
             .unwrap();
     };
     cbz(
@@ -1337,24 +1292,14 @@ fn the_cbz_script_names_each_from_its_comicinfo_xml_or_info_yaml() {
 
 #[test]
 fn the_index_script_puts_each_zip_and_cbz_in_a_database_and_follows_changes() {
-    use std::io::Write;
     let (_s, dir) = scratch("index-archives");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
     let at = |p: &str| device::join(&dir, p);
     std::fs::create_dir_all(crate::platform::native(&at("a/sub"))).unwrap();
     let zip_of = |p: &str, files: &[(&str, &str)]| {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut buf);
-            let o = zip::write::SimpleFileOptions::default();
-            z.add_directory("pages/", o).unwrap();
-            for (name, text) in files {
-                z.start_file(*name, o).unwrap();
-                z.write_all(text.as_bytes()).unwrap();
-            }
-            z.finish().unwrap();
-        }
-        std::fs::write(crate::platform::native(&at(p)), buf.get_ref()).unwrap();
+        let files = [("pages/", "")].into_iter().chain(files.iter().copied());
+        let zip = ferry_zip::write(files.map(|(name, text)| (name, text.as_bytes(), true)));
+        std::fs::write(crate::platform::native(&at(p)), zip.unwrap()).unwrap();
     };
     zip_of(
         "a/one.cbz",
@@ -1538,8 +1483,8 @@ fn scripts_ask_and_confirm_and_wait_for_the_answer() {
 /// The names in the ZIP at `path`, sorted.
 fn zip_names(path: &str) -> Vec<String> {
     let f = std::fs::File::open(crate::platform::native(path)).unwrap();
-    let z = zip::ZipArchive::new(f).unwrap();
-    let mut names: Vec<String> = z.file_names().map(|n| n.unwrap().to_string()).collect();
+    let z = ferry_zip::Zip::open(f).unwrap();
+    let mut names: Vec<String> = z.entries.into_iter().map(|e| e.name).collect();
     names.sort();
     names
 }
@@ -1672,25 +1617,6 @@ fn zip_folders_keeps_the_folders_when_told_no() {
         r.output.last().unwrap(),
         "Packed 1 of 1, deleted 0, kept 1."
     );
-}
-
-#[test]
-fn zip_dates_are_the_files_own() {
-    // 2024-02-29 13:45:30 UTC.
-    let d = zip_time(1_709_214_330);
-    assert_eq!(
-        (
-            d.year(),
-            d.month(),
-            d.day(),
-            d.hour(),
-            d.minute(),
-            d.second()
-        ),
-        (2024, 2, 29, 13, 45, 30)
-    );
-    // Before 1980 a ZIP can't say: its first day instead.
-    assert_eq!(zip_time(0).year(), 1980);
 }
 
 #[test]

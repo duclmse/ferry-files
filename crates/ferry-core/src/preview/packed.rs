@@ -549,7 +549,7 @@ pub(crate) mod tests {
         assert_eq!(n, 1);
         assert_eq!(std::fs::read(dir.join("a.zip")).unwrap(), b"mine");
         let z = std::fs::File::open(dir.join("a (2).zip")).unwrap();
-        assert!(zip::ZipArchive::new(z).unwrap().by_name("hi.txt").is_ok());
+        assert!(ferry_zip::Zip::open(z).unwrap().find("hi.txt").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

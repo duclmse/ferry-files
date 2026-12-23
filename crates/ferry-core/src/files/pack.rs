@@ -208,7 +208,7 @@ pub(crate) fn made<T>(
         let finish = |e: std::io::Error| format!("Can't finish the {what}: {e}");
         let n = match kind {
             Kind::Zip => {
-                let mut z = zip::ZipWriter::new(file);
+                let mut z = ferry_zip::Writer::new(file).map_err(finish)?;
                 let mut n = 0;
                 for (e, name) in &all {
                     add_to_zip(&mut z, d, e, name, stop, &mut count)?;
@@ -354,28 +354,13 @@ pub(crate) fn packed_already(name: &str) -> bool {
         .is_some_and(|(_, x)| EXTS.contains(&x.to_ascii_lowercase().as_str()))
 }
 
-/// `secs` since 1970 (UTC) as a ZIP's date, which can only say 1980 to 2107.
-pub(crate) fn zip_time(secs: i64) -> zip::DateTime {
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Days to a date in the Gregorian calendar (Howard Hinnant's civil_from_days).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    zip::DateTime::from_date_and_time(
-        u16::try_from(year).unwrap_or(0),
-        month as u8,
-        day as u8,
-        (rem / 3600) as u8,
-        (rem % 3600 / 60) as u8,
-        (rem % 60) as u8,
-    )
-    .unwrap_or_default()
+/// How a file of `size` bytes goes in a ZIP: deflated unless it's `packed_already`.
+pub(crate) fn zip_how(name: &str, size: u64, mtime: i64) -> ferry_zip::How {
+    ferry_zip::How {
+        deflate: !packed_already(name),
+        modified: Some(mtime),
+        big: size >= u64::from(u32::MAX),
+    }
 }
 
 /// A temporary file on this computer for packing.
@@ -391,7 +376,7 @@ pub(crate) fn pack_tmp(what: &str) -> std::path::PathBuf {
 /// Adds `e` to the ZIP as `name`: a folder alone, or a file read through a file on this computer,
 /// so it needn't fit in memory. `count` is told the size of each piece read.
 fn add_to_zip<W: std::io::Write + std::io::Seek>(
-    z: &mut zip::ZipWriter<W>,
+    z: &mut ferry_zip::Writer<W>,
     d: &Device,
     e: &Entry,
     name: &str,
@@ -400,26 +385,16 @@ fn add_to_zip<W: std::io::Write + std::io::Seek>(
 ) -> Result<(), String> {
     use std::io::{Read, Write};
     stopped(stop)?;
-    let method = if e.dir || packed_already(&e.name) {
-        zip::CompressionMethod::Stored
-    } else {
-        zip::CompressionMethod::Deflated
-    };
-    let opts = zip::write::SimpleFileOptions::default()
-        .compression_method(method)
-        .last_modified_time(zip_time(e.mtime))
-        .large_file(e.size >= u64::from(u32::MAX));
     let bad = |e: &dyn std::fmt::Display| format!("Can't add {name} to the ZIP: {e}");
     if e.dir {
-        return z
-            .add_directory(format!("{name}/"), opts)
-            .map_err(|e| bad(&e));
+        return z.folder(name, Some(e.mtime)).map_err(|e| bad(&e));
     }
     let piece = pack_tmp("file");
     let r = (|| {
         d.read_to(&e.path, &piece, count, stop)
             .map_err(|e| bad(&e))?;
-        z.start_file(name, opts).map_err(|e| bad(&e))?;
+        z.start(name, zip_how(&e.name, e.size, e.mtime))
+            .map_err(|e| bad(&e))?;
         let mut f = std::fs::File::open(&piece).map_err(|e| bad(&e))?;
         let mut buf = vec![0; 256 * 1024];
         loop {
@@ -484,8 +459,8 @@ mod tests {
         );
 
         let z = std::fs::File::open(dir.join("v1.2 (2).zip")).unwrap();
-        let mut z = zip::ZipArchive::new(z).unwrap();
-        let mut names: Vec<String> = z.file_names().map(|n| n.unwrap().into_owned()).collect();
+        let mut z = ferry_zip::Zip::open(z).unwrap();
+        let mut names: Vec<_> = z.entries.iter().map(|e| e.name.clone()).collect();
         names.sort();
         assert_eq!(
             names,
@@ -497,9 +472,12 @@ mod tests {
                 "v1.2/sub/two.jpg"
             ]
         );
-        let mut got = String::new();
-        std::io::Read::read_to_string(&mut z.by_name("v1.2/one.txt").unwrap(), &mut got).unwrap();
-        assert_eq!(got, "one one one");
+        // Dated as the file is, to the two seconds a ZIP can say.
+        let one = &z.entries[z.find("v1.2/one.txt").unwrap()];
+        let mtime = dev.stat(&format!("{path}/one.txt")).unwrap().unwrap().mtime;
+        assert_eq!(one.modified(), Some(mtime / 2 * 2));
+        let got = z.read_name("v1.2/one.txt", 100).unwrap().unwrap();
+        assert_eq!(got, b"one one one");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -539,10 +517,11 @@ mod tests {
         assert_eq!(got, (at("All.zip"), 4));
 
         let z = std::fs::File::open(dir.join("All.zip")).unwrap();
-        let mut z = zip::ZipArchive::new(z).unwrap();
+        let mut z = ferry_zip::Zip::open(z).unwrap();
         let mut names: Vec<String> = z
-            .file_names()
-            .map(|n| n.unwrap().into_owned())
+            .entries
+            .iter()
+            .map(|e| e.name.clone())
             .filter(|n| !n.ends_with('/'))
             .collect();
         names.sort();
@@ -550,9 +529,8 @@ mod tests {
             names,
             ["A.txt", "a (2).txt", "v1.2/one.txt", "v1.2/sub/two.jpg"]
         );
-        let mut got = String::new();
-        std::io::Read::read_to_string(&mut z.by_name("a (2).txt").unwrap(), &mut got).unwrap();
-        assert_eq!(got, "top");
+        let got = z.read_name("a (2).txt", 100).unwrap().unwrap();
+        assert_eq!(got, b"top");
         assert!(archive(&dev, &[], "x.zip", &AtomicBool::new(false), &|_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

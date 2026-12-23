@@ -1,6 +1,5 @@
 use super::*;
 use crate::api::archive::{ArchiveRegistry, archive_id};
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -8,16 +7,7 @@ use tempfile::TempDir;
 use crate::zidx::{ZidxBuilder, zidx_path_for};
 
 fn make_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut buf = std::io::Cursor::new(Vec::new());
-    let mut zw = zip::ZipWriter::new(&mut buf);
-    let opts =
-        zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in entries {
-        zw.start_file(*name, opts).unwrap();
-        zw.write_all(data).unwrap();
-    }
-    zw.finish().unwrap();
-    buf.into_inner()
+    ferry_zip::write(entries.iter().map(|(name, data)| (*name, *data, false))).unwrap()
 }
 
 fn make_registry_with_zip(
@@ -176,16 +166,7 @@ async fn stream_file_handler_content_length_matches_uncompressed_size() {
     let content = b"content length test ".repeat(20);
 
     // Deflated so compressed_size != uncompressed_size.
-    let zip_bytes = {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        let mut zw = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::FileOptions::<()>::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        zw.start_file("data.bin", opts).unwrap();
-        zw.write_all(&content).unwrap();
-        zw.finish().unwrap();
-        buf.into_inner()
-    };
+    let zip_bytes = ferry_zip::write([("data.bin", &content[..], true)]).unwrap();
 
     let zip_path = dir.path().join("cl_test.zip");
     let zidx_dir = dir.path().join("zidx");
@@ -327,16 +308,7 @@ fn make_deflated_registry(
     dir: &TempDir,
     content: &[u8],
 ) -> (PathBuf, PathBuf, Arc<ArchiveRegistry>) {
-    let zip_bytes = {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        let mut zw = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::FileOptions::<()>::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        zw.start_file("data.bin", opts).unwrap();
-        zw.write_all(content).unwrap();
-        zw.finish().unwrap();
-        buf.into_inner()
-    };
+    let zip_bytes = ferry_zip::write([("data.bin", content, true)]).unwrap();
     let zip_path = dir.path().join("deflated.zip");
     let zidx_dir = dir.path().join("zidx");
     let dzx_dir = dir.path().join("dzx");

@@ -1,5 +1,5 @@
 //! A `Read + Seek` over a file read through `Device::read_range`, so a parser that wants a
-//! reader (`zip::ZipArchive`, an image decoder) can work on a file of a phone or server without
+//! reader (`ferry_zip::Zip`, an image decoder) can work on a file of a phone or server without
 //! the file being read into memory. One window of the file is kept: reads inside it cost
 //! nothing, and others fetch a new window (a part of at least `CHUNK`, more for a bigger read).
 

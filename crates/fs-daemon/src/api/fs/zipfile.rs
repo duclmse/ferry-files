@@ -12,9 +12,9 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use ferry_zip::Zip;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zip::{CompressionMethod, ZipArchive};
 
 use super::common::{
     ErrorBody, bad_request, extract_meta, file_etag, if_match, internal, not_found, validate_path,
@@ -23,6 +23,31 @@ use super::common::{
 #[derive(Deserialize)]
 pub(super) struct ZipParam {
     path: Option<String>,
+}
+
+/// The method number an entry encrypted with AES has in the zip's directory.
+const AES: u16 = 99;
+
+/// What a zip's method number is called.
+fn method_name(method: u16) -> &'static str {
+    match method {
+        0 => "Stored",
+        1 => "Shrink",
+        2 => "Reduce(1)",
+        3 => "Reduce(2)",
+        4 => "Reduce(3)",
+        5 => "Reduce(4)",
+        6 => "Implode",
+        8 => "Deflated",
+        9 => "Deflate64",
+        12 => "Bzip2",
+        14 => "Lzma",
+        93 => "Zstd",
+        95 => "Xz",
+        98 => "Ppmd",
+        AES => "Aes",
+        _ => "Unknown",
+    }
 }
 
 type Failure = (StatusCode, Json<ErrorBody>);
@@ -39,39 +64,31 @@ fn listing(path: &Path, raw: &str) -> Result<(Value, String), Failure> {
     }
     let fm = extract_meta(&meta);
     let etag = file_etag(fm.mtime_secs, fm.size);
-    let zip = ZipArchive::new(BufReader::new(file)).map_err(|e| {
+    let zip = Zip::open(BufReader::new(file)).map_err(|e| {
         bad_request(format!(
             "{raw} can't be read as a zip file: it isn't one, or it's damaged ({e})"
         ))
     })?;
-    let dir = zip.metadata();
-    let entries: Vec<Value> = (0..dir.len())
-        .filter_map(|i| {
-            let e = dir.entry(i).ok()?;
-            if e.is_dir() {
-                return None;
-            }
-            let name = match e.name() {
-                Ok(n) => n.into_owned(),
-                Err(_) => String::from_utf8_lossy(e.name_raw()).into_owned(),
-            };
-            // The methods a client is expected to unpack; any other is named only.
-            let method = match e.compression() {
-                CompressionMethod::Stored => Some(0),
-                CompressionMethod::Deflated => Some(8),
-                _ => None,
-            };
-            Some(json!({
+    let entries: Vec<Value> = zip
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.is_dir())
+        .map(|(i, e)| {
+            // An AES entry's data is its encryption's, whatever it's packed with.
+            let how = if e.aes() { AES } else { e.method };
+            json!({
                 "index": i,
-                "filename": name,
-                "compression": e.compression().to_string(),
-                "method": method,
+                "filename": e.name,
+                "compression": method_name(how),
+                // The methods a client is expected to unpack; any other is named only.
+                "method": matches!(how, 0 | 8).then_some(how),
                 "encrypted": e.encrypted(),
-                "compressedSize": e.compressed_size(),
-                "uncompressedSize": e.size(),
-                "offset": e.header_start(),
-                "crc": e.crc32(),
-            }))
+                "compressedSize": e.packed,
+                "uncompressedSize": e.size,
+                "offset": e.offset,
+                "crc": e.crc,
+            })
         })
         .collect();
     Ok((json!({ "entries": entries }), etag))

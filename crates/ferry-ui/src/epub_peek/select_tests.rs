@@ -2,7 +2,6 @@
 
 use super::*;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use std::io::Write;
 
 /// A book of one chapter: a heading and a paragraph.
 fn book() -> Vec<u8> {
@@ -20,16 +19,11 @@ fn book() -> Vec<u8> {
             r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>The Heading</h1><p>Some words to select here.</p></body></html>"#,
         ),
     ];
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let stored =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    w.start_file("mimetype", stored).unwrap();
-    w.write_all(b"application/epub+zip").unwrap();
-    for (name, text) in files {
-        w.start_file(name, stored).unwrap();
-        w.write_all(text.as_bytes()).unwrap();
-    }
-    w.finish().unwrap().into_inner()
+    let mimetype = ("mimetype", &b"application/epub+zip"[..], false);
+    let files = files
+        .iter()
+        .map(|(name, text)| (*name, text.as_bytes(), false));
+    ferry_zip::write([mimetype].into_iter().chain(files)).unwrap()
 }
 
 /// The preview filling the window, as a pane gives it its height.

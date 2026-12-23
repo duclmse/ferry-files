@@ -33,7 +33,7 @@ C:\data\archive.zip!/reports/q1.xlsx
 | `inner_extension_limits`  |           | Content bytes to index per extension; unlisted ones use `[content.extension_limits]`; `0` skips |
 | `max_entries_per_archive` | `10000`   | Entries past this are skipped (`0`: no limit)                                                   |
 | `max_nesting_depth`       | `0`       | ZIPs inside ZIPs: `0` doesn't recurse; a nested ZIP is read into memory, up to a cap            |
-| `passwords`               | `[]`      | Tried on encrypted entries; an entry none opens is skipped with a warning                       |
+| `passwords`               | `[]`      | Tried on entries locked with ZipCrypto or AES; one none opens is indexed by name, with a warning |
 
 Content of an inner file is read up to its limit and skipped when it looks
 binary. `skip_network_content` skips content on network mounts; names are still

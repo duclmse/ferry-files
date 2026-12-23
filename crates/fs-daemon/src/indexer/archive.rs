@@ -3,6 +3,8 @@ use std::io::{BufReader, Cursor, Read, Seek, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ferry_zip::Zip;
+
 use super::content::extract_content_from_bytes;
 use crate::config::{ArchiveIndexConfig, ContentConfig};
 use crate::error::{AppError, Result};
@@ -39,7 +41,7 @@ pub const MAX_NESTED_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
 
-type DynZip = zip::ZipArchive<Box<dyn ReadSeek>>;
+type DynZip = Zip<Box<dyn ReadSeek>>;
 
 /// One open archive on the nesting stack.
 struct Frame {
@@ -115,9 +117,9 @@ fn open_frame(
     depth: u8,
     max_entries: usize,
 ) -> Result<Frame> {
-    let archive = zip::ZipArchive::new(reader)
-        .map_err(|e| AppError::Content(format!("zip open {prefix}: {e}")))?;
-    let total = archive.len();
+    let archive =
+        Zip::open(reader).map_err(|e| AppError::Content(format!("zip open {prefix}: {e}")))?;
+    let total = archive.entries.len();
     let effective = if max_entries == 0 {
         total
     } else {
@@ -138,7 +140,7 @@ fn open_frame(
 /// Reads entry `index` whole so it can be opened as a nested archive.
 /// `None` (with a warning) when it is encrypted, unreadable or too large.
 fn read_nested(archive: &mut DynZip, index: usize, virtual_path: &str) -> Option<Vec<u8>> {
-    let f = match archive.by_index(index) {
+    let f = match archive.reader(index, None) {
         Ok(f) => f,
         Err(e) => {
             tracing::warn!("nested archive {virtual_path} not recursed: {e}");
@@ -212,16 +214,19 @@ pub fn extract_virtual_entry(virtual_path: &str, out: &mut dyn Write) -> Result<
         )));
     };
     let not_found = || AppError::Content(format!("entry not found in archive: {virtual_path}"));
+    let unread = |e| AppError::Content(format!("can't read {virtual_path}: {e}"));
 
     let file = std::fs::File::open(root).map_err(AppError::Io)?;
     let reader: Box<dyn ReadSeek> = Box::new(BufReader::new(file));
     let mut archive = open_frame(reader, root.to_owned(), 0, 0)?.archive;
     for seg in nested {
-        let bytes = read_capped(archive.by_name(seg).map_err(|_| not_found())?, virtual_path)?;
+        let i = archive.find(seg).ok_or_else(not_found)?;
+        let bytes = read_capped(archive.reader(i, None).map_err(unread)?, virtual_path)?;
         let reader: Box<dyn ReadSeek> = Box::new(Cursor::new(bytes));
         archive = open_frame(reader, virtual_path.to_owned(), 0, 0)?.archive;
     }
-    let mut entry = archive.by_name(last).map_err(|_| not_found())?;
+    let i = archive.find(last).ok_or_else(not_found)?;
+    let mut entry = archive.reader(i, None).map_err(unread)?;
     std::io::copy(&mut entry, out).map_err(AppError::Io)?;
     Ok(())
 }
@@ -240,16 +245,6 @@ fn entry_extension(name: &str) -> Option<String> {
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_lowercase())
-}
-
-fn dos_to_unix(dt: Option<zip::DateTime>) -> i64 {
-    let Some(dt) = dt else {
-        return 0;
-    };
-    chrono::NaiveDate::from_ymd_opt(dt.year() as i32, dt.month() as u32, dt.day() as u32)
-        .and_then(|d| d.and_hms_opt(dt.hour() as u32, dt.minute() as u32, dt.second() as u32))
-        .map(|ndt| ndt.and_utc().timestamp())
-        .unwrap_or(0)
 }
 
 fn resolve_limit(
@@ -277,7 +272,7 @@ fn resolve_limit(
 // ---------------------------------------------------------------------------
 
 fn process_entry<R: Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    archive: &mut Zip<R>,
     index: usize,
     archive_str: &str,
     root: &str,
@@ -285,22 +280,13 @@ fn process_entry<R: Read + std::io::Seek>(
     inner_limits: &HashMap<String, u64>,
     outer_limits: &HashMap<String, u64>,
 ) -> Result<ArchiveEntry> {
-    // Phase 1: metadata only (borrow ends before re-access)
-    let (entry_name, size_bytes, mtime, is_dir, encrypted) = {
-        let f = archive
-            .by_index(index)
-            .map_err(|e| AppError::Content(format!("entry {index} in {archive_str}: {e}")))?;
-        let name = f
-            .name()
-            .map_err(|e| AppError::Content(format!("entry {index} in {archive_str}: {e}")))?;
-        (
-            normalize_name(&name),
-            f.size(),
-            dos_to_unix(f.last_modified()),
-            f.is_dir(),
-            f.encrypted(),
-        )
-    };
+    let e = archive
+        .entries
+        .get(index)
+        .ok_or_else(|| AppError::Content(format!("no entry {index} in {archive_str}")))?;
+    let entry_name = normalize_name(&e.name);
+    let (size_bytes, mtime) = (e.size, e.modified().unwrap_or(0));
+    let (is_dir, encrypted) = (e.is_dir(), e.encrypted());
 
     let extension = entry_extension(&entry_name);
     let virtual_path = format!("{archive_str}!/{entry_name}");
@@ -348,12 +334,12 @@ fn process_entry<R: Read + std::io::Seek>(
 }
 
 fn read_plain<R: Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    archive: &mut Zip<R>,
     index: usize,
     limit: u64,
     size_bytes: u64,
 ) -> Option<String> {
-    let mut f = archive.by_index(index).ok()?;
+    let mut f = archive.reader(index, None).ok()?;
     let cap = limit.min(size_bytes) as usize;
     let mut buf = Vec::with_capacity(cap);
     let _ = f.by_ref().take(cap as u64).read_to_end(&mut buf);
@@ -361,7 +347,7 @@ fn read_plain<R: Read + std::io::Seek>(
 }
 
 fn read_encrypted<R: Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    archive: &mut Zip<R>,
     index: usize,
     archive_str: &str,
     entry_name: &str,
@@ -376,10 +362,13 @@ fn read_encrypted<R: Read + std::io::Seek>(
         return None;
     }
     for pw in passwords {
-        if let Ok(mut f) = archive.by_index_decrypt(index, pw.as_bytes()) {
+        if let Ok(mut f) = archive.reader(index, Some(pw.as_bytes())) {
             let cap = limit.min(size_bytes) as usize;
             let mut buf = Vec::with_capacity(cap);
-            if f.by_ref().take(cap as u64).read_to_end(&mut buf).is_ok() {
+            let read = f.by_ref().take(cap as u64).read_to_end(&mut buf);
+            // One in 256 wrong passwords gets past ZipCrypto's check: only at the entry's end
+            // is it known to be right.
+            if read.is_ok() && std::io::copy(&mut f, &mut std::io::sink()).is_ok() {
                 return extract_content_from_bytes(&buf);
             }
         }
@@ -435,18 +424,14 @@ mod tests {
     use crate::config::{ArchiveIndexConfig, ContentConfig};
     use std::io::Write;
     use tempfile::NamedTempFile;
-    use zip::CompressionMethod;
-    use zip::write::{FileOptions, ZipWriter};
+
+    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        ferry_zip::write(entries.iter().map(|(name, data)| (*name, *data, false))).unwrap()
+    }
 
     fn make_zip_with_entries(entries: &[(&str, &[u8])]) -> NamedTempFile {
         let mut f = NamedTempFile::new().unwrap();
-        let mut zw = ZipWriter::new(std::io::BufWriter::new(&mut f));
-        let opts = FileOptions::<()>::default().compression_method(CompressionMethod::Stored);
-        for (name, data) in entries {
-            zw.start_file(*name, opts).unwrap();
-            zw.write_all(data).unwrap();
-        }
-        zw.finish().unwrap();
+        f.write_all(&zip_bytes(entries)).unwrap();
         f
     }
 
@@ -489,15 +474,7 @@ mod tests {
 
     #[test]
     fn directory_entries_have_is_dir_true() {
-        let mut f = NamedTempFile::new().unwrap();
-        {
-            let mut zw = ZipWriter::new(std::io::BufWriter::new(&mut f));
-            let opts = FileOptions::<()>::default().compression_method(CompressionMethod::Stored);
-            zw.add_directory("subdir/", opts).unwrap();
-            zw.start_file("subdir/file.txt", opts).unwrap();
-            zw.write_all(b"content").unwrap();
-            zw.finish().unwrap();
-        }
+        let f = make_zip_with_entries(&[("subdir/", b""), ("subdir/file.txt", b"content")]);
         let (arc_cfg, cnt_cfg) = default_cfg();
         let crawler = ArchiveCrawler::new(&arc_cfg, &cnt_cfg);
         let results: Vec<_> = crawler.crawl(f.path(), 0).unwrap().collect();
@@ -580,15 +557,6 @@ mod tests {
     /// `outer.zip` holds `a.txt` and `mid.zip`; `mid.zip` holds `b.txt` and
     /// `deep.zip`; `deep.zip` holds `c.txt`.
     fn make_nested_zip() -> NamedTempFile {
-        fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-            let mut zw = ZipWriter::new(std::io::Cursor::new(Vec::new()));
-            let opts = FileOptions::<()>::default().compression_method(CompressionMethod::Stored);
-            for (name, data) in entries {
-                zw.start_file(*name, opts).unwrap();
-                zw.write_all(data).unwrap();
-            }
-            zw.finish().unwrap().into_inner()
-        }
         let deep = zip_bytes(&[("c.txt", b"gamma")]);
         let mid = zip_bytes(&[("b.txt", b"beta"), ("deep.zip", &deep)]);
         make_zip_with_entries(&[("a.txt", b"alpha"), ("mid.zip", &mid)])
@@ -652,5 +620,58 @@ mod tests {
         extract_virtual_entry(&format!("{root}!/a.txt"), &mut out).unwrap();
         assert_eq!(out, b"alpha");
         assert!(extract_virtual_entry(&format!("{root}!/mid.zip!/nope"), &mut out).is_err());
+    }
+
+    fn locked_zip(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ferry-zip/tests/data")
+            .join(name)
+    }
+
+    /// Each file's name and content, from a crawl with these passwords.
+    fn crawl_locked(name: &str, passwords: &[&str]) -> Vec<(String, Option<String>)> {
+        let (mut arc_cfg, cnt_cfg) = default_cfg();
+        arc_cfg.passwords = passwords.iter().map(|p| p.to_string()).collect();
+        ArchiveCrawler::new(&arc_cfg, &cnt_cfg)
+            .crawl(&locked_zip(name), 0)
+            .unwrap()
+            .map(|r| r.unwrap())
+            .filter(|e| !e.is_dir)
+            .map(|e| (e.entry_name, e.content))
+            .collect()
+    }
+
+    #[test]
+    fn a_locked_zips_text_is_indexed_with_one_of_the_passwords() {
+        for name in ["zipcrypto.zip", "aes128.zip", "aes256.zip"] {
+            let got = crawl_locked(name, &["nope", "sesame"]);
+            assert_eq!(got.len(), 2, "{name}");
+            for (file, content) in got {
+                let content = content.unwrap_or_else(|| panic!("{name}: {file} has no content"));
+                match file.as_str() {
+                    "short.txt" => assert_eq!(content, "inside", "{name}"),
+                    _ => assert!(content.starts_with("line 0 of the words"), "{name}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_locked_zip_without_its_password_is_listed_without_content() {
+        for name in ["zipcrypto.zip", "aes256.zip"] {
+            for passwords in [&[][..], &["nope"]] {
+                let got = crawl_locked(name, passwords);
+                assert_eq!(got.len(), 2, "{name}");
+                assert!(got.iter().all(|(_, content)| content.is_none()), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_locked_entry_isnt_extracted_as_its_locked_bytes() {
+        let zip = locked_zip("aes256.zip").display().to_string();
+        let mut out = Vec::new();
+        assert!(extract_virtual_entry(&format!("{zip}!/short.txt"), &mut out).is_err());
+        assert!(out.is_empty());
     }
 }

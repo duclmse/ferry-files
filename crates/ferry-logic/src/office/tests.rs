@@ -1,15 +1,8 @@
 use super::*;
-use std::io::{Cursor, Write};
-use zip::write::SimpleFileOptions;
+use std::io::Cursor;
 
 fn zipped(parts: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let o = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in parts {
-        w.start_file(*name, o).unwrap();
-        w.write_all(data).unwrap();
-    }
-    w.finish().unwrap().into_inner()
+    crate::zip::write(parts.iter().map(|(n, d)| (*n, *d, false))).unwrap()
 }
 
 const NS: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
@@ -115,8 +108,6 @@ fn a_part_that_unpacks_too_big_is_refused() {
     // 30 MB of spaces packs small, and is over a small part's cap.
     let big = vec![b' '; 30 * 1024 * 1024];
     let data = zipped(&[("word/document.xml", &big)]);
-    let w = zip::ZipArchive::new(Cursor::new(data.clone())).unwrap();
-    drop(w);
     let err = read_doc(data).unwrap_err();
     assert!(err.contains("too big to preview"), "{err}");
 }
