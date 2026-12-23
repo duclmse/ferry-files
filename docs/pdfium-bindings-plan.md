@@ -4,12 +4,11 @@ Ferry draws and reads PDFs with PDFium, through the `pdfium-render` crate. This
 replaces the crate with a small module of Ferry's own. PDFium itself stays: the
 same library, version 8125, loaded at runtime from the same places.
 
-Status: stages 1 to 5 are done, from the code at `409ab755`; the smaller
-dependencies aren't. Compared on macOS (18 PDFs made for it, 290 others):
-everything equal, every page drawn included, but for one link. That PDF has two
-at one place, a thousandth of a point apart, which the stage 1 fix (leaving out
-a link equal to the one before) listed once. Linux and Windows: their libraries
-have the 48 functions, and nothing has been run there.
+Status: stages 1 to 5 are done (`ad6523e9`), and so are the smaller
+dependencies. Compared with `409ab755` on macOS (18 PDFs made for it, 290
+others): everything equal, every page drawn included, but for links the crate
+listed more than once, which the new code lists once (stage 1). Linux and
+Windows: their libraries have the 48 functions, and nothing has been run there.
 
 | Stage                          | What                                              | Ships on its own |
 | ------------------------------ | ------------------------------------------------- | ---------------- |
