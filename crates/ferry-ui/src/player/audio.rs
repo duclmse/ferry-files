@@ -9,12 +9,12 @@ pub(super) fn play_sound(
     volume: f32,
     speed: f32,
 ) {
-    let Ok((_stream, handle)) = rodio::OutputStream::try_default() else {
+    let Ok(mut output) = rodio::DeviceSinkBuilder::open_default_sink() else {
         return;
     };
-    let Ok(sink) = rodio::Sink::try_new(&handle) else {
-        return;
-    };
+    // Dropped when the sound ends, which isn't worth a line on stderr.
+    output.log_on_drop(false);
+    let sink = rodio::Player::connect_new(output.mixer());
     sink.set_volume(volume);
     sink.set_speed(speed);
     sink.append(Pcm {
@@ -40,26 +40,26 @@ struct Pcm<R: Read> {
 }
 
 impl<R: Read> Iterator for Pcm<R> {
-    type Item = i16;
+    type Item = rodio::Sample;
 
-    fn next(&mut self) -> Option<i16> {
+    fn next(&mut self) -> Option<rodio::Sample> {
         let mut b = [0u8; 2];
         self.out.read_exact(&mut b).ok()?;
-        Some(i16::from_le_bytes(b))
+        Some(rodio::Sample::from(i16::from_le_bytes(b)) / 32768.0)
     }
 }
 
 impl<R: Read> rodio::Source for Pcm<R> {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
 
-    fn channels(&self) -> u16 {
-        CHANNELS
+    fn channels(&self) -> rodio::ChannelCount {
+        const { rodio::ChannelCount::new(CHANNELS).unwrap() }
     }
 
-    fn sample_rate(&self) -> u32 {
-        RATE
+    fn sample_rate(&self) -> rodio::SampleRate {
+        const { rodio::SampleRate::new(RATE).unwrap() }
     }
 
     fn total_duration(&self) -> Option<Duration> {

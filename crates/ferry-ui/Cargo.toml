@@ -92,7 +92,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The terminal's screen (terminal.rs).
 vt100 = "0.18.1"
 # The player's sound, through the system's output (ffmpeg decodes it).
-rodio = { version = "0.20", default-features = false }
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
 # The shell's output reaches the terminal's view through a channel.
 futures = "0.3"
 # Files on the system clipboard, for Finder and File Explorer.
