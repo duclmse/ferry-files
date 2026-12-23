@@ -233,11 +233,15 @@ isn't the user's own session.
   `stop_copies`, `MTP_HINT`). On macOS a phone is opened with libmtp's
   `NO_RELEASE_INTERFACE` flag (`ffi::close_safely`): without it, a phone that
   doesn't answer crashes the app inside libusb. Keep it.
-- **PDFium** is loaded at runtime (`preview/pdfium.rs`, `pdfium-render` with the
-  `pdfium_8125` bindings), from the bundle or `libs/pdfium`
-  (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Keep the scripts' version
-  and the cargo feature in step. It is the only PDF reader in the app (lopdf is
-  a dev-dependency, for building test PDFs), so the rest of the app must not
+- **PDFium** is loaded at runtime (`preview/pdfium.rs`), from the bundle or
+  `libs/pdfium` (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Its bindings
+  are written by hand in `preview/pdfium/ffi.rs`, for the version the scripts
+  fetch (8125) and only the functions used; all `unsafe` PDFium code stays
+  there, behind its one lock (`Doc::hold`). Moving to another version means
+  running `preview/pdfium/pdfium_offsets.c` against its headers, comparing the
+  functions' declarations, and comparing what the `pdf_dump` example writes
+  before and after. It is the only PDF reader in the app (lopdf is a
+  dev-dependency, for building test PDFs), so the rest of the app must not
   require it: without it there is no PDF preview. The last two PDFs opened stay
   open (`pdfium::doc`), so a page doesn't parse the file again. Searching,
   marking and selecting text read the same PDFium text, so the matches listed

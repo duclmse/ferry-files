@@ -3,9 +3,13 @@
 //! finding text, marking what's found and laying the text over the page to select.
 //!
 //! PDFium is loaded when first needed, from the app bundle (or `libs/pdfium`, put there
-//! by `scripts/ferry.sh libs`, in a debug build). Without it there's no PDF preview.
+//! by `scripts/ferry.sh libs`, in a debug build). Without it there's no PDF preview. Its bindings,
+//! and the rules for its one lock, are in `ffi`.
 
-use pdfium_render::prelude::*;
+mod ffi;
+
+pub use ffi::{Bookmark, Doc, Pdfium};
+use ffi::{Page, Rect, Unopened};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -14,7 +18,11 @@ static PDFIUM: OnceLock<Option<Pdfium>> = OnceLock::new();
 /// Where PDFium may be: in the bundle first, then the source tree (debug builds), then the
 /// system's library path.
 fn candidates() -> Vec<PathBuf> {
-    let name = Pdfium::pdfium_platform_library_name();
+    let name = format!(
+        "{}pdfium{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
     let mut out = vec![];
     if let Some(dir) = std::env::current_exe()
         .ok()
@@ -40,12 +48,7 @@ fn candidates() -> Vec<PathBuf> {
 /// PDFium, or None when it isn't there (or won't load). Tried once.
 pub fn pdfium() -> Option<&'static Pdfium> {
     PDFIUM
-        .get_or_init(|| {
-            candidates()
-                .into_iter()
-                .find_map(|c| Pdfium::bind_to_library(&c).ok())
-                .map(Pdfium::new)
-        })
+        .get_or_init(|| candidates().iter().find_map(|c| Pdfium::load(c)))
         .as_ref()
 }
 
@@ -59,9 +62,6 @@ pub struct Key {
     pub mtime: i64,
     pub inner: Option<String>,
 }
-
-/// A PDF opened by PDFium, which keeps its bytes.
-pub type Doc = PdfDocument<'static>;
 
 /// The last PDFs opened, so each page drawn, text read or search doesn't read the file (a
 /// phone's is slow to read) and parse it again.
@@ -204,13 +204,7 @@ pub fn doc(key: Key, read: impl FnOnce() -> Result<Input, String>) -> Result<Arc
         docs.push(kept);
         return Ok(doc);
     }
-    let doc = Arc::new(
-        match read()? {
-            Input::Bytes(b) => pdfium.load_pdf_from_byte_vec(b, None),
-            Input::Reader(r) => pdfium.load_pdf_from_reader(r, None),
-        }
-        .map_err(unread)?,
-    );
+    let doc = Arc::new(open(pdfium, read()?)?);
     if docs.len() >= KEPT {
         docs.remove(0);
     }
@@ -222,39 +216,39 @@ pub const NO_PDFIUM: &str = "PDFium isn't there to read the PDF.";
 pub const NOT_PDF: &str =
     "This isn't a PDF that can be read: it's damaged, or another kind of file.";
 
-fn unread(e: PdfiumError) -> String {
-    match e {
-        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
-            "This PDF is locked with a password.".to_string()
-        }
-        // What PDFium found isn't a PDF's structure: a damaged file, or another kind named .pdf.
-        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
-            NOT_PDF.to_string()
-        }
-        e => format!("Couldn't read the PDF: {e}"),
+fn open(pdfium: &'static Pdfium, input: Input) -> Result<Doc, String> {
+    match input {
+        Input::Bytes(b) => pdfium.open_bytes(b),
+        Input::Reader(r) => pdfium.open_reader(r),
     }
+    .map_err(|e| match e {
+        Unopened::Locked => "This PDF is locked with a password.".to_string(),
+        // What PDFium found isn't a PDF's structure: a damaged file, or another kind named .pdf.
+        Unopened::NotPdf => NOT_PDF.to_string(),
+        Unopened::TooBig => "This PDF is over 4 GB, too big to open here.".to_string(),
+        Unopened::Unread(why) => format!("Couldn't read the PDF: {why}"),
+        Unopened::Other(why) => format!("Couldn't read the PDF: {why}"),
+    })
 }
 
-pub fn open<'a>(pdfium: &'a Pdfium, data: &'a [u8]) -> Result<PdfDocument<'a>, String> {
-    pdfium.load_pdf_from_byte_slice(data, None).map_err(unread)
+/// The PDF in `bytes`, for tests.
+#[cfg(test)]
+pub fn open_bytes(bytes: &[u8]) -> Result<Doc, String> {
+    open(pdfium().ok_or(NO_PDFIUM)?, Input::Bytes(bytes.to_vec()))
 }
 
-pub fn page<'a>(doc: &'a PdfDocument, n: usize) -> Result<PdfPage<'a>, String> {
-    let i = PdfPageIndex::try_from(n).map_err(|_| "No such page.".to_string())?;
-    doc.pages().get(i).map_err(|_| "No such page.".to_string())
-}
+const NO_PAGE: &str = "No such page.";
 
 /// Each page's width and height in points, as it's shown (its own turn applied).
-pub fn sizes(doc: &PdfDocument) -> Vec<[f32; 2]> {
-    let pages = doc.pages();
-    // Without loading each page, which took most of a second for a long PDF.
-    pages
-        .as_range()
-        .map(|i| match pages.page_size(i) {
-            Ok(r) => [r.width().value, r.height().value],
-            Err(_) => pages
-                .get(i)
-                .map_or([612.0, 792.0], |p| [p.width().value, p.height().value]),
+pub fn sizes(doc: &Doc) -> Vec<[f32; 2]> {
+    let pdf = doc.hold();
+    (0..pdf.page_count(doc))
+        // Without loading each page, which took most of a second for a long PDF.
+        .map(|n| match pdf.page_size(doc, n) {
+            Some(size) => size,
+            None => pdf
+                .page(doc, n)
+                .map_or([612.0, 792.0], |p| [p.width(), p.height()]),
         })
         .collect()
 }
@@ -270,32 +264,25 @@ const TILED_WIDTH_MAX: u32 = 30_000;
 ///
 /// With `tile` (left, top, width, height in pixels of the page drawn `width` wide), only that
 /// piece of it is drawn, so a page zoomed in isn't drawn whole.
-pub fn render(
-    doc: &PdfDocument,
-    n: usize,
-    width: u32,
-    tile: Option<[u32; 4]>,
-) -> Result<Vec<u8>, String> {
-    let page = page(doc, n)?;
-    let (pw, ph) = (page.width().value.max(1.0), page.height().value.max(1.0));
+pub fn render(doc: &Doc, n: usize, width: u32, tile: Option<[u32; 4]>) -> Result<Vec<u8>, String> {
+    let pdf = doc.hold();
+    let page = pdf.page(doc, n).ok_or(NO_PAGE)?;
+    let (pw, ph) = (page.width().max(1.0), page.height().max(1.0));
     let w = match tile {
         None => (width.clamp(16, 10_000) as f32)
             .min((PIXELS_MAX * pw / ph).sqrt())
             .max(1.0)
-            .round() as Pixels,
-        Some(_) => width.clamp(16, TILED_WIDTH_MAX) as Pixels,
+            .round() as i32,
+        Some(_) => width.clamp(16, TILED_WIDTH_MAX) as i32,
     };
-    // PDFium swaps its BGRA to RGBA as it draws, so the pixels need no converting after.
-    let config = PdfRenderConfig::new()
-        .set_target_width(w)
-        .set_format(PdfBitmapFormat::BGRA)
-        .set_reverse_byte_order(true)
-        .set_clear_color(PdfColor::WHITE)
-        .render_form_data(true)
-        .render_annotations(true);
-    let failed = |e: PdfiumError| format!("Couldn't draw the page: {e}");
-    let bitmap = match tile {
-        None => page.render_with_config(&config).map_err(failed)?,
+    // The whole page's size, of which a piece is drawn with the page moved so that the piece is
+    // at the corner.
+    let size = (
+        w,
+        (page.height() * (w as f32 / page.width())).round() as i32,
+    );
+    let ((x, y), (bw, bh)) = match tile {
+        None => ((0, 0), size),
         Some([x, y, tw, th]) => {
             let h = (w as f32 * ph / pw).round() as u32;
             let (x, y) = (x.min(w as u32 - 1), y.min(h.saturating_sub(1)));
@@ -306,34 +293,17 @@ pub fn render(
             if tw as f32 * th as f32 > PIXELS_MAX {
                 return Err("Too big a piece to draw.".into());
             }
-            let mut bitmap = PdfBitmap::empty(tw as Pixels, th as Pixels, PdfBitmapFormat::BGRA)
-                .map_err(failed)?;
-            // The whole page laid out, moved so the piece is at the corner: PDFium draws only
-            // what falls in the bitmap.
-            page.render_into_bitmap_with_config(
-                &mut bitmap,
-                &config.set_origin(-(x as Pixels), -(y as Pixels)),
-            )
-            .map_err(failed)?;
-            bitmap
+            ((x as i32, y as i32), (tw as i32, th as i32))
         }
     };
-    let (bw, bh) = (bitmap.width() as usize, bitmap.height() as usize);
-    let px = bitmap.as_rgba_bytes();
-    let row = bw * 4;
-    let stride = px.len().checked_div(bh).unwrap_or(0);
-    if stride < row {
-        return Err("Couldn't draw the page.".into());
-    }
-    let mut out = Vec::with_capacity(8 + row * bh);
+    const FAILED: &str = "Couldn't draw the page.";
+    let bitmap = pdf.bitmap(bw, bh).ok_or(FAILED)?;
+    page.draw(&bitmap, (-x, -y), size);
+    let mut out = Vec::with_capacity(8 + bw as usize * 4 * bh as usize);
     out.extend_from_slice(&(bw as u32).to_le_bytes());
     out.extend_from_slice(&(bh as u32).to_le_bytes());
-    if stride == row {
-        out.extend_from_slice(&px[..row * bh]);
-    } else {
-        for r in px.chunks(stride).take(bh) {
-            out.extend_from_slice(&r[..row]);
-        }
+    for row in bitmap.rows().ok_or(FAILED)? {
+        out.extend_from_slice(row);
     }
     Ok(out)
 }
@@ -350,13 +320,12 @@ pub struct PageText {
 
 /// Points to fractions of the page shown: a fixed size this big, as PDFium maps page points to
 /// pixels with the page's own turn.
-const UNIT: Pixels = 10_000;
+const UNIT: i32 = 10_000;
 
-/// A box on the page in points as fractions of the page shown (left, top, width, height), with
-/// `config` a `UNIT` square.
-fn shown_box(page: &PdfPage, r: &PdfRect, config: &PdfRenderConfig) -> Option<[f32; 4]> {
-    let (x0, y0) = page.points_to_pixels(r.left(), r.top(), config).ok()?;
-    let (x1, y1) = page.points_to_pixels(r.right(), r.bottom(), config).ok()?;
+/// A box on the page in points as fractions of the page shown (left, top, width, height).
+fn shown_box(page: &Page, r: &Rect) -> Option<[f32; 4]> {
+    let (x0, y0) = page.shown_at(UNIT, r.left, r.top)?;
+    let (x1, y1) = page.shown_at(UNIT, r.right, r.bottom)?;
     let (l, t, rr, b) = (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
     let u = UNIT as f32;
     (rr > l && b > t).then(|| {
@@ -387,26 +356,15 @@ pub fn openable(uri: &str) -> bool {
 }
 
 /// The links on a page that go somewhere the preview can take you.
-pub fn links(page: &PdfPage) -> Vec<Link> {
-    let config = PdfRenderConfig::new().set_fixed_size(UNIT, UNIT);
+fn page_links(page: &Page) -> Vec<Link> {
     page.links()
-        .iter()
+        .into_iter()
         .filter_map(|l| {
-            let b = l.rect().ok().and_then(|r| shown_box(page, &r, &config))?;
-            let to = l
-                .destination()
-                .and_then(|d| d.page_index().ok())
-                .or_else(|| {
-                    let a = l.action()?;
-                    let d = a.as_local_destination_action()?.destination().ok()?;
-                    d.page_index().ok()
-                });
-            let page = to.and_then(|i| usize::try_from(i).ok()).map(|i| i + 1);
+            let b = shown_box(page, &l.rect)?;
+            let page = l.page.map(|n| n + 1);
             let uri = match page {
                 Some(_) => None,
-                None => l
-                    .action()
-                    .and_then(|a| a.as_uri_action().and_then(|u| u.uri().ok()))
+                None => (l.uri)
                     .map(|u| u.trim().to_string())
                     .filter(|u| openable(u)),
             };
@@ -415,27 +373,19 @@ pub fn links(page: &PdfPage) -> Vec<Link> {
         .collect()
 }
 
-pub fn page_text(page: &PdfPage) -> Result<PageText, String> {
-    let text = page
-        .text()
-        .map_err(|e| format!("Couldn't read the page's text: {e}"))?;
-    let config = PdfRenderConfig::new().set_fixed_size(UNIT, UNIT);
-    let mut out = PageText {
-        text: String::new(),
-        boxes: vec![],
-    };
-    for c in text.chars().iter() {
-        let ch = c.unicode_char().unwrap_or('\u{FFFD}');
-        let generated = c.is_generated().unwrap_or(false);
-        let at = if generated {
-            None
-        } else {
-            c.loose_bounds()
-                .ok()
-                .and_then(|r| shown_box(page, &r, &config))
-        };
+/// The links on page `n` (from 0), without reading its text.
+pub fn links_of(doc: &Doc, n: usize) -> Result<Vec<Link>, String> {
+    let pdf = doc.hold();
+    Ok(page_links(&pdf.page(doc, n).ok_or(NO_PAGE)?))
+}
+
+fn page_text(page: &Page) -> Result<PageText, String> {
+    let text = page.text().ok_or("Couldn't read the page's text.")?;
+    let mut out = PageText::default();
+    for (c, at) in text.chars() {
+        let at = at.and_then(|r| shown_box(page, &r));
         out.boxes.push((out.text.len(), at));
-        out.text.push(ch);
+        out.text.push(c);
     }
     Ok(out)
 }
@@ -622,10 +572,11 @@ impl PageText {
 }
 
 /// Every page's text, a page at a time (`each(page from 0, text)`). A page whose text can't be
-/// read is passed `Err`.
-pub fn each_text(doc: &PdfDocument, mut each: impl FnMut(usize, Result<PageText, String>)) {
-    for (n, p) in doc.pages().iter().enumerate() {
-        each(n, page_text(&p));
+/// read is passed `Err`. PDFium is let go between pages, for one to be drawn meanwhile.
+pub fn each_text(doc: &Doc, mut each: impl FnMut(usize, Result<PageText, String>)) {
+    let pages = doc.hold().page_count(doc);
+    for n in 0..pages {
+        each(n, text_of(doc, n));
     }
 }
 
@@ -636,17 +587,20 @@ pub struct Layer {
     pub links: Vec<Link>,
 }
 
-pub fn layer_of(doc: &PdfDocument, n: usize) -> Result<Layer, String> {
-    let p = page(doc, n)?;
+pub fn layer_of(doc: &Doc, n: usize) -> Result<Layer, String> {
+    let pdf = doc.hold();
+    let page = pdf.page(doc, n).ok_or(NO_PAGE)?;
     Ok(Layer {
-        runs: page_text(&p)?.runs(),
-        links: links(&p),
+        runs: page_text(&page)?.runs(),
+        links: page_links(&page),
     })
 }
 
 /// The text of page `n` (from 0).
-pub fn text_of(doc: &PdfDocument, n: usize) -> Result<PageText, String> {
-    page_text(&page(doc, n)?)
+pub fn text_of(doc: &Doc, n: usize) -> Result<PageText, String> {
+    let pdf = doc.hold();
+    let page = pdf.page(doc, n).ok_or(NO_PAGE)?;
+    page_text(&page)
 }
 
 #[cfg(test)]
@@ -704,10 +658,10 @@ mod reader_tests {
 
     #[test]
     fn a_file_that_isnt_a_pdf_says_so_plainly() {
-        let Some(p) = pdfium() else {
+        if pdfium().is_none() {
             return; // No PDFium here (scripts/ferry.sh libs).
-        };
-        let e = open(p, b"[Mock S3 content] 2379Nik-rest.pdf")
+        }
+        let e = open_bytes(b"[Mock S3 content] 2379Nik-rest.pdf")
             .err()
             .unwrap();
         assert_eq!(e, NOT_PDF);

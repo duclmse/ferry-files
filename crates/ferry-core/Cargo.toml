@@ -134,11 +134,6 @@ base64 = "0.23"
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # Terminals: a real pseudo-terminal (ConPTY on Windows), so programs can ask for input.
 portable-pty = "0.9"
-# PDF pages drawn for the preview.
-pdfium-render = { version = "0.9.6", default-features = false, features = [
-    "pdfium_8125",
-    "thread_safe",
-] }
 # FTP and FTPS (rustls with its root certificates, no OpenSSL).
 suppaftp = { version = "13.0.0", default-features = false, features = [
     "rustls-ring",
