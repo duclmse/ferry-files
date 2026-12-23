@@ -10,6 +10,7 @@ extensions.
 | [ferry-core](ferry-core/README.md)                   |                          | The app's backend: devices, transfers, previews, search, scripts, databases |
 | [ferry-logic](ferry-logic/README.md)                 |                          | Logic that needs nothing of the computer, shared with fsd's web page        |
 | ferry-wasm                                           | `logic.wasm`             | ferry-logic for fsd's web page ([web/NOTES.md](../web/NOTES.md))            |
+| [ferry-request](ferry-request/README.md)             |                          | Request files (.http, Postman, Bruno, curl and the like), read and written  |
 | [ferry-ext-archive](ext/ferry-ext-archive/README.md) |                          | RAR, 7z and tar reading                                                     |
 | [ferry-db-protocol](db/ferry-db-protocol/README.md)  | `ferry-db-csv` (example) | Database drivers' types, protocol and SDK                                   |
 | [ferry-db-postgres](db/ferry-db-postgres/README.md)  | `ferry-db-postgres`      | Driver extension: PostgreSQL                                                |

@@ -1,6 +1,6 @@
 //! Request files run from the editor: `.http`/`.rest` collections, Postman, Bruno, OpenCollection,
-//! OpenAPI/Swagger and HAR files, and curl commands, read with hello_api's parsers (`hello_core`,
-//! vendored). `read` lists a file's requests with where each is written, `picked` the ones a
+//! OpenAPI/Swagger and HAR files, and curl commands, read with `ferry-request`'s
+//! parsers. `read` lists a file's requests with where each is written, `picked` the ones a
 //! selection covers, `send` sends one (blocking: off the UI thread), and `run` sends one with its
 //! Lua scripts (`lua.rs`). JavaScript scripts (Postman's, Bruno's, `> {% … %}`) need hello_api's
 //! V8 and aren't run. gRPC requests are sent with the `grpc` feature (`grpc.rs`). hello_api's
@@ -13,8 +13,8 @@ mod grpc;
 mod lua;
 pub use lua::{Ran, Script};
 
-use hello_core::client_parser::{request_collection_with_spans, RequestSpans};
-use hello_core::{
+use ferry_request::client_parser::{request_collection_with_spans, RequestSpans};
+use ferry_request::{
     BrunoAdapter, CurlAdapter, HarAdapter, OpenApiAdapter, OpenCollectionAdapter, PostmanAdapter,
     ProtocolRequest, RequestEntry, TestCase,
 };
@@ -539,7 +539,7 @@ fn variable(l: &str) -> Option<(&str, &str)> {
 /// A line's place in the text, and the variable it sets, if it does.
 type Line = (Range<usize>, Option<(String, String)>);
 
-/// A `.http` file's requests. Its `@name = value` lines, which hello_core doesn't read, are
+/// A `.http` file's requests. Its `@name = value` lines, which ferry_request doesn't read, are
 /// taken out first (blanked, so places stay the same), except in a body.
 fn read_http(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
     let lines: Vec<Line> = {
@@ -608,7 +608,7 @@ fn end_of(s: &RequestSpans) -> usize {
 /// One `.http` request as it's sent, as hello_api's runner makes it (`entry_to_test_case`).
 /// `src` is the text parsed, which keeps the file's offsets: a Lua block's errors name its line.
 fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<Request, String> {
-    use hello_core::{Body, Url, UrlSegment};
+    use ferry_request::{Body, Url, UrlSegment};
     let url = match &entry.request.request_line.url {
         Url::Raw(raw) => raw
             .lines()
@@ -646,9 +646,9 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
         let at: PathBuf = dir.join(p.trim());
         std::fs::read_to_string(&at).map_err(|e| format!("Can't read {}: {e}", at.display()))
     };
-    let script = |s: &Option<hello_core::Script>, name: &str| -> Option<Script> {
+    let script = |s: &Option<ferry_request::Script>, name: &str| -> Option<Script> {
         Some(match s.as_ref()? {
-            hello_core::Script::LuaInline(code) => {
+            ferry_request::Script::LuaInline(code) => {
                 let at = (code.as_ptr() as usize).wrapping_sub(src.as_ptr() as usize);
                 Script::Lua {
                     name: name.into(),
@@ -656,7 +656,7 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
                     line: src.get(..at).map_or(1, |b| b.matches('\n').count() + 1),
                 }
             }
-            hello_core::Script::File(p) if p.trim().to_ascii_lowercase().ends_with(".lua") => {
+            ferry_request::Script::File(p) if p.trim().to_ascii_lowercase().ends_with(".lua") => {
                 match file(p) {
                     Ok(code) => Script::Lua {
                         name: p.trim().to_string(),
@@ -783,8 +783,12 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
                             }
                             headers.insert(0, ("Content-Disposition".to_string(), cd));
                             let content = match f.value {
-                                hello_core::http_request::FormFieldValue::Text(t) => Part::Text(t),
-                                hello_core::http_request::FormFieldValue::File(p) => Part::File(p),
+                                ferry_request::http_request::FormFieldValue::Text(t) => {
+                                    Part::Text(t)
+                                }
+                                ferry_request::http_request::FormFieldValue::File(p) => {
+                                    Part::File(p)
+                                }
                             };
                             (headers, content)
                         })
@@ -840,10 +844,10 @@ enum Part {
     File(String),
 }
 
-fn part(c: hello_core::PartContent) -> Part {
+fn part(c: ferry_request::PartContent) -> Part {
     match c {
-        hello_core::PartContent::Text(t) => Part::Text(t),
-        hello_core::PartContent::File(p) => Part::File(p),
+        ferry_request::PartContent::Text(t) => Part::Text(t),
+        ferry_request::PartContent::File(p) => Part::File(p),
     }
 }
 

@@ -17,7 +17,7 @@ fn metadata(input: &str) -> PResult<(&str, Metadata<'_>)> {
         while let Some(l) = c.peek() {
             match metadata_text(l) {
                 Some(t) => md.add(parse_line_text(t)),
-                None if is_metadata_filler(l) => {},
+                None if is_metadata_filler(l) => {}
                 None => break,
             }
             c.next();
@@ -103,7 +103,10 @@ fn comment_lines_between_query_continuations_are_skipped() {
         "GET {{ host }}/something?o=0\n#    &{{ a }}=b\n    &{{ b }}=c HTTP/1.1\nAccept: a\n",
     );
     let rl = &e.request.request_line;
-    assert_eq!(rl.clone().get_verbatim_endpoint(), "{{host}}/something?o=0&{{b}}=c");
+    assert_eq!(
+        rl.clone().get_verbatim_endpoint(),
+        "{{host}}/something?o=0&{{b}}=c"
+    );
     assert_eq!(rl.http_version, Some("HTTP/1.1"));
     assert_eq!(e.request.headers.get("Accept"), Some(&"a"));
 }
@@ -124,7 +127,7 @@ fn test_parse_inline_script() {
     match script {
         Script::Inline(content) => {
             assert_eq!(content, "const token = 'abc';")
-        },
+        }
         _ => panic!("Expected inline script"),
     }
 }
@@ -155,19 +158,22 @@ Host: example.com
     let (_, entry) = request_entry(input).unwrap();
 
     assert_eq!(entry.request.request_line.method, "GET");
-    assert_eq!(entry.request.request_line.get_verbatim_endpoint(), "/api/{{user}}");
+    assert_eq!(
+        entry.request.request_line.get_verbatim_endpoint(),
+        "/api/{{user}}"
+    );
 
     match &entry.pre_script {
         Some(Script::Inline(content)) => {
             assert_eq!(content, &"const token = getToken();")
-        },
+        }
         _ => panic!("Expected inline pre-script"),
     }
 
     match &entry.post_script {
         Some(Script::Inline(content)) => {
             assert_eq!(content, &"console.log(response);")
-        },
+        }
         _ => panic!("Expected inline post-script"),
     }
 }
@@ -195,7 +201,7 @@ Host: example.com
     match &entry.post_script {
         Some(Script::File(filename)) => {
             assert_eq!(filename, &"handle-response.js")
-        },
+        }
         _ => panic!("Expected file post-script"),
     }
 }
@@ -270,7 +276,11 @@ fn parse_single_query_param() {
             UrlSegment::Variable(_) => "VAR",
         })
         .collect();
-    assert!(joined.contains("key") && joined.contains("value"), "segments={:?}", joined);
+    assert!(
+        joined.contains("key") && joined.contains("value"),
+        "segments={:?}",
+        joined
+    );
 }
 
 #[test]
@@ -284,7 +294,9 @@ fn parse_multiple_query_params() {
 fn parse_query_param_with_variable() {
     let input = "?token={{auth_token}}";
     let (_, segments) = query_params(input).unwrap();
-    let has_var = segments.iter().any(|s| matches!(s, UrlSegment::Variable("auth_token")));
+    let has_var = segments
+        .iter()
+        .any(|s| matches!(s, UrlSegment::Variable("auth_token")));
     assert!(has_var, "expected Variable(auth_token) in {:?}", segments);
 }
 
@@ -306,11 +318,14 @@ fn multiline_url_query_params_joined() {
                 }
             }
             s
-        },
+        }
         Url::Raw(r) => r.to_string(),
     };
     assert!(url.contains("?page=1"), "expected ?page=1 in URL: {url}");
-    assert!(url.contains("&limit=20"), "expected &limit=20 in URL: {url}");
+    assert!(
+        url.contains("&limit=20"),
+        "expected &limit=20 in URL: {url}"
+    );
     assert!(!url.contains('\n'), "URL should not contain newline: {url}");
 }
 
@@ -324,7 +339,10 @@ fn multiline_url_does_not_consume_next_header() {
         .headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("Authorization"));
-    assert!(has_auth, "Authorization header should be parsed after multiline URL");
+    assert!(
+        has_auth,
+        "Authorization header should be parsed after multiline URL"
+    );
 }
 
 // -- HTTP method -----------------------------------------------------------
@@ -355,7 +373,12 @@ fn parse_collection_multiple_entries() {
         "DELETE https://example.com/three HTTP/1.1\n\n",
     );
     let entries = request_collection(input).unwrap();
-    assert_eq!(entries.len(), 3, "expected 3 entries, got {}", entries.len());
+    assert_eq!(
+        entries.len(),
+        3,
+        "expected 3 entries, got {}",
+        entries.len()
+    );
     assert_eq!(entries[0].request.request_line.method, "GET");
     assert_eq!(entries[1].request.request_line.method, "POST");
     assert_eq!(entries[2].request.request_line.method, "DELETE");
@@ -424,21 +447,30 @@ fn parse_http_version_2() {
 fn body_file_reference_single_line() {
     let input = "< ./data.json\n";
     let (_, b) = body(input).unwrap();
-    assert_eq!(b.map(interpret_body), Some(Body::File("./data.json".to_string())));
+    assert_eq!(
+        b.map(interpret_body),
+        Some(Body::File("./data.json".to_string()))
+    );
 }
 
 #[test]
 fn body_file_reference_no_trailing_space() {
     let input = "<./payload.xml\n";
     let (_, b) = body(input).unwrap();
-    assert_eq!(b.map(interpret_body), Some(Body::File("./payload.xml".to_string())));
+    assert_eq!(
+        b.map(interpret_body),
+        Some(Body::File("./payload.xml".to_string()))
+    );
 }
 
 #[test]
 fn body_raw_json_not_misidentified() {
     let input = "{\"key\":\"value\"}\n";
     let (_, b) = body(input).unwrap();
-    assert_eq!(b.map(interpret_body), Some(Body::Raw("{\"key\":\"value\"}".to_string())));
+    assert_eq!(
+        b.map(interpret_body),
+        Some(Body::Raw("{\"key\":\"value\"}".to_string()))
+    );
 }
 
 #[test]
@@ -509,7 +541,10 @@ hello\r\n\
 fn full_request_with_file_body() {
     let input = "POST https://example.com/upload HTTP/1.1\nContent-Type: application/json\n\n< ./body.json\n";
     let entries = request_collection(input).unwrap();
-    assert_eq!(entries[0].request.body, Some(Body::File("./body.json".to_string())));
+    assert_eq!(
+        entries[0].request.body,
+        Some(Body::File("./body.json".to_string()))
+    );
 }
 
 #[test]
@@ -543,7 +578,10 @@ fn form_block_parses_text_fields() {
     };
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].name, "title");
-    assert_eq!(fields[0].value, FormFieldValue::Text("Sample Upload".to_string()));
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::Text("Sample Upload".to_string())
+    );
     assert_eq!(fields[1].name, "description");
     assert_eq!(fields[1].value, FormFieldValue::Text("A test".to_string()));
 }
@@ -556,7 +594,10 @@ fn form_block_parses_file_field() {
         panic!("expected Body::Form");
     };
     assert_eq!(fields[0].name, "file");
-    assert_eq!(fields[0].value, FormFieldValue::File("./photo.jpg".to_string()));
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::File("./photo.jpg".to_string())
+    );
     assert_eq!(fields[1].value, FormFieldValue::Text("hello".to_string()));
 }
 
@@ -572,10 +613,16 @@ fn form_block_duplicate_field_names_produce_multiple_parts() {
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].name, "files[]");
     assert_eq!(fields[0].value, FormFieldValue::File("./a.txt".to_string()));
-    assert_eq!(fields[0].attrs, vec![("filename".to_string(), "a.txt".to_string())]);
+    assert_eq!(
+        fields[0].attrs,
+        vec![("filename".to_string(), "a.txt".to_string())]
+    );
     assert_eq!(fields[1].name, "files[]");
     assert_eq!(fields[1].value, FormFieldValue::File("./b.txt".to_string()));
-    assert_eq!(fields[1].attrs, vec![("filename".to_string(), "b.txt".to_string())]);
+    assert_eq!(
+        fields[1].attrs,
+        vec![("filename".to_string(), "b.txt".to_string())]
+    );
 }
 
 #[test]
@@ -603,7 +650,11 @@ fn full_request_with_form_block() {
         "POST https://example.com/upload HTTP/1.1\n\n[form]\ntitle = Hello\nfile = < ./f.txt\n";
     let entries = request_collection(input).unwrap();
     let body = &entries[0].request.body;
-    assert!(matches!(body, Some(Body::Form { fields }) if fields.len() == 2), "got {:?}", body);
+    assert!(
+        matches!(body, Some(Body::Form { fields }) if fields.len() == 2),
+        "got {:?}",
+        body
+    );
 }
 
 // -- [form] field attributes -----------------------------------------------
@@ -615,8 +666,14 @@ fn form_block_field_with_filename_attr() {
         panic!("expected Body::Form");
     };
     assert_eq!(fields[0].name, "file");
-    assert_eq!(fields[0].value, FormFieldValue::File("./photo.jpg".to_string()));
-    assert_eq!(fields[0].attrs, vec![("filename".to_string(), "photo.jpg".to_string())]);
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::File("./photo.jpg".to_string())
+    );
+    assert_eq!(
+        fields[0].attrs,
+        vec![("filename".to_string(), "photo.jpg".to_string())]
+    );
 }
 
 #[test]
@@ -626,8 +683,14 @@ fn form_block_field_with_multiple_attrs() {
         panic!("expected Body::Form");
     };
     assert_eq!(fields[0].attrs.len(), 2);
-    assert_eq!(fields[0].attrs[0], ("filename".to_string(), "img.png".to_string()));
-    assert_eq!(fields[0].attrs[1], ("Content-Type".to_string(), "image/png".to_string()));
+    assert_eq!(
+        fields[0].attrs[0],
+        ("filename".to_string(), "img.png".to_string())
+    );
+    assert_eq!(
+        fields[0].attrs[1],
+        ("Content-Type".to_string(), "image/png".to_string())
+    );
 }
 
 #[test]
@@ -636,8 +699,14 @@ fn form_block_text_field_with_content_type_attr() {
     let Body::Form { fields } = interpret_body(raw.to_string()) else {
         panic!("expected Body::Form");
     };
-    assert_eq!(fields[0].value, FormFieldValue::Text("{\"k\":1}".to_string()));
-    assert_eq!(fields[0].attrs, vec![("Content-Type".to_string(), "application/json".to_string())]);
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::Text("{\"k\":1}".to_string())
+    );
+    assert_eq!(
+        fields[0].attrs,
+        vec![("Content-Type".to_string(), "application/json".to_string())]
+    );
 }
 
 #[test]
@@ -729,9 +798,15 @@ fn yaml_multipart_simple_text_field() {
     let fields = parse_yaml_multipart_body(raw);
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].name, "label");
-    assert_eq!(fields[0].value, FormFieldValue::Text("batch upload".to_string()));
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::Text("batch upload".to_string())
+    );
     assert_eq!(fields[1].name, "caption");
-    assert_eq!(fields[1].value, FormFieldValue::Text("hello world".to_string()));
+    assert_eq!(
+        fields[1].value,
+        FormFieldValue::Text("hello world".to_string())
+    );
 }
 
 #[test]
@@ -740,7 +815,10 @@ fn yaml_multipart_simple_file_field() {
     let fields = parse_yaml_multipart_body(raw);
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].name, "upload");
-    assert_eq!(fields[0].value, FormFieldValue::File("./data.json".to_string()));
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::File("./data.json".to_string())
+    );
 }
 
 #[test]
@@ -757,7 +835,10 @@ fn yaml_multipart_array_file_fields_with_attrs() {
     let fields = parse_yaml_multipart_body(raw);
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].name, "files");
-    assert_eq!(fields[0].value, FormFieldValue::File("./file1.txt".to_string()));
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::File("./file1.txt".to_string())
+    );
     assert_eq!(
         fields[0].attrs,
         vec![
@@ -765,7 +846,10 @@ fn yaml_multipart_array_file_fields_with_attrs() {
             ("Content-Type".to_string(), "text/plain".to_string()),
         ]
     );
-    assert_eq!(fields[1].value, FormFieldValue::File("./file2.txt".to_string()));
+    assert_eq!(
+        fields[1].value,
+        FormFieldValue::File("./file2.txt".to_string())
+    );
 }
 
 #[test]
@@ -780,7 +864,10 @@ fn yaml_multipart_mixed_simple_and_array_fields() {
     let fields = parse_yaml_multipart_body(raw);
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].name, "label");
-    assert_eq!(fields[0].value, FormFieldValue::Text("batch upload".to_string()));
+    assert_eq!(
+        fields[0].value,
+        FormFieldValue::Text("batch upload".to_string())
+    );
     assert_eq!(fields[1].name, "files");
     assert_eq!(fields[1].value, FormFieldValue::File("./a.txt".to_string()));
 }
@@ -808,8 +895,14 @@ fn content_type_multipart_without_boundary_coerces_yaml_body_to_form() {
     assert_eq!(fields.len(), 3, "label + 2 file parts");
     assert_eq!(fields[0].name, "label");
     assert_eq!(fields[1].name, "files");
-    assert_eq!(fields[1].value, FormFieldValue::File("./file1.txt".to_string()));
-    assert_eq!(fields[2].value, FormFieldValue::File("./file2.txt".to_string()));
+    assert_eq!(
+        fields[1].value,
+        FormFieldValue::File("./file1.txt".to_string())
+    );
+    assert_eq!(
+        fields[2].value,
+        FormFieldValue::File("./file2.txt".to_string())
+    );
 }
 
 // -- form-urlencoded shorthand Content-Type --------------------------------
@@ -889,7 +982,7 @@ fn lua_block_multiline() {
         Script::LuaInline(content) => {
             assert!(content.contains("toBe(200)"), "content={content:?}");
             assert!(content.contains("results()"), "content={content:?}");
-        },
+        }
         _ => panic!("expected LuaInline"),
     }
 }
@@ -903,7 +996,7 @@ fn lua_block_nested_braces() {
         Script::LuaInline(content) => {
             assert!(content.contains("{ a = 1 }"), "content={content:?}");
             assert!(content.contains("return t"), "content={content:?}");
-        },
+        }
         _ => panic!("expected LuaInline"),
     }
 }
@@ -1035,7 +1128,10 @@ fn host_only_url_does_not_swallow_headers() {
 #[test]
 fn empty_query_value_does_not_stop_parsing() {
     let e = only_entry("GET http://h/p?a=&b=1\nAccept: a\n");
-    assert_eq!(e.request.request_line.get_verbatim_endpoint(), "http://h/p?a=&b=1");
+    assert_eq!(
+        e.request.request_line.get_verbatim_endpoint(),
+        "http://h/p?a=&b=1"
+    );
     assert_eq!(e.request.headers.get("Accept"), Some(&"a"));
 }
 
@@ -1048,7 +1144,11 @@ fn single_line_markup_body_is_not_file_ref() {
 #[test]
 fn post_script_inline_at_eof_without_newline() {
     let e = only_entry("GET /x\n\n> {% return results(); %}");
-    assert!(matches!(e.post_script, Some(Script::Inline(_))), "{:?}", e.post_script);
+    assert!(
+        matches!(e.post_script, Some(Script::Inline(_))),
+        "{:?}",
+        e.post_script
+    );
 }
 
 #[test]
@@ -1109,7 +1209,10 @@ fn headers_keep_file_order_and_repeats() {
 fn non_header_line_in_header_block_is_an_error() {
     let e = parse_err("### a\nGET http://x/a\nAccept: a\nBad Header Line\n\nbody\n");
     assert_eq!(e.line, 4);
-    assert!(e.message.contains("invalid header `Bad Header Line`"), "{e}");
+    assert!(
+        e.message.contains("invalid header `Bad Header Line`"),
+        "{e}"
+    );
     assert!(e.to_string().starts_with("line 4: "), "{e}");
 }
 
@@ -1119,7 +1222,9 @@ fn bad_request_line_is_an_error() {
     assert_eq!(e.line, 4);
     assert!(e.message.contains("expected a request line"), "{e}");
     assert_eq!(parse_err("GETT\n").line, 1);
-    assert!(parse_err("GET\n").message.contains("expected a request line"));
+    assert!(parse_err("GET\n")
+        .message
+        .contains("expected a request line"));
     assert!(parse_err("GET   \n").message.contains("missing URL"));
 }
 
@@ -1135,9 +1240,17 @@ fn whitespace_inside_url_is_an_error() {
 #[test]
 fn unclosed_scripts_are_errors() {
     let e = parse_err("GET http://x/a\n\n> {%\n console.log(1)\n");
-    assert_eq!((e.line, e.message.contains("missing `%}`")), (3, true), "{e}");
+    assert_eq!(
+        (e.line, e.message.contains("missing `%}`")),
+        (3, true),
+        "{e}"
+    );
     let e = parse_err("GET http://x/a\n\n> {\n  x = 1\n");
-    assert_eq!((e.line, e.message.contains("missing `}`")), (3, true), "{e}");
+    assert_eq!(
+        (e.line, e.message.contains("missing `}`")),
+        (3, true),
+        "{e}"
+    );
     let e = parse_err("< {% pre()\nGET http://x/a\n");
     assert_eq!(e.line, 1);
 }
@@ -1154,15 +1267,22 @@ fn text_after_script_end_is_an_error() {
 
 #[test]
 fn empty_script_marker_is_an_error() {
-    assert!(parse_err("GET http://x/a\n\n>\n").message.contains("missing script"));
-    assert!(parse_err("<  \nGET http://x/a\n").message.contains("missing script"));
+    assert!(parse_err("GET http://x/a\n\n>\n")
+        .message
+        .contains("missing script"));
+    assert!(parse_err("<  \nGET http://x/a\n")
+        .message
+        .contains("missing script"));
 }
 
 #[test]
 fn second_post_script_is_an_error() {
     let e = parse_err("GET http://x/a\n\n> a.js\n\n> b.js\n");
     assert_eq!(e.line, 5);
-    assert!(e.message.contains("at most one post-response script"), "{e}");
+    assert!(
+        e.message.contains("at most one post-response script"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -1177,9 +1297,15 @@ fn multiline_script_error_line_after_script() {
 #[test]
 fn non_identifier_placeholders_stay_in_the_url() {
     for (src, url) in [
-        ("GET http://x/{{$uuid}}/b\nAccept: x\n", "http://x/{{$uuid}}/b"),
+        (
+            "GET http://x/{{$uuid}}/b\nAccept: x\n",
+            "http://x/{{$uuid}}/b",
+        ),
         ("GET http://x/{{a.b}}\nAccept: x\n", "http://x/{{a.b}}"),
-        ("GET http://x/{{unclosed\nAccept: x\n", "http://x/{{unclosed"),
+        (
+            "GET http://x/{{unclosed\nAccept: x\n",
+            "http://x/{{unclosed",
+        ),
     ] {
         let e = only_entry(src);
         assert_eq!(e.request.request_line.get_verbatim_endpoint(), url);
@@ -1191,7 +1317,10 @@ fn non_identifier_placeholders_stay_in_the_url() {
         panic!()
     };
     assert_eq!(host, vec![UrlSegment::Variable("host")]);
-    assert_eq!(path, vec![UrlSegment::Text("/a/"), UrlSegment::Variable("id")]);
+    assert_eq!(
+        path,
+        vec![UrlSegment::Text("/a/"), UrlSegment::Variable("id")]
+    );
 }
 
 #[test]

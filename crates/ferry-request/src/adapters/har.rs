@@ -9,7 +9,7 @@
 //!
 //! Unlike the other adapters, HAR is fundamentally a *capture* format, not
 //! something hand-authored — [`HarAdapter::export`]/[`HarAdapter::export_entries`]
-//! exist for completeness (so a `hello_client` run can be handed to someone as
+//! exist for completeness (so a run can be handed to someone as
 //! a `.har` they can open in Chrome DevTools) but a `TestCase` alone carries
 //! no response, so that path can only ever produce a HAR with placeholder
 //! (status `0`, empty) responses. Real responses require
@@ -154,7 +154,10 @@ impl Default for HarImportOptions {
         Self {
             host_filter: Vec::new(),
             resource_types: Some(
-                ["xhr", "fetch", "document"].iter().map(|s| s.to_string()).collect(),
+                ["xhr", "fetch", "document"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
             ),
             include_static_assets: false,
             redact_credentials: true,
@@ -174,9 +177,8 @@ pub struct HarCollection {
 }
 
 /// One request/response pair to serialize into a HAR log — see
-/// [`HarAdapter::export_entries`]. `hello_core` has no notion of an executed
-/// test result (that type lives in `hello_client::http_runner::TestResult`,
-/// on the other side of the crate boundary), so the caller builds this from
+/// [`HarAdapter::export_entries`]. This crate sends nothing and has no answers of
+/// its own, so the caller builds this from
 /// whatever request/response data it actually has.
 #[derive(Debug, Clone)]
 pub struct HarExportEntry {
@@ -316,7 +318,7 @@ impl HarAdapter {
             log: HarOutLog {
                 version: "1.2".to_string(),
                 creator: HarOutCreator {
-                    name: "hello_client".to_string(),
+                    name: "Ferry".to_string(),
                     version: env!("CARGO_PKG_VERSION").to_string(),
                 },
                 pages: vec![HarOutPage {
@@ -325,7 +327,10 @@ impl HarAdapter {
                     title: name.to_string(),
                     page_timings: serde_json::json!({}),
                 }],
-                entries: entries.iter().map(|e| build_out_entry(e, "page_1")).collect(),
+                entries: entries
+                    .iter()
+                    .map(|e| build_out_entry(e, "page_1"))
+                    .collect(),
             },
         };
         serde_json::to_string_pretty(&out).unwrap_or_default()
@@ -342,7 +347,12 @@ const ASSET_EXTS: &[&str] = &[
 ];
 
 fn is_static_asset(entry: &HarEntry) -> bool {
-    let path = entry.request.url.split('?').next().unwrap_or(&entry.request.url);
+    let path = entry
+        .request
+        .url
+        .split('?')
+        .next()
+        .unwrap_or(&entry.request.url);
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     if ASSET_EXTS.contains(&ext.as_str()) {
         return true;
@@ -362,7 +372,10 @@ fn is_static_asset(entry: &HarEntry) -> bool {
 
 fn should_keep(entry: &HarEntry, opts: &HarImportOptions) -> bool {
     if !opts.host_filter.is_empty()
-        && !opts.host_filter.iter().any(|h| entry.request.url.contains(h))
+        && !opts
+            .host_filter
+            .iter()
+            .any(|h| entry.request.url.contains(h))
     {
         return false;
     }
@@ -420,8 +433,10 @@ fn clean_headers(raw: &[HarHeader], redact: bool) -> (Vec<(String, String)>, usi
 /// `{{name}}` placeholder; non-identifier characters become `_` so the `.http`
 /// variable parser (alphanumeric and `_` only) can read it back.
 fn redacted_placeholder(lname: &str) -> String {
-    let ident: String =
-        lname.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let ident: String = lname
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
     format!("{{{{{ident}}}}}")
 }
 
@@ -452,12 +467,18 @@ fn resolve_body(
         // The body is emitted urlencoded, so the Content-Type must say so (a
         // captured `multipart/form-data` header would no longer match the body).
         let urlencoded_ct = "application/x-www-form-urlencoded".to_string();
-        match headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+        match headers
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        {
             Some((_, v)) => {
-                if !v.to_ascii_lowercase().starts_with("application/x-www-form-urlencoded") {
+                if !v
+                    .to_ascii_lowercase()
+                    .starts_with("application/x-www-form-urlencoded")
+                {
                     *v = urlencoded_ct;
                 }
-            },
+            }
             None => headers.push(("Content-Type".to_string(), urlencoded_ct)),
         }
         let encoded = pd
@@ -475,7 +496,10 @@ fn resolve_body(
         return Some(encoded);
     }
 
-    pd.text.as_deref().filter(|t| !t.is_empty()).map(|t| pretty_print_if_json(t, &pd.mime_type))
+    pd.text
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .map(|t| pretty_print_if_json(t, &pd.mime_type))
 }
 
 fn pretty_print_if_json(text: &str, mime_type: &str) -> String {
@@ -499,7 +523,11 @@ fn url_path(url: &str) -> &str {
         None => "/",
     };
     let path = path.split('?').next().unwrap_or(path);
-    if path.is_empty() { "/" } else { path }
+    if path.is_empty() {
+        "/"
+    } else {
+        path
+    }
 }
 
 fn entry_name(entry: &HarEntry, pages: &[HarPage]) -> String {
@@ -634,7 +662,10 @@ struct HarOutTimings {
 }
 
 fn response_content_type(headers: &[(String, String)]) -> Option<String> {
-    headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.clone())
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.clone())
 }
 
 fn build_out_entry(e: &HarExportEntry, page_id: &str) -> HarOutEntry {
@@ -643,7 +674,11 @@ fn build_out_entry(e: &HarExportEntry, page_id: &str) -> HarOutEntry {
             .unwrap_or_else(|| "text/plain".to_string()),
         text: body.clone(),
     });
-    let resp_size = e.response_body.as_ref().map(|b| b.len() as i64).unwrap_or(-1);
+    let resp_size = e
+        .response_body
+        .as_ref()
+        .map(|b| b.len() as i64)
+        .unwrap_or(-1);
 
     HarOutEntry {
         pageref: page_id.to_string(),
@@ -665,7 +700,11 @@ fn build_out_entry(e: &HarExportEntry, page_id: &str) -> HarOutEntry {
             query_string: Vec::new(),
             post_data,
             headers_size: -1,
-            body_size: e.request_body.as_ref().map(|b| b.len() as i64).unwrap_or(-1),
+            body_size: e
+                .request_body
+                .as_ref()
+                .map(|b| b.len() as i64)
+                .unwrap_or(-1),
         },
         response: HarOutResponse {
             status: e.status,

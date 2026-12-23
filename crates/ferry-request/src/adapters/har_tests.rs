@@ -25,18 +25,26 @@ fn import_strips_pseudo_and_connection_headers() {
     let headers = &col.tests[0].request.as_http().unwrap().headers;
     assert!(!headers.iter().any(|(k, _)| k == ":method"));
     assert!(!headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")));
-    assert!(headers.iter().any(|(k, v)| k == "Accept" && v == "application/json"));
+    assert!(headers
+        .iter()
+        .any(|(k, v)| k == "Accept" && v == "application/json"));
 }
 
 #[test]
 fn import_redacts_authorization_and_cookie_by_default() {
     let col = HarAdapter::import(SAMPLE_HAR).unwrap();
     let get_headers = &col.tests[0].request.as_http().unwrap().headers;
-    assert!(get_headers.iter().any(|(k, v)| k == "Authorization" && v == "{{authorization}}"));
+    assert!(get_headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v == "{{authorization}}"));
 
     let post_headers = &col.tests[1].request.as_http().unwrap().headers;
-    assert!(post_headers.iter().any(|(k, v)| k == "Cookie" && v == "{{cookie}}"));
-    assert!(!post_headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")));
+    assert!(post_headers
+        .iter()
+        .any(|(k, v)| k == "Cookie" && v == "{{cookie}}"));
+    assert!(!post_headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-length")));
 }
 
 #[test]
@@ -47,14 +55,22 @@ fn import_keeps_credentials_when_redact_disabled() {
     };
     let col = HarAdapter::import_with_options(SAMPLE_HAR, opts).unwrap();
     let headers = &col.tests[0].request.as_http().unwrap().headers;
-    assert!(headers.iter().any(|(k, v)| k == "Authorization" && v == "Bearer abc123"));
+    assert!(headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v == "Bearer abc123"));
     assert!(!col.warnings.iter().any(|w| w.contains("redacted")));
 }
 
 #[test]
 fn import_pretty_prints_json_body() {
     let col = HarAdapter::import(SAMPLE_HAR).unwrap();
-    let body = col.tests[1].request.as_http().unwrap().body.as_deref().unwrap();
+    let body = col.tests[1]
+        .request
+        .as_http()
+        .unwrap()
+        .body
+        .as_deref()
+        .unwrap();
     assert!(body.contains('\n'));
     let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(parsed["name"], "Ada");
@@ -74,13 +90,19 @@ fn import_include_static_assets_keeps_everything() {
 #[test]
 fn import_resource_type_script_is_dropped_by_default() {
     let col = HarAdapter::import(SAMPLE_HAR).unwrap();
-    assert!(!col.tests.iter().any(|t| t.request.as_http().unwrap().url.ends_with("app.js")));
+    assert!(!col
+        .tests
+        .iter()
+        .any(|t| t.request.as_http().unwrap().url.ends_with("app.js")));
 }
 
 #[test]
 fn import_untyped_image_dropped_by_static_asset_heuristic() {
     let col = HarAdapter::import(SAMPLE_HAR).unwrap();
-    assert!(!col.tests.iter().any(|t| t.request.as_http().unwrap().url.ends_with("logo.png")));
+    assert!(!col
+        .tests
+        .iter()
+        .any(|t| t.request.as_http().unwrap().url.ends_with("logo.png")));
 }
 
 #[test]
@@ -95,7 +117,10 @@ fn import_host_filter_narrows_to_matching_entries() {
     };
     let col = HarAdapter::import_with_options(input, opts).unwrap();
     assert_eq!(col.tests.len(), 1);
-    assert_eq!(col.tests[0].request.as_http().unwrap().url, "https://a.example.com/x");
+    assert_eq!(
+        col.tests[0].request.as_http().unwrap().url,
+        "https://a.example.com/x"
+    );
 }
 
 #[test]
@@ -108,7 +133,13 @@ fn import_multipart_file_upload_becomes_placeholder_text() {
             ]}},"_resourceType":"xhr"}
     ]}}"#;
     let col = HarAdapter::import(input).unwrap();
-    let body = col.tests[0].request.as_http().unwrap().body.as_deref().unwrap();
+    let body = col.tests[0]
+        .request
+        .as_http()
+        .unwrap()
+        .body
+        .as_deref()
+        .unwrap();
     assert!(body.contains("file upload: file (photo.png)"));
     assert!(body.contains("caption=hi"));
 }
@@ -125,26 +156,31 @@ fn import_urlencoded_params_reconstructed_with_content_type() {
     let col = HarAdapter::import(input).unwrap();
     let http = col.tests[0].request.as_http().unwrap();
     assert_eq!(http.body.as_deref(), Some("a=1&b=2"));
-    assert!(
-        http.headers
-            .iter()
-            .any(|(k, v)| k == "Content-Type" && v == "application/x-www-form-urlencoded")
-    );
+    assert!(http
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Content-Type" && v == "application/x-www-form-urlencoded"));
 }
 
 #[test]
 fn import_rejects_malformed_json() {
     match HarAdapter::import("not json") {
-        Err(HarError::Parse(_)) => {},
-        other => panic!("expected HarError::Parse, got {:?}", other.map(|c| c.tests.len())),
+        Err(HarError::Parse(_)) => {}
+        other => panic!(
+            "expected HarError::Parse, got {:?}",
+            other.map(|c| c.tests.len())
+        ),
     }
 }
 
 #[test]
 fn import_rejects_empty_log() {
     match HarAdapter::import(r#"{"log":{"version":"1.2","entries":[]}}"#) {
-        Err(HarError::Empty) => {},
-        other => panic!("expected HarError::Empty, got {:?}", other.map(|c| c.tests.len())),
+        Err(HarError::Empty) => {}
+        other => panic!(
+            "expected HarError::Empty, got {:?}",
+            other.map(|c| c.tests.len())
+        ),
     }
 }
 
@@ -157,7 +193,10 @@ fn export_test_cases_round_trips_method_and_url() {
     let entries = parsed["log"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0]["request"]["method"], "GET");
-    assert_eq!(entries[0]["request"]["url"], "https://api.example.com/users");
+    assert_eq!(
+        entries[0]["request"]["url"],
+        "https://api.example.com/users"
+    );
     assert_eq!(entries[0]["response"]["status"], 0);
 }
 
@@ -203,8 +242,11 @@ fn import_urlencoded_params_are_encoded_and_content_type_replaced() {
     let col = HarAdapter::import(&json).unwrap();
     let req = col.tests[0].request.as_http().unwrap();
     assert_eq!(req.body.as_deref(), Some("a%20b=x%26y%3Dz&n=%C3%A9"));
-    let cts: Vec<_> =
-        req.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("content-type")).collect();
+    let cts: Vec<_> = req
+        .headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .collect();
     assert_eq!(cts.len(), 1);
     assert_eq!(cts[0].1, "application/x-www-form-urlencoded");
 }
@@ -235,10 +277,16 @@ fn import_redacts_more_credential_headers() {
             assert_eq!(v, "application/json");
         } else {
             assert!(v.starts_with("{{") && v.ends_with("}}"), "{k}: {v}");
-            assert!(v[2..v.len() - 2].chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+            assert!(v[2..v.len() - 2]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_'));
         }
     }
-    assert!(col.warnings.iter().any(|w| w.contains("redacted 4")), "{:?}", col.warnings);
+    assert!(
+        col.warnings.iter().any(|w| w.contains("redacted 4")),
+        "{:?}",
+        col.warnings
+    );
 }
 
 #[test]

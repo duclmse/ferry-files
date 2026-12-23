@@ -35,10 +35,10 @@ impl<'a> Metadata<'a> {
                 MetadataSegment::Description(d) => self.description.push(d),
                 MetadataSegment::Param { name, value } => {
                     self.params.insert(name, value);
-                },
+                }
                 MetadataSegment::Hashtag(t) => {
                     self.hashtags.insert(t);
-                },
+                }
             }
         }
     }
@@ -95,7 +95,9 @@ fn parse_hashtags(text: &str) -> Option<Vec<MetadataSegment<'_>>> {
             return Some(tags);
         }
         let body = rest.strip_prefix('#')?;
-        let len = body.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(body.len());
+        let len = body
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(body.len());
         if len == 0 {
             return None;
         }
@@ -199,7 +201,10 @@ mod tests {
             parse_line_text("#a#b"),
             vec![MetadataSegment::Hashtag("a"), MetadataSegment::Hashtag("b")]
         );
-        assert_eq!(parse_line_text("#a-b"), vec![MetadataSegment::Description("#a-b")]);
+        assert_eq!(
+            parse_line_text("#a-b"),
+            vec![MetadataSegment::Description("#a-b")]
+        );
         assert_eq!(
             parse_line_text("contact a@b.com"),
             vec![MetadataSegment::Description("contact a@b.com")]

@@ -1,0 +1,15 @@
+[package]
+name = "ferry-request"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Ferry's request files: .http, Postman, Bruno, OpenCollection, OpenAPI, HAR and curl commands, read and written"
+
+[dependencies]
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+nom = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "2"

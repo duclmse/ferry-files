@@ -2466,12 +2466,12 @@ dependencies = [
  "ferry-db-protocol",
  "ferry-ext-archive",
  "ferry-logic",
+ "ferry-request",
  "flate2",
  "fs-protocol",
  "futures-core",
  "getrandom 0.3.4",
  "h2",
- "hello_core",
  "hex",
  "hmac 0.13.0",
  "http",
@@ -2608,6 +2608,19 @@ dependencies = [
  "serde",
  "similar",
  "zip",
+]
+
+[[package]]
+name = "ferry-request"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "nom 8.0.0",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3359,19 +3372,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hello_core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "nom 8.0.0",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 1.0.69",
-]
 
 [[package]]
 name = "hermit-abi"

@@ -1,6 +1,6 @@
 //! Protocol-agnostic request and response envelopes.
 //!
-//! `hello_core` is network-free; these types carry the data needed to execute a
+//! This crate is network-free; these types carry the data needed to execute a
 //! request but do not import tonic, prost, or any GraphQL crate.  Protocol-
 //! specific transcoding (JSON <-> proto bytes, query building) happens in the
 //! crate that owns the runner.
@@ -47,7 +47,7 @@ pub struct GraphQlRequest {
 
 /// A gRPC unary request.
 ///
-/// The request message is stored as a JSON string so that `hello_core` stays
+/// The request message is stored as a JSON string so that this crate stays
 /// free of prost/tonic.  The runner transcodes JSON → proto bytes before
 /// sending and proto bytes → JSON after receiving.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -336,8 +336,14 @@ mod tests {
 
     #[test]
     fn graphql_operation_type_serializes_lowercase() {
-        assert_eq!(serde_json::to_string(&GraphQlOperationType::Query).unwrap(), "\"query\"");
-        assert_eq!(serde_json::to_string(&GraphQlOperationType::Mutation).unwrap(), "\"mutation\"");
+        assert_eq!(
+            serde_json::to_string(&GraphQlOperationType::Query).unwrap(),
+            "\"query\""
+        );
+        assert_eq!(
+            serde_json::to_string(&GraphQlOperationType::Mutation).unwrap(),
+            "\"mutation\""
+        );
         assert_eq!(
             serde_json::to_string(&GraphQlOperationType::Subscription).unwrap(),
             "\"subscription\""

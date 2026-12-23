@@ -55,7 +55,7 @@ pub(crate) fn tokenize_shell(input: &str) -> Vec<String> {
                     }
                     current.push(c2);
                 }
-            },
+            }
             '$' if chars.peek() == Some(&'\'') => {
                 chars.next();
                 in_token = true;
@@ -66,7 +66,7 @@ pub(crate) fn tokenize_shell(input: &str) -> Vec<String> {
                         _ => current.push(c2),
                     }
                 }
-            },
+            }
             '"' => {
                 in_token = true;
                 while let Some(c2) = chars.next() {
@@ -78,10 +78,10 @@ pub(crate) fn tokenize_shell(input: &str) -> Vec<String> {
                             Some(e @ ('"' | '\\' | '$' | '`')) => {
                                 chars.next();
                                 current.push(e);
-                            },
+                            }
                             Some('\n') => {
                                 chars.next();
-                            },
+                            }
                             Some('\r') => {
                                 chars.next();
                                 if chars.peek() == Some(&'\n') {
@@ -89,35 +89,35 @@ pub(crate) fn tokenize_shell(input: &str) -> Vec<String> {
                                 } else {
                                     current.push_str("\\\r");
                                 }
-                            },
+                            }
                             _ => current.push('\\'),
                         }
                     } else {
                         current.push(c2);
                     }
                 }
-            },
+            }
             '\\' => match chars.next() {
-                Some('\n') => {},
+                Some('\n') => {}
                 Some('\r') if chars.peek() == Some(&'\n') => {
                     chars.next();
-                },
+                }
                 Some(c2) => {
                     in_token = true;
                     current.push(c2);
-                },
-                None => {},
+                }
+                None => {}
             },
             c if c.is_whitespace() => {
                 if in_token {
                     tokens.push(std::mem::take(&mut current));
                     in_token = false;
                 }
-            },
+            }
             _ => {
                 in_token = true;
                 current.push(c);
-            },
+            }
         }
     }
     if in_token {
@@ -158,9 +158,9 @@ fn ansi_c_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut
                     out.push('\\');
                     out.push(e);
                     out.push_str(&hex);
-                },
+                }
             }
-        },
+        }
         '0'..='7' => {
             let mut oct = String::from(e);
             while oct.len() < 3 && chars.peek().is_some_and(|d| ('0'..='7').contains(d)) {
@@ -171,13 +171,13 @@ fn ansi_c_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut
                 None => {
                     out.push('\\');
                     out.push_str(&oct);
-                },
+                }
             }
-        },
+        }
         other => {
             out.push('\\');
             out.push(other);
-        },
+        }
     }
 }
 
@@ -450,7 +450,7 @@ fn build_body(args: &CurlArgs) -> (Option<String>, bool) {
                 } else {
                     d.clone()
                 }
-            },
+            }
             many => many.join("&"),
         };
         return (Some(body), false);
@@ -494,7 +494,9 @@ fn build_body(args: &CurlArgs) -> (Option<String>, bool) {
 /// Auto-inject `Content-Type: application/json` when body looks like JSON and no CT header is set.
 fn maybe_inject_content_type(headers: &mut Vec<(String, String)>, body: &Option<String>) {
     if let Some(b) = body {
-        let has_ct = headers.iter().any(|(k, _)| k.to_lowercase() == "content-type");
+        let has_ct = headers
+            .iter()
+            .any(|(k, _)| k.to_lowercase() == "content-type");
         if !has_ct {
             let trimmed = b.trim_start();
             if trimmed.starts_with('{') || trimmed.starts_with('[') {
@@ -531,15 +533,24 @@ fn parse_tokens(tokens: &[String]) -> Result<ParsedCurl, CurlError> {
 
     if from_json {
         // --json implies Content-Type and Accept: application/json
-        if !headers.iter().any(|(k, _)| k.to_lowercase() == "content-type") {
+        if !headers
+            .iter()
+            .any(|(k, _)| k.to_lowercase() == "content-type")
+        {
             headers.push(("Content-Type".to_string(), "application/json".to_string()));
         }
         if !headers.iter().any(|(k, _)| k.to_lowercase() == "accept") {
             headers.push(("Accept".to_string(), "application/json".to_string()));
         }
     } else if !args.form.is_empty() {
-        if !headers.iter().any(|(k, _)| k.to_lowercase() == "content-type") {
-            headers.push(("Content-Type".to_string(), "multipart/form-data".to_string()));
+        if !headers
+            .iter()
+            .any(|(k, _)| k.to_lowercase() == "content-type")
+        {
+            headers.push((
+                "Content-Type".to_string(),
+                "multipart/form-data".to_string(),
+            ));
         }
     } else {
         maybe_inject_content_type(&mut headers, &body);
@@ -561,7 +572,7 @@ fn parse_tokens(tokens: &[String]) -> Result<ParsedCurl, CurlError> {
 /// Curl import/export adapter.
 ///
 /// ```
-/// use hello_core::adapters::CurlAdapter;
+/// use ferry_request::adapters::CurlAdapter;
 ///
 /// let test = CurlAdapter::import(
 ///     r#"curl -X POST https://api.example.com/users -H 'Content-Type: application/json' -d '{"name":"alice"}'"#,
@@ -584,7 +595,9 @@ impl CurlAdapter {
             return Err(CurlError::Empty);
         }
         let (url, method, headers, body) = parse_tokens(&tokens)?;
-        let entry_name = name.map(|s| s.to_string()).unwrap_or_else(|| name_from_url(&url));
+        let entry_name = name
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| name_from_url(&url));
         Ok(TestCase {
             name: entry_name,
             request: ProtocolRequest::Http(HttpRequest {

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/ferry-core",
     "crates/ferry-logic",
+    "crates/ferry-request",
     "crates/ferry-wasm",
     "crates/db/ferry-db-mysql",
     "crates/db/ferry-db-postgres",

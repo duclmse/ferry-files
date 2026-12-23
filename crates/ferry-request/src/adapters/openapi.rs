@@ -110,10 +110,13 @@ fn extract_base_url(root: &Value, version: Version) -> String {
                 .and_then(|s| s.first())
                 .and_then(Value::as_str)
                 .unwrap_or("https");
-            let host = root.get("host").and_then(Value::as_str).unwrap_or("localhost");
+            let host = root
+                .get("host")
+                .and_then(Value::as_str)
+                .unwrap_or("localhost");
             let base = root.get("basePath").and_then(Value::as_str).unwrap_or("");
             format!("{scheme}://{host}{}", base.trim_end_matches('/'))
-        },
+        }
     }
 }
 
@@ -200,9 +203,14 @@ fn extract_body_v2(op: &Value) -> (Vec<(String, String)>, Option<String>) {
     let body_param = op
         .get("parameters")
         .and_then(Value::as_sequence)
-        .and_then(|ps| ps.iter().find(|p| p.get("in").and_then(Value::as_str) == Some("body")));
+        .and_then(|ps| {
+            ps.iter()
+                .find(|p| p.get("in").and_then(Value::as_str) == Some("body"))
+        });
 
-    let body = body_param.and_then(|p| p.get("schema")).and_then(extract_example);
+    let body = body_param
+        .and_then(|p| p.get("schema"))
+        .and_then(extract_example);
 
     let consumes = op
         .get("consumes")
@@ -272,7 +280,10 @@ fn build_openapi_yaml(name: &str, tests: &[TestCase]) -> String {
             continue;
         };
         let path = openapi_path(&req.url);
-        by_path.entry(path).or_default().push((req.method.to_lowercase(), tc));
+        by_path
+            .entry(path)
+            .or_default()
+            .push((req.method.to_lowercase(), tc));
     }
 
     let mut paths = Mapping::new();

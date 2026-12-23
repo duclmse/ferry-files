@@ -23,7 +23,6 @@
 //! - [`parse_kv`] - parse `key: value` lines from a section's body
 
 use nom::{
-    Err, IResult, Parser,
     bytes::complete::{tag, take_till, take_while1},
     character::{
         char,
@@ -32,6 +31,7 @@ use nom::{
     combinator::opt,
     error::{Error, ErrorKind},
     multi::many0,
+    Err, IResult, Parser,
 };
 
 // --- Public types ------------------------------------------------------------
@@ -79,8 +79,8 @@ fn balanced_braces(input: &str) -> IResult<&str, &str> {
                     let rest = &inner[byte_pos + 1..]; // skip closing '}'
                     return Ok((rest, content));
                 }
-            },
-            _ => {},
+            }
+            _ => {}
         }
     }
 
@@ -129,7 +129,10 @@ fn section(input: &str) -> IResult<&str, BruSection> {
 /// parser stops collecting at the first unrecognised input and returns what
 /// it has so far).
 pub fn parse_sections(input: &str) -> Vec<BruSection> {
-    many0(section).parse(input).map(|(_, sections)| sections).unwrap_or_default()
+    many0(section)
+        .parse(input)
+        .map(|(_, sections)| sections)
+        .unwrap_or_default()
 }
 
 // --- KV content parser -------------------------------------------------------

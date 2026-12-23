@@ -1,6 +1,6 @@
 //! Bruno `.bru` file format import and export adapter.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::path::Path;
 
 use super::bru_parser::{parse_kv, parse_sections};
@@ -28,7 +28,10 @@ pub enum BrunoError {
 // --- Section / KV parsing - delegated to bru_parser -------------------------
 
 fn parse_bru_sections(input: &str) -> Vec<(String, String)> {
-    parse_sections(input).into_iter().map(|s| (s.name, s.content)).collect()
+    parse_sections(input)
+        .into_iter()
+        .map(|s| (s.name, s.content))
+        .collect()
 }
 
 fn parse_bru_kv(content: &str) -> Vec<(String, String)> {
@@ -89,13 +92,20 @@ fn assert_to_js(content: &str) -> String {
             "eq" => named("eq", format!("expect({}).to.equal({});", getter, val)),
             "neq" => named("neq", format!("expect({}).to.not.equal({});", getter, val)),
             "gt" => named("gt", format!("expect({}).to.be.above({});", getter, val)),
-            "gte" => named("gte", format!("expect({}).to.be.at.least({});", getter, val)),
+            "gte" => named(
+                "gte",
+                format!("expect({}).to.be.at.least({});", getter, val),
+            ),
             "lt" => named("lt", format!("expect({}).to.be.below({});", getter, val)),
             "lte" => named("lte", format!("expect({}).to.be.at.most({});", getter, val)),
-            "contains" => named("contains", format!("expect({}).to.include({});", getter, val)),
-            "notContains" => {
-                named("notContains", format!("expect({}).to.not.include({});", getter, val))
-            },
+            "contains" => named(
+                "contains",
+                format!("expect({}).to.include({});", getter, val),
+            ),
+            "notContains" => named(
+                "notContains",
+                format!("expect({}).to.not.include({});", getter, val),
+            ),
             "isDefined" => format!(
                 "test({}, function() {{ expect({g}).to.not.equal(null); \
                     expect({g}).to.not.equal(undefined); }});",
@@ -117,14 +127,21 @@ fn assert_to_js(content: &str) -> String {
                 label("isFalsy"),
                 getter
             ),
-            "startsWith" => {
-                named("startsWith", format!("expect({}).to.startsWith({});", getter, val))
-            },
-            "endsWith" => named("endsWith", format!("expect({}).to.endsWith({});", getter, val)),
+            "startsWith" => named(
+                "startsWith",
+                format!("expect({}).to.startsWith({});", getter, val),
+            ),
+            "endsWith" => named(
+                "endsWith",
+                format!("expect({}).to.endsWith({});", getter, val),
+            ),
             _ => {
                 // Unknown operator - emit a comment (single line, so it can't escape)
-                format!("// unsupported assert: {}", trimmed.replace(['\n', '\r'], " "))
-            },
+                format!(
+                    "// unsupported assert: {}",
+                    trimmed.replace(['\n', '\r'], " ")
+                )
+            }
         };
 
         stmts.push(stmt);
@@ -144,9 +161,11 @@ fn to_js_literal(s: &str) -> String {
         return s.to_string();
     }
     // Strip one pair of surrounding quotes (`eq "alice"` means the string alice).
-    let inner = ['"', '\'']
-        .iter()
-        .find_map(|q| s.strip_prefix(*q).and_then(|r| r.strip_suffix(*q)).filter(|_| s.len() >= 2));
+    let inner = ['"', '\''].iter().find_map(|q| {
+        s.strip_prefix(*q)
+            .and_then(|r| r.strip_suffix(*q))
+            .filter(|_| s.len() >= 2)
+    });
     js_str(inner.unwrap_or(s))
 }
 
@@ -177,7 +196,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         name = v;
                     }
                 }
-            },
+            }
 
             "get" | "post" | "put" | "delete" | "patch" | "head" | "options" => {
                 method = sn.to_uppercase();
@@ -186,13 +205,13 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         url = v;
                     }
                 }
-            },
+            }
 
             "headers" => {
                 for (k, v) in parse_bru_kv(section_content) {
                     headers.push((k, v));
                 }
-            },
+            }
 
             "params:query" => {
                 // Append query params to the URL
@@ -205,7 +224,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                     url.push_str(sep);
                     url.push_str(&params.join("&"));
                 }
-            },
+            }
 
             "body:json" | "body:text" | "body:xml" => {
                 let trimmed = section_content.trim();
@@ -220,11 +239,13 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                     _ => None,
                 };
                 if let Some(ct_val) = ct
-                    && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    && !headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
                 {
                     headers.push(("Content-Type".to_string(), ct_val.to_string()));
                 }
-            },
+            }
 
             "body:form-urlencoded" => {
                 let pairs = parse_bru_kv(section_content);
@@ -235,14 +256,17 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         .collect::<Vec<_>>()
                         .join("&");
                     body = Some(encoded);
-                    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                    if !headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    {
                         headers.push((
                             "Content-Type".to_string(),
                             "application/x-www-form-urlencoded".to_string(),
                         ));
                     }
                 }
-            },
+            }
 
             // B4: body:file - single file upload; store as `< path` reference
             "body:file" => {
@@ -250,7 +274,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                 if !path.is_empty() {
                     body = Some(format!("< {}", path));
                 }
-            },
+            }
 
             // B3: body:form-data - synonym for body:multipart-form
             "body:form-data" | "body:multipart-form" => {
@@ -273,19 +297,24 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         .collect::<Vec<_>>()
                         .join("&");
                     body = Some(fields);
-                    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
-                        headers
-                            .push(("Content-Type".to_string(), "multipart/form-data".to_string()));
+                    if !headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    {
+                        headers.push((
+                            "Content-Type".to_string(),
+                            "multipart/form-data".to_string(),
+                        ));
                     }
                 }
-            },
+            }
 
             "script:pre-request" => {
                 let trimmed = section_content.trim();
                 if !trimmed.is_empty() {
                     pre_script = Some(format!("{}{}", BRU_PRE_PREAMBLE, trimmed));
                 }
-            },
+            }
 
             "script:post-response" | "script:tests" | "test" => {
                 let trimmed = section_content.trim();
@@ -296,7 +325,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         None => new_post,
                     });
                 }
-            },
+            }
 
             "assert" => {
                 let js = assert_to_js(section_content);
@@ -307,7 +336,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         None => wrapped,
                     });
                 }
-            },
+            }
 
             "auth:bearer" => {
                 for (k, v) in parse_bru_kv(section_content) {
@@ -315,7 +344,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         headers.push(("Authorization".to_string(), format!("Bearer {}", v)));
                     }
                 }
-            },
+            }
 
             "auth:basic" => {
                 let mut user = String::new();
@@ -324,14 +353,14 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                     match k.as_str() {
                         "username" => user = v,
                         "password" => pass = v,
-                        _ => {},
+                        _ => {}
                     }
                 }
                 if !user.is_empty() || !pass.is_empty() {
                     let encoded = STANDARD.encode(format!("{}:{}", user, pass));
                     headers.push(("Authorization".to_string(), format!("Basic {}", encoded)));
                 }
-            },
+            }
 
             "auth:apikey" => {
                 let mut key_name = String::new();
@@ -342,13 +371,13 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         "key" => key_name = v,
                         "value" => key_value = v,
                         "in" => placement = v,
-                        _ => {},
+                        _ => {}
                     }
                 }
                 if placement == "header" && !key_name.is_empty() {
                     headers.push((key_name, key_value));
                 }
-            },
+            }
 
             // B1: vars:pre-request - generate pm.environment / bru.setVar calls
             "vars:pre-request" => {
@@ -379,7 +408,7 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                         None => format!("{}{}", BRU_PRE_PREAMBLE, vars_body),
                     });
                 }
-            },
+            }
 
             // B2: auth:oauth2 - generate a client_credentials token-exchange pre-script
             "auth:oauth2" => {
@@ -395,19 +424,19 @@ fn parse_bru(content: &str) -> Result<TestCase, BrunoError> {
                     pre_script = Some(match pre_script {
                         Some(existing) => {
                             format!("{}\n{}", existing, &oauth2_script[BRU_PRE_PREAMBLE.len()..])
-                        },
+                        }
                         None => oauth2_script,
                     });
                 }
-            },
+            }
 
             "docs" => {
                 // Documentation - no equivalent in TestCase; ignored.
-            },
+            }
 
             _ => {
                 // Unknown / unsupported section - ignore.
-            },
+            }
         }
     }
 
@@ -524,10 +553,10 @@ fn percent_encode(s: &str) -> String {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(b as char);
-            },
+            }
             _ => {
                 out.push_str(&format!("%{:02X}", b));
-            },
+            }
         }
     }
     out
@@ -709,12 +738,20 @@ impl BrunoAdapter {
             let sections = parse_bru_sections(&content);
 
             // Detect folder/collection meta type
-            let meta_type = sections.iter().find(|(n, _)| n == "meta").and_then(|(_, body)| {
-                parse_bru_kv(body).into_iter().find(|(k, _)| k == "type").map(|(_, v)| v)
-            });
+            let meta_type = sections
+                .iter()
+                .find(|(n, _)| n == "meta")
+                .and_then(|(_, body)| {
+                    parse_bru_kv(body)
+                        .into_iter()
+                        .find(|(k, _)| k == "type")
+                        .map(|(_, v)| v)
+                });
 
-            let is_folder =
-                meta_type.as_deref().map(|t| t == "folder" || t == "collection").unwrap_or(false);
+            let is_folder = meta_type
+                .as_deref()
+                .map(|t| t == "folder" || t == "collection")
+                .unwrap_or(false);
 
             if is_folder {
                 // Extract folder-level scripts from this file
@@ -723,14 +760,14 @@ impl BrunoAdapter {
                     match section_name.as_str() {
                         "script:pre-request" if !trimmed.is_empty() => {
                             folder_pre = Some(format!("{}{}", BRU_PRE_PREAMBLE, trimmed));
-                        },
+                        }
                         "script:post-response" | "script:tests" | "test" if !trimmed.is_empty() => {
                             folder_post = Some(format!(
                                 "{}{}{}",
                                 BRU_POST_PREAMBLE, trimmed, BRU_POST_SUFFIX
                             ));
-                        },
-                        _ => {},
+                        }
+                        _ => {}
                     }
                 }
             } else {
@@ -751,7 +788,7 @@ impl BrunoAdapter {
                     tc.pre_script = Some(match tc.pre_script.take() {
                         Some(existing) => {
                             format!("{}\n{}", fp, &existing[BRU_PRE_PREAMBLE.len()..])
-                        },
+                        }
                         None => fp.clone(),
                     });
                 }
@@ -785,7 +822,7 @@ impl BrunoAdapter {
                     tc.pre_script = Some(match tc.pre_script.take() {
                         Some(existing) => {
                             format!("{}\n{}", env_script, &existing[BRU_PRE_PREAMBLE.len()..])
-                        },
+                        }
                         None => env_script.clone(),
                     });
                 }

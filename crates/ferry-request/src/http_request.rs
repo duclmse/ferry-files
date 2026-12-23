@@ -10,11 +10,11 @@ pub struct RequestEntry<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Script<'a> {
-    /// JavaScript/TypeScript inline block:  `> {% ... %}`
+    /// JavaScript/TypeScript inline block: `> {% ... %}`
     Inline(&'a str),
-    /// Script file reference:              `> script.js` or `> script.lua`
+    /// Script file reference: `> script.js` or `> script.lua`
     File(&'a str),
-    /// Lua inline block:                   `> { ... }`
+    /// Lua inline block: `> { ... }`
     LuaInline(&'a str),
 }
 
@@ -81,7 +81,11 @@ impl<'a> Headers<'a> {
     /// Value of the last header named exactly `name` (case-sensitive), as the
     /// former map-based lookup returned.
     pub fn get(&self, name: &str) -> Option<&&'a str> {
-        self.0.iter().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+        self.0
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v)
     }
     /// Number of header lines.
     pub fn len(&self) -> usize {
@@ -166,12 +170,12 @@ impl<'a> RequestLine<'a> {
                             UrlSegment::Text(txt) => txt.to_owned(),
                             UrlSegment::Variable(var) => {
                                 format!("{{{{{}}}}}", var)
-                            },
+                            }
                         };
                         ep.push_str(ch.as_str());
                         ep
                     })
-            },
+            }
             Url::Raw(raw) => raw.to_owned(),
         }
     }

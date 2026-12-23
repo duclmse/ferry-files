@@ -49,8 +49,8 @@ test-support = ["dep:tempfile"]
 [dependencies]
 # Its logic that needs nothing of the computer, shared with the web page.
 ferry-logic = { path = "../ferry-logic" }
-# Request files run in the editor (`api`): hello_api's parsers, copied into vendor/.
-hello_core = { path = "../../vendor/hello_core" }
+# Request files run in the editor (`api`): their parsers.
+ferry-request = { path = "../ferry-request" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"

@@ -6,7 +6,10 @@ const SAMPLE_JSON: &str = include_str!("testdata/opencollection_sample.json");
 fn import_json_basic() {
     let col = OpenCollectionAdapter::import(SAMPLE_JSON).unwrap();
     assert_eq!(col.name, "Test Collection");
-    assert_eq!(col.env.get("base_url").map(String::as_str), Some("https://httpbin.org"));
+    assert_eq!(
+        col.env.get("base_url").map(String::as_str),
+        Some("https://httpbin.org")
+    );
     assert_eq!(col.tests.len(), 2);
 
     let get = &col.tests[0];
@@ -17,7 +20,10 @@ fn import_json_basic() {
     assert!(get.post_script.is_none());
 
     let post = &col.tests[1];
-    assert_eq!(post.request.as_http().unwrap().body.as_deref(), Some("{\"name\": \"Alice\"}"));
+    assert_eq!(
+        post.request.as_http().unwrap().body.as_deref(),
+        Some("{\"name\": \"Alice\"}")
+    );
     let ps = post.post_script.as_ref().unwrap();
     assert!(ps.contains(POST_PREAMBLE));
     assert!(ps.contains("return results();"));
@@ -54,7 +60,9 @@ fn import_bearer_auth() {
 }"#;
     let col = OpenCollectionAdapter::import(input).unwrap();
     let headers = &col.tests[0].request.as_http().unwrap().headers;
-    assert!(headers.iter().any(|(k, v)| k == "Authorization" && v == "Bearer tok123"));
+    assert!(headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v == "Bearer tok123"));
 }
 
 #[test]
@@ -166,7 +174,9 @@ fn import_variant_selected() {
 
 #[test]
 fn js_literal_uses_valid_js_string_escapes() {
-    let lit = js_literal(&serde_json::json!("caf\u{e9} \u{1F600} \u{7f} \"q\" \\ \n\t"));
+    let lit = js_literal(&serde_json::json!(
+        "caf\u{e9} \u{1F600} \u{7f} \"q\" \\ \n\t"
+    ));
     assert!(!lit.contains("\\u{"), "{lit}");
     assert!(lit.starts_with('"') && lit.ends_with('"'));
     let round: String = serde_json::from_str(&lit).unwrap();

@@ -20,6 +20,7 @@ FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch
 FERRY_AI_MODEL=/path/dinov2-small.safetensors FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc,ai -- --ignored hashes_pictures_on_a_live_fsd   # and its AI vectors (fsd built with ai, the model in its data folder's models)
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
+cargo test -p ferry-request                   # request files: .http, Postman, Bruno, curl and the like
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
@@ -44,7 +45,7 @@ scripts/ferry.sh install fs                   # what build fs made, with a confi
 ```
 
 `with_a_real_fsd` builds fsd itself (`target/ferry-fsd`), so it's left out of
-the usual tests. CI runs the ferry-core tests, ferry-ui's tests and
+the usual tests. CI runs the ferry-core and ferry-request tests, ferry-ui's tests and
 `scripts/ferry.sh build --debug`.
 
 `scripts/ferry.sh` is every build and run script in one

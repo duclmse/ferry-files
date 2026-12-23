@@ -76,13 +76,29 @@ fn import_openapi3_basic() {
 
     let list = col.tests.iter().find(|t| t.name == "listUsers").unwrap();
     assert_eq!(list.request.as_http().unwrap().method, "GET");
-    assert_eq!(list.request.as_http().unwrap().url, "https://api.example.com/users");
+    assert_eq!(
+        list.request.as_http().unwrap().url,
+        "https://api.example.com/users"
+    );
     assert!(list.request.as_http().unwrap().body.is_none());
 
     let create = col.tests.iter().find(|t| t.name == "createUser").unwrap();
     assert_eq!(create.request.as_http().unwrap().method, "POST");
-    assert!(create.request.as_http().unwrap().body.as_ref().unwrap().contains("Alice"));
-    assert!(create.request.as_http().unwrap().headers.iter().any(|(k, _)| k == "Content-Type"));
+    assert!(create
+        .request
+        .as_http()
+        .unwrap()
+        .body
+        .as_ref()
+        .unwrap()
+        .contains("Alice"));
+    assert!(create
+        .request
+        .as_http()
+        .unwrap()
+        .headers
+        .iter()
+        .any(|(k, _)| k == "Content-Type"));
 }
 
 #[test]
@@ -103,16 +119,29 @@ fn import_swagger2_basic() {
     assert_eq!(col.tests.len(), 2);
 
     let list = col.tests.iter().find(|t| t.name == "listItems").unwrap();
-    assert_eq!(list.request.as_http().unwrap().url, "https://api.example.com/v1/items");
+    assert_eq!(
+        list.request.as_http().unwrap().url,
+        "https://api.example.com/v1/items"
+    );
 
     let create = col.tests.iter().find(|t| t.name == "createItem").unwrap();
-    assert!(create.request.as_http().unwrap().body.as_ref().unwrap().contains("My Item"));
+    assert!(create
+        .request
+        .as_http()
+        .unwrap()
+        .body
+        .as_ref()
+        .unwrap()
+        .contains("My Item"));
 }
 
 #[test]
 fn import_rejects_non_openapi() {
     let yaml = "name: not openapi\nrequests: []\n";
-    assert!(matches!(OpenApiAdapter::import(yaml), Err(OpenApiError::NotOpenApi)));
+    assert!(matches!(
+        OpenApiAdapter::import(yaml),
+        Err(OpenApiError::NotOpenApi)
+    ));
 }
 
 #[test]

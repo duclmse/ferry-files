@@ -3,15 +3,15 @@
 //! The format is line-oriented:
 //!
 //! ```text
-//! ### description / @name value / #tag      metadata (any number of lines)
-//! < {% pre-script %}                         optional pre-request script
-//! METHOD URL [HTTP/x.y]                      request line
-//!     ?key=value                             optional query continuation lines
+//! ### description / @name value / #tag   metadata (any number of lines)
+//! < pre-script                           optional pre-request script
+//! METHOD URL [HTTP/x.y]                  request line
+//!     ?key=value                         optional query continuation lines
 //!     &key=value
-//! Name: value                                headers, up to a blank line
+//! Name: value                            headers, up to a blank line
 //!
-//! body                                       up to `>`, `###` or end of file
-//! > {% post-script %}                        optional post-response script
+//! body                                   up to `>`, `###` or end of file
+//! > post-script                          optional post-response script
 //! ```
 //!
 //! Scripts are `{% js/ts %}`, `{ lua }` or a file name. Comment lines (`#` or
@@ -26,7 +26,7 @@ use crate::http_request::{
     Body, FormField, FormFieldValue, Headers, HttpRequest, MultipartPart, PartContent,
     RequestEntry, RequestLine, Script, Url, UrlSegment,
 };
-use crate::metadata::{Metadata, parse_line_text};
+use crate::metadata::{parse_line_text, Metadata};
 
 /// A syntax error in a `.http` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +128,10 @@ fn metadata_text(line: &str) -> Option<&str> {
 
 /// Parse a request collection.
 pub fn request_collection(input: &str) -> Result<Vec<RequestEntry<'_>>, ParseError> {
-    Ok(request_collection_with_spans(input)?.into_iter().map(|(e, _)| e).collect())
+    Ok(request_collection_with_spans(input)?
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect())
 }
 
 /// Byte ranges of one request's parts in the source, for rewriting a request
@@ -163,7 +166,7 @@ pub fn request_collection_with_spans(
                         break;
                     }
                     cur.next();
-                },
+                }
             }
         }
         entries.push(request_entry(&mut cur, metadata)?);
@@ -262,7 +265,10 @@ fn bare_whitespace(s: &str) -> Option<usize> {
 
 fn request_line<'a>(cur: &mut Cursor<'a>) -> PResult<RequestLine<'a>> {
     let Some((line, n)) = cur.next() else {
-        return err(cur.line, "expected a request line `METHOD URL [HTTP/version]`");
+        return err(
+            cur.line,
+            "expected a request line `METHOD URL [HTTP/version]`",
+        );
     };
     if line.starts_with('>') {
         return err(
@@ -271,12 +277,17 @@ fn request_line<'a>(cur: &mut Cursor<'a>) -> PResult<RequestLine<'a>> {
              and it must follow the request",
         );
     }
-    let method_len = line.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(line.len());
+    let method_len = line
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(line.len());
     let after = &line[method_len..];
     if method_len == 0 || !after.starts_with([' ', '\t']) {
         return err(
             n,
-            format!("expected a request line `METHOD URL [HTTP/version]`, found `{}`", line.trim()),
+            format!(
+                "expected a request line `METHOD URL [HTTP/version]`, found `{}`",
+                line.trim()
+            ),
         );
     }
     let method = &line[..method_len];
@@ -287,7 +298,10 @@ fn request_line<'a>(cur: &mut Cursor<'a>) -> PResult<RequestLine<'a>> {
     if let Some(i) = bare_whitespace(url) {
         return err(
             n,
-            format!("unexpected `{}` after the URL; encode spaces as %20", url[i..].trim()),
+            format!(
+                "unexpected `{}` after the URL; encode spaces as %20",
+                url[i..].trim()
+            ),
         );
     }
 
@@ -359,7 +373,7 @@ fn headers<'a>(cur: &mut Cursor<'a>) -> PResult<(Headers<'a>, bool)> {
             Some(value) if key_len > 0 => {
                 out.push((&l[..key_len], value.trim()));
                 cur.next();
-            },
+            }
             _ => {
                 return err(
                     cur.line,
@@ -369,7 +383,7 @@ fn headers<'a>(cur: &mut Cursor<'a>) -> PResult<(Headers<'a>, bool)> {
                         l.trim()
                     ),
                 );
-            },
+            }
         }
     }
     Ok((Headers(out), false))
@@ -425,14 +439,20 @@ fn script<'a>(cur: &mut Cursor<'a>, marker: char) -> PResult<Script<'a>> {
                         close = Some(content_start + i);
                         break;
                     }
-                },
-                _ => {},
+                }
+                _ => {}
             }
         }
         let Some(close) = close else {
-            return err(n, format!("unclosed `{marker} {{` Lua script: missing `}}`"));
+            return err(
+                n,
+                format!("unclosed `{marker} {{` Lua script: missing `}}`"),
+            );
         };
-        (Script::LuaInline(src[content_start..close].trim()), close + 1)
+        (
+            Script::LuaInline(src[content_start..close].trim()),
+            close + 1,
+        )
     } else {
         let name = rest.trim();
         if name.is_empty() {
@@ -442,11 +462,16 @@ fn script<'a>(cur: &mut Cursor<'a>, marker: char) -> PResult<Script<'a>> {
         return Ok(Script::File(name));
     };
 
-    let tail_end = src[close_end..].find('\n').map_or(src.len(), |i| close_end + i);
+    let tail_end = src[close_end..]
+        .find('\n')
+        .map_or(src.len(), |i| close_end + i);
     let tail = src[close_end..tail_end].trim();
     if !tail.is_empty() {
         let close_line = n + src[start..close_end].matches('\n').count();
-        return err(close_line, format!("unexpected `{tail}` after the end of the script"));
+        return err(
+            close_line,
+            format!("unexpected `{tail}` after the end of the script"),
+        );
     }
     cur.seek_line_end(close_end);
     Ok(script)
@@ -486,7 +511,9 @@ fn push_segments<'a>(s: &'a str, out: &mut Vec<UrlSegment<'a>>) {
 /// query segments.
 fn segment_url(url: &str) -> Url<'_> {
     let host_end = url.find(['/', '?']).unwrap_or(url.len());
-    let path_end = url[host_end..].find('?').map_or(url.len(), |i| host_end + i);
+    let path_end = url[host_end..]
+        .find('?')
+        .map_or(url.len(), |i| host_end + i);
     let mut host = Vec::new();
     let mut path = Vec::new();
     let mut query_params = Vec::new();
@@ -783,8 +810,10 @@ fn parse_yaml_multipart_body(text: &str) -> Vec<FormField> {
                         first_str[c + 2..].trim().to_string(),
                     ));
                 } else if !first_str.contains(": ") && first_str.ends_with(':') {
-                    sub_props
-                        .push((first_str[..first_str.len() - 1].trim().to_string(), String::new()));
+                    sub_props.push((
+                        first_str[..first_str.len() - 1].trim().to_string(),
+                        String::new(),
+                    ));
                 }
 
                 // Parse continuation sub-properties aligned past the `- `.
@@ -895,7 +924,7 @@ fn coerce_body_by_content_type(headers: &Headers<'_>, body: Option<Body>) -> Opt
             } else {
                 Some(Body::Raw(raw))
             }
-        },
+        }
         other => other,
     }
 }

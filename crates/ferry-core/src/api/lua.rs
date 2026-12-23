@@ -9,7 +9,7 @@
 //! - `json.encode(v)`, `json.decode(text)`; `print(…)`, its lines shown with the answer.
 //! - After the request: `response` `{status, ok, body, headers, response_time_ms, json()}`, and
 //!   hello_api's assertions (`expect(x).toBe(y)`, `test(name, fn)`, `results()`), its
-//!   `assert_framework.lua` (vendor/hello_client).
+//!   `assert_framework.lua` (`ferry_request::LUA_ASSERTIONS`).
 //!
 //! A script stops after 10 seconds or 256 MB of memory. It gets no files, programs or network.
 
@@ -21,7 +21,7 @@ use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 
 use super::{Request, Response};
 
-const FRAMEWORK: &str = include_str!("../../../../vendor/hello_client/assert_framework.lua");
+use ferry_request::LUA_ASSERTIONS as FRAMEWORK;
 const MEMORY: usize = 256 << 20;
 const TIME: Duration = Duration::from_secs(10);
 

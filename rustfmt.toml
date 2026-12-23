@@ -1,2 +1,3 @@
-# rustfmt defaults, for every crate.
+# rustfmt defaults, for every crate. ferry-request is Rust 2024, in the same style.
 edition = "2021"
+style_edition = "2021"

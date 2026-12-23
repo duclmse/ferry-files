@@ -467,7 +467,10 @@ impl OpenCollectionAdapter {
             let content = std::fs::read_to_string(&manifest_path)
                 .map_err(|e| OpenCollectionError::Other(e.to_string()))?;
             let manifest: OcManifest = serde_yaml::from_str(&content)?;
-            manifest.info.and_then(|i| i.name).unwrap_or_else(|| "Unnamed Collection".to_string())
+            manifest
+                .info
+                .and_then(|i| i.name)
+                .unwrap_or_else(|| "Unnamed Collection".to_string())
         } else {
             "Unnamed Collection".to_string()
         };
@@ -480,7 +483,11 @@ impl OpenCollectionAdapter {
         for entry in read_dir {
             let entry = entry.map_err(|e| OpenCollectionError::Other(e.to_string()))?;
             let path = entry.path();
-            let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
             if path.extension().and_then(|e| e.to_str()) != Some("yml") {
                 continue;
             }
@@ -512,7 +519,10 @@ fn extract_env(config: &Option<OcConfig>) -> HashMap<String, String> {
         None => return HashMap::new(),
     };
 
-    let env = envs.iter().find(|e| e.selected == Some(true)).or_else(|| envs.first());
+    let env = envs
+        .iter()
+        .find(|e| e.selected == Some(true))
+        .or_else(|| envs.first());
     let vars = match env.and_then(|e| e.variables.as_ref()) {
         Some(v) => v,
         None => return HashMap::new(),
@@ -547,14 +557,18 @@ fn json_val_to_string(val: &serde_json::Value) -> String {
                 return json_val_to_string(data);
             }
             val.to_string()
-        },
+        }
         _ => val.to_string(),
     }
 }
 
 fn flatten_item(item: &OcItem, folder_prefix: Option<&str>, tests: &mut Vec<TestCase>) {
     if let Some(sub_items) = &item.items {
-        let folder_name = item.info.as_ref().and_then(|i| i.name.as_deref()).unwrap_or("folder");
+        let folder_name = item
+            .info
+            .as_ref()
+            .and_then(|i| i.name.as_deref())
+            .unwrap_or("folder");
         let prefix = match folder_prefix {
             Some(p) => format!("{}/{}", p, folder_name),
             None => folder_name.to_string(),
@@ -563,7 +577,11 @@ fn flatten_item(item: &OcItem, folder_prefix: Option<&str>, tests: &mut Vec<Test
             flatten_item(sub, Some(&prefix), tests);
         }
     } else if let Some(http) = &item.http {
-        let name = item.info.as_ref().and_then(|i| i.name.as_deref()).unwrap_or("request");
+        let name = item
+            .info
+            .as_ref()
+            .and_then(|i| i.name.as_deref())
+            .unwrap_or("request");
         let full_name = match folder_prefix {
             Some(p) => format!("{}/{}", p, name),
             None => name.to_string(),
@@ -574,7 +592,11 @@ fn flatten_item(item: &OcItem, folder_prefix: Option<&str>, tests: &mut Vec<Test
 }
 
 fn build_test_case(name: String, http: &OcHttpDef, item: &OcItem) -> TestCase {
-    let method = http.method.clone().unwrap_or_else(|| "GET".to_string()).to_uppercase();
+    let method = http
+        .method
+        .clone()
+        .unwrap_or_else(|| "GET".to_string())
+        .to_uppercase();
     let url = http.url.clone().unwrap_or_default();
 
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -590,8 +612,10 @@ fn build_test_case(name: String, http: &OcHttpDef, item: &OcItem) -> TestCase {
     }
 
     // item-level auth overrides http-level auth
-    let auth: Option<&OcAuth> =
-        item.auth.as_ref().or_else(|| http.auth.as_ref().and_then(OcAuthValue::as_auth));
+    let auth: Option<&OcAuth> = item
+        .auth
+        .as_ref()
+        .or_else(|| http.auth.as_ref().and_then(OcAuthValue::as_auth));
     if let Some(auth) = auth {
         apply_auth_headers(auth, &mut headers);
     }
@@ -614,7 +638,12 @@ fn build_test_case(name: String, http: &OcHttpDef, item: &OcItem) -> TestCase {
 }
 
 fn build_test_case_from_file_item(item: &OcFileItem) -> TestCase {
-    let name = item.info.as_ref().and_then(|i| i.name.as_deref()).unwrap_or("request").to_string();
+    let name = item
+        .info
+        .as_ref()
+        .and_then(|i| i.name.as_deref())
+        .unwrap_or("request")
+        .to_string();
 
     let Some(http) = &item.http else {
         return TestCase {
@@ -623,7 +652,11 @@ fn build_test_case_from_file_item(item: &OcFileItem) -> TestCase {
         };
     };
 
-    let method = http.method.clone().unwrap_or_else(|| "GET".to_string()).to_uppercase();
+    let method = http
+        .method
+        .clone()
+        .unwrap_or_else(|| "GET".to_string())
+        .to_uppercase();
     let url = http.url.clone().unwrap_or_default();
 
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -663,12 +696,15 @@ fn apply_auth_headers(auth: &OcAuth, headers: &mut Vec<(String, String)>) {
     match auth.ty.as_deref().unwrap_or("") {
         "bearer" => {
             // Bundled format: bearer: { token: "..." }  Per-file format: token: "..."
-            let token =
-                auth.bearer.as_ref().and_then(|b| b.token.as_deref()).or(auth.token.as_deref());
+            let token = auth
+                .bearer
+                .as_ref()
+                .and_then(|b| b.token.as_deref())
+                .or(auth.token.as_deref());
             if let Some(token) = token {
                 headers.push(("Authorization".to_string(), format!("Bearer {}", token)));
             }
-        },
+        }
         "basic" => {
             if let Some(basic) = &auth.basic {
                 let user = basic.username.as_deref().unwrap_or("");
@@ -677,7 +713,7 @@ fn apply_auth_headers(auth: &OcAuth, headers: &mut Vec<(String, String)>) {
                     base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", user, pass));
                 headers.push(("Authorization".to_string(), format!("Basic {}", encoded)));
             }
-        },
+        }
         "apiKey" => {
             if let Some(api_key) = &auth.api_key
                 && api_key.placement.as_deref().unwrap_or("header") == "header"
@@ -685,8 +721,8 @@ fn apply_auth_headers(auth: &OcAuth, headers: &mut Vec<(String, String)>) {
             {
                 headers.push((key.clone(), val.clone()));
             }
-        },
-        _ => {},
+        }
+        _ => {}
     }
 }
 
@@ -700,7 +736,7 @@ fn build_body(body: Option<&OcBody>, headers: &mut Vec<(String, String)>) -> Opt
                 headers.push(("Content-Type".to_string(), ct.clone()));
             }
             body.body.clone()
-        },
+        }
         // Both camelCase (bundled JSON) and kebab-case (per-file YAML) variants.
         "formUrlEncoded" | "form-urlencoded" => {
             let form = body.form.as_deref().or(body.data.as_deref()).unwrap_or(&[]);
@@ -723,9 +759,13 @@ fn build_body(body: Option<&OcBody>, headers: &mut Vec<(String, String)>) -> Opt
             } else {
                 Some(encoded)
             }
-        },
+        }
         "multipartForm" | "multipart-form" => {
-            let form = body.multipart_form.as_deref().or(body.data.as_deref()).unwrap_or(&[]);
+            let form = body
+                .multipart_form
+                .as_deref()
+                .or(body.data.as_deref())
+                .unwrap_or(&[]);
             let fields = form
                 .iter()
                 .filter(|f| f.disabled != Some(true))
@@ -737,7 +777,7 @@ fn build_body(body: Option<&OcBody>, headers: &mut Vec<(String, String)>) -> Opt
             } else {
                 Some(fields)
             }
-        },
+        }
         _ => None,
     }
 }
@@ -763,7 +803,7 @@ fn build_scripts(runtime: Option<&OcRuntime>) -> (Option<String>, Option<String>
             match s.ty.as_str() {
                 "before-request" => pre_parts.push(code),
                 "after-response" | "tests" => post_parts.push(code),
-                _ => {},
+                _ => {}
             }
         }
     }
@@ -818,54 +858,100 @@ fn assertion_to_js(a: &OcAssertion) -> Option<String> {
         "assert: {} {}{}",
         expr_str,
         op,
-        a.value.as_ref().map_or(String::new(), |v| format!(" {}", json_val_display(v)))
+        a.value
+            .as_ref()
+            .map_or(String::new(), |v| format!(" {}", json_val_display(v)))
     );
 
     let check = match op {
         "equals" | "eq" => {
-            format!("pm.expect({}).to.equal({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.equal({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "notEquals" | "neq" => {
-            format!("pm.expect({}).to.not.equal({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.not.equal({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "contains" => {
-            format!("pm.expect({}).to.include({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.include({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "notContains" => {
-            format!("pm.expect({}).to.not.include({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.not.include({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "greaterThan" | "gt" => {
-            format!("pm.expect({}).to.be.above({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.be.above({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "greaterThanOrEqual" | "gte" => {
-            format!("pm.expect({}).to.be.at.least({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.be.at.least({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "lessThan" | "lt" => {
-            format!("pm.expect({}).to.be.below({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.be.below({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "lessThanOrEqual" | "lte" => {
-            format!("pm.expect({}).to.be.at.most({})", js_expr, js_literal(a.value.as_ref()?))
-        },
+            format!(
+                "pm.expect({}).to.be.at.most({})",
+                js_expr,
+                js_literal(a.value.as_ref()?)
+            )
+        }
         "isDefined" | "exists" => format!("pm.expect({}).to.exist", js_expr),
         "isNull" | "null" => format!("pm.expect({}).to.be.null", js_expr),
         "isEmpty" | "empty" => format!("pm.expect({}).to.be.empty", js_expr),
         "isNotEmpty" => format!("pm.expect({}).to.not.be.empty", js_expr),
         "startsWith" => {
             let val = js_literal(a.value.as_ref()?);
-            format!("pm.expect(String({})).to.satisfy(v => v.startsWith({}))", js_expr, val)
-        },
+            format!(
+                "pm.expect(String({})).to.satisfy(v => v.startsWith({}))",
+                js_expr, val
+            )
+        }
         "endsWith" => {
             let val = js_literal(a.value.as_ref()?);
-            format!("pm.expect(String({})).to.satisfy(v => v.endsWith({}))", js_expr, val)
-        },
+            format!(
+                "pm.expect(String({})).to.satisfy(v => v.endsWith({}))",
+                js_expr, val
+            )
+        }
         "matches" => {
             let val = js_literal(a.value.as_ref()?);
-            format!("pm.expect(String({})).to.satisfy(v => new RegExp({}).test(v))", js_expr, val)
-        },
+            format!(
+                "pm.expect(String({})).to.satisfy(v => new RegExp({}).test(v))",
+                js_expr, val
+            )
+        }
         _ => return None,
     };
 
-    Some(format!("pm.test(\"{}\", function () {{\n  {};\n}});", label, check))
+    Some(format!(
+        "pm.test(\"{}\", function () {{\n  {};\n}});",
+        label, check
+    ))
 }
 
 fn expression_to_js(expr: &str) -> String {
@@ -876,7 +962,10 @@ fn expression_to_js(expr: &str) -> String {
         return "pm.response.json()".to_string();
     }
     if let Some(rest) = expr.strip_prefix("body.") {
-        let access = rest.split('.').map(|p| format!("?.{}", p)).collect::<String>();
+        let access = rest
+            .split('.')
+            .map(|p| format!("?.{}", p))
+            .collect::<String>();
         return format!("pm.response.json(){}", access);
     }
     if let Some(rest) = expr.strip_prefix("headers.") {
@@ -910,15 +999,21 @@ fn urlencode(s: &str) -> String {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(b as char);
-            },
+            }
             b' ' => out.push('+'),
             _ => {
                 out.push('%');
-                out.push(char::from_digit((b >> 4) as u32, 16).unwrap_or('0').to_ascii_uppercase());
                 out.push(
-                    char::from_digit((b & 0xf) as u32, 16).unwrap_or('0').to_ascii_uppercase(),
+                    char::from_digit((b >> 4) as u32, 16)
+                        .unwrap_or('0')
+                        .to_ascii_uppercase(),
                 );
-            },
+                out.push(
+                    char::from_digit((b & 0xf) as u32, 16)
+                        .unwrap_or('0')
+                        .to_ascii_uppercase(),
+                );
+            }
         }
     }
     out
@@ -933,7 +1028,10 @@ fn strip_pre_preamble(s: &str) -> String {
 fn strip_post_preamble(s: &str) -> String {
     let s = s.strip_prefix(POST_PREAMBLE).unwrap_or(s);
     let s = s.trim_end();
-    s.strip_suffix("return results();").unwrap_or(s).trim_end().to_string()
+    s.strip_suffix("return results();")
+        .unwrap_or(s)
+        .trim_end()
+        .to_string()
 }
 
 // --- Tests -------------------------------------------------------------------

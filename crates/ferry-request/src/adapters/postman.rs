@@ -1,6 +1,6 @@
 //! Postman Collection v2.0 / v2.1 import and export adapter.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -222,11 +222,11 @@ fn auth_get(val: &serde_json::Value, key: &str) -> Option<String> {
                 }
             }
             None
-        },
+        }
         // v2.0: plain object mapping key → value
         serde_json::Value::Object(obj) => {
             obj.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
-        },
+        }
         _ => None,
     }
 }
@@ -235,9 +235,11 @@ fn auth_get(val: &serde_json::Value, key: &str) -> Option<String> {
 fn exec_to_string(exec: &serde_json::Value) -> String {
     match exec {
         serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Array(arr) => {
-            arr.iter().map(|v| v.as_str().unwrap_or("")).collect::<Vec<_>>().join("\n")
-        },
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .map(|v| v.as_str().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n"),
         _ => String::new(),
     }
 }
@@ -252,7 +254,7 @@ fn auth_to_headers(auth: &PostmanAuth) -> Vec<(String, String)> {
             {
                 headers.push(("Authorization".to_string(), format!("Bearer {}", token)));
             }
-        },
+        }
         "basic" => {
             if let Some(basic_val) = &auth.basic {
                 let username = auth_get(basic_val, "username").unwrap_or_default();
@@ -260,7 +262,7 @@ fn auth_to_headers(auth: &PostmanAuth) -> Vec<(String, String)> {
                 let encoded = STANDARD.encode(format!("{}:{}", username, password));
                 headers.push(("Authorization".to_string(), format!("Basic {}", encoded)));
             }
-        },
+        }
         "apikey" => {
             if let Some(apikey_val) = &auth.apikey {
                 let in_val = auth_get(apikey_val, "in").unwrap_or_else(|| "header".to_string());
@@ -272,7 +274,7 @@ fn auth_to_headers(auth: &PostmanAuth) -> Vec<(String, String)> {
                 }
                 // in=query: query params not supported, skip
             }
-        },
+        }
         "oauth2" => {
             // P1: If a pre-configured accessToken is present, use it as a bearer token.
             if let Some(oauth2_val) = &auth.oauth2 {
@@ -284,8 +286,8 @@ fn auth_to_headers(auth: &PostmanAuth) -> Vec<(String, String)> {
                     headers.push(("Authorization".to_string(), format!("{} {}", prefix, token)));
                 }
             }
-        },
-        _ => {},
+        }
+        _ => {}
     }
     headers
 }
@@ -293,7 +295,13 @@ fn auth_to_headers(auth: &PostmanAuth) -> Vec<(String, String)> {
 /// Append an API key to the URL query string (P3).
 fn append_apikey_query(url: &str, key: &str, value: &str) -> String {
     let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{}{}{}={}", url, sep, urlencodestr(key), urlencodestr(value))
+    format!(
+        "{}{}{}={}",
+        url,
+        sep,
+        urlencodestr(key),
+        urlencodestr(value)
+    )
 }
 
 /// P5 - build a pre-script that resolves Postman dynamic variables.
@@ -455,7 +463,7 @@ fn collect_items(
                     } else {
                         None
                     }
-                },
+                }
                 // P2: multipart/formdata - represent as key=value or key=<file:src> pairs.
                 Some(b) if b.mode == "formdata" => {
                     if let Some(fields) = &b.formdata {
@@ -480,15 +488,20 @@ fn collect_items(
                     } else {
                         None
                     }
-                },
+                }
                 _ => None,
             };
 
             // Add Content-Type for formdata body if not already set (P2)
             if req.body.as_ref().is_some_and(|b| b.mode == "formdata")
-                && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                && !headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
             {
-                headers.push(("Content-Type".to_string(), "multipart/form-data".to_string()));
+                headers.push((
+                    "Content-Type".to_string(),
+                    "multipart/form-data".to_string(),
+                ));
             }
 
             // Collect events from both item and request levels
@@ -569,7 +582,7 @@ pub(super) fn urlencodestr(s: &str) -> String {
             match b {
                 b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                     out.push(b as char);
-                },
+                }
                 _ => out.push_str(&format!("%{:02X}", b)),
             }
         }
@@ -732,13 +745,17 @@ impl PostmanAdapter {
     /// `"Get All"`.
     pub fn export(name: &str, tests: &[TestCase], variables: &HashMap<String, String>) -> String {
         // Pair each TestCase with its name path components.
-        let tagged: Vec<(Vec<String>, &TestCase)> =
-            tests.iter().map(|tc| (folder_parts(&tc.name), tc)).collect();
+        let tagged: Vec<(Vec<String>, &TestCase)> = tests
+            .iter()
+            .map(|tc| (folder_parts(&tc.name), tc))
+            .collect();
         let items = group_into_folders(tagged);
 
         // Collection-level variables
-        let vars: Vec<serde_json::Value> =
-            variables.iter().map(|(k, v)| serde_json::json!({ "key": k, "value": v })).collect();
+        let vars: Vec<serde_json::Value> = variables
+            .iter()
+            .map(|(k, v)| serde_json::json!({ "key": k, "value": v }))
+            .collect();
 
         let collection = serde_json::json!({
             "info": {
@@ -765,7 +782,9 @@ impl PostmanAdapter {
         let env: PostmanEnv = serde_json::from_str(env_json)?;
         for entry in env.values {
             if entry.enabled {
-                collection.variables.insert(entry.key, entry.value.unwrap_or_default());
+                collection
+                    .variables
+                    .insert(entry.key, entry.value.unwrap_or_default());
             }
         }
         Ok(collection)
@@ -792,8 +811,11 @@ fn split_url_host_path(url: &str) -> (Vec<String>, Vec<String>) {
     };
 
     let host_parts: Vec<String> = host_str.split('.').map(|s| s.to_string()).collect();
-    let path_parts: Vec<String> =
-        path_str.split('/').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+    let path_parts: Vec<String> = path_str
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
 
     (host_parts, path_parts)
 }

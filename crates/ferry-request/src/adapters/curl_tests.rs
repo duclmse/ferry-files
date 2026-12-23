@@ -28,7 +28,10 @@ fn tokenize_line_continuation() {
 fn import_simple_get() {
     let tc = CurlAdapter::import("curl https://api.example.com/users", None).unwrap();
     assert_eq!(tc.request.as_http().unwrap().method, "GET");
-    assert_eq!(tc.request.as_http().unwrap().url, "https://api.example.com/users");
+    assert_eq!(
+        tc.request.as_http().unwrap().url,
+        "https://api.example.com/users"
+    );
 }
 
 #[test]
@@ -40,8 +43,21 @@ fn import_post_json() {
     .unwrap();
     assert_eq!(tc.request.as_http().unwrap().method, "POST");
     assert_eq!(tc.name, "Create User");
-    assert!(tc.request.as_http().unwrap().body.as_deref().unwrap_or("").contains("alice"));
-    assert!(tc.request.as_http().unwrap().headers.iter().any(|(k, _)| k == "Content-Type"));
+    assert!(tc
+        .request
+        .as_http()
+        .unwrap()
+        .body
+        .as_deref()
+        .unwrap_or("")
+        .contains("alice"));
+    assert!(tc
+        .request
+        .as_http()
+        .unwrap()
+        .headers
+        .iter()
+        .any(|(k, _)| k == "Content-Type"));
 }
 
 #[test]
@@ -51,35 +67,32 @@ fn import_headers() {
         None,
     )
     .unwrap();
-    assert!(
-        tc.request
-            .as_http()
-            .unwrap()
-            .headers
-            .iter()
-            .any(|(k, v)| k == "Authorization" && v == "Bearer tok")
-    );
-    assert!(
-        tc.request
-            .as_http()
-            .unwrap()
-            .headers
-            .iter()
-            .any(|(k, v)| k == "Accept" && v == "application/json")
-    );
+    assert!(tc
+        .request
+        .as_http()
+        .unwrap()
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v == "Bearer tok"));
+    assert!(tc
+        .request
+        .as_http()
+        .unwrap()
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Accept" && v == "application/json"));
 }
 
 #[test]
 fn import_basic_auth() {
     let tc = CurlAdapter::import("curl -u alice:password https://api.example.com", None).unwrap();
-    assert!(
-        tc.request
-            .as_http()
-            .unwrap()
-            .headers
-            .iter()
-            .any(|(k, v)| k == "Authorization" && v.starts_with("Basic "))
-    );
+    assert!(tc
+        .request
+        .as_http()
+        .unwrap()
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v.starts_with("Basic ")));
 }
 
 #[test]
@@ -107,7 +120,13 @@ fn import_data_urlencode_joined() {
         None,
     )
     .unwrap();
-    let body = tc.request.as_http().unwrap().body.clone().unwrap_or_default();
+    let body = tc
+        .request
+        .as_http()
+        .unwrap()
+        .body
+        .clone()
+        .unwrap_or_default();
     assert!(body.contains("name=Alice"), "body: {body}");
     assert!(body.contains("city=NY"), "body: {body}");
 }
@@ -121,7 +140,13 @@ fn import_http11_flag_does_not_break_parsing() {
     .unwrap();
     assert_eq!(tc.request.as_http().unwrap().method, "GET");
     assert_eq!(tc.request.as_http().unwrap().url, "https://api.example.com");
-    assert!(tc.request.as_http().unwrap().headers.iter().any(|(k, _)| k == "Accept"));
+    assert!(tc
+        .request
+        .as_http()
+        .unwrap()
+        .headers
+        .iter()
+        .any(|(k, _)| k == "Accept"));
 }
 
 // -- to_http ---------------------------------------------------------------
@@ -189,8 +214,14 @@ fn roundtrip_get() {
     let cmd = CurlAdapter::export(&tc);
     // Re-import the exported command and verify it produces the same request.
     let tc2 = CurlAdapter::import(&cmd, None).unwrap();
-    assert_eq!(tc.request.as_http().unwrap().url, tc2.request.as_http().unwrap().url);
-    assert_eq!(tc.request.as_http().unwrap().method, tc2.request.as_http().unwrap().method);
+    assert_eq!(
+        tc.request.as_http().unwrap().url,
+        tc2.request.as_http().unwrap().url
+    );
+    assert_eq!(
+        tc.request.as_http().unwrap().method,
+        tc2.request.as_http().unwrap().method
+    );
 }
 
 #[test]
@@ -200,16 +231,28 @@ fn roundtrip_post() {
     let tc = CurlAdapter::import(original, None).unwrap();
     let cmd = CurlAdapter::export(&tc);
     let tc2 = CurlAdapter::import(&cmd, None).unwrap();
-    assert_eq!(tc.request.as_http().unwrap().method, tc2.request.as_http().unwrap().method);
-    assert_eq!(tc.request.as_http().unwrap().url, tc2.request.as_http().unwrap().url);
-    assert_eq!(tc.request.as_http().unwrap().body, tc2.request.as_http().unwrap().body);
+    assert_eq!(
+        tc.request.as_http().unwrap().method,
+        tc2.request.as_http().unwrap().method
+    );
+    assert_eq!(
+        tc.request.as_http().unwrap().url,
+        tc2.request.as_http().unwrap().url
+    );
+    assert_eq!(
+        tc.request.as_http().unwrap().body,
+        tc2.request.as_http().unwrap().body
+    );
 }
 
 // -- name_from_url ---------------------------------------------------------
 
 #[test]
 fn name_from_url_extracts_path() {
-    assert_eq!(name_from_url("https://example.com/users/profile"), "users/profile");
+    assert_eq!(
+        name_from_url("https://example.com/users/profile"),
+        "users/profile"
+    );
 }
 
 #[test]
@@ -253,7 +296,10 @@ fn tokenize_keeps_empty_quoted_token() {
 #[test]
 fn import_multiple_data_flags_join_with_ampersand() {
     let tc = CurlAdapter::import("curl https://x.io/p -d a=1 -d b=2 --data-raw c=3", None).unwrap();
-    assert_eq!(tc.request.as_http().unwrap().body.as_deref(), Some("a=1&b=2&c=3"));
+    assert_eq!(
+        tc.request.as_http().unwrap().body.as_deref(),
+        Some("a=1&b=2&c=3")
+    );
 }
 
 #[test]
@@ -266,8 +312,12 @@ fn import_value_flags_do_not_become_url() {
     .unwrap();
     let r = tc.request.as_http().unwrap();
     assert_eq!(r.url, "https://real.io/x");
-    assert!(r.headers.contains(&("User-Agent".to_string(), "agent".to_string())));
-    assert!(r.headers.contains(&("Referer".to_string(), "http://ref/".to_string())));
+    assert!(r
+        .headers
+        .contains(&("User-Agent".to_string(), "agent".to_string())));
+    assert!(r
+        .headers
+        .contains(&("Referer".to_string(), "http://ref/".to_string())));
 }
 
 #[test]

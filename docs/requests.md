@@ -12,8 +12,8 @@ format; a click edits one. **+** makes a new `.http` file there, with two
 requests to start from. A request file anywhere else runs the same way when it's
 opened in the editor.
 
-The files are read with hello_api's parsers (`hello_core`, copied into
-`vendor/hello_core`), so they're read as hello_api's `http` reads them:
+The files are read by [ferry-request](../crates/ferry-request/README.md), which
+began as hello_api's parsers:
 
 | File                                            | Read as                                             | One request is                                  |
 | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------- |
@@ -204,8 +204,6 @@ selection's byte range (`picked`), fills in variables (`filled`) and sends one
 (`send`, blocking, with ureq), or runs one with its scripts (`run`, the scripts
 in `api/lua.rs`; gRPC in `api/grpc.rs`, with protox and prost-reflect), and
 reads flows (`api/flow.rs`, its own reader, as hello_api's knows no places in
-the text); its tests send to a server on 127.0.0.1. The assertions are
-hello_api's `assert_framework.lua`, copied into `vendor/hello_client`. The
-editor side is `ferry-ui/src/file_editor/requests.rs`. To take a newer
-hello_core, copy hello_api's `crate/hello_core/src` over `vendor/hello_core/src`
-(`vendor/README.md`).
+the text); its tests send to a server on 127.0.0.1. The parsers and the scripts'
+assertions (`assert_framework.lua`) are in `crates/ferry-request`. The editor
+side is `ferry-ui/src/file_editor/requests.rs`.

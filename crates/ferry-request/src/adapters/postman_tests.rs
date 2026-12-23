@@ -15,7 +15,10 @@ fn urlencoded_preserves_variable_placeholders() {
     assert_eq!(urlencodestr("{{token}}"), "{{token}}");
     assert_eq!(urlencodestr("a b{{x}}&"), "a%20b{{x}}%26");
     assert_eq!(urlencodestr("\u{e9}"), "%C3%A9");
-    assert_eq!(append_apikey_query("http://h/p", "k", "{{key}}"), "http://h/p?k={{key}}");
+    assert_eq!(
+        append_apikey_query("http://h/p", "k", "{{key}}"),
+        "http://h/p?k={{key}}"
+    );
 }
 
 #[test]
