@@ -488,39 +488,67 @@ fn graphql(query: &str, name: Option<&str>, vars: &str) -> (Vec<(String, String)
 }
 
 /// The curl commands in `text`: each starts on a line of its own with `curl` and goes on over
-/// lines that end in `\`.
+/// lines that end in `\`, or in quotes that aren't closed yet.
 fn read_curl(text: &str) -> Requests {
     let mut list = vec![];
-    let mut start: Option<usize> = None;
     let mut pos = 0;
-    let close = |start: usize, end: usize, list: &mut Vec<Request>| {
-        let cmd = text[start..end].trim();
-        if let Ok(t) = CurlAdapter::import(cmd, None) {
-            let mut r = from_case(&t);
-            r.at = start..end;
-            list.push(r);
-        }
-    };
-    for line in text.split_inclusive('\n') {
-        let end = pos + line.len();
-        let body = line.trim_end();
-        if start.is_none() && is_curl(body) {
-            start = Some(pos);
-        }
-        if let Some(s) = start
-            && !body.ends_with('\\')
-        {
-            close(s, end, &mut list);
-            start = None;
-        }
+    while pos < text.len() {
+        let line = text[pos..].split_inclusive('\n').next().unwrap_or("");
+        let end = if is_curl(line) {
+            let end = pos + curl_end(&text[pos..]);
+            if let Ok(t) = CurlAdapter::import(text[pos..end].trim(), None) {
+                let mut r = from_case(&t);
+                r.at = pos..end;
+                list.push(r);
+            }
+            end
+        } else {
+            pos + line.len()
+        };
         pos = end;
-    }
-    if let Some(s) = start {
-        close(s, text.len(), &mut list);
     }
     Requests {
         list,
         vars: HashMap::new(),
+    }
+}
+
+/// Where the command `text` starts with ends, its last line's break included. Quotes are a
+/// shell's, as `CurlAdapter` reads them.
+fn curl_end(text: &str) -> usize {
+    let b = text.as_bytes();
+    let line_end = |at: usize| text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+    // The end of the first line that ends in quotes: the command's too when they're never closed,
+    // so that a stray quote doesn't take in all the commands below.
+    let mut unclosed = None;
+    // The quote it's in, and whether `\` escapes there.
+    let mut quote: Option<(u8, bool)> = None;
+    let mut at = 0;
+    while at < b.len() {
+        match (b[at], quote) {
+            (b'\\', None | Some((_, true))) => {
+                let end = line_end(at);
+                // Spaces after the last `\` are easily left there, so they're let pass.
+                if quote.is_none() && text[at + 1..end].trim().is_empty() {
+                    at = end;
+                    continue;
+                }
+                at += 1;
+            }
+            (c, Some((q, _))) if c == q => quote = None,
+            (b'\n', None) => return at + 1,
+            (b'\n', Some(_)) => {
+                unclosed.get_or_insert(at + 1);
+            }
+            (b'"', None) => quote = Some((b'"', true)),
+            (b'\'', None) => quote = Some((b'\'', at > 0 && b[at - 1] == b'$')),
+            _ => {}
+        }
+        at += 1;
+    }
+    match unclosed {
+        Some(end) if quote.is_some() => end,
+        _ => text.len(),
     }
 }
 

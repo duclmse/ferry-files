@@ -533,3 +533,33 @@ fn runs_a_flow() {
     assert_eq!(format("a.flow", json), Some(Format::Flow));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_curl_command_goes_on_in_its_quotes() {
+    let body = "{\n  \"a\": \"it\"\n}";
+    let one = format!("curl https://a.test/1 -d '{body}'\n");
+    let two = "curl https://a.test/2 \\ \n  -d $'it\\'s\nso' -H \"A: \\\"b\"\n";
+    let text = format!("# two\n{one}{two}curl https://a.test/3\n");
+    for text in [text.clone(), text.replace('\n', "\r\n")] {
+        let r = read(Format::Curl, &text, None).unwrap();
+        let urls: Vec<_> = r.list.iter().map(|r| r.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["https://a.test/1", "https://a.test/2", "https://a.test/3"]
+        );
+        let sent = |i: usize| r.list[i].body.as_deref().unwrap().replace('\r', "");
+        assert_eq!(sent(0), body);
+        assert_eq!(sent(1), "it's\nso");
+        // The cursor in a body picks its request.
+        let at = text.find("\"a\"").unwrap();
+        assert_eq!(picked(&r.list, at..at), [0]);
+    }
+    // A quote never closed ends with its line.
+    let r = read(
+        Format::Curl,
+        "curl https://a.test/1 -d 'x\ncurl https://a.test/2\n",
+        None,
+    )
+    .unwrap();
+    assert_eq!(r.list.len(), 2);
+}

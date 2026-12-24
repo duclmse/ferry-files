@@ -19,7 +19,7 @@ began as hello_api's parsers:
 | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------- |
 | `.http`, `.rest`                                | requests one after another, `###` between them      | its `###` lines, request line, headers and body |
 | `.bru`                                          | a Bruno request                                     | the whole file                                  |
-| `.curl`, or a curl command selected in any file | curl commands                                       | a command, with the lines it goes on to (`\`)   |
+| `.curl`, or a curl command selected in any file | curl commands                                       | a command, over its `\` and quoted lines        |
 | `.json` with `_postman_id` or Postman's schema  | a Postman collection (v2.0, v2.1)                   | from its name to the next request's             |
 | `.json`, `.yaml` with `opencollection`          | an OpenCollection                                   | from its name to the next one's                 |
 | `.json`, `.yaml` with `openapi` or `swagger`    | an OpenAPI 3 or Swagger 2 description               | from its `operationId` (or summary) to the next |
