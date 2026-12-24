@@ -1,9 +1,9 @@
 //! A request file's requests run from its editor: ⌘↵ (Ctrl+Enter) sends the ones the selection
-//! touches, or the one the cursor is in, and their answers show under the text. Reading and
+//! touches; with none, it marks the one the cursor is in, to be sent or another chosen, and their answers show under the text. Reading and
 //! sending are ferry-core's (`api`), on a background thread.
 
 use super::FileEditor;
-use crate::editor::Editor;
+use crate::editor::{Chosen, Editor, Pieces};
 use crate::icons::Icon;
 use crate::theme::{MONO, theme};
 use crate::widgets::icon_button;
@@ -135,21 +135,64 @@ pub struct Answers {
     env: Option<String>,
 }
 
+/// What was read of a file to be run.
+enum Read {
+    /// Its requests, which of them to send, the environments beside it and the one used.
+    Send(api::Requests, Vec<usize>, Vec<String>, Option<String>),
+    /// Several, at these places in `text`: which one is asked.
+    Choose {
+        text: String,
+        at: Vec<std::ops::Range<usize>>,
+        flow: bool,
+    },
+}
+
+/// Which requests a run sends.
+enum Which {
+    /// The ones these bytes touch.
+    In(std::ops::Range<usize>),
+    All,
+    /// The file's one, or of several the one chosen; for a flow, all are marked first, as its
+    /// steps need the ones before them.
+    Ask {
+        flow: bool,
+    },
+}
+
 impl FileEditor {
-    /// Run requests: reads the file's requests and sends those the selection touches, one after
-    /// another, each answer shown as it comes.
+    /// Run requests: sends the requests the selection touches, or the file's one; of several,
+    /// the one at the cursor is marked first, to be sent or another chosen.
     pub(super) fn run_requests(&mut self, cx: &mut Context<Self>) {
+        if self.text.update(cx, |e, cx| e.run_chosen(cx)) {
+            return;
+        }
+        self.send_requests(None, cx);
+    }
+
+    /// Reads the file's requests and sends those `chosen` (None: as `run_requests` picks them),
+    /// one after another, each answer shown as it comes.
+    fn send_requests(&mut self, chosen: Option<Chosen>, cx: &mut Context<Self>) {
         let (text, sel) = {
             let e = self.text.read(cx);
             (e.all_text(), e.selected_range())
         };
         let name = ferry_core::device::basename(&self.path).to_string();
         // A curl command selected runs from any file.
-        let (format, text, sel) = match api::format(&name, &text) {
-            Some(f) => (f, text, sel),
+        let (format, text, which) = match api::format(&name, &text) {
+            Some(f) => {
+                let which = match chosen {
+                    Some(Some(at)) => Which::In(at),
+                    Some(None) => Which::All,
+                    None if sel.is_empty() => Which::Ask {
+                        flow: f == Format::Flow,
+                    },
+                    None => Which::In(sel),
+                };
+                (f, text, which)
+            }
             None if api::is_curl(&text[sel.clone()]) => {
                 let t = text[sel].to_string();
-                (Format::Curl, t, 0..0)
+                (Format::Curl, t, Which::All)
             }
             None => {
                 self.tell(
@@ -162,9 +205,6 @@ impl FileEditor {
                 return;
             }
         };
-        // A flow's steps need the ones before them: with nothing selected, it runs whole.
-        let whole = sel.is_empty()
-            && (format == Format::Flow || format == Format::Curl && api::is_curl(&text));
         // `< body.json` and the like are read beside a file of the computer's.
         let dir = (self.dev.place() == "pc" && !ferry_core::inside::is_inside(&self.path))
             .then(|| ferry_core::platform::native(&self.path))
@@ -176,21 +216,39 @@ impl FileEditor {
                 .background_executor()
                 .spawn(async move {
                     let mut got = api::read(format, &text, dir.as_deref())?;
-                    let mut picked = api::picked(&got.list, sel);
-                    if picked.is_empty() && whole {
-                        picked = (0..got.list.len()).collect();
-                    }
+                    let all = || (0..got.list.len()).collect::<Vec<_>>();
+                    let picked = match which {
+                        Which::In(at) => api::picked(&got.list, at),
+                        Which::All => all(),
+                        Which::Ask { flow } => {
+                            let at = api::places(&got.list, &text);
+                            // One whose place isn't found can't be marked, so with none found
+                            // only a flow, which runs whole, is sent.
+                            if got.list.len() > 1 && !at.is_empty() {
+                                return Ok(Read::Choose { text, at, flow });
+                            }
+                            if got.list.len() == 1 || flow {
+                                all()
+                            } else {
+                                vec![]
+                            }
+                        }
+                    };
                     // An environment's values beat the file's own, as in hello_api.
                     let envs = dir.as_deref().map(api::environments).unwrap_or_default();
                     let env = env.filter(|e| envs.contains(e));
                     if let Some(dir) = &dir {
                         got.vars.extend(api::environment(dir, env.as_deref()));
                     }
-                    Ok::<_, String>((got, picked, envs, env))
+                    Ok::<_, String>(Read::Send(got, picked, envs, env))
                 })
                 .await;
             let (got, picked, envs, env) = match read {
-                Ok(r) => r,
+                Ok(Read::Send(got, picked, envs, env)) => (got, picked, envs, env),
+                Ok(Read::Choose { text, at, flow }) => {
+                    let _ = this.update(cx, |this, cx| this.choose_request(text, at, flow, cx));
+                    return;
+                }
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| this.tell(e, true, cx));
                     return;
@@ -199,7 +257,7 @@ impl FileEditor {
             if picked.is_empty() {
                 let _ = this.update(cx, |this, cx| {
                     this.tell(
-                        "Put the cursor in a request, or select the ones to run, and run again.",
+                        "No request to send here. Select the ones to run, and run again.",
                         true,
                         cx,
                     )
@@ -316,6 +374,33 @@ impl FileEditor {
             });
         })
         .detach();
+    }
+
+    /// Marks the request at the cursor (of a flow, all its steps) in the text, to be sent or
+    /// another chosen.
+    fn choose_request(
+        &mut self,
+        text: String,
+        at: Vec<std::ops::Range<usize>>,
+        flow: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.entity().downgrade();
+        self.text.update(cx, |e, cx| {
+            // Typed in, or something selected, while the file was read: their places are gone.
+            if e.all_text() != text || !e.selected_range().is_empty() {
+                return;
+            }
+            let pieces = Pieces {
+                at,
+                noun: if flow { "step" } else { "request" },
+                all: Some(flow),
+                run: std::rc::Rc::new(move |chosen, cx| {
+                    let _ = me.update(cx, |this, cx| this.send_requests(Some(chosen), cx));
+                }),
+            };
+            e.choose(pieces, cx);
+        });
     }
 
     /// Uses the next environment beside the file from the next run on (after the last: none).

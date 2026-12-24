@@ -441,4 +441,57 @@ mod tests {
             assert_eq!(r.body, "POST /things HTTP/1.1");
         });
     }
+
+    /// Of several requests, the one at the cursor is marked; the one chosen is sent alone, and
+    /// all of them when asked.
+    #[gpui::test]
+    fn a_request_is_chosen_before_it_is_sent(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+            crate::editor::bind_keys(cx);
+            requests::bind_keys(cx);
+        });
+        // A port nothing listens on: they fail at once.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        let text = format!(
+            "### @name one\nGET http://127.0.0.1:{port}/1\n\n### @name two\nGET http://127.0.0.1:{port}/2\n"
+        );
+        let path = ferry_core::platform::app_path(&std::env::temp_dir().join("ferry-choose.http"));
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let (ed, cx) = cx.add_window_view(|_, cx| FileEditor::new(dev, path, text, "v".into(), cx));
+        cx.update(|window, cx| ed.read(cx).text.read(cx).focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+        let sent = |cx: &mut gpui::VisualTestContext| -> Vec<String> {
+            cx.run_until_parked();
+            ed.update(cx, |e, _| e.answers.take())
+                .map(|a| a.list.into_iter().map(|a| a.name).collect())
+                .unwrap_or_default()
+        };
+        cx.simulate_keystrokes("ctrl-enter");
+        assert_eq!(sent(cx), [""; 0]);
+        assert!(cx.debug_bounds("ed-choosing").is_some());
+        cx.simulate_keystrokes("enter");
+        assert_eq!(sent(cx), ["one"]);
+        cx.simulate_keystrokes("ctrl-enter");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down ctrl-enter");
+        assert_eq!(sent(cx), ["two"]);
+        cx.simulate_keystrokes("ctrl-enter");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-a enter");
+        assert_eq!(sent(cx), ["one", "two"]);
+        // Typing gives the choice up, and is typed.
+        cx.simulate_keystrokes("ctrl-enter");
+        cx.run_until_parked();
+        cx.simulate_input("x");
+        assert!(cx.debug_bounds("ed-choosing").is_none());
+        assert!(ed.read_with(cx, |e, cx| e.text.read(cx).all_text().starts_with("x###")));
+        assert_eq!(sent(cx), [""; 0]);
+    }
 }

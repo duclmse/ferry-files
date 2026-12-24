@@ -400,7 +400,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     ce(
         "run_sql",
-        "Run the SQL selected, or all of it",
+        "Run the SQL selected, or the statement at the cursor",
         "db::RunSql",
         crate::db::KEYS_CONTEXT,
         "ctrl-enter",

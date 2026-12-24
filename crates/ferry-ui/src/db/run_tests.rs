@@ -55,11 +55,31 @@ fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn ctrl_enter_runs_what_is_selected_or_all(cx: &mut TestAppContext) {
+fn ctrl_enter_runs_what_is_selected_or_the_statement_chosen(cx: &mut TestAppContext) {
     let (view, ed, cx) = view("SELECT 1;\nSELECT 2;", cx);
-    let ran = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.last_sql.clone());
+    let ran = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.last_sql.take());
+    // The one at the cursor is marked, and runs once confirmed.
     cx.simulate_keystrokes("ctrl-enter");
-    assert_eq!(ran(cx).as_deref(), Some("SELECT 1;\nSELECT 2;"));
+    assert_eq!(ran(cx), None);
+    assert!(cx.debug_bounds("ed-choosing").is_some());
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(ran(cx).as_deref(), Some("SELECT 1;"));
+    assert!(cx.debug_bounds("ed-choosing").is_none());
+    // Another chosen; the cursor stays where it was.
+    cx.simulate_keystrokes("ctrl-enter down enter");
+    assert_eq!(ran(cx).as_deref(), Some("SELECT 2;"));
+    assert_eq!(ed.read_with(cx, |e, _| e.selected_range()), 0..0);
+    // SQLite takes one statement at a time, so ⌘A is the editor's own: the choice is given up.
+    cx.simulate_keystrokes("ctrl-enter secondary-a");
+    assert_eq!(ed.read_with(cx, |e, _| e.selected_range()), 0..19);
+    cx.simulate_keystrokes("left ctrl-enter escape");
+    assert!(cx.debug_bounds("ed-choosing").is_none());
+    // Moved, it's given up too, and the next one asked for is the cursor's.
+    cx.simulate_keystrokes("ctrl-enter right");
+    assert!(cx.debug_bounds("ed-choosing").is_none());
+    cx.simulate_keystrokes("down ctrl-enter enter");
+    assert_eq!(ran(cx).as_deref(), Some("SELECT 2;"));
+    cx.simulate_keystrokes("up home");
     // The first line, selected.
     cx.simulate_keystrokes("shift-down ctrl-enter");
     assert_eq!(ran(cx).as_deref(), Some("SELECT 1;"));

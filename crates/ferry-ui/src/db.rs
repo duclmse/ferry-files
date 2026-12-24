@@ -659,7 +659,8 @@ impl DbView {
         self.open_query(Query::Sql { sql, confirmed }, cx);
     }
 
-    /// Runs the SQL of the tab shown: what's selected of it, else all of it.
+    /// Runs the SQL of the tab shown: what's selected of it, else the statement at the cursor (a
+    /// script) or all of it (the rows' box).
     fn run_shown(&mut self, cx: &mut Context<Self>) {
         match self.tab {
             Tab::Script => self.run_script(cx),
@@ -1132,7 +1133,7 @@ impl DbView {
                                 "db-script-run",
                                 Icon::Play,
                                 format!(
-                                    "Run the script, or the part selected ({})",
+                                    "Run the statement at the cursor, or the part selected ({})",
                                     crate::keys::shown("ctrl-enter")
                                 ),
                                 true,

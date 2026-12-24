@@ -5,6 +5,7 @@
 
 use super::tree::{note_row, tree_row};
 use super::*;
+use crate::editor::{Chosen, Pieces};
 use crate::file_editor::{FileEditor, FileEvent};
 use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::db::script;
@@ -350,12 +351,43 @@ impl DbView {
         cx.notify();
     }
 
-    /// Runs the open script, or the part of it selected.
+    /// Runs the part of the open script selected, or its one statement; of several, the one at
+    /// the cursor is marked first, to be run or another chosen.
     pub(super) fn run_script(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &self.script else {
             return;
         };
-        let sql = s.ed.read(cx).text.read(cx).run_text().trim().to_string();
+        let text = s.ed.read(cx).text.clone();
+        if text.update(cx, |ed, cx| ed.run_chosen(cx)) {
+            return;
+        }
+        if text.read(cx).selected_range().is_empty() {
+            let at = script::statements(&text.read(cx).all_text(), &self.driver);
+            if at.len() > 1 {
+                let me = cx.entity().downgrade();
+                let from = text.downgrade();
+                let pieces = Pieces {
+                    at,
+                    noun: "statement",
+                    all: script::runs_several(&self.driver).then_some(false),
+                    run: std::rc::Rc::new(move |chosen: Chosen, cx| {
+                        let Ok(sql) = from.read_with(cx, |ed, _| {
+                            let all = ed.all_text();
+                            chosen.map_or(all.trim().to_string(), |r| all[r].to_string())
+                        }) else {
+                            return;
+                        };
+                        let _ = me.update(cx, |this, cx| this.run_sql(sql, false, cx));
+                    }),
+                };
+                text.update(cx, |ed, cx| ed.choose(pieces, cx));
+                // Its keys are the editor's, and Run may have been clicked.
+                self.focus_script = true;
+                cx.notify();
+                return;
+            }
+        }
+        let sql = text.read(cx).run_text().trim().to_string();
         if sql.is_empty() {
             self.note = Some(("The script is empty.".into(), true));
             cx.notify();

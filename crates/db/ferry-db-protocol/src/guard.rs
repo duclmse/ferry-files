@@ -1,6 +1,9 @@
 //! Reading SQL's words, outside its strings and comments: the warning for statements that destroy
-//! data (`warnings`), and whether a Postgres statement only reads (`reads`). A heuristic over the
-//! words, not a parser: a warning to confirm, not a security boundary.
+//! data (`warnings`), whether a Postgres statement only reads (`reads`), and where each statement
+//! of a script is (`places`). A heuristic over the words, not a parser: a warning to confirm, not
+//! a security boundary.
+
+use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Kind {
@@ -21,6 +24,8 @@ enum Kind {
 struct Tok {
     kind: Kind,
     text: String,
+    /// Where it is in the SQL, in bytes.
+    at: Range<usize>,
 }
 
 impl Tok {
@@ -34,16 +39,36 @@ impl Tok {
 }
 
 fn tokens(sql: &str) -> Vec<Tok> {
+    tokens_in(sql, false)
+}
+
+/// [`tokens`], with MySQL's own rules when `mysql`: `\` escapes in strings, `#` starts a comment.
+fn tokens_in(sql: &str, mysql: bool) -> Vec<Tok> {
     let b: Vec<char> = sql.chars().collect();
+    // Each character's byte, and the end.
+    let bytes: Vec<usize> = sql
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([sql.len()])
+        .collect();
     let mut out = Vec::new();
     let mut i = 0;
-    let tok = |kind, text: String| Tok { kind, text };
+    let tok = |kind, text: String| Tok {
+        kind,
+        text,
+        at: 0..0,
+    };
     // Up to the next `end` (doubled, it's part of the text); returns what's between and where
     // after it to go on.
     let quoted = |i: usize, end: char| -> (String, usize) {
         let mut s = String::new();
         let mut j = i + 1;
         while j < b.len() {
+            if mysql && b[j] == '\\' && matches!(end, '\'' | '"') {
+                s.extend(b.get(j + 1));
+                j += 2;
+                continue;
+            }
             if b[j] == end {
                 if end != ']' && b.get(j + 1) == Some(&end) {
                     s.push(end);
@@ -55,12 +80,18 @@ fn tokens(sql: &str) -> Vec<Tok> {
             s.push(b[j]);
             j += 1;
         }
-        (s, j)
+        (s, j.min(b.len()))
     };
     while i < b.len() {
         let c = b[i];
+        let (start, had) = (i, out.len());
         match c {
             _ if c.is_whitespace() => i += 1,
+            '#' if mysql => {
+                while i < b.len() && b[i] != '\n' {
+                    i += 1;
+                }
+            }
             '-' if b.get(i + 1) == Some(&'-') => {
                 while i < b.len() && b[i] != '\n' {
                     i += 1;
@@ -146,21 +177,29 @@ fn tokens(sql: &str) -> Vec<Tok> {
                 i = j;
             }
         }
+        if out.len() > had {
+            out[had].at = bytes[start]..bytes[i];
+        }
     }
     out
 }
 
 /// The statements, split at semicolons. In CREATE (a trigger's BEGIN … END, a CASE … END) the
-/// semicolons inside don't end it.
+/// semicolons inside don't end it; the END of a procedure's IF, LOOP and the like closes no BEGIN.
 fn statements(toks: &[Tok]) -> Vec<&[Tok]> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut depth = 0i32;
     for (i, t) in toks.iter().enumerate() {
         let create = toks.get(start).is_some_and(|t| t.is("CREATE"));
-        if create && (t.is("BEGIN") || t.is("CASE")) {
+        let after_end = i > start && toks[i - 1].is("END");
+        let inner_end = || {
+            toks.get(i + 1)
+                .is_some_and(|n| ["IF", "LOOP", "WHILE", "REPEAT"].iter().any(|w| n.is(w)))
+        };
+        if create && (t.is("BEGIN") || t.is("CASE") && !after_end) {
             depth += 1;
-        } else if create && t.is("END") {
+        } else if create && t.is("END") && !inner_end() {
             depth -= 1;
         } else if t.kind == Kind::Semi && depth <= 0 {
             if i > start {
@@ -174,6 +213,23 @@ fn statements(toks: &[Tok]) -> Vec<&[Tok]> {
         out.push(&toks[start..]);
     }
     out
+}
+
+/// Where each statement of `sql` is, in bytes, its semicolon included and the comments before it
+/// not. `mysql`: strings and comments are read by MySQL's rules.
+pub fn places(sql: &str, mysql: bool) -> Vec<Range<usize>> {
+    let toks = tokens_in(sql, mysql);
+    statements(&toks)
+        .into_iter()
+        .map(|st| {
+            let (start, end) = (st[0].at.start, st[st.len() - 1].at.end);
+            let semi = toks
+                .iter()
+                .find(|t| t.at.start >= end)
+                .filter(|t| t.kind == Kind::Semi);
+            start..semi.map_or(end, |t| t.at.end)
+        })
+        .collect()
 }
 
 /// A name at `t`, with its schema (`main.notes`), and what follows it.
@@ -488,6 +544,36 @@ mod tests {
         ] {
             assert!(warnings(sql).is_empty(), "{sql}: {:?}", warnings(sql));
         }
+    }
+
+    #[test]
+    fn each_statements_place_is_found() {
+        let at = |sql: &str, mysql| -> Vec<String> {
+            places(sql, mysql)
+                .into_iter()
+                .map(|r| sql[r].to_string())
+                .collect()
+        };
+        assert_eq!(
+            at(
+                "-- é; one\nSELECT 'a;é' ;\n\n;select \"b;\" /* ; */ from t",
+                false
+            ),
+            ["SELECT 'a;é' ;", "select \"b;\" /* ; */ from t"]
+        );
+        assert_eq!(at("do $x$ a; b $x$; select 1", false).len(), 2);
+        let proc = "CREATE PROCEDURE p() BEGIN IF a THEN SELECT 1; END IF; \
+                    CASE a WHEN 1 THEN SELECT 2; END CASE; SELECT 3; END;";
+        assert_eq!(at(&format!("{proc} SELECT 4"), true), [proc, "SELECT 4"]);
+        // MySQL's escapes and comments.
+        assert_eq!(
+            at(r"select 'it\'s; x'; select 2 # a; b", true),
+            [r"select 'it\'s; x';", "select 2"]
+        );
+        assert!(at("  -- nothing\n", false).is_empty());
+        // Never closed.
+        assert_eq!(at("select 'a; b", false).len(), 1);
+        assert_eq!(at(r"select 'a\", true).len(), 1);
     }
 
     #[test]

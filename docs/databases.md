@@ -139,7 +139,11 @@ through `Device`, version checked and backed up.
 - A script open on two connections gets a tab for each; a save reloads the
   others that have no unsaved changes.
 - Ctrl+Enter (⌘Enter too on a Mac; `db::RunSql`, changed in Settings > Keyboard)
-  runs the part selected, or all of it. The rows it gives are under the script;
+  runs the part selected, or the script's one statement. Of several, it marks the
+  one the cursor is in (`editor/choose.rs`; `db::script::statements` finds them)
+  and asks: ↵ or ⌘↵ again runs it, ↑ and ↓ mark another, Esc, typing or moving
+  the cursor gives it up. On MySQL, which takes several at once, ⌘A marks all.
+  Run (the button) does the same. The rows it gives are under the script;
   their top edge is dragged.
 - Format (⇧⌥F) lays out the selection or all the SQL with `sqlformat`, as one
   undoable edit.

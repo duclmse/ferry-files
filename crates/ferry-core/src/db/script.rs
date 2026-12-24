@@ -23,6 +23,49 @@ pub fn format(sql: &str, driver: &str) -> String {
     out
 }
 
+/// Where each statement of `sql` is, in bytes, for the one at the cursor to be run: a line each
+/// for Redis, whose commands end with their line unless it's in quotes.
+pub fn statements(sql: &str, driver: &str) -> Vec<std::ops::Range<usize>> {
+    match super::shown_name(super::current_name(driver)) {
+        "redis" => redis_commands(sql),
+        name => super::guard::places(sql, name == "mysql"),
+    }
+}
+
+fn redis_commands(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = vec![];
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut add = |r: std::ops::Range<usize>| {
+        let t = text[r.clone()].trim();
+        if !t.is_empty() {
+            let at = r.end - text[r].trim_start().len();
+            out.push(at..at + t.len());
+        }
+    };
+    for (i, c) in text.char_indices() {
+        match (c, quote) {
+            _ if escaped => escaped = false,
+            ('\\', Some(_)) => escaped = true,
+            (c, Some(q)) if c == q => quote = None,
+            ('"' | '\'', None) => quote = Some(c),
+            ('\n', None) => {
+                add(start..i);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    add(start..text.len());
+    out
+}
+
+/// Whether the driver runs several statements sent together; the others take one at a time.
+pub fn runs_several(driver: &str) -> bool {
+    super::shown_name(super::current_name(driver)) == "mysql"
+}
+
 /// `name` as a folder's name on any system: no slashes, colons or other characters Windows
 /// refuses, and no leading dots.
 pub fn folder_name(name: &str) -> String {
@@ -151,6 +194,28 @@ pub fn delete(dev: &Device, path: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scripts_statements_are_told_apart() {
+        let at = |sql: &str, driver| -> Vec<String> {
+            statements(sql, driver)
+                .into_iter()
+                .map(|r| sql[r].to_string())
+                .collect()
+        };
+        assert_eq!(
+            at("select 1;\nselect 2", "sqlite"),
+            ["select 1;", "select 2"]
+        );
+        assert_eq!(
+            at(
+                "GET é\r\n\n  SET a \"b;\\\"\nc\"\nGET b;c\n",
+                "ferry-db-redis"
+            ),
+            ["GET é", "SET a \"b;\\\"\nc\"", "GET b;c"]
+        );
+        assert!(runs_several("ferry-db-mysql") && !runs_several("postgres"));
+    }
 
     #[test]
     fn sql_is_laid_out_a_clause_a_line() {

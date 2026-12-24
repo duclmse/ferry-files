@@ -48,6 +48,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.focus(window, cx);
+        self.stop_choosing(cx);
         self.marked = None;
         self.goal = None;
         let at = self.pos_at(ev.position);

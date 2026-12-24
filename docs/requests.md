@@ -1,8 +1,10 @@
 # Requests
 
 A request file opened in Ferry's editor sends its requests: ⌘↵ (Ctrl+Enter, and
-⌃↵ on a Mac too) sends the ones the selection touches, or the one the cursor is
-in, and shows the answers under the text. Each answer gets a tab with its
+⌃↵ on a Mac too) sends the ones the selection touches, or the file's one
+request, and shows the answers under the text. Of several, it marks the one the
+cursor is in and asks: ↵ or ⌘↵ again sends it, ↑ and ↓ mark another, ⌘A marks
+all, and Esc, typing or moving the cursor gives it up. Each answer gets a tab with its
 status, and its body (JSON laid out) or its headers. Drag the strip's top edge
 to resize it; × closes it.
 
@@ -185,7 +187,8 @@ step finish {
 - The JSON form, as hello_api reads it, works too:
   `{"name": …, "env": {…}, "nodes": [{"type": "step", "id": …, "file": …}, {"type": "parallel", "id": …, "steps": […]}]}`.
 
-⌘↵ with nothing selected runs the whole flow; a selection runs the steps it
+⌘↵ with nothing selected marks the whole flow, and ↵ runs it; ↑ and ↓ mark one
+step instead. A selection runs the steps it
 touches, which may lack what earlier steps capture (the variable left is named).
 A flow runs only from the computer's files, as its steps are files beside it.
 

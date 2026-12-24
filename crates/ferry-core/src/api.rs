@@ -965,6 +965,30 @@ pub fn picked(list: &[Request], sel: Range<usize>) -> Vec<usize> {
         .collect()
 }
 
+/// Where each request of `text` is, to show which one runs: without the blank lines around it, and
+/// the variables set above it.
+pub fn places(list: &[Request], text: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = list
+        .iter()
+        .filter(|r| !r.at.is_empty())
+        .map(|r| {
+            let (mut start, end) = (r.at.start, r.at.end);
+            for l in text[r.at.clone()].split_inclusive('\n') {
+                if !l.trim().is_empty() && variable(l).is_none() {
+                    start += l.len() - l.trim_start().len();
+                    break;
+                }
+                start += l.len();
+            }
+            start..start + text[start..end].trim_end().len()
+        })
+        .filter(|r| !r.is_empty())
+        .collect();
+    out.sort_by_key(|r| (r.start, r.end));
+    out.dedup();
+    out
+}
+
 /// `s` with its `{{name}}`s filled in from `vars` (whose values may use others) and hello_api's
 /// own: `{{$guid}}`, `{{$randomUUID}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`,
 /// `{{$randomFloat}}` and `{{$randomBoolean}}`. A name with no value is left as it is.

@@ -59,6 +59,23 @@ fn reads_a_http_file() {
     assert_eq!(picked(&r.list, at("Accept")..at("{\"name\"")), [0, 1]);
 }
 
+#[test]
+fn a_requests_place_is_its_own_lines() {
+    let text = "@host = a.test\n\n# first\nGET http://{{host}}/1\n\n\n### two\nPOST http://a.test/2\n\n{\"é\": 1}\n\n";
+    let r = read(Format::Http, text, None).unwrap();
+    let got: Vec<_> = places(&r.list, text)
+        .into_iter()
+        .map(|p| &text[p])
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "# first\nGET http://{{host}}/1",
+            "### two\nPOST http://a.test/2\n\n{\"é\": 1}"
+        ]
+    );
+}
+
 /// A body line that looks like a variable stays the body's.
 #[test]
 fn a_body_keeps_its_at_lines() {

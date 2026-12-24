@@ -359,18 +359,21 @@ impl Editor {
             };
             (s <= e && x1 > x0).then_some((x0, x1))
         };
-        let mut marks: Vec<(f32, f32, gpui::Rgba)> = self
-            .hits
-            .iter()
-            .filter(|((l0, _), (l1, _))| *l0 <= i && i <= *l1)
-            .filter_map(|((l0, b0), (l1, b1))| {
+        let mut run = t.accent;
+        run.a = 0.22;
+        let chosen = self.chosen.iter().map(|m| (m, run));
+        let hits = self.hits.iter().map(|m| (m, gpui::rgba(0xffd40055)));
+        let mut marks: Vec<(f32, f32, gpui::Rgba)> = chosen
+            .chain(hits)
+            .filter(|(((l0, _), (l1, _)), _)| *l0 <= i && i <= *l1)
+            .filter_map(|(((l0, b0), (l1, b1)), c)| {
                 let a = if *l0 == i { *b0 } else { 0 };
                 let (b, on) = if *l1 == i {
                     (*b1, false)
                 } else {
                     (full.len(), true)
                 };
-                part(a, b, on).map(|(x0, x1)| (x0, x1, gpui::rgba(0xffd40055)))
+                part(a, b, on).map(|(x0, x1)| (x0, x1, c))
             })
             .collect();
         if let Some(((l0, b0), (l1, b1))) = self.selection()

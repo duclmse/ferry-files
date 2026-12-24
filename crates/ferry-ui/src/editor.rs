@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
+mod choose;
 mod draw;
 mod edits;
 mod find;
@@ -31,6 +32,7 @@ mod text;
 mod whole;
 mod wrap;
 
+pub use self::choose::{Chosen, Pieces};
 use self::history::{History, bytes_of};
 use self::text::{
     Eol, PIECE, byte_at_column, column, piece_end, selection_counts, shown, visible, without_bom,
@@ -307,6 +309,10 @@ pub struct Editor {
     /// Where what's found is: from, to (at most `FIND_MAX`).
     hits: Vec<(Pos, Pos)>,
     find_opts: FindOpts,
+    /// Which piece of the text to run is being chosen (`choose.rs`).
+    choosing: Option<choose::Choosing>,
+    /// The parts marked for it, as last drawn.
+    chosen: Vec<(Pos, Pos)>,
     /// Replace keeps each match's case (Foo becomes Bar, FOO becomes BAR).
     keep_case: bool,
     /// What's wrong with the regular expression typed.
@@ -400,6 +406,8 @@ impl Editor {
             replace_open: false,
             hits: vec![],
             find_opts: FindOpts::default(),
+            choosing: None,
+            chosen: vec![],
             keep_case: false,
             find_err: None,
             note: None,
@@ -496,7 +504,8 @@ impl Editor {
         }
     }
 
-    /// What Run runs in an SQL script: the selection, else all of the text.
+    /// What Format lays out in an SQL script, and Run runs of one with a single statement: the
+    /// selection, else all of the text.
     pub fn run_text(&self) -> String {
         self.selected_text().unwrap_or_else(|| self.text())
     }
@@ -855,6 +864,8 @@ impl Render for Editor {
             self.char_w.clone(),
         );
         let find_bar = self.find_widget(window, cx);
+        self.chosen = self.chosen_marks();
+        let choosing_bar = self.choosing_bar(cx);
         let body = div()
             .id("editor-body")
             .key_context(CONTEXT)
@@ -944,7 +955,7 @@ impl Render for Editor {
                     });
                 }),
             );
-        let body = body
+        let body = Self::choosing_keys(body, cx)
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::up))
@@ -1020,7 +1031,8 @@ impl Render for Editor {
                     .flex()
                     .flex_col()
                     .child(body)
-                    .children(find_bar),
+                    .children(find_bar)
+                    .children(choosing_bar),
             )
             .children((!self.bare && !self.bar_outside).then(|| self.status_bar(cx)))
     }
