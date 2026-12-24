@@ -11,13 +11,14 @@
 //!
 //! Java, Go, Rust, JavaScript, TypeScript, Python, JSON, TOML and PowerShell are coloured from tree-sitter's
 //! grammars instead (`tree`), many times faster. The other languages' are two-face's, the ones
-//! `bat` uses.
+//! `bat` uses, except HTTP request files', whose parts are told apart here (`http`).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
+mod http;
 mod log;
 mod tree;
 pub use log::{colour_log, is_log};
@@ -255,6 +256,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("Groovy", "groovy"),
     ("Haskell", "hs"),
     ("HTML", "html"),
+    ("HTTP", "http"),
     ("INI", "ini"),
     ("Java", "java"),
     ("JavaScript", "js"),
@@ -319,6 +321,9 @@ pub fn language_of(name: &str, first_line: &str) -> &'static str {
     if let Some(ext) = tree::language(name) {
         return ext;
     }
+    if http::is_http(name) {
+        return "http";
+    }
     let ss = syntaxes();
     let Some(found) = syntax_for(&ss, name, first_line) else {
         return "txt";
@@ -336,8 +341,7 @@ pub fn language_of(name: &str, first_line: &str) -> &'static str {
 struct Carry {
     key: String,
     at: u64,
-    state: ParseState,
-    stack: ScopeStack,
+    state: LineState,
     /// Colours stopped (too far in, or too slow): the rest is plain.
     stopped: bool,
 }
@@ -370,7 +374,7 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
             .position(|c| c.key == key && c.at == start)
             .map(|i| kept.remove(i))
     };
-    let (mut state, mut stack) = match carried {
+    let mut state = match carried {
         Some(c) if c.stopped => {
             keep(
                 Carry {
@@ -381,7 +385,7 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
             );
             return Colours::default();
         }
-        Some(c) => (c.state, c.stack),
+        Some(c) => c.state,
         None => {
             // From the start; or, when the state was let go of, from here, which may colour this
             // piece wrong until the next line that starts afresh.
@@ -390,24 +394,15 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
             } else {
                 ""
             };
-            let Some(syntax) = syntax_for(ss, name, first) else {
+            let Some(state) = first_state(name, first) else {
                 return Colours::default();
             };
-            (ParseState::new(syntax), ScopeStack::new())
+            state
         }
     };
     let deadline = Instant::now() + BUDGET;
-    let mut kinds = std::collections::HashMap::<Scope, Option<Kind>>::new();
+    let mut kinds = Kinds::new();
     let mut runs: Vec<(u8, u32)> = Vec::new();
-    let mut push = |kind: Kind, len: usize| {
-        if len == 0 {
-            return;
-        }
-        match runs.last_mut() {
-            Some((k, n)) if *k == kind as u8 => *n += len as u32,
-            _ => runs.push((kind as u8, len as u32)),
-        }
-    };
     let mut at = 0usize;
     let mut stopped = false;
     for line in text.split_inclusive('\n') {
@@ -416,29 +411,18 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
             break;
         }
         if line.len() > LONG_LINE {
-            push(Kind::Plain, line.len());
+            push(&mut runs, Kind::Plain, line.len());
             at += line.len();
             continue;
         }
-        let Ok(ops) = state.parse_line(line, ss) else {
+        if !state.line(line, ss, &mut kinds, &mut runs) {
             stopped = true;
             break;
-        };
-        let mut from = 0;
-        for (pos, op) in ops {
-            if pos > from {
-                push(kind_of(&stack, &mut kinds), pos - from);
-                from = pos;
-            }
-            if stack.apply(&op).is_err() {
-                stack = ScopeStack::new();
-            }
         }
-        push(kind_of(&stack, &mut kinds), line.len() - from);
         at += line.len();
     }
     if stopped {
-        push(Kind::Plain, text.len() - at);
+        push(&mut runs, Kind::Plain, text.len() - at);
     }
     if let Some(n) = next {
         keep(
@@ -446,7 +430,6 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
                 key: key.to_string(),
                 at: n,
                 state,
-                stack,
                 stopped,
             },
             true,
@@ -463,19 +446,111 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
 /// it colours from the edited line on, and stops at the first line whose state is what it was:
 /// the lines after it keep their colours.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LineState {
+pub struct LineState(Reads);
+
+#[derive(Clone, Debug, PartialEq)]
+enum Reads {
+    Code(Code),
+    Http(Box<http::State>),
+}
+
+/// Where one of syntect's grammars is in a text.
+#[derive(Clone, Debug, PartialEq)]
+struct Code {
     state: ParseState,
     stack: ScopeStack,
 }
 
+/// The kinds of the scopes met so far.
+type Kinds = std::collections::HashMap<Scope, Option<Kind>>;
+
+impl LineState {
+    /// Colours the next line, given with its break; false when its grammar failed on it, and
+    /// nothing was added to `runs`.
+    fn line(
+        &mut self,
+        line: &str,
+        ss: &SyntaxSet,
+        kinds: &mut Kinds,
+        runs: &mut Vec<(u8, u32)>,
+    ) -> bool {
+        match &mut self.0 {
+            Reads::Code(c) => c.line(line, ss, kinds, runs),
+            Reads::Http(h) => {
+                h.line(line, ss, kinds, runs);
+                true
+            }
+        }
+    }
+}
+
+impl Code {
+    fn new(syntax: &SyntaxReference) -> Self {
+        Code {
+            state: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+        }
+    }
+
+    /// As `LineState::line`.
+    fn line(
+        &mut self,
+        line: &str,
+        ss: &SyntaxSet,
+        kinds: &mut Kinds,
+        runs: &mut Vec<(u8, u32)>,
+    ) -> bool {
+        let Ok(ops) = self.state.parse_line(line, ss) else {
+            return false;
+        };
+        let mut from = 0;
+        for (pos, op) in ops {
+            if pos > from {
+                push(runs, kind_of(&self.stack, kinds), pos - from);
+                from = pos;
+            }
+            if self.stack.apply(&op).is_err() {
+                self.stack = ScopeStack::new();
+            }
+        }
+        push(runs, kind_of(&self.stack, kinds), line.len() - from);
+        true
+    }
+}
+
+/// Adds `len` bytes of `kind` to a line's runs.
+fn push(runs: &mut Vec<(u8, u32)>, kind: Kind, len: usize) {
+    if len == 0 {
+        return;
+    }
+    match runs.last_mut() {
+        Some((k, n)) if *k == kind as u8 => *n += len as u32,
+        _ => runs.push((kind as u8, len as u32)),
+    }
+}
+
+/// Takes the last `len` bytes off a line's runs.
+fn cut(runs: &mut Vec<(u8, u32)>, mut len: u32) {
+    while len > 0
+        && let Some((_, n)) = runs.last_mut()
+    {
+        let off = len.min(*n);
+        *n -= off;
+        len -= off;
+        if *n == 0 {
+            runs.pop();
+        }
+    }
+}
+
 /// The state before the first line of the file `name`; None for plain text.
 pub fn first_state(name: &str, first_line: &str) -> Option<LineState> {
+    if http::is_http(name) {
+        return Some(LineState(Reads::Http(Box::default())));
+    }
     let ss = syntaxes();
     let syntax = syntax_for(&ss, name, first_line)?;
-    Some(LineState {
-        state: ParseState::new(syntax),
-        stack: ScopeStack::new(),
-    })
+    Some(LineState(Reads::Code(Code::new(syntax))))
 }
 
 /// Lines coloured by `colour_lines`.
@@ -495,60 +570,32 @@ pub struct LinesColoured {
 /// line that may have changed), colouring stops at the first line whose state after it is the
 /// same as the old one.
 pub fn colour_lines(
-    state: LineState,
+    mut state: LineState,
     lines: &[String],
     old: &[Option<LineState>],
     changed: usize,
 ) -> LinesColoured {
     let ss = &*syntaxes();
-    let LineState {
-        mut state,
-        mut stack,
-    } = state;
-    let mut kinds = std::collections::HashMap::<Scope, Option<Kind>>::new();
+    let mut kinds = Kinds::new();
     let mut out = LinesColoured::default();
     let mut buf = String::new();
     for (i, line) in lines.iter().enumerate() {
         let mut runs: Vec<(u8, u32)> = Vec::new();
-        let mut push = |kind: Kind, len: usize| {
-            if len == 0 {
-                return;
-            }
-            match runs.last_mut() {
-                Some((k, n)) if *k == kind as u8 => *n += len as u32,
-                _ => runs.push((kind as u8, len as u32)),
-            }
-        };
         if line.len() > LONG_LINE {
-            push(Kind::Plain, line.len());
+            push(&mut runs, Kind::Plain, line.len());
         } else {
             // The grammars are the ones for lines with their breaks.
             buf.clear();
             buf.push_str(line);
             buf.push('\n');
-            match state.parse_line(&buf, ss) {
-                Ok(ops) => {
-                    let mut from = 0;
-                    for (pos, op) in ops {
-                        let pos = pos.min(line.len());
-                        if pos > from {
-                            push(kind_of(&stack, &mut kinds), pos - from);
-                            from = pos;
-                        }
-                        if stack.apply(&op).is_err() {
-                            stack = ScopeStack::new();
-                        }
-                    }
-                    push(kind_of(&stack, &mut kinds), line.len() - from);
-                }
-                Err(_) => push(Kind::Plain, line.len()),
+            if state.line(&buf, ss, &mut kinds, &mut runs) {
+                cut(&mut runs, 1);
+            } else {
+                push(&mut runs, Kind::Plain, line.len());
             }
         }
         out.runs.push(runs);
-        let after = LineState {
-            state: state.clone(),
-            stack: stack.clone(),
-        };
+        let after = state.clone();
         let met = i >= changed && old.get(i).and_then(|o| o.as_ref()) == Some(&after);
         out.after.push(after);
         if met {
@@ -633,7 +680,7 @@ fn keep(c: Carry, more: bool) {
 }
 
 /// The kind of text under `stack`: the innermost scope a rule names.
-fn kind_of(stack: &ScopeStack, cache: &mut std::collections::HashMap<Scope, Option<Kind>>) -> Kind {
+fn kind_of(stack: &ScopeStack, cache: &mut Kinds) -> Kind {
     for scope in stack.as_slice().iter().rev() {
         let rule = *cache.entry(*scope).or_insert_with(|| {
             let name = scope.build_string();

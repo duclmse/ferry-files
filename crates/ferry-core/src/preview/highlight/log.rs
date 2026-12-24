@@ -2,7 +2,7 @@
 //! numbers and web addresses. Each line is coloured on its own, so a piece needs nothing from the
 //! one before it.
 
-use super::{COLOUR_MAX, Colours, Kind, LONG_LINE};
+use super::{COLOUR_MAX, Colours, Kind, LONG_LINE, push};
 
 /// Whether a file of this name is a log, coloured as one without being asked: `app.log`,
 /// `app.log.1`, `app.log.gz` read as text.
@@ -35,16 +35,6 @@ pub fn colour_log(start: u64, text: &str) -> Colours {
     Colours {
         runs: (!plain).then_some(runs),
         stopped,
-    }
-}
-
-fn push(runs: &mut Vec<(u8, u32)>, kind: Kind, len: usize) {
-    if len == 0 {
-        return;
-    }
-    match runs.last_mut() {
-        Some((k, n)) if *k == kind as u8 => *n += len as u32,
-        _ => runs.push((kind as u8, len as u32)),
     }
 }
 
