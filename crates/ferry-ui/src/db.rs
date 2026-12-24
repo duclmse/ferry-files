@@ -82,12 +82,22 @@ pub fn queries(name: &str) -> bool {
     opens(name) || crate::preview::is_delimited(name)
 }
 
-/// Whether file `name` is opened only to be read: an index, a list or delimited text.
-fn reads_only(name: &str) -> bool {
-    is_index(name) || crate::preview::is_delimited(name)
+/// Whether the file at `path` is opened only to be read: an index, delimited text, or a file in
+/// an archive, which is a copy of it.
+fn reads_only(path: &str) -> bool {
+    is_index(path) && !is_list(path)
+        || crate::preview::is_delimited(path)
+        || ferry_core::inside::is_inside(path)
 }
 
-/// Whether file `name` is an index or a file list, which can only be read.
+/// Whether the driver `name` takes no changes; not asked of extensions, which do.
+fn driver_reads_only(name: &str) -> bool {
+    drivers()
+        .iter()
+        .any(|d| d.read_only() && d.info().name == name)
+}
+
+/// Whether file `name` is an index or a file list.
 pub(crate) fn is_index(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, x)| fsid::EXTS.contains(&x.to_lowercase().as_str()))
@@ -462,6 +472,7 @@ impl DbView {
     /// Opens the file, read-only or (on the computer) for changes.
     fn connect(&mut self, allow: bool, cx: &mut Context<Self>) {
         let (dev, path, mac) = (self.dev.clone(), self.path.clone(), self.on_computer);
+        let allow = allow && mac && !reads_only(&path);
         self.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -471,12 +482,16 @@ impl DbView {
                     let local = ferry_core::files::local_copy(&dev, mac, &path)?;
                     let mut index = None;
                     let s: Arc<dyn Session> = if is_index(&path) {
-                        let s = Arc::new(fsid::open(&local)?);
+                        let s = Arc::new(if allow {
+                            fsid::open_for_changes(dev.clone(), &path)?
+                        } else {
+                            fsid::open(&local)?
+                        });
                         index = Some(s.clone());
                         s
                     } else if crate::preview::is_delimited(&path) {
                         Arc::new(fsid::open_delimited(&local)?)
-                    } else if allow && mac {
+                    } else if allow {
                         let d = dev.clone();
                         let backup: db::Backup = Arc::new(
                             move |file: &std::path::Path,
@@ -493,6 +508,7 @@ impl DbView {
                             Opts {
                                 allow: true,
                                 backup: Some(backup),
+                                ..Opts::default()
                             },
                         )?)
                     } else {
@@ -510,7 +526,7 @@ impl DbView {
                         this.session = Some(s);
                         this.kept = index.as_ref().and_then(|i| i.kept()) == Some(true);
                         this.index = index;
-                        this.allow = allow && this.on_computer && !reads_only(&this.path);
+                        this.allow = allow;
                         this.tables = tables;
                     }
                     Err(e) => this.note = Some((e, true)),

@@ -1689,6 +1689,7 @@ mod tests {
             Opts {
                 allow: true,
                 backup: Some(backup),
+                ..Opts::default()
             },
         )
         .unwrap()

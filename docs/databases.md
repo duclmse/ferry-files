@@ -40,7 +40,7 @@ paging); the view hides the rest. Each column carries its database type name.
 | PostgreSQL (`crates/db/ferry-db-postgres`)                                   | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it.                                                                                                                   |
 | MySQL, MariaDB (`crates/db/ferry-db-mysql`)                                  | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third.                                                                                                                                                              |
 | Redis, Valkey (`crates/db/ferry-db-redis`)                                   | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI.                                                                                                                              |
-| File indexes (`ferry-ui/src/db/fsid.rs`, [file-indexes.md](file-indexes.md)) | Unpacks fsd's `index.fsid` or an Everything `.efu` list once into a temporary file, and SQLite reads the ranges a query needs of it as a virtual table (`files`), so it takes SQLite's SQL; what's in a folder is found by walking down to it. Read-only always: an authorizer refuses all but reading. |
+| File indexes (`ferry-ui/src/db/fsid.rs`, [file-indexes.md](file-indexes.md)) | Unpacks fsd's `index.fsid` or an Everything `.efu` list once into a temporary file, and SQLite reads the ranges a query needs of it as a virtual table (`files`), so it takes SQLite's SQL; what's in a folder is found by walking down to it. An authorizer refuses all but reading; a list opened for changes also takes them to its rows, written through `Device::write`. |
 | This computer's index (`ferry-ui/src/db/fsid/live.rs`)                       | The running fsd's own index as the same tables, `files` read through fsd's IPC a page at a time as each query runs, with the conditions fsd can check passed on as an fsd search. Read-only.                                                                                                            |
 | Delimited text (`ferry-ui/src/db/fsid/delimited.rs`)                         | A `.csv`, `.tsv`, `.tab` or `.psv` as one table named after the file, read from the file a line at a time at each query, so a file of any size is never held whole. Opened from the preview's Open in Databases, or a connection of this kind. Read-only.                                               |
 
@@ -87,6 +87,10 @@ User data comes first, here as everywhere in Ferry.
     restored file.
   - A database on a phone or server is copied to the computer and opened
     read-only.
+- **An `.efu` list is written whole** through `Device::write`, backed up and
+  refused if another program changed it
+  ([file-indexes.md](file-indexes.md#changing-a-list)). Indexes, delimited text
+  and files in archives stay read-only (`Driver::read_only`, `db::connect`).
 - **Postgres, MySQL and Redis have no backup.** The confirmation says so.
 
 ## Driver extensions

@@ -928,138 +928,145 @@ impl Render for ConnectView {
                 .map(|(_, f)| f.3.clone()),
         );
         let ssh = self.drivers.get(self.driver).is_some_and(tunnels);
+        let reads_only = self
+            .drivers
+            .get(self.driver)
+            .is_some_and(|d| super::driver_reads_only(&d.name));
         if ssh {
             order.push(self.ssh.clone());
         }
         order.push(self.sql_dir.clone());
         let sharing = self.sharing_scripts(cx);
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(caption("Type".into()))
-                    .child(
-                        self.list_box(
-                            ("dbc-type", 0),
-                            Menu::Type,
-                            self.drivers
-                                .get(self.driver)
-                                .map_or("Loading…".into(), |d| d.title.clone()),
-                            cx,
-                        ),
-                    ),
-            )
-            .child(labelled("Name".into(), self.name.clone()))
-            .children(
-                self.fields
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (_, kind, label, f))| {
-                        let label: SharedString = label.clone().into();
-                        let choices = self.choices(i);
-                        if !choices.is_empty() {
-                            let now = f.read(cx).text().to_string();
-                            let shown = (choices.iter().find(|c| c.0 == now))
-                                .map_or(now.clone(), |c| c.1.clone());
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(caption(label))
-                                .child(self.list_box(("dbc-choice", i), Menu::Field(i), shown, cx))
-                        } else if kind == "file" {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(caption(label))
-                                .child(browsed(("dbc-browse", i), f.clone(), false))
-                        } else {
-                            labelled(label, f.clone())
-                        }
-                    }),
-            )
-            .when(self.fields.iter().any(|f| f.1 == "secret"), |d| {
-                let me = cx.entity().downgrade();
-                d.child(crate::servers::place_choice(
-                    self.place,
-                    t,
-                    move |p, _, cx| {
-                        let _ = me.update(cx, |this, cx| {
-                            this.place = p;
-                            cx.notify();
-                        });
-                    },
-                ))
-            })
-            .when(ssh, |d| {
-                d.child(labelled("SSH server".into(), self.ssh.clone()))
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(caption("SQL scripts folder".into()))
-                    .child(browsed(("dbc-sql-dir", 0), self.sql_dir.clone(), true))
-                    .when(!sharing.is_empty(), |d| {
-                        d.child(caption(
-                            format!(
-                                "Shared with {}.",
-                                sharing
-                                    .iter()
-                                    .map(|s| format!("“{s}”"))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            )
-                            .into(),
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .id("dbc-allow")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(check_box(self.allow, t))
-                    .child("Allow changes (a statement that destroys something is confirmed first)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.allow = !this.allow;
-                        cx.notify();
-                    })),
-            )
-            .when(!self.exts.is_empty(), |d| {
-                d.child(
+        let form =
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
                     div()
-                        .pt_2()
-                        .text_color(t.muted)
-                        .child("Extension drivers in the app's folder"),
-                )
-                .children(self.exts.iter().enumerate().map(|(i, e)| {
-                    let (name, on) = (e.name.clone(), e.on);
-                    div()
-                        .id(("dbc-ext", i))
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(check_box(e.on, t))
-                        .child(e.title.clone().unwrap_or(e.name.clone()))
-                        .when_some(e.problem.clone(), |d, p| {
-                            d.child(div().text_xs().text_color(t.danger).child(p))
-                        })
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.turn(name.clone(), !on, cx)),
-                        )
-                }))
-            });
+                        .flex_col()
+                        .gap_1()
+                        .child(caption("Type".into()))
+                        .child(
+                            self.list_box(
+                                ("dbc-type", 0),
+                                Menu::Type,
+                                self.drivers
+                                    .get(self.driver)
+                                    .map_or("Loading…".into(), |d| d.title.clone()),
+                                cx,
+                            ),
+                        ),
+                )
+                .child(labelled("Name".into(), self.name.clone()))
+                .children(
+                    self.fields
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, kind, label, f))| {
+                            let label: SharedString = label.clone().into();
+                            let choices = self.choices(i);
+                            if !choices.is_empty() {
+                                let now = f.read(cx).text().to_string();
+                                let shown = (choices.iter().find(|c| c.0 == now))
+                                    .map_or(now.clone(), |c| c.1.clone());
+                                div().flex().flex_col().gap_1().child(caption(label)).child(
+                                    self.list_box(("dbc-choice", i), Menu::Field(i), shown, cx),
+                                )
+                            } else if kind == "file" {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(caption(label))
+                                    .child(browsed(("dbc-browse", i), f.clone(), false))
+                            } else {
+                                labelled(label, f.clone())
+                            }
+                        }),
+                )
+                .when(self.fields.iter().any(|f| f.1 == "secret"), |d| {
+                    let me = cx.entity().downgrade();
+                    d.child(crate::servers::place_choice(
+                        self.place,
+                        t,
+                        move |p, _, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.place = p;
+                                cx.notify();
+                            });
+                        },
+                    ))
+                })
+                .when(ssh, |d| {
+                    d.child(labelled("SSH server".into(), self.ssh.clone()))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(caption("SQL scripts folder".into()))
+                        .child(browsed(("dbc-sql-dir", 0), self.sql_dir.clone(), true))
+                        .when(!sharing.is_empty(), |d| {
+                            d.child(caption(
+                                format!(
+                                    "Shared with {}.",
+                                    sharing
+                                        .iter()
+                                        .map(|s| format!("“{s}”"))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )
+                                .into(),
+                            ))
+                        }),
+                )
+                .when(!reads_only, |d| {
+                    d.child(
+                        div()
+                            .id("dbc-allow")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(check_box(self.allow, t))
+                            .child(
+                                "Allow changes (a statement that destroys something is confirmed \
+                             first)",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.allow = !this.allow;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(!self.exts.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .pt_2()
+                            .text_color(t.muted)
+                            .child("Extension drivers in the app's folder"),
+                    )
+                    .children(self.exts.iter().enumerate().map(|(i, e)| {
+                        let (name, on) = (e.name.clone(), e.on);
+                        div()
+                            .id(("dbc-ext", i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(check_box(e.on, t))
+                            .child(e.title.clone().unwrap_or(e.name.clone()))
+                            .when_some(e.problem.clone(), |d, p| {
+                                d.child(div().text_xs().text_color(t.danger).child(p))
+                            })
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.turn(name.clone(), !on, cx)),
+                            )
+                    }))
+                });
         // Test, Save and Connect wait for the drivers, and for a connection being made.
         fn dimmed(b: impl IntoElement, ready: bool) -> gpui::Div {
             div().flex_none().when(!ready, |d| d.opacity(0.5)).child(b)

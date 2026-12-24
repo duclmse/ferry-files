@@ -2,23 +2,24 @@
 //! that read it.
 
 use crate::db::fsid::delimited::{Delimited, DelimitedTable};
+use crate::db::fsid::editing::{Stage, lock};
 use crate::db::fsid::index::{self, Entry, Find, Index, Reader, folder};
 #[cfg(feature = "fsd")]
 use crate::db::fsid::live::LiveFiles;
 #[cfg(feature = "fsd")]
 use ferry_core::fsd::rows::Rows as Fsd;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rusqlite::types::{Null, Value};
+use rusqlite::types::{Null, Value, ValueRef};
 use rusqlite::vtab::{
-    Context, CreateVTab, Filters, IndexConstraintOp, IndexInfo, Module, VTab, VTabConnection,
-    VTabCursor, VTabKind,
+    Context, CreateVTab, Filters, IndexConstraintOp, IndexInfo, Inserts, Module, UpdateVTab,
+    Updates, VTab, VTabConnection, VTabCursor, VTabKind, Values,
 };
 use rusqlite::{Connection, Error, Result, ffi};
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::ffi::{CStr, c_int};
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// An index's `files` columns and their types, in order: `FilesCursor::file` and the live index's
 /// cursor go by it. A HIDDEN one is there for queries that name it, and `*` leaves it out.
@@ -40,7 +41,7 @@ pub const FILES: [(&str, &str); 15] = [
     ("folder", "TEXT HIDDEN"),
 ];
 /// A file list's `files` columns: what an `.efu` file has, under its own names.
-/// `FilesCursor::listed` goes by it.
+/// `listed` and `editing` go by it.
 pub const LISTED: [(&str, &str); 5] = [
     ("Filename", "TEXT"),
     ("Size", "INTEGER"),
@@ -170,8 +171,12 @@ impl Source {
     }
 }
 
-/// A connection of its own to the index: nothing in it can be changed, and it reaches no file.
-pub fn connect(source: &Source) -> Result<Connection> {
+/// Where a statement puts its changes to a list's `files`.
+pub type Staging = Arc<Mutex<Stage>>;
+
+/// A connection of its own to the index, which reaches no file. Nothing in it can be changed but
+/// a list's `files`, given a `stage` to put the changes in.
+pub fn connect(source: &Source, stage: Option<Staging>) -> Result<Connection> {
     let mut c = Connection::open_in_memory()?;
     if let Source::Delimited(d) = source {
         const MODULE: Module<DelimitedTable> = Module::read_only_module();
@@ -185,8 +190,14 @@ pub fn connect(source: &Source) -> Result<Connection> {
     }
     let (meta, header) = match source {
         Source::File(index) => {
-            const MODULE: Module<Files> = Module::read_only_module();
-            c.create_module(c"fsid", &MODULE, Some(index.clone()))?;
+            const READ: Module<Files> = Module::read_only_module();
+            const CHANGE: Module<Files> = Module::update_module();
+            let module = if stage.is_some() { &CHANGE } else { &READ };
+            let reads = Reads {
+                index: index.clone(),
+                stage: stage.clone(),
+            };
+            c.create_module(c"fsid", module, Some(reads))?;
             c.execute_batch("CREATE VIRTUAL TABLE files USING fsid;")?;
             (index.meta.clone(), index.header.clone())
         }
@@ -222,7 +233,11 @@ pub fn connect(source: &Source) -> Result<Connection> {
     for h in &header {
         c.execute("INSERT INTO header VALUES (?1, ?2)", (h.0, h.1))?;
     }
-    c.authorizer(Some(may))?;
+    if stage.is_some() {
+        c.authorizer(Some(may_change))?;
+    } else {
+        c.authorizer(Some(may))?;
+    }
     Ok(c)
 }
 
@@ -245,9 +260,29 @@ fn may(c: AuthContext<'_>) -> Authorization {
     }
 }
 
+/// `may`, and changing the rows of `files`.
+fn may_change(c: AuthContext<'_>) -> Authorization {
+    match c.action {
+        AuthAction::Insert { table_name: t }
+        | AuthAction::Delete { table_name: t }
+        | AuthAction::Update { table_name: t, .. }
+            if t.eq_ignore_ascii_case("files") =>
+        {
+            Authorization::Allow
+        }
+        _ => may(c),
+    }
+}
+
 /// The columns `index`'s `files` has.
 fn columns(index: &Index) -> &'static [(&'static str, &'static str)] {
     if index.is_list() { &LISTED } else { &FILES }
+}
+
+#[derive(Clone)]
+struct Reads {
+    index: Arc<Index>,
+    stage: Option<Staging>,
 }
 
 #[repr(C)]
@@ -255,22 +290,23 @@ struct Files {
     /// Base class. Must be first
     base: ffi::sqlite3_vtab,
     index: Arc<Index>,
+    stage: Option<Staging>,
 }
 
 // SAFETY: `repr(C)` with the `sqlite3_vtab` first, as the trait asks.
 unsafe impl<'vtab> VTab<'vtab> for Files {
-    type Aux = Arc<Index>;
+    type Aux = Reads;
     type Cursor = FilesCursor<'vtab>;
 
     fn connect(
         _db: &mut VTabConnection,
-        aux: Option<&Arc<Index>>,
+        aux: Option<&Reads>,
         _module: &[u8],
         _database: &[u8],
         _table: &[u8],
         _args: &[&[u8]],
     ) -> Result<(Cow<'static, CStr>, Self)> {
-        let index = aux
+        let Reads { index, stage } = aux
             .cloned()
             .ok_or_else(|| rusqlite::Error::ModuleError("no index".into()))?;
         let sql = std::ffi::CString::new(create("x", columns(&index)))?;
@@ -279,6 +315,7 @@ unsafe impl<'vtab> VTab<'vtab> for Files {
             Files {
                 base: ffi::sqlite3_vtab::default(),
                 index,
+                stage,
             },
         ))
     }
@@ -338,6 +375,50 @@ unsafe impl<'vtab> VTab<'vtab> for Files {
 
 impl<'vtab> CreateVTab<'vtab> for Files {
     const KIND: VTabKind = VTabKind::Default;
+}
+
+impl Files {
+    fn staged<T>(&self, f: impl FnOnce(&mut Stage) -> std::result::Result<T, String>) -> Result<T> {
+        let stage = self
+            .stage
+            .as_ref()
+            .ok_or_else(|| Error::ModuleError("This can only be read here.".into()))?;
+        f(&mut lock(stage)).map_err(Error::ModuleError)
+    }
+}
+
+/// The columns' values SQLite gives a change, after the row's old and new numbers.
+fn given(args: &Values<'_>) -> Result<Vec<(usize, Value)>> {
+    (0..LISTED.len())
+        .map(|i| Ok((i, args.get(i + 2)?)))
+        .collect()
+}
+
+/// Staged only: `ListFile::save` writes them all once the statement has run.
+impl<'vtab> UpdateVTab<'vtab> for Files {
+    fn delete(&mut self, row: ValueRef<'_>) -> Result<()> {
+        let row = row.as_i64()?;
+        self.staged(|s| s.delete(row))
+    }
+
+    fn insert(&mut self, args: &Inserts<'_>) -> Result<i64> {
+        if args.get::<Option<i64>>(1)?.is_some() {
+            return Err(Error::ModuleError("A row's number can't be chosen.".into()));
+        }
+        let set = given(args)?;
+        self.staged(|s| s.insert(set))
+    }
+
+    fn update(&mut self, args: &Updates<'_>) -> Result<()> {
+        let row = args.get::<i64>(0)?;
+        if args.get::<i64>(1)? != row {
+            return Err(Error::ModuleError(
+                "A row's number can't be changed.".into(),
+            ));
+        }
+        let set = given(args)?;
+        self.staged(|s| s.update(row, set))
+    }
 }
 
 /// How the rows of a query are found. SQLite checks each one again, so more may be found than it
@@ -497,7 +578,8 @@ unsafe impl VTabCursor for FilesCursor<'_> {
     fn column(&self, ctx: &mut Context, i: c_int) -> Result<()> {
         match &self.row {
             None => ctx.set_result(Null),
-            Some((_, e)) if self.index.is_list() => self.listed(ctx, e, i),
+            Some((_, e)) if self.index.is_list() && i == 0 => ctx.set_result(self.path(e)?),
+            Some((_, e)) if self.index.is_list() => ctx.set_result(listed(e, i)),
             Some((at, e)) => self.file(ctx, *at, e, i),
         }
     }
@@ -507,19 +589,20 @@ unsafe impl VTabCursor for FilesCursor<'_> {
     }
 }
 
-impl FilesCursor<'_> {
-    /// Column `i` of `LISTED` for `e`.
-    fn listed(&self, ctx: &mut Context, e: &Entry, i: c_int) -> Result<()> {
-        match i {
-            0 => ctx.set_result(self.path(e)?),
-            1 => ctx.set_result(i64::try_from(e.size).ok()),
-            2 => ctx.set_result(known(e.mtime)),
-            3 => ctx.set_result(known(e.ctime)),
-            4 => ctx.set_result((e.flags & index::NO_ATTRIBUTES == 0).then_some(e.attrib)),
-            _ => ctx.set_result(Null),
-        }
+/// Column `i` of `LISTED` for a list's entry, but for its path.
+pub fn listed(e: &Entry, i: c_int) -> Value {
+    match i {
+        1 => i64::try_from(e.size).ok().into(),
+        2 => known(e.mtime).into(),
+        3 => known(e.ctime).into(),
+        4 => (e.flags & index::NO_ATTRIBUTES == 0)
+            .then_some(i64::from(e.attrib))
+            .into(),
+        _ => Value::Null,
     }
+}
 
+impl FilesCursor<'_> {
     /// Column `i` of `FILES` for `e`, entry number `at`.
     fn file(&self, ctx: &mut Context, at: u32, e: &Entry, i: c_int) -> Result<()> {
         let has = |flag: u8| e.flags & flag != 0;
@@ -559,7 +642,7 @@ pub fn known(secs: i64) -> Option<String> {
 
 /// Unix seconds as SQLite's `datetime` writes them, which its date functions read back. None
 /// outside the years 0 to 9999, which they don't read.
-fn utc(secs: i64) -> Option<String> {
+pub fn utc(secs: i64) -> Option<String> {
     let (days, s) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     if !(-719_528..=2_932_896).contains(&days) {
         return None;

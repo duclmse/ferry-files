@@ -37,10 +37,17 @@ pub struct Opts {
     pub allow: bool,
     /// For a file on the computer: how to back it up before it's changed.
     pub backup: Option<Backup>,
+    /// The computer, when changes are allowed: a driver that writes its file whole does it
+    /// through `Device::write`.
+    pub dev: Option<Arc<crate::device::Device>>,
 }
 
 pub trait Driver: Send + Sync {
     fn info(&self) -> DriverInfo;
+    /// It never allows changes, whatever `Opts` say.
+    fn read_only(&self) -> bool {
+        false
+    }
     /// Opens a session. `fields` follow `info().fields`; a "file" field holds a path on this
     /// computer.
     fn connect(&self, fields: &HashMap<String, String>, opts: Opts) -> Result<Box<dyn Session>>;
@@ -204,8 +211,9 @@ pub struct Connected {
 /// Opens a session with `d`. `fields` are its form's; a "file" field names a file on `dev` (the
 /// computer when `on_computer`): another device's is copied to the computer first, and the copy
 /// browsed. `secret` names the keychain entry holding the "secret" fields (the password). With
-/// `allow`, changes are allowed (a copy's never are: they'd be lost with it), and a file on the
-/// computer is backed up before its first change. With `ssh`, a server is reached through that
+/// `allow`, changes are allowed (never a copy's, nor a file's in an archive: they'd be lost with
+/// the copy; nor with a driver that only reads), and a file on the computer is backed up before
+/// its first change. With `ssh`, a server is reached through that
 /// SFTP server's tunnel. Gives the session and whether changes are allowed. Slow.
 pub fn connect(
     d: &dyn Driver,
@@ -216,9 +224,17 @@ pub fn connect(
     allow: bool,
     ssh: Option<Ssh>,
 ) -> Result<(Box<dyn Session>, bool)> {
-    let allow = allow && on_computer;
+    let info = d.info();
+    let in_archive = info
+        .fields
+        .iter()
+        .filter(|f| f.kind == "file")
+        .filter_map(|f| fields.get(&f.key))
+        .any(|p| crate::inside::is_inside(p));
+    let allow = allow && on_computer && !in_archive && !d.read_only();
     let opts = Opts {
         allow,
+        dev: allow.then(|| dev.clone()),
         backup: on_computer.then(|| {
             let dev = dev.clone();
             let b: Backup = Arc::new(
@@ -233,7 +249,6 @@ pub fn connect(
             b
         }),
     };
-    let info = d.info();
     let keys = |kind: &str| -> Vec<String> {
         info.fields
             .iter()

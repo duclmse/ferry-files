@@ -11,6 +11,8 @@ use ferry_core::db::{Diagram, Edit, Structure, export::Format};
 const NAME: Part = column("db-structure-name");
 const TYPE: Part = column("db-structure-type");
 
+const NEW_IN_LIST: &str = "INSERT INTO files (Filename, Size, \"Date Modified\", \"Date Created\", Attributes) VALUES ('', NULL, NULL, NULL, 32)";
+
 const fn column(key: &'static str) -> Part {
     Part {
         key,
@@ -244,8 +246,18 @@ impl DbView {
         .show(cx);
     }
 
-    /// A new row, with the columns' defaults.
+    /// A new row, with the columns' defaults. A file list's needs a name, so the statement that
+    /// adds one is put in the query box to fill in.
     pub(super) fn add_row(&mut self, cx: &mut Context<Self>) {
+        if self.driver == "efu" {
+            self.sql.update(cx, |f, cx| f.set_text(NEW_IN_LIST, cx));
+            self.note = Some((
+                "Fill in the new row's values in the query box, then run it.".into(),
+                false,
+            ));
+            cx.notify();
+            return;
+        }
         self.apply(vec![Edit::Insert { values: vec![] }], cx)
     }
 

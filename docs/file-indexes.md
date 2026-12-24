@@ -3,7 +3,8 @@
 Ferry's database driver for fsd's file index (`index.fsid`) and Everything file
 lists (`.efu`, which Ferry, `fs` and Everything export). It's part of the app
 (`crates/ferry-ui/src/db/fsid.rs`). It reads the file itself, so fsd needn't be
-running, and never changes it. What the file is comes from how it starts, not
+running. It never changes an index; a list's rows can be changed
+([Changing a list](#changing-a-list)). What the file is comes from how it starts, not
 its name. The two are connection types of their own, "Ferry index (.fsid)" and
 "Everything file list (.efu)", each opening only its own kind.
 
@@ -14,8 +15,8 @@ its name. The two are connection types of their own, "Ferry index (.fsid)" and
 - `header`: the file's version, sizes and number of entries; for a list, how
   many rows were left out (`skipped_rows`), as their numbers can't be read.
 
-The query box and the filter take SQLite's SQL, one statement at a time, reading
-only:
+The query box and the filter take SQLite's SQL, one statement at a time (only
+reading, but for a list opened for changes):
 
 ```sql
 SELECT path, name, size FROM files WHERE kind = 'file' ORDER BY size DESC LIMIT 50;
@@ -59,6 +60,37 @@ quotes: `SELECT Filename WHERE "Date Modified" > '2026'`.
 
 The file is read when the connection opens, and stays as it was then: connect
 again to see what fsd has saved since (every 5 minutes, unless set otherwise).
+
+## Changing a list
+
+With "Allow changes" on (the lock in the bar, or the connection's form), a
+list's `files` takes `INSERT`, `UPDATE` and `DELETE` from the query box, and its
+rows can be edited and deleted in the grid (`db/fsid/editing.rs`). The other
+tables stay read-only, as does a list in an archive or on another device, which
+is read from a copy. Add row puts an `INSERT` in the query box, as a row needs a
+`Filename`.
+
+```sql
+UPDATE files SET Filename = replace(Filename, 'D:\', 'E:\');
+DELETE FROM files WHERE Filename LIKE '%\Thumbs.db';
+```
+
+- Each statement, or change in the grid, is saved whole or not at all, through
+  `Device::write`, which backs the list up. Only the fields changed are written
+  anew (`fs_protocol::efu::edit`): a date left alone keeps its ticks, and rows
+  that can't be read stay.
+- If another program changed the file since it was opened, nothing is saved.
+- `Size` and `Attributes` are whole numbers, dates are UTC as they're shown (the
+  time may be left out) and from 1601 on. Empty is NULL, but not for a
+  `Filename`.
+- `RETURNING` isn't supported, nor is `BEGIN`: each statement is its own.
+- A save writes the whole list and reads it again, so on a big list each one
+  takes as long as opening it and more. One statement for many rows is quicker
+  than many statements.
+
+An index isn't changed: it's fsd's own record of the disk. A running fsd saves
+over the file, and its crawls would undo an edit. To change a list's index, change
+the list and convert it again.
 
 ## How it's read
 

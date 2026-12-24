@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io;
-use std::rc::Rc;
+use std::sync::Arc;
 
 const RECORD: usize = 72;
 pub const RECORD_BYTES: u64 = RECORD as u64;
@@ -548,7 +548,7 @@ pub struct Reader {
     unpacker: Unpacker,
     folders: HashMap<u32, String>,
     folder_bytes: usize,
-    roots: Option<Option<Rc<Roots>>>,
+    roots: Option<Option<Arc<Roots>>>,
 }
 
 type Roots = Vec<(u32, Box<[u8]>)>;
@@ -688,7 +688,7 @@ impl Reader {
     /// its whole path there, so a crawl leaves tens of thousands, which every walk would
     /// otherwise read again. None when there are too many to keep, or a walk looks at them all
     /// anyway.
-    fn roots(&mut self, d: &Disk, all: bool) -> Result<Option<Rc<Roots>>, String> {
+    fn roots(&mut self, d: &Disk, all: bool) -> Result<Option<Arc<Roots>>, String> {
         if all {
             return Ok(None);
         }
@@ -706,7 +706,7 @@ impl Reader {
                 roots.push((i, tail));
                 i = next;
             }
-            self.roots = Some((i == NONE).then(|| Rc::new(roots)));
+            self.roots = Some((i == NONE).then(|| Arc::new(roots)));
         }
         Ok(self.roots.clone().flatten())
     }
