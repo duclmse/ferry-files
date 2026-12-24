@@ -52,6 +52,9 @@ impl Preview {
             self.picture_ready(Shown::Picture(e.name.clone(), image, dims), cx);
             return;
         }
+        if self.pdf_back(&key, &e, cx) {
+            return;
+        }
         if !self.holding {
             self.shown = Shown::Loading(e.name.clone());
         }
@@ -85,9 +88,14 @@ impl Preview {
                     Shown::Opened(name, opened) => {
                         let (o, sizes, outline) = *opened;
                         let view = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
-                        this.view_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
-                            cx.emit(PreviewEvent::Prefs)
-                        }));
+                        this.view_sub = Some(cx.subscribe(&view, Self::pdf_event));
+                        // Not a copy of one packed in an archive.
+                        if this.edits_pdf
+                            && this.context.is_none()
+                            && let Some((key, dev, e)) = this.last.clone()
+                        {
+                            view.update(cx, |v, _| v.allow_edits(key, dev, e));
+                        }
                         Shown::Pdf(name, view)
                     }
                     Shown::ToBytes(e) => {

@@ -149,6 +149,10 @@ pub trait Transport: Send + Sync {
     fn reads_alone(&self) -> bool {
         false
     }
+    /// Whether nothing on it can be changed: it says so to every write.
+    fn only_read(&self) -> bool {
+        false
+    }
     /// The file's bytes and a version string that changes whenever the file changes.
     fn read(&self, path: &str) -> Result<(Vec<u8>, String)>;
     /// Up to `len` bytes of the file from `start`, without reading the rest of it; fewer at the
@@ -587,6 +591,9 @@ impl Device {
 
     pub fn kind(&self) -> &'static str {
         self.t.kind()
+    }
+    pub fn only_read(&self) -> bool {
+        self.t.only_read()
     }
     pub fn label(&self) -> String {
         self.t.label()

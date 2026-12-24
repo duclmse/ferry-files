@@ -9,6 +9,8 @@ pub mod media;
 pub mod packed;
 pub mod password;
 pub mod pdf;
+pub mod pdf_file;
+pub mod pdf_outline;
 pub mod pdfium;
 pub mod peek;
 pub mod photo;

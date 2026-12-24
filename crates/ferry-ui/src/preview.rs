@@ -11,7 +11,7 @@ use crate::epub_peek::{EpubPeek, EpubPeekEvent};
 use crate::folder;
 use crate::hex::HexView;
 use crate::icons::Icon;
-use crate::pdf::{OpenedPdf, PdfPrefs, PdfView};
+use crate::pdf::{OpenedPdf, PdfEvent, PdfView};
 use crate::scrollbar::Scrollbars;
 use crate::theme::{MONO, Theme, theme};
 use ferry_core::device::{Device, Entry};
@@ -35,6 +35,9 @@ mod frame;
 mod loading;
 mod media_view;
 mod office;
+mod pdfs;
+#[cfg(test)]
+mod pdfs_tests;
 mod photo_tools;
 mod pictures;
 mod select;
@@ -378,6 +381,11 @@ pub struct Preview {
     tree_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// What the PDF reader (its night turned on or off) or the book (Edit) asks, passed on.
     view_sub: Option<gpui::Subscription>,
+    /// Whether a PDF's contents can be edited here: only where what holds this asks for changes
+    /// not saved (`unsaved_pdf`) before it goes.
+    pub edits_pdf: bool,
+    /// PDFs whose contents have changes not saved, no longer the one shown.
+    kept_pdfs: Vec<pdfs::KeptPdf>,
     /// Where the files are (a pane's source key) and the computer's device, for the player.
     media_src: Option<(String, Arc<Device>)>,
     /// The window was made full screen by a player that's gone: to be left at the next render.
@@ -434,6 +442,8 @@ impl Preview {
             back_focus: None,
             focus: cx.focus_handle(),
             view_sub: None,
+            edits_pdf: false,
+            kept_pdfs: vec![],
             media_src: None,
             leave_os_full: false,
             tools: Tools::default(),
@@ -564,6 +574,7 @@ impl Preview {
             let pages = view.update(cx, |v, _| v.take_images());
             self.doomed.extend(pages);
         }
+        self.keep_pdf(cx);
         // A player stops decoding when it's dropped; its frames leave the atlas at the next render.
         if let Shown::Player(_, view) = &self.shown {
             self.leave_os_full |= view.read(cx).full_os();
@@ -681,6 +692,9 @@ impl Preview {
             self.showing = Some(id);
             self.last = Some((key, dev, e));
             cx.notify();
+            return;
+        }
+        if self.follow_pdf(&key, &dev, &e, cx) {
             return;
         }
         // A file opened from this ZIP's listing stays until the way back is taken.

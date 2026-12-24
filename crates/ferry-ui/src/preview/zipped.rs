@@ -265,9 +265,7 @@ impl Preview {
                 this.shown = match opened {
                     Some(Ok((o, sizes, outline))) => {
                         let view = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
-                        this.view_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
-                            cx.emit(PreviewEvent::Prefs)
-                        }));
+                        this.view_sub = Some(cx.subscribe(&view, Self::pdf_event));
                         Shown::Pdf(name, view)
                     }
                     Some(Err(why)) => Shown::Failed(why),

@@ -5,7 +5,7 @@ use gpui::{Modifiers, TestAppContext};
 
 /// A PDF of `pages` Letter pages; the first has a link (72, 600)-(300, 700) to page `to`, over
 /// words in it, as a link's words are.
-fn linked_pdf(pages: usize, to: usize) -> Vec<u8> {
+pub(crate) fn linked_pdf(pages: usize, to: usize) -> Vec<u8> {
     let mut objs: Vec<String> = vec![];
     let page_id = |i: usize| 4 + i;
     objs.push("<< /Type /Catalog /Pages 2 0 R >>".into());
@@ -75,7 +75,6 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
         ferry_core::local::Local,
     )));
     let opened = PdfView::open("pc", dev, &path, meta.len(), 0);
-    let _ = std::fs::remove_file(&file);
     let (o, sizes, outline) = opened.expect("a PDF").expect("opened");
     cx.update(|cx| {
         cx.set_global(crate::theme::Theme::new(
@@ -130,6 +129,8 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
         }
     }
     assert!(missed.is_empty(), "missed at {missed:?}");
+    // Not sooner: a page opens the file again after other tests opened theirs.
+    let _ = std::fs::remove_file(&file);
 }
 
 /// A reader beside the files, as wide as the pane gives it: the pane is drawn again only when it
@@ -172,7 +173,6 @@ fn pages_are_drawn_sharp_again_in_a_wider_reader(cx: &mut TestAppContext) {
         ferry_core::local::Local,
     )));
     let opened = PdfView::open("pc", dev, &path, meta.len(), 0);
-    let _ = std::fs::remove_file(&file);
     let (o, sizes, outline) = opened.expect("a PDF").expect("opened");
     cx.update(|cx| {
         cx.set_global(crate::theme::Theme::new(
@@ -229,4 +229,6 @@ fn pages_are_drawn_sharp_again_in_a_wider_reader(cx: &mut TestAppContext) {
             );
         }
     }
+    // Not sooner: a page opens the file again after other tests opened theirs.
+    let _ = std::fs::remove_file(&file);
 }

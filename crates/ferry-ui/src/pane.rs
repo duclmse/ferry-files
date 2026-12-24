@@ -698,7 +698,12 @@ impl Pane {
 
     fn make(st: Arc<AppState>, path: String, list: bool, cx: &mut Context<Self>) -> Self {
         let dev = st.pc.clone();
-        let preview = cx.new(Preview::new);
+        let preview = cx.new(|cx| {
+            let mut p = Preview::new(cx);
+            // Its changes not saved are asked for before the pane goes (`unsaved`).
+            p.edits_pdf = true;
+            p
+        });
         // The preview widened or narrowed is drawn again with the pane.
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&preview, |this, pv, ev, cx| this.preview_event(&pv, ev, cx))
@@ -1348,25 +1353,34 @@ impl Pane {
         self.dbv.as_ref().map(|d| &d.0)
     }
 
-    /// What in this pane has changes not saved, if anything: a file being edited or a book.
-    pub fn unsaved(&self, cx: &App) -> Option<&'static str> {
-        if self.editors().any(|e| e.read(cx).is_dirty(cx)) {
-            Some("The file being edited")
+    /// Says what in this pane has changes not saved, if anything: a file being edited, a book, a
+    /// PDF's contents.
+    pub fn unsaved(&self, cx: &App) -> Option<String> {
+        if let Some(name) = self.preview.read(cx).unsaved_pdf(cx) {
+            return Some(format!(
+                "The contents of {name} have changes that aren't saved: save or discard them first."
+            ));
+        }
+        let what = if self.editors().any(|e| e.read(cx).is_dirty(cx)) {
+            "The file being edited"
         } else if self
             .book
             .as_ref()
             .is_some_and(|(b, _)| b.read(cx).dirty(cx))
         {
-            Some("The book")
+            "The book"
         } else if self
             .dbv
             .as_ref()
             .is_some_and(|(d, _)| d.read(cx).unsaved(cx))
         {
-            Some("The SQL script")
+            "The SQL script"
         } else {
-            None
-        }
+            return None;
+        };
+        Some(format!(
+            "{what} has changes that aren't saved: save them, or close it first."
+        ))
     }
 
     /// Says something in the notifications: a transfer's result, an error.

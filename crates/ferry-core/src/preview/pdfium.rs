@@ -216,6 +216,11 @@ pub const NO_PDFIUM: &str = "PDFium isn't there to read the PDF.";
 pub const NOT_PDF: &str =
     "This isn't a PDF that can be read: it's damaged, or another kind of file.";
 
+/// The PDF in `input`, not kept: to check one just written.
+pub fn open_input(input: Input) -> Result<Doc, String> {
+    open(pdfium().ok_or(NO_PDFIUM)?, input)
+}
+
 fn open(pdfium: &'static Pdfium, input: Input) -> Result<Doc, String> {
     match input {
         Input::Bytes(b) => pdfium.open_bytes(b),

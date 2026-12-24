@@ -223,20 +223,14 @@ impl Ferry {
             let Some(tab) = self.tabs.get(side).and_then(|t| t.get(i)).cloned() else {
                 continue;
             };
-            if let Some(what) = tab.read(cx).unsaved(cx) {
+            if let Some(words) = tab.read(cx).unsaved(cx) {
                 if self.tab_on[side] != i {
                     self.show_tab(side, i, window, cx);
                 }
                 self.activate(side, window, cx);
                 tab.update(cx, |p, cx| {
                     p.show_unsaved(cx);
-                    p.tell(
-                        format!(
-                            "{what} has changes that aren't saved: save them, or close it first."
-                        ),
-                        true,
-                        cx,
-                    )
+                    p.tell(words, true, cx)
                 });
                 return true;
             }

@@ -300,9 +300,19 @@ impl Pane {
         }
     }
 
-    /// Shows the first file with changes not saved, in the Editor, when there is one: closing
-    /// the pane or quitting was refused because of it.
+    /// Shows the first file with changes not saved, in the Editor, or the PDF in the preview, when
+    /// there is one: closing the pane or quitting was refused because of it.
     pub fn show_unsaved(&mut self, cx: &mut Context<Self>) {
+        if self.preview.read(cx).unsaved_pdf(cx).is_some() {
+            // The Editor has no room for the files' preview.
+            if self.view == View::Code {
+                self.set_view(View::List, cx);
+            }
+            self.preview_on = true;
+            self.preview.update(cx, |p, cx| p.show_unsaved_pdf(cx));
+            cx.notify();
+            return;
+        }
         let dirty = self
             .docs
             .iter()

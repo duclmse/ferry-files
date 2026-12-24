@@ -47,6 +47,10 @@ pub(super) fn remember(places: &mut Vec<Place>, p: Place) {
 }
 
 pub(super) fn file() -> PathBuf {
+    // Not among the user's own places.
+    if cfg!(test) {
+        return std::env::temp_dir().join("ferry-test-pdf-places.json");
+    }
     crate::store::file().with_file_name("pdf-places.json")
 }
 

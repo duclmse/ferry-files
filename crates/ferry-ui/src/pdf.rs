@@ -2,7 +2,8 @@
 //! `preview::pdf`): every page, drawn as many pixels across as it takes on the screen when it comes
 //! into view (roughly at once, sharp once the reader stops, and for a page zoomed far in only the
 //! piece in view); zoom (as wide as the preview, a whole page, actual size, in and out, panning
-//! across when wider than the preview); the outline; finding text (match case, whole word, regex),
+//! across when wider than the preview); the outline, which can be edited (`outline`);
+//! finding text (match case, whole word, regex),
 //! going from match to match, with the matches marked on the pages and listed in the Search panel;
 //! links, to their page or (web and mail addresses only) the browser; going to a page; turning the
 //! pages; night (light pages on dark, for every PDF); the Info panel; selecting the pages' text
@@ -38,6 +39,8 @@ actions!(
         LineRight,
         ToStart,
         ToEnd,
+        SaveContents,
+        UndoHeading,
     ]
 );
 
@@ -71,6 +74,9 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::keys::key("right", LineRight, Some(KEYS), cx),
         crate::keys::key("home", ToStart, Some(KEYS), cx),
         crate::keys::key("end", ToEnd, Some(KEYS), cx),
+        // While the contents are edited.
+        crate::keys::key("secondary-s", SaveContents, Some(CONTEXT), cx),
+        crate::keys::key("secondary-z", UndoHeading, Some(KEYS), cx),
     ]);
 }
 
@@ -95,7 +101,10 @@ mod draw;
 mod find;
 mod geom;
 #[cfg(test)]
-mod link_tests;
+pub(crate) mod link_tests;
+mod outline;
+#[cfg(test)]
+pub(crate) mod outline_tests;
 mod places;
 mod select;
 mod side;
@@ -207,8 +216,14 @@ struct PageHits {
     snippets: Vec<Snippet>,
 }
 
-/// Night was turned on or off: the preferences changed, to be saved.
-pub struct PdfPrefs;
+pub enum PdfEvent {
+    /// Night was turned on or off: the preferences changed, to be saved.
+    Prefs,
+    /// The contents edited here were written into the PDF.
+    Saved,
+    /// Editing the contents ended, changes not saved dropped.
+    Dropped,
+}
 
 pub struct PdfView {
     src: Source,
@@ -292,6 +307,10 @@ pub struct PdfView {
     /// Counts keys typed in the find field.
     typing: u64,
     outline: Vec<pdf::Heading>,
+    /// The file its contents can be edited in, if they can, and their editing.
+    editable: Option<outline::Editable>,
+    edit: outline::Edit,
+    edit_scroll: gpui::UniformListScrollHandle,
     outline_on: bool,
     find_on: bool,
     find: Entity<TextField>,
@@ -443,6 +462,9 @@ impl PdfView {
             search_gen: 0,
             typing: 0,
             outline,
+            editable: None,
+            edit: Default::default(),
+            edit_scroll: Default::default(),
             outline_on: false,
             find_on: false,
             find,
@@ -524,7 +546,7 @@ impl PdfView {
 /// What `PdfView::open` gives, to make the view with on the UI thread.
 pub struct OpenedPdf(Source);
 
-impl EventEmitter<PdfPrefs> for PdfView {}
+impl EventEmitter<PdfEvent> for PdfView {}
 
 impl gpui::Focusable for PdfView {
     fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
@@ -905,6 +927,20 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &CloseFind, _, cx| {
                 if this.find_on {
                     this.close_find(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveContents, _, cx| {
+                if matches!(this.edit, outline::Edit::On(_)) {
+                    this.save_contents(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &UndoHeading, _, cx| {
+                if matches!(this.edit, outline::Edit::On(_)) {
+                    this.undo_heading(cx);
                 } else {
                     cx.propagate();
                 }

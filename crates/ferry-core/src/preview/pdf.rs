@@ -24,40 +24,51 @@ pub struct Outline {
 use super::pdfium::Doc;
 
 /// An outline can be built to loop, or be huge: past these it's cut off.
-const HEADINGS_MAX: usize = 20_000;
-const LEVELS_MAX: usize = 64;
+pub(super) const HEADINGS_MAX: usize = 20_000;
+pub(super) const LEVELS_MAX: usize = 64;
 
 pub fn outline(doc: &Doc) -> Result<Outline, String> {
+    // One that goes nowhere in the PDF (a link to a web page, say) is left out; what's under it
+    // isn't.
+    let headings = bookmarks(doc)
+        .into_iter()
+        .filter_map(|(title, level, page)| {
+            Some(Heading {
+                title,
+                level,
+                page: page?,
+            })
+        })
+        .collect();
+    Ok(Outline {
+        pages: doc.hold().page_count(doc),
+        headings,
+    })
+}
+
+/// Every heading of the outline, in order: its title, level (from 1) and page (from 1; None when
+/// it goes nowhere in the PDF).
+pub fn bookmarks(doc: &Doc) -> Vec<(String, usize, Option<usize>)> {
     use super::pdfium::Bookmark;
-    fn walk(first: Option<Bookmark>, level: usize, out: &mut Vec<Heading>, seen: &mut usize) {
+    type Found = Vec<(String, usize, Option<usize>)>;
+    fn walk(first: Option<Bookmark>, level: usize, out: &mut Found) {
         let mut at = first;
         while let Some(b) = at {
-            *seen += 1;
-            if *seen > HEADINGS_MAX {
+            if out.len() >= HEADINGS_MAX {
                 return;
             }
-            // One that goes nowhere in the PDF (a link to a web page, say) is left out; what's under
-            // it isn't.
-            if let Some(page) = b.page() {
-                out.push(Heading {
-                    title: b.title().unwrap_or_default().trim().to_string(),
-                    level,
-                    page: page + 1,
-                });
-            }
+            let title = b.title().unwrap_or_default().trim().to_string();
+            out.push((title, level, b.page().map(|p| p + 1)));
             if level < LEVELS_MAX {
-                walk(b.first_child(), level + 1, out, seen);
+                walk(b.first_child(), level + 1, out);
             }
             at = b.next();
         }
     }
     let pdf = doc.hold();
-    let mut headings = vec![];
-    walk(pdf.first_bookmark(doc), 1, &mut headings, &mut 0);
-    Ok(Outline {
-        pages: pdf.page_count(doc),
-        headings,
-    })
+    let mut out = vec![];
+    walk(pdf.first_bookmark(doc), 1, &mut out);
+    out
 }
 
 /// What a PDF says about itself, for the preview's Info tab. Text fields are None when the PDF

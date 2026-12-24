@@ -138,6 +138,20 @@ impl PdfView {
         t: crate::theme::Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        col = col.children(self.edit_bar(t, cx));
+        if let outline::Edit::On(d) = &self.edit {
+            if d.items.is_empty() {
+                col = col.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(t.subtle)
+                        .child("No headings yet. Go to a page and add one."),
+                );
+            }
+            return col.child(self.edit_list(d, cx));
+        }
         if self.outline.is_empty() {
             col = col.child(
                 div()

@@ -223,7 +223,7 @@ impl PdfView {
         let mut p = crate::settings::prefs(cx);
         p.pdf_night = !p.pdf_night;
         cx.set_global(p);
-        cx.emit(PdfPrefs);
+        cx.emit(PdfEvent::Prefs);
         cx.notify();
     }
 

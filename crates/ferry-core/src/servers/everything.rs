@@ -547,6 +547,10 @@ impl Transport for Everything {
             .unwrap_or_else(|| format!("{total}:0")))
     }
 
+    fn only_read(&self) -> bool {
+        true
+    }
+
     fn replace(&self, _: &str, _: &[u8], _: bool) -> Result<String> {
         read_only()
     }
