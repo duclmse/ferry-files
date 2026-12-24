@@ -41,6 +41,7 @@ mod select;
 mod stage;
 mod text;
 mod title;
+mod tree;
 mod zipped;
 
 use self::fonts::{FONT_EXTS, FONT_MAX, font_data};
@@ -49,6 +50,7 @@ use self::photo_tools::{Backdrop, Tools, checkerboard};
 use self::pictures::{Pic, turn, turned_size};
 use self::pictures::{is_heif, is_raw};
 use self::text::text;
+use self::tree::{IndexTree, ZipTree};
 pub(crate) use diffs::comparable;
 pub use find::bind_keys;
 pub use pictures::is_picture;
@@ -127,48 +129,6 @@ pub(crate) fn is_zip(name: &str) -> bool {
     ferry_core::inside::is_archive(name)
 }
 
-/// A ZIP's contents as shown: its tree, the folders opened, and the rows in view.
-pub(crate) struct ZipTree {
-    nodes: Vec<archive::Node>,
-    open: std::collections::HashSet<String>,
-    visible: Vec<usize>,
-    summary: String,
-    /// The ZIP's own size, for a file in it read in place.
-    total: u64,
-}
-
-impl ZipTree {
-    pub(crate) fn new(items: &[archive::Packed], total: u64, packed: u64) -> Self {
-        let nodes = archive::tree(items);
-        // A ZIP all in one folder opens with it open.
-        let open = archive::sole_folder(&nodes)
-            .map(|f| std::collections::HashSet::from([f.to_string()]))
-            .unwrap_or_default();
-        let unpacked: u64 = items.iter().filter(|i| !i.dir).map(|i| i.size).sum();
-        let summary = archive::summary(
-            total,
-            &folder::human_size(packed),
-            &folder::human_size(unpacked),
-        );
-        let visible = archive::visible(&nodes, &open);
-        ZipTree {
-            nodes,
-            open,
-            visible,
-            summary,
-            total,
-        }
-    }
-
-    /// Opens the folder at row `i` of the tree if it's closed, else closes it.
-    fn toggle(&mut self, path: &str) {
-        if !self.open.remove(path) {
-            self.open.insert(path.to_string());
-        }
-        self.visible = archive::visible(&self.nodes, &self.open);
-    }
-}
-
 /// Where a file shown from inside a ZIP comes from: a line about it, its inner path, and
 /// whether there's a way back to the ZIP's listing.
 #[derive(Clone)]
@@ -202,6 +162,11 @@ enum Shown {
     Zip {
         name: String,
         tree: ZipTree,
+    },
+    /// What a file index or list has (`tree.rs`).
+    Index {
+        name: String,
+        tree: IndexTree,
     },
     /// Words in place of a preview.
     Message(String, String),
@@ -398,15 +363,19 @@ pub struct Preview {
     focus: gpui::FocusHandle,
     /// The file in a ZIP shown in place, as (device, ZIP) and its name and size.
     zip_showing: Option<((String, String, u64, i64), String)>,
-    /// How that file was asked for (key, device, the file, whether the way back is shown), to
+    /// How that file was asked for (key, device, the file, whether it's unpacked first), to
     /// ask again once its ZIP's password is typed.
     zip_file: Option<(String, Arc<Device>, ZipFile, bool)>,
     /// The `asked` a password was last asked for, so one failure asks once.
     password_for: u64,
     /// Where the file shown comes from, when it's in a ZIP.
     context: Option<ZipContext>,
-    /// The ZIP's own listing, to go back to from a file opened from it.
-    zip_from: Option<(String, Arc<Device>, Entry)>,
+    /// The archives' listings a file was opened from, one in the other, to go back to.
+    zip_from: Vec<zipped::ZipFrom>,
+    /// How far down a tree is scrolled.
+    tree_scroll: gpui::UniformListScrollHandle,
+    /// The width a tree's table had when last drawn.
+    tree_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// What the PDF reader (its night turned on or off) or the book (Edit) asks, passed on.
     view_sub: Option<gpui::Subscription>,
     /// Where the files are (a pane's source key) and the computer's device, for the player.
@@ -474,7 +443,9 @@ impl Preview {
             zip_showing: None,
             zip_file: None,
             password_for: 0,
-            zip_from: None,
+            zip_from: vec![],
+            tree_scroll: Default::default(),
+            tree_width: Default::default(),
             wide: false,
             max: false,
             size_menu: None,
@@ -642,7 +613,7 @@ impl Preview {
         self.last = None;
         self.context = None;
         self.zip_showing = None;
-        self.zip_from = None;
+        self.zip_from.clear();
         self.asked += 1;
         self.holding = false;
         self.drop_pending(cx);
@@ -654,6 +625,9 @@ impl Preview {
     /// Shows the file shown now as `how` (`None`: as usual), when it isn't already: the files'
     /// menu's Preview, as Open as does.
     pub fn show_forced(&mut self, how: Option<As>, cx: &mut Context<Self>) {
+        // It's the archive that's picked, not the file opened from its listing.
+        self.zip_from.truncate(1);
+        self.zip_back(cx);
         if self.last.is_some() && self.forced != how {
             self.show_as(how, cx);
         }
@@ -682,7 +656,7 @@ impl Preview {
             // A file still being read is no longer wanted.
             self.context = None;
             self.zip_showing = None;
-            self.zip_from = None;
+            self.zip_from.clear();
             self.asked += 1;
             self.showing = None;
             self.last = None;
@@ -710,14 +684,18 @@ impl Preview {
             return;
         }
         // A file opened from this ZIP's listing stays until the way back is taken.
-        if let Some((_, _, z)) = &self.zip_from
+        if let Some(z) = self.zip_from.first().map(|f| &f.zip)
             && (&z.path, z.size, z.mtime) == (&e.path, e.size, e.mtime)
         {
+            // Its player let go of it while the preview was hidden.
+            if matches!(self.shown, Shown::Nothing) {
+                self.load(cx);
+            }
             return;
         }
         self.context = None;
         self.zip_showing = None;
-        self.zip_from = None;
+        self.zip_from.clear();
         if self.last.as_ref().map(|l| &l.2.path) != Some(&e.path) {
             self.forced = None;
             self.lang = None;

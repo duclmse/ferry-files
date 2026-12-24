@@ -107,9 +107,11 @@ fn a_zip_folder_lists_its_folders_first_made_up_from_names_too() {
     use super::strip::zip_items;
     use ferry_core::preview::archive::Packed;
     let p = |name: &str, size| Packed {
+        packed: None,
         name: name.into(),
         size,
         dir: name.ends_with('/'),
+        mtime: 0,
         stored: false,
     };
     let items = [
@@ -1678,6 +1680,85 @@ fn a_change_in_an_open_folder_of_the_tree_shows(cx: &mut gpui::TestAppContext) {
         p.toggle_kids(a.clone(), cx);
         assert!(!p.lists("pc", &a), "closed again");
     });
+}
+
+/// A folder with a single item in it is on one row with it, in the list's tree and the Editor's,
+/// opened and closed as one.
+#[gpui::test]
+fn a_folder_with_a_single_item_is_on_its_row(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("tree-joined", cx);
+    std::fs::create_dir_all(dir.0.join("j/k/l")).unwrap();
+    std::fs::write(dir.0.join("j/k/l/m"), "").unwrap();
+    std::fs::write(dir.0.join("j/k/l/n"), "").unwrap();
+    std::fs::create_dir(dir.0.join("one")).unwrap();
+    std::fs::write(dir.0.join("one/f.txt"), "").unwrap();
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    pane.update(cx, |p, cx| {
+        p.set_tree(true, cx);
+        p.load(cx);
+    });
+    cx.run_until_parked();
+    let row = |name: &str, depth| (name.to_string(), depth);
+    let say = |(e, at): (&super::Entry, &crate::folder::Place)| {
+        (crate::folder::over_names(&at.over) + &e.name, at.depth)
+    };
+    let rows = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| {
+            p.entries.iter().zip(&p.places).map(say).collect::<Vec<_>>()
+        })
+    };
+    let shut = ["a", "j", "one", "b.txt", "c.txt", "d.txt"].map(|n| row(n, 0));
+    assert_eq!(rows(cx)[..3], shut[..3]);
+
+    // → on "j" opens it down to "l", which has two items; that row is the one picked.
+    click(&pane, 1, 1, gpui::Modifiers::none(), cx);
+    pane.update(cx, |p, cx| p.tree_key(true, cx));
+    cx.run_until_parked();
+    assert_eq!(rows(cx)[1..4], [row("j/k/l", 0), row("m", 1), row("n", 1)]);
+    let picked = |cx: &mut gpui::VisualTestContext| pane.read_with(cx, |p, _| p.chosen_paths());
+    assert_eq!(picked(cx), [format!("{top}/j/k/l")]);
+    // → goes to its first item, ← back to it, and ← again closes all three.
+    pane.update(cx, |p, cx| p.tree_key(true, cx));
+    assert_eq!(picked(cx), [format!("{top}/j/k/l/m")]);
+    pane.update(cx, |p, cx| p.tree_key(false, cx));
+    assert_eq!(picked(cx), [format!("{top}/j/k/l")]);
+    pane.update(cx, |p, cx| p.tree_key(false, cx));
+    assert_eq!(rows(cx)[..3], shut[..3]);
+    assert_eq!(picked(cx), [format!("{top}/j")]);
+
+    // A folder of one file: the row is the file's, and its arrow closes the folder.
+    pane.update(cx, |p, cx| p.toggle_kids(format!("{top}/one"), cx));
+    cx.run_until_parked();
+    assert_eq!(rows(cx)[2], row("one/f.txt", 0));
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.turns(2), Some((format!("{top}/one"), true)));
+        assert_eq!(p.entries[2].path, format!("{top}/one/f.txt"));
+    });
+    // The folder asked for by name (the sidebar's Delete) is picked itself, not the file.
+    pane.update(cx, |p, cx| {
+        p.pending_select = Some(format!("{top}/one"));
+        p.load(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(picked(cx), [format!("{top}/one")]);
+
+    // The Editor's tree.
+    let code = |cx: &mut gpui::VisualTestContext| {
+        pane.update(cx, |p, _| {
+            let rows = p.code_rows();
+            rows.iter().map(|(e, at)| say((e, at))).collect::<Vec<_>>()
+        })
+    };
+    pane.update(cx, |p, cx| p.toggle_code_dir(format!("{top}/j"), cx));
+    cx.run_until_parked();
+    assert_eq!(code(cx)[1..4], [row("j/k/l", 0), row("m", 1), row("n", 1)]);
+    pane.update(cx, |p, cx| {
+        let (e, at) = p.code_rows()[1].clone();
+        let (turns, open) = p.code_turns(&e, &at).unwrap();
+        assert!(open && turns == format!("{top}/j"));
+        p.toggle_code_dir(turns, cx);
+    });
+    assert_eq!(code(cx)[..3], shut[..3]);
 }
 
 /// A range over an open folder of the tree takes the folder whole, so deleting it doesn't stop

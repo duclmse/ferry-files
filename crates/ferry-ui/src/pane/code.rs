@@ -418,7 +418,7 @@ impl Pane {
             for dir in folders_down(&self.path, &path) {
                 if !self.code_open.contains_key(&dir) {
                     self.code_open.insert(dir.clone(), None);
-                    self.list_code_dir(dir, cx);
+                    self.list_code_dir(dir, false, cx);
                 }
             }
             self.code_rows = None;
@@ -431,11 +431,13 @@ impl Pane {
     /// Scrolls the tree to the file asked for by [`reveal_in_tree`](Self::reveal_in_tree), once
     /// it's among `rows` (after `before` rows that aren't items); dropped once every folder is
     /// read and it still isn't.
-    fn follow_reveal(&mut self, rows: &[(Entry, usize)], before: usize) {
+    fn follow_reveal(&mut self, rows: &[(Entry, folder::Place)], before: usize) {
         let Some(p) = &self.tree_reveal else {
             return;
         };
-        if let Some(i) = rows.iter().position(|(e, _)| e.path == *p) {
+        let on =
+            |(e, at): &(Entry, folder::Place)| e.path == *p || at.over.iter().any(|o| o.path == *p);
+        if let Some(i) = rows.iter().position(on) {
             self.tree_scroll.scroll_to_item(i + before);
             self.tree_reveal = None;
         } else if !self.loading && self.code_open.values().all(Option::is_some) {
@@ -740,15 +742,26 @@ impl Pane {
         cx.notify();
     }
 
-    /// Opens or closes a folder of the tree, reading what's in it each time it's opened.
-    fn toggle_code_dir(&mut self, path: String, cx: &mut Context<Self>) {
+    /// What a click on the tree's row of `e`, at `at`, opens or closes, and whether it's open: the
+    /// folder, or once that's open (or `e` is a file), the outermost of those joined with it.
+    pub(super) fn code_turns(&self, e: &Entry, at: &folder::Place) -> Option<(String, bool)> {
+        let open = self.code_open.contains_key(&e.path);
+        match at.over.first() {
+            Some(head) if open || !e.dir => Some((head.path.clone(), true)),
+            _ => e.dir.then(|| (e.path.clone(), open)),
+        }
+    }
+
+    /// Opens or closes a folder of the tree, reading what's in it each time it's opened. One
+    /// whose only item is a folder is opened down to where there's more than one.
+    pub(super) fn toggle_code_dir(&mut self, path: String, cx: &mut Context<Self>) {
         self.code_rows = None;
         if self.code_open.remove(&path).is_some() {
             cx.notify();
             return;
         }
         self.code_open.insert(path.clone(), None);
-        self.list_code_dir(path, cx);
+        self.list_code_dir(path, true, cx);
         cx.notify();
     }
 
@@ -756,18 +769,26 @@ impl Pane {
     pub(super) fn relist_tree(&mut self, cx: &mut Context<Self>) {
         let open: Vec<String> = self.code_open.keys().cloned().collect();
         for p in open {
-            self.list_code_dir(p, cx);
+            self.list_code_dir(p, false, cx);
         }
     }
 
-    /// Reads what's in the tree's folder `path`, when it's still open by then.
-    fn list_code_dir(&mut self, path: String, cx: &mut Context<Self>) {
+    /// Reads what's in the tree's folder `path`, when it's still open by then; with `down`, in the
+    /// folders joined with it too, which open.
+    fn list_code_dir(&mut self, path: String, down: bool, cx: &mut Context<Self>) {
         let (dev, hidden) = (self.dev.clone(), self.hidden);
         cx.spawn(async move |this, cx| {
             let read = {
                 let path = path.clone();
                 cx.background_executor()
-                    .spawn(async move { folder::read_with(&dev, &path, hidden) })
+                    .spawn(async move {
+                        let read = |p: &str| folder::read_with(&dev, p, hidden);
+                        if down {
+                            folder::read_down(&path, read)
+                        } else {
+                            Ok(vec![(path.clone(), read(&path)?)])
+                        }
+                    })
                     .await
             };
             let _ = this.update(cx, |this, cx| {
@@ -775,8 +796,9 @@ impl Pane {
                     return;
                 }
                 // One that can't be read shows nothing in it.
-                this.code_open
-                    .insert(path, Some(tree_order(&read.unwrap_or_default())));
+                for (p, es) in read.unwrap_or_else(|_: String| vec![(path, vec![])]) {
+                    this.code_open.insert(p, Some(tree_order(&es)));
+                }
                 this.code_rows = None;
                 cx.notify();
             });
@@ -898,16 +920,17 @@ impl Pane {
                 let mac = mac && real;
                 // Its place in the tree, opening it, copying its name, changing it, the rest.
                 if e.dir {
-                    let open = self.code_open.contains_key(&p);
+                    let rows = self.code_rows.as_deref();
+                    let (turns, open) = rows
+                        .and_then(|rows| rows.iter().find(|(x, _)| x.path == p))
+                        .and_then(|(e, at)| self.code_turns(e, at))
+                        .unwrap_or_else(|| (p.clone(), self.code_open.contains_key(&p)));
                     parts.push(Some(self.tree_item(
                         "t-toggle",
                         if open { Icon::Down } else { Icon::Right },
                         if open { "Collapse" } else { "Expand" },
                         true,
-                        {
-                            let p = p.clone();
-                            move |this, _, cx| this.toggle_code_dir(p.clone(), cx)
-                        },
+                        move |this, _, cx| this.toggle_code_dir(turns.clone(), cx),
                         cx,
                     )));
                     parts.push(Some(self.tree_item(
@@ -1214,18 +1237,20 @@ impl Pane {
         )
     }
 
-    /// The tree's rows, top to bottom: each item and how deep it is.
-    fn code_rows(&mut self) -> Rc<Vec<(Entry, usize)>> {
+    /// The tree's rows, top to bottom: each item and where it is. An open folder with a single
+    /// item is joined with it on one row.
+    pub(super) fn code_rows(&mut self) -> Rc<Vec<(Entry, folder::Place)>> {
         if let Some(rows) = &self.code_rows {
             return rows.clone();
         }
         fn add(
-            out: &mut Vec<(Entry, usize)>,
+            out: &mut Vec<(Entry, folder::Place)>,
             es: &[Entry],
             depth: usize,
             open: &HashMap<String, Option<Vec<Entry>>>,
         ) {
             for e in es {
+                let (e, over) = folder::join_down(e, open);
                 // An archive is a folder of its files here too.
                 let e = &if !e.dir && ferry_core::inside::is_archive(&e.name) {
                     Entry {
@@ -1236,7 +1261,7 @@ impl Pane {
                 } else {
                     e.clone()
                 };
-                out.push((e.clone(), depth));
+                out.push((e.clone(), folder::Place { depth, over }));
                 if let Some(Some(kids)) = open.get(&e.path).filter(|_| e.dir) {
                     add(out, kids, depth + 1, open);
                 }
@@ -1282,9 +1307,11 @@ impl Pane {
         let rows = self.code_rows();
         self.follow_reveal(&rows, usize::from(adding.is_some()));
         let has_shown = shown.is_some();
-        let rows = rows.iter().cloned().enumerate().map(|(i, (e, depth))| {
+        let rows = rows.iter().cloned().enumerate().map(|(i, (e, at))| {
             let text = e.dir || Self::edits_as_text(&e.name);
-            let open = self.code_open.contains_key(&e.path);
+            let turns = self.code_turns(&e, &at);
+            let head = turns.clone().filter(|_| !e.dir).map(|(head, _)| head);
+            let over = folder::over_names(&at.over);
             let active = shown.as_deref() == Some(e.path.as_str());
             let path = e.path.clone();
             let dragged = Dragged {
@@ -1308,19 +1335,32 @@ impl Pane {
                 .items_center()
                 .gap_1()
                 .h(px(24.))
-                .pl(px(6. + 14. * depth as f32))
+                .pl(px(6. + 14. * at.depth as f32))
                 .pr_2()
                 .rounded(crate::theme::size::r6())
                 .text_sm()
                 .when(active, |d| d.bg(t.selected))
                 .when(!text, |d| d.text_color(t.muted))
                 .hover(|s| s.bg(t.hover))
-                .child(div().size(px(16.)).flex_none().when(e.dir, |d| {
-                    d.child(icon(if open { Icon::Down } else { Icon::Right }, t.muted))
-                }))
+                .child(
+                    div()
+                        .id(("code-twisty", i))
+                        .size(px(16.))
+                        .flex_none()
+                        .when_some(turns.as_ref(), |d, (_, open)| {
+                            d.child(icon(if *open { Icon::Down } else { Icon::Right }, t.muted))
+                        })
+                        // Beside a file, what closes the folders joined with it.
+                        .when_some(head, |d, head| {
+                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_code_dir(head.clone(), cx)
+                            }))
+                        }),
+                )
                 .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
-                    Some((_, f)) => d.child(crate::text_field::in_row(f.clone())),
-                    None => d.child(div().flex_1().min_w_0().truncate().child(e.name.clone())),
+                    Some((_, f)) => d.child(crate::text_field::in_row_after(over, f.clone())),
+                    None => d.child(div().flex_1().min_w_0().truncate().child(over + &e.name)),
                 })
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                 // Dragged as a pane's items are, and a folder takes what's dropped on it.
@@ -1349,8 +1389,10 @@ impl Pane {
                     let e = e.clone();
                     cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                         if e.dir {
-                            if ev.click_count() < 2 {
-                                this.toggle_code_dir(path.clone(), cx);
+                            if let Some((dir, _)) = &turns
+                                && ev.click_count() < 2
+                            {
+                                this.toggle_code_dir(dir.clone(), cx);
                             }
                         } else if text && ev.click_count() >= 2 {
                             this.open_editor(path.clone(), cx);

@@ -88,7 +88,12 @@ pub struct Item {
     pub name: String,
     /// Unpacked.
     pub size: u64,
+    /// Its size in the archive, when it has one of its own: a file compressed together with others
+    /// (most 7z archives, a `.tar.gz`) has none.
+    pub packed: Option<u64>,
     pub dir: bool,
+    /// When it was last changed.
+    pub changed: When,
     /// Where its `size` bytes lie as they are in the archive, when they do (a plain tar's files,
     /// a RAR's held without compression): read in place, a range at a time.
     pub at: Option<u64>,
@@ -106,6 +111,28 @@ impl Item {
 pub struct Listing {
     pub items: Vec<Item>,
     pub total: u64,
+}
+
+/// A time as an archive keeps it, in seconds since 1970.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum When {
+    #[default]
+    Unknown,
+    Utc(i64),
+    /// What a clock showed, wherever that was: counted as if it were UTC.
+    Local(i64),
+}
+
+impl When {
+    /// A FAT date and time, the date in the high half (RAR 4, UnRAR).
+    fn of_dos(v: u32) -> When {
+        ferry_zip::unix_time(v as u16, (v >> 16) as u16).map_or(When::Unknown, When::Local)
+    }
+
+    /// Windows' time: 100 ns since 1601.
+    fn of_windows(v: u64) -> When {
+        When::Utc((v / 10_000_000) as i64 - 11_644_473_600)
+    }
 }
 
 /// A name in an archive as Ferry writes it.
@@ -288,7 +315,9 @@ fn list_rar_unrar(path: &Path, max: usize) -> Result<Listing, String> {
             l.items.push(Item {
                 name: n,
                 size: h.unpacked_size,
+                packed: None,
                 dir,
+                changed: When::of_dos(h.file_time),
                 at: None,
             });
         }
@@ -325,7 +354,9 @@ pub fn list_in(
                 add(Item {
                     name: clean(&h.name, dir),
                     size: h.size,
+                    packed: h.packed,
                     dir,
+                    changed: h.changed,
                     at: h.at,
                 });
                 true
@@ -336,12 +367,18 @@ pub fn list_in(
             let len = length(r).map_err(|e| format!("Couldn't read {name}: {e}"))?;
             let z = sevenz_rust::SevenZReader::new(r, len, seven_password())
                 .map_err(|e| seven_error(name, e))?;
-            for f in &z.archive().files {
+            for (i, f) in z.archive().files.iter().enumerate() {
                 let dir = f.is_directory();
                 add(Item {
                     name: clean(f.name(), dir),
                     size: f.size(),
+                    packed: packed_7z(z.archive(), i),
                     dir,
+                    changed: if f.has_last_modified_date {
+                        When::of_windows(f.last_modified_date().to_raw())
+                    } else {
+                        When::Unknown
+                    },
                     at: None,
                 });
             }
@@ -351,7 +388,9 @@ pub fn list_in(
                 add(Item {
                     name: f.name,
                     size: f.size,
+                    packed: (format == Format::Tar).then_some(f.size),
                     dir: f.dir,
+                    changed: f.changed,
                     // Where it lies in the tar: in a compressed one, that's in the unpacked tar.
                     at: (format == Format::Tar && !f.dir).then_some(f.at),
                 });
@@ -361,11 +400,30 @@ pub fn list_in(
         Format::Gz => add(Item {
             name: gz_name(name),
             size: gz_size(r, name)?,
+            packed: length(r).ok(),
             dir: false,
+            changed: When::Unknown,
             at: None,
         }),
     }
     Ok(l)
+}
+
+/// The size in the 7z of its file `i`, when it's alone in its block.
+fn packed_7z(z: &sevenz_rust::Archive, i: usize) -> Option<u64> {
+    if !z.files[i].has_stream {
+        return Some(0);
+    }
+    let block = (*z.stream_map.file_folder_index.get(i)?)?;
+    let folder = z.folders.get(block)?;
+    if folder.num_unpack_sub_streams != 1 {
+        return None;
+    }
+    let first = *z.stream_map.folder_first_pack_stream_index.get(block)?;
+    let sizes = z
+        .pack_sizes
+        .get(first..first + folder.packed_streams.len())?;
+    Some(sizes.iter().sum())
 }
 
 /// A file or folder in a tar.
@@ -373,6 +431,7 @@ struct TarFile {
     name: String,
     size: u64,
     dir: bool,
+    changed: When,
     /// Where its bytes start in the (unpacked) tar.
     at: u64,
 }
@@ -411,6 +470,10 @@ fn tar_each(
                 name,
                 size: e.size(),
                 dir,
+                changed: e
+                    .header()
+                    .mtime()
+                    .map_or(When::Unknown, |v| When::Utc(v as i64)),
                 at: e.raw_file_position(),
             };
             if !each(f, &mut e)? {
@@ -836,6 +899,8 @@ mod tests {
         let l = list(&path, f, 10).unwrap();
         assert_eq!(l.total, 1);
         assert_eq!((l.items[0].name.as_str(), l.items[0].size), ("app.log", 11));
+        let len = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(l.items[0].packed, Some(len));
         assert_eq!(read(&path, f, "app.log", 11).unwrap(), b"hello world");
         assert!(
             read(&path, f, "app.log", 10)

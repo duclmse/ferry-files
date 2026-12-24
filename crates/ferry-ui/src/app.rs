@@ -592,8 +592,36 @@ pub fn moved_section<'a>(order: &[&'a str], from: &str, to: &str) -> Vec<&'a str
     v
 }
 
-/// The sidebar's open folders: (device, path) to the (name, path) of each folder in it.
-type SideOpen = HashMap<(String, String), Option<Vec<(String, String)>>>;
+/// The sidebar's open folders: (device, path) to the folders in it, once they're read.
+type SideOpen = HashMap<(String, String), Option<SideFolders>>;
+
+/// The (name, path) of each folder in one, by name, and whether it has files too.
+#[derive(Default)]
+struct SideFolders {
+    dirs: Vec<(String, String)>,
+    files: bool,
+}
+
+impl SideFolders {
+    fn of(items: Vec<crate::folder::Entry>) -> Self {
+        let files = items.iter().any(|e| !e.dir);
+        let mut dirs: Vec<(String, String)> = items
+            .into_iter()
+            .filter(|e| e.dir)
+            .map(|e| (e.name, e.path))
+            .collect();
+        dirs.sort_by(|a, b| ferry_core::device::name_order(&a.0, &b.0));
+        SideFolders { dirs, files }
+    }
+
+    /// The folder it has and nothing else, which is then shown on its row.
+    fn only(&self) -> Option<&(String, String)> {
+        match &self.dirs[..] {
+            [one] if !self.files => Some(one),
+            _ => None,
+        }
+    }
+}
 
 /// Whether `cwd` is inside the folder `dir` (not the folder itself).
 pub fn inside(dir: &str, cwd: &str) -> bool {

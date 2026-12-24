@@ -130,6 +130,27 @@ index's order, so a query that stops early asks for no more.
   anyone else, as in searches. It needs an fsd that speaks IPC version 15 or
   later.
 
+## A list made an index
+
+Convert to Ferry index (.fsid), in a list's right-click menu, writes `x.fsid`
+beside `x.efu` (`x (2).fsid` when that's taken), in version 6
+(`db/fsid/index/convert.rs`). The list stays. An index has no "not known": a
+size or date the list doesn't give is 0. A path listed twice is one entry, as
+its last row says. Rows that can't be read are left out, and counted when it's
+done. A folder the list has no row for gets no entry.
+
+## In the preview
+
+The preview shows a `.fsid` or `.efu` file as a tree: name, size and date
+changed, folders opened in place. Its entries are only listed; none opens. Its
+Open in Databases button is for queries. `db/fsid/index/tree.rs` reads every
+entry once to find what's in which folder, keeping 8 bytes for each, and makes a
+folder's rows when it's opened. A folder that has no entry of its own (all of
+them, in a list of files alone) is made up from the paths, and one with a single
+item is on that item's row. Windows paths part at `\` (`C:\`, `\\server\share`),
+others at `/`, whichever computer reads them. An index on another device is
+copied to this computer to be read, up to 64 MB.
+
 ## Delimited text
 
 A `.csv`, `.tsv`, `.tab` or `.psv` file opens the same way, as one table named

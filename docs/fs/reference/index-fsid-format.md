@@ -12,7 +12,8 @@ Source of truth: `crates/fs-daemon/src/store/memory_store/` (`blocks.rs` for
 version 6, `crud.rs` for the header and version 5's, `snapshot.rs` for the small
 tables, `state.rs` for entries). Ferry's database driver for it,
 `crates/ferry-ui/src/db/fsid/index.rs` and `index/disk.rs`, reads both versions
-too: change it with them.
+too, and `index/convert.rs` there writes version 6 from an `.efu` file list:
+change them with it.
 
 ## Layout
 

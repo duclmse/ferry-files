@@ -1,16 +1,17 @@
-//! A file inside a ZIP shown in the preview: a PDF, video or sound read in place, a picture read
-//! into memory, and the way back to the ZIP's listing.
+//! A file inside an archive shown in the preview. Picked in the preview's own listing, it's shown
+//! as when the archive is opened as a folder, with the way back to the listing. Picked in the
+//! pane's columns, a PDF, video or sound is read in place and a picture into memory.
 
 use super::*;
 use ferry_core::preview::zipped;
 
 impl Preview {
-    /// The row `at` of the ZIP's tree was clicked: a folder opens or closes, a PDF is shown.
+    /// The row `at` of the ZIP's tree was clicked: a folder opens or closes, a file is shown.
     pub(super) fn zip_row(&mut self, at: usize, cx: &mut Context<Self>) {
         let Shown::Zip { tree, .. } = &mut self.shown else {
             return;
         };
-        let Some(node) = tree.nodes.get(at).cloned() else {
+        let Some(node) = tree.node(at).cloned() else {
             return;
         };
         if node.dir {
@@ -21,43 +22,131 @@ impl Preview {
         let Some((key, dev, zip)) = self.last.clone() else {
             return;
         };
-        self.zip_from = Some((key.clone(), dev.clone(), zip.clone()));
-        let from = ZipFile {
-            zip,
-            path: node.path,
-            size: node.size,
-            stored: node.stored,
+        let shown = std::mem::replace(&mut self.shown, Shown::Loading(node.name.clone()));
+        self.zip_from.push(ZipFrom {
+            key: key.clone(),
+            dev: dev.clone(),
+            zip: zip.clone(),
+            shown,
+            forced: self.forced.take(),
+            context: self.context.take(),
+            scroll: std::mem::take(&mut self.tree_scroll),
+        });
+        self.lang = None;
+        self.zip_menu = None;
+        let Some(path) = ferry_core::inside::path_in(&zip.path, &node.path) else {
+            let f = ZipFile {
+                zip,
+                path: node.path,
+                size: node.size,
+                stored: node.stored,
+            };
+            self.show_unpacked(key, dev, f, cx);
+            return;
         };
-        self.show_zip_file(key, dev, from, true, cx);
+        self.context = Some(ZipContext::of(&node.path, true));
+        let e = Entry {
+            name: node.name,
+            path,
+            dir: false,
+            size: node.size,
+            mtime: node.mtime,
+            hidden: false,
+        };
+        self.last = Some((key, dev, e));
+        self.showing = None;
+        self.load(cx);
+    }
+
+    /// Shows a file in a ZIP that doesn't open as a folder (a document shown as an archive):
+    /// copied out into this run's scratch folder first.
+    fn show_unpacked(&mut self, key: String, dev: Arc<Device>, f: ZipFile, cx: &mut Context<Self>) {
+        let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
+        self.asked += 1;
+        self.showing = None;
+        self.context = Some(ZipContext::of(&f.path, true));
+        self.shown = Shown::Loading(name.clone());
+        let id = (key.clone(), f.zip.path.clone(), f.zip.size, f.zip.mtime);
+        self.zip_showing = Some((id, format!("{}\n{}", f.path, f.size)));
+        self.zip_file = Some((key, dev.clone(), f.clone(), true));
+        cx.notify();
+        let asked = self.asked;
+        cx.spawn(async move |this, cx| {
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    let dir = ferry_core::inside::scratch().join("preview");
+                    zipped::extracted(&dev, &f.zip.path, f.zip.size, &f.path, &dir)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                match made {
+                    Ok(file) => {
+                        let e = Entry {
+                            name,
+                            path: ferry_core::platform::app_path(&file),
+                            dir: false,
+                            size: std::fs::metadata(&file).map_or(f.size, |m| m.len()),
+                            mtime: 0,
+                            hidden: false,
+                        };
+                        let mac = this.media_src.as_ref().map(|m| m.1.clone());
+                        let mac = mac.unwrap_or_else(|| {
+                            Arc::new(Device::new(Box::new(ferry_core::local::Local)))
+                        });
+                        this.zip_showing = None;
+                        this.last = Some(("pc".into(), mac, e));
+                        this.load(cx);
+                    }
+                    Err(why) => this.shown = Shown::Failed(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads what's shown again: a file in an archive that's read in place or unpacked first, or
+    /// the file itself.
+    pub(super) fn again(&mut self, cx: &mut Context<Self>) {
+        let inner = self.zip_showing.take().and_then(|_| self.zip_file.clone());
+        match inner {
+            Some((key, dev, f, true)) => self.show_unpacked(key, dev, f, cx),
+            Some((key, dev, f, false)) => {
+                self.show_zip_file(key, dev, f, cx);
+            }
+            None => {
+                self.showing = None;
+                self.load(cx);
+            }
+        }
     }
 
     /// Asks for the password of the archive whose read failed with `why`, then reads it again:
     /// the file in it shown, or the archive's own listing.
     pub(super) fn ask_password(&mut self, why: &str, cx: &mut Context<Self>) {
         let inner = self
-            .zip_showing
-            .is_some()
-            .then(|| self.zip_file.clone())
-            .flatten();
-        let (dev, path) = match (&inner, &self.last) {
+            .zip_file
+            .as_ref()
+            .filter(|_| self.zip_showing.is_some());
+        let (dev, path) = match (inner, &self.last) {
             (Some((_, dev, f, _)), _) => (dev.clone(), f.zip.path.clone()),
-            (None, Some((_, dev, e))) => (dev.clone(), e.path.clone()),
+            (None, Some((_, dev, e))) => (dev.clone(), locked(&e.path).to_string()),
             (None, None) => return,
         };
-        let me = cx.weak_entity();
+        let (me, asked) = (cx.weak_entity(), self.asked);
         crate::password_ask::ask_for(
             dev,
             &path,
             why,
             move |_, cx| {
-                let _ = me.update(cx, |this, cx| match inner.clone() {
-                    Some((key, dev, f, back)) => {
-                        this.zip_showing = None;
-                        this.show_zip_file(key, dev, f, back, cx);
-                    }
-                    None => {
-                        this.showing = None;
-                        this.load(cx);
+                let _ = me.update(cx, |this, cx| {
+                    // Something else is shown by now.
+                    if this.asked == asked {
+                        this.again(cx);
                     }
                 });
             },
@@ -65,22 +154,39 @@ impl Preview {
         );
     }
 
-    /// Goes back from a file opened from the ZIP to the ZIP's listing.
+    /// Goes back from a file opened from an archive to the archive's listing, as it was left.
     pub(super) fn zip_back(&mut self, cx: &mut Context<Self>) {
-        let Some(from) = self.zip_from.take() else {
+        let Some(from) = self.zip_from.pop() else {
             return;
         };
-        self.context = None;
-        self.last = Some(from);
-        self.showing = None;
-        self.load(cx);
+        self.asked += 1;
+        self.holding = false;
+        self.drop_pending(cx);
+        self.free_picture(cx);
+        self.colour_jobs.clear();
+        self.sel = None;
+        self.selecting = false;
+        self.find.forget_hits();
+        self.view_sub = None;
+        self.zip_showing = None;
+        self.lang = None;
+        let z = &from.zip;
+        self.showing = Some((from.key.clone(), z.path.clone(), z.size, z.mtime));
+        self.last = Some((from.key, from.dev, from.zip));
+        self.shown = from.shown;
+        self.forced = from.forced;
+        self.context = from.context;
+        self.tree_scroll = from.scroll;
+        cx.notify();
     }
 
     /// Tells where the file shown comes from (in a ZIP), or that it isn't from one.
     pub fn set_context(&mut self, context: Option<ZipContext>, cx: &mut Context<Self>) {
-        if context.is_none() {
-            self.zip_from = None;
+        // A file opened from the listing of the one shown keeps its own way back.
+        if context.is_some() && !self.zip_from.is_empty() {
+            return;
         }
+        self.zip_from.clear();
         self.context = context;
         cx.notify();
     }
@@ -89,6 +195,7 @@ impl Preview {
     pub fn say(&mut self, name: String, words: String, cx: &mut Context<Self>) {
         self.showing = None;
         self.last = None;
+        self.zip_from.clear();
         self.asked += 1;
         self.free_picture(cx);
         self.shown = Shown::Message(name, words);
@@ -103,7 +210,6 @@ impl Preview {
         key: String,
         dev: Arc<Device>,
         f: ZipFile,
-        back: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
@@ -123,9 +229,10 @@ impl Preview {
         self.asked += 1;
         self.showing = None;
         self.free_picture(cx);
+        self.zip_from.clear();
         self.zip_showing = Some((id, inner));
-        self.zip_file = Some((key.clone(), dev.clone(), f.clone(), back));
-        self.context = Some(ZipContext::of(&f.path, back));
+        self.zip_file = Some((key.clone(), dev.clone(), f.clone(), false));
+        self.context = Some(ZipContext::of(&f.path, false));
         self.shown = Shown::Loading(name.clone());
         cx.notify();
         let asked = self.asked;
@@ -262,6 +369,26 @@ impl Preview {
         })
         .detach();
     }
+}
+
+/// An archive's listing a file was opened from, as it was left: what `Preview` had for it.
+pub(super) struct ZipFrom {
+    key: String,
+    dev: Arc<Device>,
+    pub zip: Entry,
+    shown: Shown,
+    forced: Option<As>,
+    context: Option<ZipContext>,
+    scroll: gpui::UniformListScrollHandle,
+}
+
+/// The archive whose password a read of `path` wants: the one it's in, unless it's an archive
+/// that can lock its own list of names.
+fn locked(path: &str) -> &str {
+    if ferry_core::preview::packed::is_packed(path) {
+        return path;
+    }
+    ferry_core::inside::split(path).map_or(path, |(archive, _)| archive)
 }
 
 /// A file packed in a ZIP: the ZIP, the file's full name in it, its unpacked size, and whether

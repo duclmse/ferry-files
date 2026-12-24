@@ -337,3 +337,39 @@ fn a_plain_tar_is_listed_from_its_headers_alone() {
     );
     assert!(r.read < 10_000, "read {} bytes", r.read);
 }
+
+/// A file's size in the archive is given where it has one of its own.
+#[test]
+fn sizes_in_the_archive_are_given_when_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let packed = |a: &Path, format, name: &str| {
+        let l = list(a, format, 100).unwrap();
+        l.items.iter().find(|i| i.name == name).unwrap().packed
+    };
+    let tar = make(dir.path(), Format::Tar);
+    assert_eq!(packed(&tar, Format::Tar, "big.bin"), Some(300_000));
+    let gz = make(dir.path(), Format::TarGz);
+    assert_eq!(packed(&gz, Format::TarGz, "big.bin"), None);
+
+    // A block for each file, then one for them all.
+    let seven = make(dir.path(), Format::SevenZ);
+    let whole = std::fs::metadata(&seven).unwrap().len();
+    let big = packed(&seven, Format::SevenZ, "big.bin").unwrap();
+    let hello = packed(&seven, Format::SevenZ, "docs/hello.txt").unwrap();
+    assert!(hello > 0 && big > hello && big + hello < whole);
+    let solid = dir.path().join("solid.7z");
+    let mut w = sevenz_rust::SevenZWriter::create(&solid).unwrap();
+    w.push_source_path(dir.path().join("src"), |_| true)
+        .unwrap();
+    w.finish().unwrap();
+    assert_eq!(packed(&solid, Format::SevenZ, "big.bin"), None);
+
+    assert_eq!(
+        packed(&data("version.rar"), Format::Rar, "VERSION"),
+        Some(21)
+    );
+    // The last file of a part goes on in the next one.
+    let part = data("archive.part1.rar");
+    assert_eq!(packed(&part, Format::Rar, "build.rs"), Some(546));
+    assert_eq!(packed(&part, Format::Rar, "vendor/unrar/archive.cpp"), None);
+}

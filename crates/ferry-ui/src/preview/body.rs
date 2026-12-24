@@ -139,6 +139,7 @@ impl Preview {
                 .child(view.clone())
                 .into_any_element(),
             Shown::Zip { tree, .. } => self.zip_view(tree, t, cx),
+            Shown::Index { tree, .. } => self.index_view(tree, t, cx),
             Shown::Message(_, words) => note(words.clone(), t.muted),
             // What went wrong, then what's known of the file, as for one it doesn't show.
             Shown::Failed(why) => div()
@@ -164,10 +165,7 @@ impl Preview {
                         "Try again",
                         true,
                         t,
-                        cx.listener(|this, _, _, cx| {
-                            this.showing = None;
-                            this.load(cx);
-                        }),
+                        cx.listener(|this, _, _, cx| this.again(cx)),
                     )
                     .into_any_element()
                 }))
@@ -228,140 +226,6 @@ impl Preview {
                 .into_any_element(),
             _ => body,
         }
-    }
-
-    /// A ZIP's entries as a tree, folders opened in place.
-    pub(super) fn zip_view(&self, tree: &ZipTree, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let n = tree.visible.len();
-        let more = (tree.total as usize).saturating_sub(tree.nodes.len());
-        let summary = tree.summary.clone();
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .px_3()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(t.subtle)
-                    .child(summary),
-            )
-            .child(
-                uniform_list(
-                    "zip-rows",
-                    n,
-                    cx.processor(move |this, range: Range<usize>, _, cx| {
-                        let t = theme(cx);
-                        let Shown::Zip { tree, .. } = &this.shown else {
-                            return vec![];
-                        };
-                        // An archive unpacked from another for the preview has no lasting place to
-                        // copy from.
-                        let archive = this
-                            .last
-                            .as_ref()
-                            .filter(|_| this.context.is_none())
-                            .map(|l| l.2.path.clone());
-                        range
-                            .filter_map(|i| {
-                                let at = *tree.visible.get(i)?;
-                                tree.nodes.get(at).map(|r| (i, at, r))
-                            })
-                            .map(|(i, at, r)| {
-                                let open = tree.open.contains(&r.path);
-                                let pdf = !r.dir && ext(&r.name) == "pdf";
-                                let path = archive
-                                    .as_ref()
-                                    .and_then(|a| ferry_core::inside::path_in(a, &r.path));
-                                let tip =
-                                    SharedString::from(r.path.trim_end_matches('/').to_string());
-                                div()
-                                    .id(i)
-                                    .h(px(26.))
-                                    .mx_1p5()
-                                    .px_2()
-                                    .pl(px(8. + 16. * r.depth as f32))
-                                    .rounded(crate::theme::size::r8())
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .hover(|s| s.bg(t.hover))
-                                    .when_some(path, |d, path| {
-                                        d.on_mouse_down(
-                                            gpui::MouseButton::Right,
-                                            cx.listener(
-                                                move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.zip_menu =
-                                                        Some((ev.position, path.clone()));
-                                                    cx.notify();
-                                                },
-                                            ),
-                                        )
-                                    })
-                                    .when(r.dir || pdf, |d| {
-                                        d.cursor_pointer().on_click(
-                                            cx.listener(move |this, _, _, cx| this.zip_row(at, cx)),
-                                        )
-                                    })
-                                    .child(if r.dir {
-                                        let c =
-                                            crate::widgets::sized_icon(Icon::Right, 12., t.subtle);
-                                        if open {
-                                            c.with_transformation(gpui::Transformation::rotate(
-                                                gpui::percentage(0.25),
-                                            ))
-                                            .into_any_element()
-                                        } else {
-                                            c.into_any_element()
-                                        }
-                                    } else {
-                                        div().w(px(12.)).flex_none().into_any_element()
-                                    })
-                                    .child(crate::widgets::icon(
-                                        if r.dir { Icon::Folder } else { Icon::File },
-                                        if r.dir { t.accent } else { t.subtle },
-                                    ))
-                                    .child(
-                                        div()
-                                            .id(("zip-name", i))
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(r.name.clone())
-                                            .tooltip(move |_, cx| {
-                                                crate::widgets::Tip::view(tip.clone(), cx)
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(t.subtle)
-                                            .child(folder::human_size(r.size)),
-                                    )
-                            })
-                            .collect()
-                    }),
-                )
-                .flex_1()
-                .scrollbars(),
-            )
-            .when(more > 0, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .px_3()
-                        .py_1p5()
-                        .text_xs()
-                        .text_color(t.subtle)
-                        .child(format!("{more} more items aren't listed.")),
-                )
-            })
-            .into_any_element()
     }
 
     /// What's known of a file it doesn't show, and Open in Databases for a database.

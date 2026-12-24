@@ -10,7 +10,12 @@ pub struct Packed {
     pub name: String,
     /// Unpacked.
     pub size: u64,
+    /// Its size in the archive, when it has one of its own: a file compressed together with others
+    /// (most 7z archives, a `.tar.gz`) has none.
+    pub packed: Option<u64>,
     pub dir: bool,
+    /// When it was last changed, in seconds since 1970; 0 when the archive doesn't say.
+    pub mtime: i64,
     /// Packed without compression or encryption: it can be read in place, a range at a time.
     pub stored: bool,
 }
@@ -39,6 +44,30 @@ fn u32_at(d: &[u8], at: usize) -> Option<u64> {
 }
 fn u64_at(d: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(d.get(at..at + 8)?.try_into().ok()?))
+}
+
+/// What a clock here showed, counted from 1970 as if it were UTC, as a time: archives keep the
+/// local time of the computer that made them, taken here for this one's. 0 for none.
+pub(crate) fn from_local(secs: i64) -> i64 {
+    use chrono::TimeZone;
+    chrono::DateTime::from_timestamp(secs, 0)
+        .and_then(|t| chrono::Local.from_local_datetime(&t.naive_utc()).earliest())
+        .map_or(0, |t| t.timestamp())
+}
+
+/// The time in an entry's extended timestamp (extra field 0x5455), which is UTC.
+fn extended_time(extra: &[u8]) -> Option<i64> {
+    let mut at = 0;
+    loop {
+        let (id, len) = (u16_at(extra, at)?, u16_at(extra, at + 2)? as usize);
+        if id == 0x5455 {
+            let has = len >= 5 && extra.get(at + 4)? & 1 != 0;
+            return has
+                .then(|| u32_at(extra, at + 5))?
+                .map(|v| i64::from(v as u32 as i32));
+        }
+        at += 4 + len;
+    }
 }
 
 pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
@@ -85,7 +114,8 @@ pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
     while items.len() < LIST_MAX && dir.get(at..at + 4) == Some(&[0x50, 0x4B, 0x01, 0x02]) {
         let stored =
             u16_at(&dir, at + 10) == Some(0) && u16_at(&dir, at + 8).is_some_and(|f| f & 1 == 0);
-        let (Some(mut size), Some(name_len), Some(extra_len), Some(note_len)) = (
+        let (Some(mut packed), Some(mut size), Some(name_len), Some(extra_len), Some(note_len)) = (
+            u32_at(&dir, at + 20),
             u32_at(&dir, at + 24),
             u16_at(&dir, at + 28),
             u16_at(&dir, at + 30),
@@ -103,21 +133,35 @@ pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
         // Named as `ferry_zip` finds them. Some Windows tools write \ between folders.
         let flags = u16_at(&dir, at + 8).unwrap_or(0) as u16;
         let name = ferry_zip::name_of(name, flags, extra).replace('\\', "/");
-        if size == 0xFFFF_FFFF {
-            // The ZIP64 extra field starts with the unpacked size when it didn't fit.
+        if size == 0xFFFF_FFFF || packed == 0xFFFF_FFFF {
+            // The ZIP64 extra field has the sizes that didn't fit, the unpacked one first.
             let mut e = 0;
             while let (Some(id), Some(len)) = (u16_at(extra, e), u16_at(extra, e + 2)) {
                 if id == 1 {
-                    size = u64_at(extra, e + 4).unwrap_or(size);
+                    let mut at = e + 4;
+                    for v in [&mut size, &mut packed] {
+                        if *v == 0xFFFF_FFFF {
+                            *v = u64_at(extra, at).unwrap_or(*v);
+                            at += 8;
+                        }
+                    }
                     break;
                 }
                 e += 4 + len as usize;
             }
         }
+        let mtime = extended_time(extra).unwrap_or_else(|| {
+            let (time, date) = (u16_at(&dir, at + 12), u16_at(&dir, at + 14));
+            time.zip(date)
+                .and_then(|(t, d)| ferry_zip::unix_time(t as u16, d as u16))
+                .map_or(0, from_local)
+        });
         items.push(Packed {
             dir: name.ends_with('/'),
             name,
             size,
+            packed: Some(packed),
+            mtime,
             stored,
         });
         at = name_at + (name_len + extra_len + note_len) as usize;
@@ -357,11 +401,76 @@ mod tests {
                 ("é.txt", 2, false)
             ]
         );
+        assert_eq!(l.items[1].packed, Some(100_000));
         // The end of the file (the last 64 KB and a bit) and the directory, not the 100 KB file.
         assert!(read_bytes < 66_000, "{read_bytes}");
 
         let mut read = |_: u64, _: u64| Ok(b"not a zip at all, just some text".to_vec());
         assert!(super::list(32, &mut read).is_err());
+    }
+
+    #[test]
+    fn sizes_too_big_for_the_directory_are_in_its_extra_field() {
+        // One entry, whose extra field has `sizes`; then the end record.
+        let list = |size: u32, packed: u32, sizes: &[u64]| {
+            let mut extra = vec![1, 0, 8 * sizes.len() as u8, 0];
+            extra.extend(sizes.iter().flat_map(|v| v.to_le_bytes()));
+            let mut dir = vec![0; 46];
+            dir[..4].copy_from_slice(b"PK\x01\x02");
+            dir[10] = 8;
+            dir[20..24].copy_from_slice(&packed.to_le_bytes());
+            dir[24..28].copy_from_slice(&size.to_le_bytes());
+            dir[28] = 1;
+            dir[30] = extra.len() as u8;
+            dir.push(b'a');
+            dir.extend(extra);
+            let mut file = dir.clone();
+            file.extend(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+            file.extend((dir.len() as u32).to_le_bytes());
+            file.extend([0; 6]);
+            let mut read = |at: u64, len: u64| Ok(file[at as usize..(at + len) as usize].to_vec());
+            let l = super::list(file.len() as u64, &mut read).unwrap();
+            (l.items[0].size, l.items[0].packed)
+        };
+        const BIG: u32 = u32::MAX;
+        assert_eq!(
+            list(BIG, BIG, &[6 << 30, 5 << 30]),
+            (6 << 30, Some(5 << 30))
+        );
+        assert_eq!(list(BIG, 9, &[6 << 30]), (6 << 30, Some(9)));
+        assert_eq!(list(9, 4, &[]), (9, Some(4)));
+    }
+
+    #[test]
+    fn lists_when_files_changed() {
+        use super::{extended_time, from_local};
+        use chrono::TimeZone;
+        let mut file = ferry_zip::write([("a.txt", &b"hi"[..], false)]).unwrap();
+        let dir = file
+            .windows(4)
+            .position(|w| w == [0x50, 0x4B, 0x01, 0x02])
+            .unwrap();
+        // 2024-03-05 06:07:08, as zips keep it: what the clock showed.
+        let (time, date) = (6 << 11 | 7 << 5 | 4u16, 44 << 9 | 3 << 5 | 5u16);
+        file[dir + 12..dir + 14].copy_from_slice(&time.to_le_bytes());
+        file[dir + 14..dir + 16].copy_from_slice(&date.to_le_bytes());
+        let of = |file: &[u8]| {
+            let mut read = |at: u64, len: u64| Ok(file[at as usize..(at + len) as usize].to_vec());
+            super::list(file.len() as u64, &mut read).unwrap().items[0].mtime
+        };
+        let want = chrono::Local.with_ymd_and_hms(2024, 3, 5, 6, 7, 8);
+        assert_eq!(of(&file), want.earliest().unwrap().timestamp());
+        // Month 0: no date.
+        file[dir + 14..dir + 16].copy_from_slice(&0u16.to_le_bytes());
+        assert_eq!(of(&file), 0);
+        assert_eq!(from_local(i64::MAX), 0);
+        // The extended timestamp, after another field; without its time; cut short.
+        let mut extra = vec![1, 0, 2, 0, 9, 9, 0x55, 0x54, 5, 0, 1];
+        extra.extend(1_700_000_000u32.to_le_bytes());
+        assert_eq!(extended_time(&extra), Some(1_700_000_000));
+        extra[10] = 2;
+        assert_eq!(extended_time(&extra), None);
+        assert_eq!(extended_time(&extra[..9]), None);
     }
 
     #[test]
@@ -498,19 +607,28 @@ mod tests {
 pub struct Node {
     pub path: String,
     pub name: String,
+    /// What its row says: its name, after those of the folders joined with it ("a/b/c.txt").
+    pub label: String,
     pub depth: usize,
     pub dir: bool,
     pub size: u64,
+    /// Its size in the archive, when it's known (a folder's: when each file's in it is).
+    pub packed: Option<u64>,
+    /// As in [`Packed`].
+    pub mtime: i64,
     pub stored: bool,
 }
 
 /// A ZIP's items as a tree, in the order shown: each folder before what's in it, folders first,
 /// then by name. Folders are also made up from the files' names, since a ZIP needn't list them.
+/// A folder with a single item in it has no row of its own: it's joined with that item's.
 pub fn tree(items: &[Packed]) -> Vec<Node> {
     #[derive(Default)]
     struct N {
         dir: bool,
         size: u64,
+        packed: Option<u64>,
+        mtime: i64,
         stored: bool,
         kids: std::collections::BTreeMap<String, N>,
     }
@@ -530,16 +648,19 @@ pub fn tree(items: &[Packed]) -> Vec<Node> {
         }
         let n = at.kids.entry((*last).to_string()).or_default();
         n.dir |= i.dir || i.name.ends_with('/');
+        n.mtime = i.mtime;
         if !n.dir {
             n.size = i.size;
+            n.packed = i.packed;
             n.stored = i.stored;
         }
     }
-    fn total(n: &mut N) -> u64 {
+    fn total(n: &mut N) {
         if n.dir {
-            n.size = n.kids.values_mut().map(total).sum();
+            n.kids.values_mut().for_each(total);
+            n.size = n.kids.values().map(|k| k.size).sum();
+            n.packed = n.kids.values().map(|k| k.packed).sum();
         }
-        n.size
     }
     total(&mut top);
     fn walk(n: &N, prefix: &str, depth: usize, out: &mut Vec<Node>) {
@@ -550,14 +671,25 @@ pub fn tree(items: &[Packed]) -> Vec<Node> {
                 .cmp(&ka.dir)
                 .then_with(|| crate::device::name_order(a, b))
         });
-        for (name, k) in kids {
-            let path = format!("{prefix}{name}{}", if k.dir { "/" } else { "" });
+        for (mut name, mut k) in kids {
+            let mut before = prefix.to_string();
+            while k.dir
+                && k.kids.len() == 1
+                && let Some((n, only)) = k.kids.iter().next()
+            {
+                before = format!("{before}{name}/");
+                (name, k) = (n, only);
+            }
+            let path = format!("{before}{name}{}", if k.dir { "/" } else { "" });
             out.push(Node {
                 path: path.clone(),
+                label: format!("{}{name}", &before[prefix.len()..]),
                 name: name.clone(),
                 depth,
                 dir: k.dir,
                 size: k.size,
+                packed: k.packed,
+                mtime: k.mtime,
                 stored: k.stored,
             });
             if k.dir {
@@ -570,17 +702,19 @@ pub fn tree(items: &[Packed]) -> Vec<Node> {
     out
 }
 
-/// The folders `path` is in, in a ZIP: "a/b/c" is in "a/" and "a/b/".
-pub fn parents(path: &str) -> impl Iterator<Item = &str> {
-    let path = path.strip_suffix('/').unwrap_or(path);
-    path.match_indices('/').map(move |(at, _)| &path[..=at])
-}
-
 /// The rows of a tree to show, by their place in it: those whose folders are all open.
 pub fn visible(nodes: &[Node], open: &std::collections::HashSet<String>) -> Vec<usize> {
-    (0..nodes.len())
-        .filter(|&i| parents(&nodes[i].path).all(|p| open.contains(p)))
-        .collect()
+    // How deep the closed folder is whose items are being passed over.
+    let mut shut = None;
+    let mut out = vec![];
+    for (i, n) in nodes.iter().enumerate() {
+        if shut.is_some_and(|d| n.depth > d) {
+            continue;
+        }
+        shut = (n.dir && !open.contains(&n.path)).then_some(n.depth);
+        out.push(i);
+    }
+    out
 }
 
 /// The folder a ZIP is all in, when its only top-level item is one (it then opens with it open).
@@ -609,7 +743,9 @@ mod tree_tests {
         Packed {
             name: name.into(),
             size,
+            packed: (size != 3).then_some(size / 2),
             dir,
+            mtime: size as i64,
             stored: size == 7,
         }
     }
@@ -620,6 +756,7 @@ mod tree_tests {
             p("b.txt", 3, false),
             p("res/x.png", 10, false),
             p("res/deep/y", 7, false),
+            p("res/deep/w", 0, false),
             p("META-INF/", 0, true),
         ]);
         let got: Vec<(&str, usize, u64)> = t
@@ -632,26 +769,81 @@ mod tree_tests {
                 ("META-INF/", 0, 0),
                 ("res/", 0, 17),
                 ("res/deep/", 1, 7),
+                ("res/deep/w", 2, 0),
                 ("res/deep/y", 2, 7),
                 ("res/x.png", 1, 10),
                 ("b.txt", 0, 3),
             ]
         );
-        assert!(t[3].stored && !t[4].stored);
+        assert!(t[4].stored && !t[5].stored);
+        // What a folder takes in the archive is known when each file's is.
+        let packed: Vec<_> = t.iter().map(|n| n.packed).collect();
+        assert_eq!(
+            packed,
+            [Some(0), Some(8), Some(3), Some(0), Some(3), Some(5), None]
+        );
+        let t = tree(&[p("a/x", 3, false), p("a/y", 10, false)]);
+        assert_eq!(t[0].packed, None);
+        let t = tree(&[
+            p("b.txt", 3, false),
+            p("res/x.png", 10, false),
+            p("res/deep/y", 7, false),
+            p("res/deep/w", 0, false),
+            p("META-INF/", 0, true),
+        ]);
+        // A folder's time is its own, when the archive lists it.
+        let time = |path: &str| t.iter().find(|n| n.path == path).unwrap().mtime;
+        assert_eq!((time("res/"), time("res/x.png")), (0, 10));
     }
 
     #[test]
     fn folders_collapse() {
-        let t = tree(&[p("a/b/c", 1, false), p("a/d", 1, false), p("e", 1, false)]);
+        let t = tree(&[
+            p("a/b/c", 1, false),
+            p("a/b/f", 1, false),
+            p("a/d", 1, false),
+            p("e", 1, false),
+        ]);
         let mut open = HashSet::new();
         let names = |v: Vec<usize>| v.iter().map(|&i| t[i].path.clone()).collect::<Vec<_>>();
         assert_eq!(names(visible(&t, &open)), vec!["a/", "e"]);
         open.insert("a/".to_string());
         assert_eq!(names(visible(&t, &open)), vec!["a/", "a/b/", "a/d", "e"]);
         open.insert("a/b/".to_string());
-        assert_eq!(names(visible(&t, &open)).len(), 5);
-        assert_eq!(parents("a/b/c").collect::<Vec<_>>(), vec!["a/", "a/b/"]);
-        assert_eq!(parents("a/b/").collect::<Vec<_>>(), vec!["a/"]);
+        assert_eq!(names(visible(&t, &open)).len(), 6);
+        // Closed with one in it open: that one stays so for when it's opened again.
+        open.remove("a/");
+        assert_eq!(names(visible(&t, &open)), vec!["a/", "e"]);
+    }
+
+    #[test]
+    fn a_folder_with_a_single_item_is_joined_with_it() {
+        let t = tree(&[
+            p("src/main/java/A.java", 1, false),
+            p("src/main/java/B.java", 2, false),
+            p("one/two/file.txt", 4, false),
+            p("empty/in/", 0, true),
+            p("z", 1, false),
+        ]);
+        let got: Vec<_> = t
+            .iter()
+            .map(|n| (n.label.as_str(), n.name.as_str(), n.depth, n.size, n.dir))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("empty/in", "in", 0, 0, true),
+                ("one/two/file.txt", "file.txt", 0, 4, false),
+                ("src/main/java", "java", 0, 3, true),
+                ("A.java", "A.java", 1, 1, false),
+                ("B.java", "B.java", 1, 2, false),
+                ("z", "z", 0, 1, false),
+            ]
+        );
+        assert_eq!(t[1].path, "one/two/file.txt");
+        // All in one folder, however deep: that one is opened.
+        let t = tree(&[p("a/b/x", 1, false), p("a/b/y", 1, false)]);
+        assert_eq!(sole_folder(&t), Some("a/b/"));
     }
 
     #[test]
@@ -680,11 +872,19 @@ mod tree_tests {
         let p = |name: &str| Packed {
             name: name.into(),
             size: 1,
+            packed: None,
             dir: false,
+            mtime: 0,
             stored: false,
         };
-        let nodes = tree(&[p("img10.jpg"), p("img2.jpg"), p("Img1.jpg"), p("b/x")]);
+        let nodes = tree(&[
+            p("img10.jpg"),
+            p("img2.jpg"),
+            p("Img1.jpg"),
+            p("b/x"),
+            p("b/y"),
+        ]);
         let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
-        assert_eq!(names, ["b", "x", "Img1.jpg", "img2.jpg", "img10.jpg"]);
+        assert_eq!(names, ["b", "x", "y", "Img1.jpg", "img2.jpg", "img10.jpg"]);
     }
 }

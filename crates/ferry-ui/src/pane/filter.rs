@@ -424,10 +424,10 @@ impl Pane {
         // The Editor's tree lists what's shown too.
         self.code_rows = None;
         if self.tree_on() {
-            let (es, depth) = folder::tree(&v, &self.kids);
+            let (es, places) = folder::tree(&v, &self.kids);
             self.rows = (0..es.len()).map(Row::Item).collect();
             self.entries = es;
-            self.depth = depth;
+            self.places = places;
             self.folded_out = 0;
         } else {
             let rows = folder::group_rows(&mut v, self.group, chrono::Local::now());
@@ -447,7 +447,7 @@ impl Pane {
                 (rows, v)
             };
             self.folded_out = n - self.entries.len();
-            self.depth.clear();
+            self.places.clear();
         }
     }
 
@@ -515,7 +515,8 @@ impl Pane {
     }
 
     /// Opens or closes folder `path` in the tree. Closing it closes the folders in it, and picks
-    /// it in place of what was picked in it.
+    /// it in place of what was picked in it. One whose only item is a folder is opened down to
+    /// where there's more than one, all on its row.
     pub(super) fn toggle_kids(&mut self, path: String, cx: &mut Context<Self>) {
         if self.kids.contains_key(&path) {
             let under = format!("{}/", path.trim_end_matches('/'));
@@ -543,9 +544,10 @@ impl Pane {
                 let path = path.clone();
                 cx.background_executor()
                     .spawn(async move {
-                        folder::read_with(&dev, &path, hidden).map(|mut es| {
+                        folder::read_down(&path, |p| {
+                            let mut es = folder::read_with(&dev, p, hidden)?;
                             folder::sort(&mut es, sort);
-                            es
+                            Ok(es)
                         })
                     })
                     .await
@@ -556,20 +558,51 @@ impl Pane {
                     return;
                 }
                 match read {
-                    Ok(es) => {
-                        this.kids.insert(path, Some(es));
+                    Ok(read) => {
+                        for (path, es) in read {
+                            this.kids.insert(path, Some(es));
+                        }
                     }
                     Err(e) => {
                         this.kids.remove(&path);
                         this.notice = Some(Notice::Error(e));
                     }
                 }
+                let on_it = |e: Entry| e.path == path;
+                let alone = this.selected.len() == 1 && this.chosen().into_iter().any(on_it);
                 this.rearrange();
+                // Joined with what's in it: its row is still the one picked.
+                if alone
+                    && this.selected.is_empty()
+                    && let Some(i) = this.row_over(&path)
+                {
+                    this.select_only(i, cx);
+                }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// The row the folder `path` of the tree is joined with, when it has none of its own.
+    fn row_over(&self, path: &str) -> Option<usize> {
+        self.places
+            .iter()
+            .position(|p| p.over.iter().any(|o| o.path == path))
+    }
+
+    /// What the arrow at row `i` of the tree opens or closes, and whether it's open: the item,
+    /// or once that's open (or is a file), the outermost of the folders joined with it.
+    pub(super) fn turns(&self, i: usize) -> Option<(String, bool)> {
+        let at = folder::opens_as(self.entries.get(i)?);
+        let open = at.as_ref().is_some_and(|a| self.kids.contains_key(a));
+        let head = self.places.get(i).and_then(|p| p.over.first());
+        match (at, head) {
+            (Some(at), _) if !open => Some((at, false)),
+            (_, Some(head)) => Some((head.path.clone(), true)),
+            (at, None) => at.map(|at| (at, true)),
+        }
     }
 
     /// → and ← in the tree: open a folder, or go to its first item; close it, or go to the folder
@@ -587,25 +620,26 @@ impl Pane {
         if let (true, Some(at)) = (right, at.clone()) {
             if !open {
                 self.toggle_kids(at, cx);
-            } else if self
-                .entries
-                .get(i + 1)
-                .is_some_and(|n| dirname(&n.path) == at)
-            {
+            } else if self.depth(i + 1) > self.depth(i) {
                 self.select_only(i + 1, cx);
                 self.scroll_to(i + 1, ScrollStrategy::Bottom);
             }
         } else if !right {
-            if let (true, Some(at)) = (open, at) {
+            let head = self.places.get(i).and_then(|p| p.over.first());
+            if let Some(head) = head.map(|h| h.path.clone()) {
+                self.toggle_kids(head, cx);
+            } else if let (true, Some(at)) = (open, at) {
                 self.toggle_kids(at, cx);
-            } else {
-                let up = Some(dirname(&e.path));
-                if let Some(j) = self.entries.iter().position(|x| folder::opens_as(x) == up) {
-                    self.select_only(j, cx);
-                    self.scroll_to(j, ScrollStrategy::Top);
-                }
+            } else if let Some(j) = (0..i).rev().find(|j| self.depth(*j) < self.depth(i)) {
+                self.select_only(j, cx);
+                self.scroll_to(j, ScrollStrategy::Top);
             }
         }
+    }
+
+    /// How deep row `i` of the tree is; 0 past its end.
+    pub(super) fn depth(&self, i: usize) -> usize {
+        self.places.get(i).map_or(0, |p| p.depth)
     }
 
     /// Opens an empty filter box to search all of server `name`, whose top folder is shown: the
@@ -889,7 +923,7 @@ impl Pane {
         } else {
             self.found.as_ref().map(|_| {
                 // What was found, not the open folders' items under it in the tree.
-                let n = self.entries.len() - self.depth.iter().filter(|d| **d > 0).count();
+                let n = self.entries.len() - self.places.iter().filter(|p| p.depth > 0).count();
                 format!("{n} found")
             })
         };

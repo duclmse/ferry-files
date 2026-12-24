@@ -243,6 +243,52 @@ impl Pane {
         self.counting(doing, meter, cx);
     }
 
+    /// Convert to Ferry index: the file list picked made an index beside it (`x.fsid`, or
+    /// `x (2).fsid` when that's taken), off the UI thread.
+    pub(super) fn convert_to_fsid(
+        &mut self,
+        _: &ConvertToFsid,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let e = match self.chosen().as_slice() {
+            [e] if !e.dir && crate::db::is_list(&e.name) => e.clone(),
+            _ => return,
+        };
+        let dev = self.dev.clone();
+        let doing = format!("Converting {} to an index", e.name);
+        let meter = Meter::percent();
+        let m = meter.clone();
+        self.work(
+            doing.clone(),
+            move || {
+                let far = |f| m.far(f);
+                let got = crate::db::fsid::to_fsid(&dev, &e.path, e.size, &m.stop, &far);
+                if m.stopped() && got.is_err() {
+                    return Ok(Some(format!("Stopped: no index was made from {}.", e.name)));
+                }
+                let made = got?;
+                let count = |n: u64, what: &str| {
+                    let s = if n == 1 { "" } else { "s" };
+                    format!("{} {what}{s}", crate::pane::grouped(n))
+                };
+                let mut said = format!(
+                    "Made {} from {}: {}.",
+                    ferry_core::device::basename(&made.path),
+                    e.name,
+                    count(made.entries, "item")
+                );
+                if made.skipped > 0 {
+                    let left_out = count(made.skipped, "line");
+                    said.push_str(&format!(" {left_out} couldn't be read."));
+                }
+                Ok(Some(said))
+            },
+            cx,
+        );
+        self.counting(doing, meter, cx);
+    }
+
     /// Whether Archive is offered: for one folder, or several items of a folder. Not for
     /// several a search found, which can be from anywhere, nor in an archive.
     pub(super) fn can_archive(&self) -> bool {
@@ -474,7 +520,7 @@ impl Pane {
                     p.set_context(Some(context), cx);
                 }
                 ZipShown::InPlace(f) => {
-                    p.show_zip_file(key, dev, f, false, cx);
+                    p.show_zip_file(key, dev, f, cx);
                 }
                 ZipShown::Note(name, words, context) => {
                     p.say(name, words, cx);

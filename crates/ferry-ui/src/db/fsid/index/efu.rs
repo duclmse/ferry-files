@@ -1,7 +1,10 @@
 //! Everything file lists (`.efu`), read into the same [`Index`] as `index.fsid`: `fs_protocol`
 //! reads the CSV. What's kept is what the list says, its Windows attributes as they are.
 
-use super::{Build, DIR, Entry, Index, NO_ATTRIBUTES, NO_PARENT, SKIPPED, START, UNKNOWN_SIZE};
+use super::{
+    Build, DIR, Entry, Index, NO_ATTRIBUTES, NO_PARENT, SKIPPED, START, UNKNOWN_SIZE,
+    last_separator,
+};
 use fs_protocol::efu;
 use std::collections::HashMap;
 
@@ -19,25 +22,30 @@ pub fn looks_like(start: &[u8]) -> bool {
     })
 }
 
-pub fn read(bytes: Vec<u8>) -> Result<Index, String> {
-    let len = bytes.len();
+/// The rows of the list `bytes` is.
+pub fn list(bytes: Vec<u8>) -> Result<efu::List, String> {
     let text = String::from_utf8(bytes)
         .map_err(|_| "That file list isn't UTF-8 text, as .efu files are.".to_string())?;
     let list = efu::parse(&text).map_err(|e| format!("Can't read that file list: {e}."))?;
-    drop(text);
     if list.entries.len() >= NO_PARENT as usize {
         return Err("That file list has too many files to open.".into());
     }
+    Ok(list)
+}
+
+pub fn read(bytes: Vec<u8>) -> Result<Index, String> {
+    let len = bytes.len();
+    let list = list(bytes)?;
     let mut out = Build::new()?;
     for e in &list.entries {
-        out.tails(trimmed(&e.path).as_bytes())?;
+        out.tails(shown(&e.path).as_bytes())?;
     }
     let count = list.entries.len() as u32;
     out.entries(count)?;
     let mut tail_off = 0;
     for (i, e) in (0..).zip(&list.entries) {
-        let path = trimmed(&e.path);
-        let name_off = match path.rfind(['/', '\\']) {
+        let path = shown(&e.path);
+        let name_off = match last_separator(path) {
             Some(i) if i + 1 < path.len() => i + 1,
             _ => 0,
         };
@@ -88,8 +96,16 @@ pub fn read(bytes: Vec<u8>) -> Result<Index, String> {
     })
 }
 
+/// `D:\Photos\` is `D:\Photos`, and a drive is as the list has it.
+fn shown(path: &str) -> &str {
+    match trimmed(path) {
+        t if t.ends_with(':') => &path[..path.len().min(t.len() + 1)],
+        t => t,
+    }
+}
+
 /// `D:\Photos\` is `D:\Photos`, and `D:\` is `D:`, as fsd names them.
-fn trimmed(path: &str) -> &str {
+pub fn trimmed(path: &str) -> &str {
     let t = path.trim_end_matches(['/', '\\']);
     if t.is_empty() {
         &path[..path.len().min(1)]
@@ -135,7 +151,7 @@ pub mod tests {
                 row(r"D:\Photos\beach, 2024.JPG", "beach, 2024.JPG", 32, 0),
                 row(r#"D:\Photos\say "cheese".png"#, r#"say "cheese".png"#, 2, 0),
                 row("/home/é/.profile", ".profile", 0, NO_ATTRIBUTES),
-                row("C:", "C:", 1046, DIR),
+                row(r"C:\", r"C:\", 1046, DIR),
             ]
         );
         assert!(x.is_list());

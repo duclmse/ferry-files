@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 mod cells;
 pub mod connect;
-mod fsid;
+pub(crate) mod fsid;
 mod more;
 #[cfg(test)]
 mod run_tests;
@@ -88,9 +88,14 @@ fn reads_only(name: &str) -> bool {
 }
 
 /// Whether file `name` is an index or a file list, which can only be read.
-fn is_index(name: &str) -> bool {
+pub(crate) fn is_index(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, x)| fsid::EXTS.contains(&x.to_lowercase().as_str()))
+}
+
+/// Whether file `name` is an Everything file list, which can be made an index.
+pub(crate) fn is_list(name: &str) -> bool {
+    is_index(name) && fsid::driver_for(name) == "efu"
 }
 
 /// The drivers in the app: ferry-core's and the file indexes'.

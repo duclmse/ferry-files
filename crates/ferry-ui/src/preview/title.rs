@@ -16,6 +16,7 @@ impl Preview {
             | Shown::Patch(name, _)
             | Shown::Office(name, _)
             | Shown::Zip { name, .. }
+            | Shown::Index { name, .. }
             | Shown::Text { name, .. }
             | Shown::Font(name, _)
             | Shown::Player(name, _)
@@ -23,9 +24,10 @@ impl Preview {
             | Shown::Message(name, _)
             | Shown::Loading(name) => Some(name.clone()),
             Shown::About(e) | Shown::NoFfmpeg(e) => Some(e.name.clone()),
-            Shown::Failed(_) if self.context.is_none() => {
-                self.last.as_ref().map(|l| l.2.name.clone())
-            }
+            Shown::Failed(_) => match &self.context {
+                Some(c) => c.path.rsplit('/').next().map(str::to_string),
+                None => self.last.as_ref().map(|l| l.2.name.clone()),
+            },
             _ => None,
         };
         // Beside the name: the size, and a picture's width × height.

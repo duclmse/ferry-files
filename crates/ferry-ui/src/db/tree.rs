@@ -111,6 +111,22 @@ pub(super) fn tree_row(
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
+/// The arrow of a row `depth` deep, over the one drawn, for a click of its own.
+pub(super) fn over_twisty(id: usize, depth: usize) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(("db-twisty", id))
+        .absolute()
+        .left(px(4. + depth as f32 * INDENT))
+        .top_0()
+        .w(px(16.))
+        .h(px(ROW))
+}
+
+/// The key a schema's Tables or Views are open by.
+fn kind_key(schema: &str, view: bool) -> String {
+    format!("k\n{schema}\n{view}")
+}
+
 impl DbView {
     /// Folds or unfolds a section (they start open).
     pub(super) fn toggle_branch(&mut self, key: String, cx: &mut Context<Self>) {
@@ -188,7 +204,9 @@ impl DbView {
         };
         for (schema, tables, views) in &groups {
             let mut depth = base;
-            if branches {
+            // A schema of tables alone, or views alone, is on one row with them.
+            let joined = branches && (tables.is_empty() || views.is_empty());
+            if branches && !joined {
                 let key = format!("s\n{schema}");
                 let open = self.opened.contains(&key);
                 rows.push(
@@ -215,12 +233,16 @@ impl DbView {
                 }
                 let mut depth = depth;
                 {
-                    let key = format!("k\n{schema}\n{view}");
+                    let key = kind_key(schema, view);
                     let open = self.opened.contains(&key);
                     let label = div()
                         .flex()
                         .flex_row()
                         .gap_1()
+                        .when(joined, |d| {
+                            d.child(div().text_color(t.text).child(schema.clone()))
+                                .child("/")
+                        })
                         .child(if view { "Views" } else { "Tables" })
                         .child(div().text_color(t.subtle).child(list.len().to_string()));
                     rows.push(
@@ -228,8 +250,8 @@ impl DbView {
                             ("db-tree", next()),
                             depth,
                             Some(open),
-                            Icon::Folder,
-                            t.accent,
+                            if joined { Icon::Database } else { Icon::Folder },
+                            if joined { t.muted } else { t.accent },
                             label,
                             t,
                         )
@@ -249,13 +271,7 @@ impl DbView {
                     let cols = self.cols.get(&l.t);
                     let (open_t, show_t) = (l.t.clone(), l.t.clone());
                     let id = next();
-                    let twisty = div()
-                        .id(("db-cols", id))
-                        .absolute()
-                        .left(px(4. + depth as f32 * INDENT))
-                        .top_0()
-                        .w(px(16.))
-                        .h(px(ROW))
+                    let twisty = over_twisty(id, depth)
                         .tooltip(|_, cx| crate::widgets::Tip::view("Columns".into(), cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();

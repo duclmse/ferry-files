@@ -1289,9 +1289,11 @@ mod zip_tests {
 
     fn p(name: &str, size: u64, stored: bool) -> archive::Packed {
         archive::Packed {
+            packed: None,
             name: name.into(),
             size,
             dir: name.ends_with('/'),
+            mtime: 0,
             stored,
         }
     }

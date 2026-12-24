@@ -9,8 +9,8 @@ and finds any file on the computer as you type.
 
 - **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W, ⇧⌘T reopens a closed one;
   drag them between panes), as a list, thumbnails or columns. The list can show
-  a folder tree and group by name, kind, date or size. Pane sizes are
-  remembered.
+  a folder tree (a folder with a single item is on its row) and group by name,
+  kind, date or size. Pane sizes are remembered.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), type a name's first letters to pick it, sort, show hidden files (⌘.).
   Folders on the computer list again as soon as they change.
@@ -65,7 +65,8 @@ large files 1.16 s (`cp -R`: 1.75 s).
   and can search the words inside text files. Results come 100 at a time.
 - **Index on your terms**: Ferry carries fsd. Settings > Search installs it as a
   service, shows the index and changes what it covers. Everything file lists
-  (.efu) are searched too, and results can be saved as one.
+  (.efu) are searched too, results can be saved as one, and one can be converted
+  to an index (.fsid).
 - **Search servers**: on an Everything or fsd server, the filter box searches
   the server's index under the folder or across all its drives.
 - **Command palette** (⇧⌘P): places, what's saved and files to find; `>` for

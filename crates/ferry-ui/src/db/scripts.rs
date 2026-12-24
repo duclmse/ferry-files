@@ -37,15 +37,41 @@ pub(super) struct Script {
 impl DbView {
     /// Lists folder `dir` of the scripts (again).
     pub(super) fn list_scripts(&mut self, dir: String, cx: &mut Context<Self>) {
+        self.read_scripts(dir, false, cx);
+    }
+
+    /// Lists folder `dir`; with `down`, the folders joined with it too, which open.
+    fn read_scripts(&mut self, dir: String, down: bool, cx: &mut Context<Self>) {
         let mac = self.mac.clone();
         cx.spawn(async move |this, cx| {
             let d = dir.clone();
             let got = cx
                 .background_executor()
-                .spawn(async move { script::list(&mac, &d) })
+                .spawn(async move {
+                    let read = |p: &str| script::list(&mac, p);
+                    if down {
+                        crate::folder::read_down(&d, read)
+                    } else {
+                        read(&d).map(|es| vec![(d, es)])
+                    }
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.script_items.insert(dir, got);
+                match got {
+                    Ok(read) => {
+                        let open = this.scripts_open.contains(&dir);
+                        for (d, es) in read {
+                            // Not when `dir` was closed meanwhile.
+                            if open && d != dir {
+                                this.scripts_open.insert(d.clone());
+                            }
+                            this.script_items.insert(d, Ok(es));
+                        }
+                    }
+                    Err(e) => {
+                        this.script_items.insert(dir, Err(e));
+                    }
+                }
                 cx.notify();
             });
         })
@@ -69,7 +95,7 @@ impl DbView {
     fn toggle_script_dir(&mut self, dir: String, cx: &mut Context<Self>) {
         if !self.scripts_open.remove(&dir) {
             self.scripts_open.insert(dir.clone());
-            self.list_scripts(dir, cx);
+            self.read_scripts(dir, true, cx);
         }
         cx.notify();
     }
@@ -631,6 +657,24 @@ impl DbView {
         cx.notify();
     }
 
+    /// The item whose row shows `e`: while that's an open folder with a single item, that item;
+    /// and the folders passed on the way. A folder something new is being named in keeps its row.
+    fn join_scripts<'a>(&'a self, mut e: &'a Entry) -> (&'a Entry, Vec<Entry>) {
+        let mut over = vec![];
+        while self.scripts_open.contains(&e.path)
+            && !matches!(
+                &self.naming,
+                Some((Naming::NewScript(d) | Naming::NewFolder(d), ..)) if *d == e.path
+            )
+            && let Some(Ok(items)) = self.script_items.get(&e.path)
+            && let Some(one) = crate::folder::only(items)
+        {
+            over.push(e.clone());
+            e = one;
+        }
+        (e, over)
+    }
+
     /// The rows of scripts folder `dir`, at `depth`, and of its folders that are open.
     fn script_dir_rows(
         &self,
@@ -684,19 +728,26 @@ impl DbView {
         for e in items {
             *n += 1;
             let id = *n;
+            let (e, over) = self.join_scripts(e);
+            let head = over.first().map(|o| o.path.clone());
+            let over = crate::folder::over_names(&over);
             let path = e.path.clone();
             let renaming = match &self.naming {
                 Some((Naming::Rename(p, _), f, _)) if *p == e.path => Some(f.clone()),
                 _ => None,
             };
             let open = e.dir.then(|| self.scripts_open.contains(&e.path));
+            // What closes the folders joined with it: the row once it's open, else the arrow.
+            let closes = head.clone().filter(|_| open == Some(true));
+            let twisty = head.filter(|_| !e.dir);
             let shown = self.script.as_ref().is_some_and(|s| s.path == e.path);
             let group: SharedString = format!("db-script-row-{id}").into();
             let label: gpui::AnyElement = match renaming {
-                Some(f) => crate::text_field::in_row(f).into_any_element(),
-                None => e.name.clone().into_any_element(),
+                Some(f) => crate::text_field::in_row_after(over, f).into_any_element(),
+                None => (over + &e.name).into_any_element(),
             };
             let (p1, p2, p3, p4) = (path.clone(), path.clone(), path.clone(), path.clone());
+            let p3 = closes.unwrap_or(p3);
             let dir_ = e.dir;
             // Over the row's right end, on its hover, so they take no room from the name.
             let mut buttons = div().flex().flex_row().items_center();
@@ -760,7 +811,7 @@ impl DbView {
                 tree_row(
                     ("db-script", id),
                     depth,
-                    open,
+                    open.or(twisty.as_ref().map(|_| true)),
                     if e.dir { Icon::Folder } else { Icon::FileText },
                     if e.dir { t.accent } else { t.muted },
                     label,
@@ -769,6 +820,14 @@ impl DbView {
                 .group(group.clone())
                 .relative()
                 .when(shown, |d| d.bg(t.selected))
+                .when_some(twisty, |d, head| {
+                    d.child(super::tree::over_twisty(id, depth).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_script_dir(head.clone(), cx)
+                        },
+                    )))
+                })
                 .on_mouse_down(gpui::MouseButton::Right, {
                     let p = path.clone();
                     cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {

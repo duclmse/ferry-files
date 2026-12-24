@@ -32,11 +32,12 @@ impl Ferry {
         tree: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        self.side_item_with(id, i, name, src, path, depth, tree, None, None, cx)
+        self.side_item_with(id, i, name, src, path, depth, tree, None, None, &[], cx)
     }
 
     /// The same, with `fold` in the twisty's place: a phone's arrow folding its folders away,
-    /// and `badge` right after the name.
+    /// and `badge` right after the name. `over`: the paths of the folders joined with it on its
+    /// row, the outermost first.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn side_item_with(
         &self,
@@ -49,12 +50,13 @@ impl Ferry {
         tree: bool,
         fold: Option<gpui::AnyElement>,
         mut badge: Option<gpui::AnyElement>,
+        over: &[String],
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
         let here = {
             let p = self.active_pane().read(cx);
-            p.src == src && p.path == path
+            p.src == src && (p.path == path || over.contains(&p.path))
         } && !(depth == 0 && self.place_row_of(&src, &path));
         let renaming = self
             .side_rename
@@ -64,10 +66,13 @@ impl Ferry {
         let twisty = tree.then(|| {
             let state = self.side_open.get(&(src.clone(), path.clone()));
             // Nothing to show under it once listed and empty.
-            if matches!(state, Some(Some(k)) if k.is_empty()) {
+            let empty = matches!(state, Some(Some(k)) if k.dirs.is_empty());
+            if empty && over.is_empty() {
                 return div().size(px(SIDE_TWISTY)).flex_none().into_any_element();
             }
-            let (s, p) = (src.clone(), path.clone());
+            // Once it's open, the arrow closes the folders joined with it too.
+            let p = over.first().filter(|_| state.is_some()).unwrap_or(&path);
+            let (s, p) = (src.clone(), p.clone());
             Self::twisty(
                 SharedString::from(format!("{id}-fold")),
                 state.is_some(),
@@ -267,16 +272,28 @@ impl Ferry {
         let Some(Some(kids)) = self.side_open.get(&(src.to_string(), path.to_string())) else {
             return out;
         };
-        for (name, p) in kids.clone() {
-            let row = format!("{id}/{name}");
-            out.push(self.side_item(
+        for (name, p) in &kids.dirs {
+            let (mut label, mut p) = (name.clone(), p.clone());
+            let mut over = vec![];
+            while over.len() < 32
+                && let Some(Some(k)) = self.side_open.get(&(src.to_string(), p.clone()))
+                && let Some((name, only)) = k.only()
+            {
+                label = format!("{label}/{name}");
+                over.push(std::mem::replace(&mut p, only.clone()));
+            }
+            let row = format!("{id}/{label}");
+            out.push(self.side_item_with(
                 row.clone().into(),
                 Icon::Folder,
-                name,
+                label,
                 src.into(),
                 p.clone(),
                 depth + 1,
                 true,
+                None,
+                None,
+                &over,
                 cx,
             ));
             out.extend(self.side_kids(&row, src, &p, depth + 1, cx));
@@ -296,7 +313,7 @@ impl Ferry {
             .remove(&(src.clone(), path.clone()))
             .is_none()
         {
-            self.side_list(src, path, cx);
+            self.side_read(src, path, true, cx);
         }
         cx.notify();
     }
@@ -304,6 +321,12 @@ impl Ferry {
     /// Lists the folders in a sidebar folder in the background, by name; one that can't be
     /// listed shows nothing under it.
     pub(in crate::app) fn side_list(&mut self, src: String, path: String, cx: &mut Context<Self>) {
+        self.side_read(src, path, false, cx);
+    }
+
+    /// The same; with `down`, one whose only item is a folder is opened down to where there's
+    /// more than one, all on its row.
+    fn side_read(&mut self, src: String, path: String, down: bool, cx: &mut Context<Self>) {
         let Ok(dev) = self.st.source(Some(&src)) else {
             return;
         };
@@ -313,23 +336,26 @@ impl Ferry {
             let read = {
                 let path = path.clone();
                 cx.background_executor()
-                    .spawn(async move { crate::folder::read_with(&dev, &path, hidden) })
+                    .spawn(async move {
+                        let read = |p: &str| crate::folder::read_with(&dev, p, hidden);
+                        if down {
+                            crate::folder::read_down(&path, read)
+                        } else {
+                            Ok(vec![(path.clone(), read(&path)?)])
+                        }
+                    })
                     .await
             };
             let _ = this.update(cx, |this, cx| {
-                let key = (src, path);
+                let key = (src.clone(), path.clone());
                 // Closed meanwhile.
                 if !matches!(this.side_open.get(&key), Some(None)) {
                     return;
                 }
-                let mut dirs: Vec<(String, String)> = read
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|e| e.dir)
-                    .map(|e| (e.name, e.path))
-                    .collect();
-                dirs.sort_by(|a, b| ferry_core::device::name_order(&a.0, &b.0));
-                this.side_open.insert(key, Some(dirs));
+                for (p, es) in read.unwrap_or_else(|_: String| vec![(path, vec![])]) {
+                    let folders = super::SideFolders::of(es);
+                    this.side_open.insert((src.clone(), p), Some(folders));
+                }
                 this.side_follow(cx);
                 cx.notify();
             });
@@ -351,7 +377,7 @@ impl Ferry {
             .side_open
             .iter()
             .filter(|((s, _), _)| *s == src)
-            .flat_map(|(_, k)| k.iter().flatten().map(|(_, p)| p.clone()))
+            .flat_map(|(_, k)| k.iter().flat_map(|k| &k.dirs).map(|(_, p)| p.clone()))
             .collect();
         if src == "pc" {
             shown.extend(self.favs.iter().cloned());

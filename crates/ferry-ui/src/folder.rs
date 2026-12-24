@@ -65,6 +65,40 @@ pub fn read_with(dev: &Device, path: &str, hidden: bool) -> Result<Vec<Entry>, S
     Ok(list)
 }
 
+/// How many folders, each the only item of the one before, a tree opens at once: a link back to
+/// a folder above it would go on for ever.
+const DOWN: usize = 32;
+
+/// The only item of a folder listed as `items`, when it's one.
+pub fn only(items: &[Entry]) -> Option<&Entry> {
+    match items {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// The folder `path` as `read` lists it, and while its only item is a folder, that one too, as a
+/// tree shows them on one row. One that can't be read ends it; only `path`'s own error is given.
+#[allow(clippy::type_complexity)]
+pub fn read_down(
+    path: &str,
+    read: impl Fn(&str) -> Result<Vec<Entry>, String>,
+) -> Result<Vec<(String, Vec<Entry>)>, String> {
+    let mut out = vec![(path.to_string(), read(path)?)];
+    while out.len() < DOWN
+        && let Some(e) = out.last().and_then(|(_, es)| only(es)).filter(|e| e.dir)
+        && let Ok(es) = read(&e.path)
+    {
+        out.push((e.path.clone(), es));
+    }
+    Ok(out)
+}
+
+/// The names of the folders joined in front of an item's on its row in a tree: "a/b/".
+pub fn over_names(over: &[Entry]) -> String {
+    over.iter().map(|e| format!("{}/", e.name)).collect()
+}
+
 /// Up to `count` of the folder's items from `offset`, and how many it has in all, sorted as
 /// `sort` where the device can sort (an Everything or fsd server); other devices give the whole
 /// folder at offset 0. The hidden files are dropped after, so a page can come back shorter.
@@ -443,8 +477,6 @@ pub fn fold(
     kept
 }
 
-/// The list as a tree: each item, with an open folder's items (`kids`, by the folder's path)
-/// under it, and how deep each is.
 /// What an item opens as in the tree: a folder, itself; an archive, its folder ("b.zip!", as
 /// `inside` names it); anything else, nothing.
 pub fn opens_as(e: &Entry) -> Option<String> {
@@ -457,19 +489,48 @@ pub fn opens_as(e: &Entry) -> Option<String> {
     }
 }
 
+/// Where an item is in a tree: how deep, and the folders joined with it on its row, the
+/// outermost first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    pub depth: usize,
+    pub over: Vec<Entry>,
+}
+
+/// `e`, or while that's an open folder whose only item was read, that item; and the folders
+/// passed on the way.
+pub fn join_down<'a>(
+    mut e: &'a Entry,
+    kids: &'a std::collections::HashMap<String, Option<Vec<Entry>>>,
+) -> (&'a Entry, Vec<Entry>) {
+    let mut over = vec![];
+    while e.dir
+        && over.len() < DOWN
+        && let Some(one) = kids.get(&e.path).and_then(|k| only(k.as_deref()?))
+    {
+        over.push(e.clone());
+        e = one;
+    }
+    (e, over)
+}
+
+/// The list as a tree: each item, with an open folder's items (`kids`, by the folder's path)
+/// under it, and where each is. An open folder with a single item is joined with it on one row,
+/// the item's; an archive keeps its own.
 pub fn tree(
     es: &[Entry],
     kids: &std::collections::HashMap<String, Option<Vec<Entry>>>,
-) -> (Vec<Entry>, Vec<usize>) {
+) -> (Vec<Entry>, Vec<Place>) {
     fn add(
-        out: &mut (Vec<Entry>, Vec<usize>),
+        out: &mut (Vec<Entry>, Vec<Place>),
         es: &[Entry],
         kids: &std::collections::HashMap<String, Option<Vec<Entry>>>,
         depth: usize,
     ) {
         for e in es {
+            let (e, over) = join_down(e, kids);
             out.0.push(e.clone());
-            out.1.push(depth);
+            out.1.push(Place { depth, over });
             if let Some(Some(k)) = opens_as(e).and_then(|at| kids.get(&at)) {
                 add(out, k, kids, depth + 1);
             }
@@ -717,12 +778,69 @@ mod tests {
         let top = vec![dir("/a"), file("z", 1, 1)];
         let mut kids = std::collections::HashMap::new();
         kids.insert("/a".to_string(), Some(vec![dir("/a/b"), file("y", 1, 1)]));
-        kids.insert("/a/b".to_string(), Some(vec![file("x", 1, 1)]));
-        let (es, depth) = tree(&top, &kids);
-        assert_eq!(names(&es), ["a", "b", "x", "y", "z"]);
-        assert_eq!(depth, [0, 1, 2, 1, 0]);
+        kids.insert(
+            "/a/b".to_string(),
+            Some(vec![file("w", 1, 1), file("x", 1, 1)]),
+        );
+        let rows = |kids: &_| {
+            let (es, at) = tree(&top, kids);
+            let row = |(e, p): (&Entry, &Place)| (over_names(&p.over) + &e.name, p.depth);
+            es.iter().zip(&at).map(row).collect::<Vec<_>>()
+        };
+        let row = |name: &str, depth| (name.to_string(), depth);
+        assert_eq!(
+            rows(&kids),
+            [
+                row("a", 0),
+                row("b", 1),
+                row("w", 2),
+                row("x", 2),
+                row("y", 1),
+                row("z", 0)
+            ]
+        );
+        // With "b" alone in it, "a" is joined with it, and so on down.
+        kids.insert("/a".to_string(), Some(vec![dir("/a/b")]));
+        let joined = [row("a/b", 0), row("w", 1), row("x", 1), row("z", 0)];
+        assert_eq!(rows(&kids), joined);
+        kids.insert("/a/b".to_string(), Some(vec![file("w", 1, 1)]));
+        assert_eq!(rows(&kids), [row("a/b/w", 0), row("z", 0)]);
+        kids.insert("/a/b".to_string(), None);
+        assert_eq!(rows(&kids), [row("a/b", 0), row("z", 0)]);
         close_kids(&mut kids, "/a");
         assert!(kids.is_empty());
+        // An archive keeps its row, with what's in it under it.
+        let zip = [file("k.zip", 1, 1)];
+        let at = opens_as(&zip[0]).unwrap();
+        kids.insert(at, Some(vec![file("in", 1, 1)]));
+        assert_eq!(tree(&zip, &kids).1.last().unwrap().depth, 1);
+    }
+
+    #[test]
+    fn a_folder_is_read_down_to_where_it_branches() {
+        let dir = |p: &str| Entry {
+            name: p.rsplit('/').next().unwrap_or(p).into(),
+            path: p.into(),
+            dir: true,
+            size: 0,
+            mtime: 0,
+            hidden: false,
+        };
+        let read = |p: &str| match p {
+            "/a" => Ok(vec![dir("/a/b")]),
+            "/a/b" => Ok(vec![dir("/a/b/c"), file("x", 1, 1)]),
+            "/shut" => Ok(vec![dir("/shut/in")]),
+            "/loop" => Ok(vec![dir("/loop")]),
+            _ => Err("no".to_string()),
+        };
+        let paths = |p: &str| {
+            let got = read_down(p, read).unwrap();
+            got.into_iter().map(|(p, _)| p).collect::<Vec<_>>()
+        };
+        assert_eq!(paths("/a"), ["/a", "/a/b"]);
+        assert_eq!(paths("/shut"), ["/shut"]);
+        assert_eq!(paths("/loop").len(), DOWN);
+        assert!(read_down("/none", read).is_err());
     }
 
     /// The comparison the sort had before keys were kept: per char, lowercased on the way.

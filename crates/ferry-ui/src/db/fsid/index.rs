@@ -11,9 +11,11 @@
 //! temporary file the others are unpacked into ([`disk`]). Version 6 is checked as it's read, so
 //! a damaged one fails the query that meets the damage rather than the open.
 
+pub mod convert;
 mod disk;
 mod efu;
 pub mod kept;
+pub mod tree;
 
 use disk::{Build, Disk, Part, RECORD_BYTES};
 pub use disk::{Find, Reader};
@@ -545,10 +547,30 @@ impl Index {
     }
 }
 
-/// The folder `path` is in, or the archive when it's at the top of one; None for a root.
+/// Where the last separator in `path` is. A path from "/" isn't a Windows one, and may have a
+/// backslash in a name.
+pub fn last_separator(path: &str) -> Option<usize> {
+    if path.starts_with('/') {
+        path.rfind('/')
+    } else {
+        path.rfind(['/', '\\'])
+    }
+}
+
+/// How much of a Windows network path is its share, `\\server\share`; 0 for other paths.
+fn share_len(path: &str) -> usize {
+    let Some(rest) = path.strip_prefix(r"\\") else {
+        return 0;
+    };
+    let mut ends = rest.match_indices(['/', '\\']).map(|(i, _)| i + 2);
+    ends.nth(1).unwrap_or(path.len())
+}
+
+/// The folder `path` is in, or the archive when it's at the top of one; None for a root: "/", a
+/// drive or a network share.
 pub fn folder(path: &str) -> Option<&str> {
-    let cut = path.rfind(['/', '\\'])?;
-    if cut + 1 == path.len() {
+    let cut = last_separator(path)?;
+    if cut + 1 == path.len() || cut < share_len(path) {
         return None;
     }
     let up = &path[..cut];
@@ -1009,6 +1031,16 @@ pub mod tests {
         assert_eq!(folder("C:\\x"), Some("C:\\"));
         assert_eq!(folder("/a.zip!/b"), Some("/a.zip"));
         assert_eq!(folder("/a.zip!/d/b"), Some("/a.zip!/d"));
+        assert_eq!(folder(r"C:\x\y"), Some(r"C:\x"));
+        assert_eq!(folder(r"C:\a.zip!/d/b"), Some(r"C:\a.zip!/d"));
+        assert_eq!((folder(r"C:\"), folder("C:")), (None, None));
+        // A network share is a root, like a drive.
+        assert_eq!(folder(r"\\nas\media\a\b"), Some(r"\\nas\media\a"));
+        assert_eq!(folder(r"\\nas\media\a"), Some(r"\\nas\media"));
+        assert_eq!(folder(r"\\nas\media"), None);
+        assert_eq!(folder(r"\\nas"), None);
+        // A backslash is part of a name outside Windows.
+        assert_eq!(folder(r"/a/b\c"), Some("/a"));
     }
 
     #[test]

@@ -49,6 +49,25 @@ pub fn local_copy(dev: &Device, mac: bool, path: &str) -> Result<std::path::Path
     Ok(local)
 }
 
+/// Puts `file`, made on the computer of the file at `path` on `dev`, beside that one as `name`,
+/// never over a file already there ("x (2).zip" then). Its path.
+pub fn put_beside(
+    dev: &Device,
+    path: &str,
+    name: &str,
+    file: &std::path::Path,
+) -> Result<String, String> {
+    let dir = device::dirname(path);
+    let name = crate::preview::packed::untaken(name, |name| {
+        let there = dev.stat(&device::join(&dir, name));
+        Ok(there.map_err(|e| e.to_string())?.is_some())
+    })?;
+    let to = device::join(&dir, &name);
+    dev.write_from(&to, file, None, true)
+        .map_err(|e| format!("Couldn't save {name}: {e}"))?;
+    Ok(to)
+}
+
 /// Copies files on the computer into `dir` on a device (Upload). A file already there is
 /// replaced, its old version backed up first, as `Device::write_from` does. One line per file.
 pub fn upload(dev: &Device, dir: &str, files: &[std::path::PathBuf]) -> Vec<String> {

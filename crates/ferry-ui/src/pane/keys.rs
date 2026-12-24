@@ -68,6 +68,7 @@ actions!(
         OpenAsZip,
         OpenAsVideo,
         ConvertToZip,
+        ConvertToFsid,
         ArchiveAsZip,
         OpenLocation,
     ]

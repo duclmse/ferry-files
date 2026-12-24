@@ -78,6 +78,9 @@ impl Preview {
                 if std::mem::take(&mut this.holding) {
                     this.free_picture(cx);
                 }
+                if matches!(shown, Shown::Zip { .. } | Shown::Index { .. }) {
+                    this.tree_scroll = Default::default();
+                }
                 this.shown = match shown {
                     Shown::Opened(name, opened) => {
                         let (o, sizes, outline) = *opened;
@@ -474,6 +477,9 @@ pub(super) fn read(
         }
         None => {}
     }
+    if crate::db::is_index(&e.name) {
+        return tree::index(key, &dev, e);
+    }
     if is_zip(&e.name) {
         return zip(&dev, e);
     }
@@ -769,7 +775,6 @@ pub(super) fn about(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferry_core::preview::archive::Packed;
 
     /// A camera's RAW file shows as the picture inside it, read where it is, with its size,
     /// however big the file is.
@@ -847,23 +852,5 @@ mod tests {
         };
         assert_eq!(dims, Some((20, 10)));
         assert_eq!(wide(&pic), 20, "a small one keeps its size");
-    }
-
-    #[test]
-    fn a_zip_in_one_folder_opens_with_it_open_and_folders_toggle() {
-        let p = |name: &str, size| Packed {
-            name: name.into(),
-            size,
-            dir: false,
-            stored: false,
-        };
-        let mut t = ZipTree::new(&[p("app/a/x", 3), p("app/y", 4)], 2, 100);
-        // "app/" is open: app/, app/a/, app/y.
-        assert_eq!(t.visible.len(), 3);
-        assert_eq!(t.summary, "2 items · 100 B packed, 7 B unpacked");
-        t.toggle("app/a/");
-        assert_eq!(t.visible.len(), 4);
-        t.toggle("app/");
-        assert_eq!(t.visible.len(), 1);
     }
 }

@@ -142,6 +142,14 @@ impl Pane {
                     }
                 }
                 let pending = this.pending_select.is_some();
+                // A folder to pick that's joined in the tree with the one item in it is closed,
+                // so it's the one picked, and what's to be done is done to it.
+                if let Some(p) = &this.pending_select
+                    && let Some(Some(es)) = this.kids.get(p)
+                    && folder::only(es).is_some()
+                {
+                    folder::close_kids(&mut this.kids, p);
+                }
                 let also = std::mem::take(&mut this.pending_also);
                 // Asked for this folder, not one since left.
                 let arrive = this.arrive.take().filter(|a| a.0 == this.path).map(|a| a.1);

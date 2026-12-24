@@ -667,6 +667,11 @@ impl Pane {
                 .chosen()
                 .first()
                 .is_some_and(|e| ferry_core::preview::packed::is_packed(&e.name));
+        let one_list = one_file
+            && self
+                .chosen()
+                .first()
+                .is_some_and(|e| crate::db::is_list(&e.name));
         let one_dir = match self.chosen().as_slice() {
             [e] if e.dir => Some(e.name.clone()),
             _ => None,
@@ -929,6 +934,17 @@ impl Pane {
                     "",
                     true,
                     Box::new(ConvertToZip),
+                    cx,
+                )));
+            }
+            if one_list && can_change {
+                parts.push(Some(item(
+                    "m-to-fsid",
+                    Icon::FilePlus,
+                    "Convert to Ferry index (.fsid)",
+                    "",
+                    true,
+                    Box::new(ConvertToFsid),
                     cx,
                 )));
             }

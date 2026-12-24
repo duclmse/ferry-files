@@ -185,7 +185,15 @@ pub fn list(dev: &Device, path: &str, size: u64) -> Result<Listing, String> {
                 .map(|i| Packed {
                     name: i.name.clone(),
                     size: i.size,
+                    packed: i.packed,
                     dir: i.dir,
+                    mtime: match i.changed {
+                        ferry_ext_archive::When::Unknown => 0,
+                        ferry_ext_archive::When::Utc(at) => at,
+                        ferry_ext_archive::When::Local(at) => {
+                            crate::preview::archive::from_local(at)
+                        }
+                    },
                     stored: i.at.is_some(),
                 })
                 .collect(),
@@ -447,19 +455,7 @@ fn to_zip_now(
             let mut r = Counted { r, read, size, far };
             ferry_ext_archive::to_zip_in(&mut r, name, format, &tmp, stop)?
         };
-        let dir = device::dirname(path);
-        let put = untaken(&zip_name(device::basename(path)), |name| {
-            Ok(dev
-                .stat(&device::join(&dir, name))
-                .map_err(|e| e.to_string())?
-                .is_some())
-        })
-        .and_then(|name| {
-            let to = device::join(&dir, &name);
-            dev.write_from(&to, &tmp, None, true)
-                .map_err(|e| format!("Couldn't save {name}: {e}"))?;
-            Ok(to)
-        });
+        let put = crate::files::put_beside(dev, path, &zip_name(name), &tmp);
         let _ = std::fs::remove_file(&tmp);
         Ok((put?, n))
     }

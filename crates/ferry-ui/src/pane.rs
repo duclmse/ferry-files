@@ -428,8 +428,8 @@ pub struct Pane {
     /// the folder they're open in.
     kids: HashMap<String, Option<Vec<Entry>>>,
     kids_of: String,
-    /// How deep in the tree each of `entries` is (empty when it isn't a tree).
-    depth: Vec<usize>,
+    /// Where in the tree each of `entries` is (empty when it isn't a tree).
+    places: Vec<folder::Place>,
     /// The list view's rows: `entries`, with the groups' headings among them.
     rows: Vec<Row>,
     /// Hidden files are shown (⌘.).
@@ -465,7 +465,7 @@ pub struct Pane {
     /// The Editor view's Timeline: the saves kept of the file shown.
     timeline: timeline::Timeline,
     /// The tree's rows, kept until the files or the open folders change (`code_rows`).
-    code_rows: Option<Rc<Vec<(Entry, usize)>>>,
+    code_rows: Option<Rc<Vec<(Entry, folder::Place)>>>,
     /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
     tree_menu: Option<(gpui::Point<Pixels>, Option<Entry>)>,
     /// An Editor tab's menu: where it was opened, and the tab (None for the preview tab).
@@ -747,7 +747,7 @@ impl Pane {
             folded_out: 0,
             kids: HashMap::new(),
             kids_of: String::new(),
-            depth: vec![],
+            places: vec![],
             rows: vec![],
             docs: vec![],
             doc_at: 0,
@@ -1627,6 +1627,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::open_as_video))
             .on_action(cx.listener(Self::open_location))
             .on_action(cx.listener(Self::convert_to_zip))
+            .on_action(cx.listener(Self::convert_to_fsid))
             .on_action(cx.listener(Self::archive_as_zip))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))

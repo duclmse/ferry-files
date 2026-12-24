@@ -181,13 +181,19 @@ impl Pane {
         // In the list, files are dragged by their icon and name, and a drag from beside them
         // draws a rectangle to select with (`band`); elsewhere by the whole row.
         let hug = self.view == View::List && renaming.is_none();
+        // In the tree, the folders joined with it on its row come before its name.
+        let over = self
+            .places
+            .get(i)
+            .map(|p| crate::folder::over_names(&p.over))
+            .unwrap_or_default();
         let name: gpui::AnyElement = match renaming {
-            Some(f) => crate::text_field::in_row(f).into_any_element(),
+            Some(f) => crate::text_field::in_row_after(over, f).into_any_element(),
             None if hug => {
                 let tail = super::strip::name_parts(&e.name, e.dir)
                     .1
                     .map_or(0, str::len);
-                crate::fitted::fitted(e.name.clone(), tail)
+                crate::fitted::fitted(over + &e.name, tail)
                     .hug()
                     .into_any_element()
             }
@@ -258,10 +264,8 @@ impl Pane {
         };
         let twisty = twisty.or_else(|| {
             self.tree_on().then(|| {
-                let depth = self.depth.get(i).copied().unwrap_or(0);
-                // An archive opens as its folder, as a folder does.
-                let at = crate::folder::opens_as(e);
-                let open = at.as_ref().is_some_and(|a| self.kids.contains_key(a));
+                let depth = self.depth(i);
+                let at = self.turns(i);
                 div()
                     .flex()
                     .flex_row()
@@ -275,7 +279,7 @@ impl Pane {
                             .items_center()
                             .justify_center()
                             .rounded(crate::theme::size::r4())
-                            .when_some(at, |d, path| {
+                            .when_some(at, |d, (path, open)| {
                                 let label = if open { "Close" } else { "Open here" };
                                 d.child(crate::widgets::sized_icon(
                                     if open { Icon::Down } else { Icon::Right },

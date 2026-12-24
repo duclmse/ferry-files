@@ -4,6 +4,7 @@
 //! describe them. Unpacking a file still needs UnRAR, which reads only files on the computer;
 //! a file held as it is (method "store") is read in place, from where its bytes lie.
 
+use crate::When;
 use std::io::{Read, Seek, SeekFrom};
 
 const RAR4: &[u8; 7] = b"Rar!\x1a\x07\x00";
@@ -14,7 +15,10 @@ const RAR5: &[u8; 8] = b"Rar!\x1a\x07\x01\x00";
 pub struct Header {
     pub name: String,
     pub size: u64,
+    /// Its size in the archive, unless it goes on in the next part of the archive.
+    pub packed: Option<u64>,
     pub dir: bool,
+    pub changed: When,
     /// Where its bytes lie as they are, when it's held without compression or encryption and
     /// whole in this part of the archive.
     pub at: Option<u64>,
@@ -137,7 +141,9 @@ fn walk4(
                     let h = Header {
                         name,
                         size: unpacked,
+                        packed: (!after).then_some(packed),
                         dir,
+                        changed: When::of_dos(u32_at(&rest, 13) as u32),
                         at: stored.then_some(data),
                     };
                     if !each(h) {
@@ -272,7 +278,11 @@ fn walk5(
                 let file_flags = next(&mut p)?;
                 let unpacked = next(&mut p)?;
                 let _attributes = next(&mut p)?;
+                let mut changed = When::Unknown;
                 if file_flags & 0x0002 != 0 {
+                    if let Some(b) = h.get(p..p + 4) {
+                        changed = When::Utc(u32_at(b, 0) as i64);
+                    }
                     p += 4;
                 }
                 if file_flags & 0x0004 != 0 {
@@ -284,7 +294,15 @@ fn walk5(
                 let name = h.get(p..p + name_len).ok_or_else(|| bad("a file's name"))?;
                 let name = String::from_utf8_lossy(name).into_owned();
                 p += name_len;
-                let locked = extra > 0 && encrypted5(h.get(p..).unwrap_or_default());
+                let more = if extra > 0 {
+                    h.get(p..).unwrap_or_default()
+                } else {
+                    &[]
+                };
+                let locked = record5(more, 1).is_some();
+                if let Some(time) = record5(more, 3).and_then(changed5) {
+                    changed = time;
+                }
                 let dir = file_flags & 0x0001 != 0;
                 let (before, after) = (flags & 0x0008 != 0, flags & 0x0010 != 0);
                 let stored = (compression >> 7) & 0x7 == 0;
@@ -293,7 +311,9 @@ fn walk5(
                     let header = Header {
                         name,
                         size: unpacked,
+                        packed: (!after).then_some(data_size),
                         dir,
+                        changed,
                         at: whole.then_some(data),
                     };
                     if !each(header) {
@@ -308,25 +328,37 @@ fn walk5(
     Ok(())
 }
 
-/// Whether a RAR 5 file header's extra area holds an encryption record (type 1).
-fn encrypted5(extra: &[u8]) -> bool {
+/// The record of type `want` in a RAR 5 file header's extra area (1: encryption, 3: times),
+/// without its size and type.
+fn record5(extra: &[u8], want: u64) -> Option<&[u8]> {
     let mut p = 0;
     while p < extra.len() {
-        let Some((size, n)) = vint(extra, p) else {
-            return false;
-        };
-        let Some((kind, _)) = vint(extra, p + n) else {
-            return false;
-        };
-        if kind == 1 {
-            return true;
+        let (size, n) = vint(extra, p)?;
+        let (kind, k) = vint(extra, p + n)?;
+        let end = usize::try_from(size).ok()?.checked_add(p + n)?;
+        if kind == want {
+            return Some(extra.get(p + n + k..end).unwrap_or_default());
         }
-        p += n + size as usize;
         if size == 0 {
-            return false;
+            return None;
         }
+        p = end;
     }
-    false
+    None
+}
+
+/// When the file was changed, from its record of times: RAR writes it there rather than in the
+/// header.
+fn changed5(record: &[u8]) -> Option<When> {
+    let (flags, n) = vint(record, 0)?;
+    if flags & 0x2 == 0 {
+        return None;
+    }
+    Some(if flags & 0x1 != 0 {
+        When::Utc(u32_at(record.get(n..n + 4)?, 0) as i64)
+    } else {
+        When::of_windows(u64::from_le_bytes(record.get(n..n + 8)?.try_into().ok()?))
+    })
 }
 
 #[cfg(test)]
@@ -338,6 +370,23 @@ mod tests {
         assert_eq!(vint(&[0x05], 0), Some((5, 1)));
         assert_eq!(vint(&[0x80 | 0x01, 0x02], 0), Some((1 + (2 << 7), 2)));
         assert_eq!(vint(&[0x80], 0), None);
+    }
+
+    #[test]
+    fn a_rar5_time_is_read_in_either_form() {
+        // An encryption record of 2 bytes, then the times: Unix's, then Windows'.
+        let mut extra = vec![3, 1, 9, 9, 6, 3, 0x3];
+        extra.extend(1_700_000_000u32.to_le_bytes());
+        assert_eq!(record5(&extra, 1), Some(&[9u8, 9][..]));
+        let got = record5(&extra, 3).and_then(changed5);
+        assert_eq!(got, Some(When::Utc(1_700_000_000)));
+        let mut times = vec![0x2];
+        times.extend(133_444_736_000_000_000u64.to_le_bytes());
+        assert_eq!(changed5(&times), Some(When::Utc(1_700_000_000)));
+        // Only the time it was made, one cut short, and no records at all.
+        assert_eq!(changed5(&[0x5, 1, 2, 3, 4]), None);
+        assert_eq!(changed5(&[0x3, 1]), None);
+        assert_eq!(record5(&[200], 3), None);
     }
 
     #[test]

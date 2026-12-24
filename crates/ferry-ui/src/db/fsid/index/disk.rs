@@ -327,7 +327,7 @@ impl Disk {
     }
 }
 
-fn pack(e: &Entry, next: u32) -> [u8; RECORD] {
+pub fn pack(e: &Entry, next: u32) -> [u8; RECORD] {
     let mut b = [0; RECORD];
     let wide = [e.tail_off, e.size, e.mtime as u64, e.ctime as u64];
     for (to, v) in b.as_chunks_mut::<8>().0.iter_mut().zip(wide) {

@@ -83,6 +83,7 @@ impl Ferry {
                 false,
                 fold_button,
                 Some(badge(format!("how-{}", c.id), c.transport, true, t).into_any_element()),
+                &[],
                 cx,
             );
             let row = super::row_buttons(
