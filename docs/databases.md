@@ -145,8 +145,10 @@ through `Device`, version checked and backed up.
   the cursor gives it up. On MySQL, which takes several at once, ⌘A marks all.
   Run (the button) does the same. The rows it gives are under the script;
   their top edge is dragged.
-- Format (⇧⌥F) lays out the selection or all the SQL with `sqlformat`, as one
-  undoable edit.
+- Format (⌥⌘L, Ctrl+Alt+L off a Mac) lays out the selection or all the SQL with
+  `sqlformat`, as one undoable edit. Minify (⌥⌘M) takes out the comments and the white space it
+  doesn't need (`db::script::minify`); comments databases act on (`/*! … */`,
+  `/*+ … */`) stay.
 - The UI says "SQL scripts", as "scripts" means the Lua scripts.
 
 ## Elsewhere

@@ -130,9 +130,10 @@ database (`db::testdb`).
 Logic that needs nothing of the computer it runs on (no files, devices, threads,
 clock or C libraries) goes in `crates/ferry-logic`: listed items and paths, find
 and rename rules, fsd's query syntax and its completion, EPUB books in memory,
-diffs, Office documents. ferry-core re-exports each module under its old name
-(`ferry_core::fsd_query`, `ferry_core::books::epub`) and keeps what touches
-devices (`rename::rename_all`, `diff::apply`). ferry-logic must build for
+diffs, Office documents, JSON, XML and CSS laid out or made small (`code`).
+ferry-core re-exports each module under its old name (`ferry_core::fsd_query`,
+`ferry_core::books::epub`) and keeps what touches devices (`rename::rename_all`,
+`diff::apply`). ferry-logic must build for
 `wasm32-unknown-unknown`, as fsd's web page runs it through its `web` feature
 (`src/web.rs`, built only for the page, `web/NOTES.md`): the page's search
 words, name order and completion, and its Word, EPUB, spreadsheet and CSV
@@ -292,6 +293,10 @@ isn't the user's own session.
   and Lua's string, table, math, utf8 and coroutine libraries. Don't give them
   `io`, `os`, `package` or `debug`: their writes must go through `Device`, like
   everything else.
+- **Format** (`crates/ferry-core/src/code/tools.rs`) runs installed formatters
+  only, never a program or settings that run code from the file's folder. The
+  user's own commands (`code/own.rs`, Settings > Formatters) are run as typed,
+  without a shell, on the text alone: they never write the file.
 - **The EPUB editor is Rust only.** Don't bring back a JavaScript editor.
 - **UI text** is plain, short and specific: say what happened and what to do
   next. Light and dark mode both work. The GPUI rules (icon buttons with

@@ -554,6 +554,7 @@ impl Editor {
                     .child(words),
             )
             .children(actions)
+            .children(self.layout_buttons(cx))
             .when(self.size > COLOUR_MAX, |d| {
                 d.child(seg(
                     "Plain: big file".into(),

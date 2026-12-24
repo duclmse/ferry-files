@@ -23,6 +23,40 @@ pub fn format(sql: &str, driver: &str) -> String {
     out
 }
 
+/// `format`, but not of Redis commands, which would run together.
+pub fn laid_out(sql: &str, driver: &str) -> Result<String, String> {
+    if super::shown_name(super::current_name(driver)) == "redis" {
+        return Err("Redis commands end with their line: there's nothing to lay out.".into());
+    }
+    Ok(format(sql, driver))
+}
+
+/// `sql` without its comments and the white space it doesn't need. `driver`: the database it's for,
+/// when it's known.
+pub fn minify(sql: &str, driver: Option<&str>) -> Result<String, String> {
+    let name = driver.map(|d| super::shown_name(super::current_name(d)));
+    if name == Some("redis") {
+        return Err("Redis commands end with their line: there's nothing to minify.".into());
+    }
+    // Lines read by the database's own program (psql, sqlite3, mysql), not by the database.
+    let own = sql.lines().position(|l| {
+        let l = l.trim().to_ascii_lowercase();
+        l.starts_with('\\')
+            || l.strip_prefix('.')
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()))
+            || l.starts_with("delimiter ")
+            || l.contains("from stdin")
+    });
+    if let Some(i) = own {
+        return Err(format!(
+            "Line {}: this is for a database's command line and has to stay a line of its own. \
+             Select the SQL to minify.",
+            i + 1
+        ));
+    }
+    super::guard::squeezed(sql, name.map(|n| n == "mysql"))
+}
+
 /// Where each statement of `sql` is, in bytes, for the one at the cursor to be run: a line each
 /// for Redis, whose commands end with their line unless it's in quotes.
 pub fn statements(sql: &str, driver: &str) -> Vec<std::ops::Range<usize>> {
@@ -215,6 +249,24 @@ mod tests {
             ["GET é", "SET a \"b;\\\"\nc\"", "GET b;c"]
         );
         assert!(runs_several("ferry-db-mysql") && !runs_several("postgres"));
+    }
+
+    #[test]
+    fn sql_is_made_small() {
+        assert!(laid_out("GET a\nGET b", "redis").is_err());
+        assert_eq!(
+            minify("select a , b -- c\nfrom t;\n", None).unwrap(),
+            "select a,b from t;"
+        );
+        assert_eq!(
+            minify("select 1 # one", Some("ferry-db-mysql")).unwrap(),
+            "select 1"
+        );
+        assert!(minify("GET a\nGET b", Some("ferry-db-redis")).is_err());
+        for own in ["\\d t", ".mode csv", "DELIMITER //", "copy t from stdin;"] {
+            let e = minify(&format!("select 1;\n{own}\n"), None).unwrap_err();
+            assert!(e.starts_with("Line 2:"), "{e}");
+        }
     }
 
     #[test]

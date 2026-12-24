@@ -42,6 +42,13 @@ pub struct FileEditor {
     _sub: Subscription,
 }
 
+/// The folder a file is in on this computer's disk; None on another device or in an archive.
+fn folder_of(dev: &Device, path: &str) -> Option<std::path::PathBuf> {
+    let on_disk = dev.place() == "pc" && !ferry_core::inside::is_inside(path);
+    let file = on_disk.then(|| ferry_core::platform::native(path))?;
+    file.parent().map(|p| p.to_path_buf())
+}
+
 impl EventEmitter<FileEvent> for FileEditor {}
 
 impl Focusable for FileEditor {
@@ -82,7 +89,12 @@ impl FileEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = basename(&path).to_string();
-        let text = cx.new(|cx| Editor::new(name, text, cx));
+        let folder = folder_of(&dev, &path);
+        let text = cx.new(|cx| {
+            let mut e = Editor::new(name, text, cx);
+            e.folder = folder;
+            e
+        });
         let sub = cx.subscribe(&text, |this, _, ev: &EditorEvent, cx| match ev {
             EditorEvent::Save => this.write(true, cx),
             EditorEvent::Closed => cx.emit(FileEvent::Closed),
@@ -106,7 +118,11 @@ impl FileEditor {
     pub fn set_path(&mut self, path: String, cx: &mut Context<Self>) {
         let name = basename(&path).to_string();
         self.path = path;
-        self.text.update(cx, |e, cx| e.rename(name, cx));
+        let folder = folder_of(&self.dev, &self.path);
+        self.text.update(cx, |e, cx| {
+            e.folder = folder;
+            e.rename(name, cx);
+        });
         cx.notify();
     }
 

@@ -307,6 +307,8 @@ impl DbView {
                 match got {
                     Ok((text, version)) => {
                         let ed = cx.new(|cx| FileEditor::new(mac, path.clone(), text, version, cx));
+                        let (text, driver) = (ed.read(cx).text.clone(), this.driver.clone());
+                        text.update(cx, |e, _| e.driver = Some(driver));
                         let sub = cx.subscribe(&ed, |this, _, ev: &FileEvent, cx| match ev {
                             FileEvent::Closed => this.close_script(cx),
                             FileEvent::Saved => this.relist_scripts(cx),
@@ -397,19 +399,13 @@ impl DbView {
     }
 
     /// Format: lays out the selected SQL, or all of the script, a clause a line, in the
-    /// connection's dialect. One undo step.
+    /// connection's dialect (the editor's `driver`). One undo step.
     pub(super) fn format_script(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &self.script else {
             return;
         };
-        let driver = self.driver.clone();
         let text = s.ed.read(cx).text.clone();
-        let changed = text.update(cx, |ed, cx| {
-            ed.rewrite_run_text(|sql| script::format(sql, &driver), cx)
-        });
-        if !changed {
-            self.note = Some(("The SQL is laid out already.".into(), false));
-        }
+        text.update(cx, |ed, cx| ed.format(cx));
         self.focus_script = true;
         cx.notify();
     }

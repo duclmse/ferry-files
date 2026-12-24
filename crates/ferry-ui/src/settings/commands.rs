@@ -277,6 +277,7 @@ pub(super) fn page_name(t: Tab) -> (&'static str, &'static str) {
         Tab::Files => ("Files", "Settings: Files"),
         Tab::Media => ("Media", "Settings: Media"),
         Tab::Keys => ("Keyboard", "Settings: Keyboard"),
+        Tab::Formatters => ("Formatters", "Settings: Formatters"),
         Tab::Scripts => ("Scripts", "Settings: Scripts"),
         Tab::Databases => ("Databases", "Settings: Databases"),
         Tab::Backups => ("Backups", "Settings: Backups"),
@@ -284,13 +285,14 @@ pub(super) fn page_name(t: Tab) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) const PAGES: [Tab; 10] = [
+pub(super) const PAGES: [Tab; 11] = [
     Tab::General,
     Tab::Search,
     Tab::Connections,
     Tab::Files,
     Tab::Media,
     Tab::Keys,
+    Tab::Formatters,
     Tab::Scripts,
     Tab::Databases,
     Tab::Backups,
@@ -571,6 +573,7 @@ impl SettingsView {
             Tab::Media => self.load_video(cx),
             Tab::Databases => self.load_drivers(cx),
             Tab::Connections => self.load_conns(window, cx),
+            Tab::Formatters => self.load_formatters(cx),
             Tab::Scripts => self.load_scripts(cx),
             Tab::Backups => self.load_backups(cx),
             _ => {}

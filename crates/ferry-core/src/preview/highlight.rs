@@ -26,6 +26,7 @@ mod http;
 mod log;
 mod tree;
 pub use log::{colour_log, is_log};
+pub(crate) use tree::parse;
 pub use tree::{Grammar, Parsed, TreeColoured, colour_tree, grammar};
 
 /// Lines longer than this stay plain.

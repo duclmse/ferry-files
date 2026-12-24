@@ -16,6 +16,7 @@ mod commands;
 mod connections;
 mod databases;
 mod fonts;
+mod formatters;
 mod keyboard;
 mod records;
 mod rules;
@@ -108,6 +109,9 @@ pub struct Prefs {
     /// `import_pattern`; ones imported before are left out).
     #[serde(default)]
     pub auto_import: bool,
+    /// Commands Format runs for the user's languages (Settings > Formatters).
+    #[serde(default)]
+    pub formatters: Vec<ferry_core::code::Formatter>,
     /// Folders (and .lua files) scripts are taken from besides the scripts folder, as app paths.
     #[serde(default)]
     pub script_places: Vec<String>,
@@ -299,6 +303,7 @@ impl Default for Prefs {
             phone_thumbs: true,
             import_pattern: by_month(),
             auto_import: false,
+            formatters: vec![],
             script_places: vec![],
             keys: Default::default(),
             more_keys: Default::default(),
@@ -372,6 +377,7 @@ pub enum Tab {
     Files,
     Media,
     Keys,
+    Formatters,
     Scripts,
     Databases,
     Backups,
@@ -453,6 +459,7 @@ pub struct SettingsView {
     state: Option<std::sync::Arc<ferry_core::state::AppState>>,
     history: records::History,
     fonts: fonts::Fonts,
+    formatters: formatters::Rows,
     /// The AI model for Find similar pictures (Settings > Media).
     model: ai::Model,
 }
@@ -486,6 +493,7 @@ impl SettingsView {
             state: None,
             history: std::rc::Rc::new(|_| vec![]),
             fonts: Default::default(),
+            formatters: Default::default(),
             model: Default::default(),
         };
         this.load_folders(cx);
@@ -921,6 +929,7 @@ impl Render for SettingsView {
                 body
             }
             Tab::Connections => self.conns_tab(cx),
+            Tab::Formatters => self.formatters_tab(cx),
             Tab::Scripts => self.scripts_tab(cx),
             Tab::Databases => self.drivers_tab(cx),
             Tab::Backups => self.backups_tab(cx),
@@ -997,6 +1006,7 @@ impl Render for SettingsView {
                             .child(tab(Tab::Files, "Files", cx))
                             .child(tab(Tab::Media, "Media", cx))
                             .child(tab(Tab::Keys, "Keyboard", cx))
+                            .child(tab(Tab::Formatters, "Formatters", cx))
                             .child(tab(Tab::Scripts, "Scripts", cx))
                             .child(tab(Tab::Databases, "Databases", cx))
                             .child(tab(Tab::Backups, "Backups", cx))

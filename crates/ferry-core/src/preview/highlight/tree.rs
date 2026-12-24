@@ -269,6 +269,11 @@ impl Parsed {
         });
     }
 
+    /// The text's parts, as the grammar has them.
+    pub fn root(&self) -> tree_sitter::Node<'_> {
+        self.tree.root_node()
+    }
+
     fn same_grammar(&self, g: &Grammar) -> bool {
         std::ptr::eq(self.g, g)
     }

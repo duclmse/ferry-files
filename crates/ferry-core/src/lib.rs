@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod books;
+pub mod code;
 pub use ferry_logic::cron;
 pub mod db;
 pub mod device;

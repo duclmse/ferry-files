@@ -79,7 +79,11 @@ large files 1.16 s (`cp -R`: 1.75 s).
 ## More
 
 - **Editor**: text files on any device in tabs, with a folder tree, find and
-  replace, and a timeline of earlier saves.
+  replace, and a timeline of earlier saves. Format (⌥⌘L) lays out JSON, XML, CSS
+  and SQL, and other languages with their own formatter when it's installed
+  (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of yours
+  (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML, CSS, JavaScript and SQL
+  small.
 - **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
   PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,
   when allowed, change data ([docs/databases.md](docs/databases.md)).

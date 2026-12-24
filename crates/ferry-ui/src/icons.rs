@@ -130,6 +130,8 @@ icons! {
     RowPlus => "row-plus", r#"<rect x="1.5" y="3.5" width="9" height="4" rx="1"/><path d="M1.5 11.5h6M12.5 9v5M10 11.5h5"/>"#;
     Unplug => "unplug", r#"<path d="M5.5 1.5v3.5M10.5 1.5v3.5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3M1.5 1.5l13 13"/>"#;
     Format => "format", r#"<path d="M2 3h12M5 6.5h9M5 10h9M2 13.5h8"/>"#;
+    // Arrows closing in on a line, from above and below.
+    Minify => "minify", r#"<path d="M2.5 8h11M8 1.5v4M6 3.75 8 5.5l2-1.75M8 14.5v-4M6 12.25l2-1.75 2 1.75"/>"#;
     Sort => "sort", r#"<path d="M2.5 4h7M2.5 8h5M2.5 12h3M12 3v10M9.5 10.5 12 13l2.5-2.5"/>"#;
     Keyboard => "keyboard", r#"<rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 6.75h.5M6.5 6.75h.5M9 6.75h.5M11.5 6.75h.5M5 9.75h6"/>"#;
     Group => "group", r#"<path d="M2.5 3h11M5 5.5h8.5M5 8h8.5M2.5 10.5h11M5 13h8.5"/>"#;

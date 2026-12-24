@@ -26,6 +26,7 @@ mod edits;
 mod find;
 mod history;
 mod input;
+mod layout;
 mod mouse;
 mod moves;
 mod text;
@@ -87,7 +88,9 @@ actions!(
         SelectDocEnd,
         DeleteWordLeft,
         DeleteWordRight,
-        DeleteLineLeft
+        DeleteLineLeft,
+        Format,
+        Minify
     ]
 );
 
@@ -192,6 +195,8 @@ pub fn bind_keys(cx: &mut App) {
     for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
         cx.bind_keys([
             crate::keys::key("secondary-s", Save, c, cx),
+            crate::keys::key("alt-secondary-l", Format, c, cx),
+            crate::keys::key("alt-secondary-m", Minify, c, cx),
             crate::keys::key("secondary-f", Find, c, cx),
             crate::keys::key("alt-secondary-c", FindCase, c, cx),
             crate::keys::key("alt-secondary-w", FindWord, c, cx),
@@ -330,6 +335,12 @@ pub struct Editor {
     read_only: bool,
     /// Coloured as this language (its extension in `highlight::LANGUAGES`), not as its name says.
     lang: Option<&'static str>,
+    /// The database an SQL text is for, by its driver's name: Format and Minify go by it.
+    pub driver: Option<String>,
+    /// The computer's folder the text's file is in: Format follows the formatter settings there.
+    pub folder: Option<std::path::PathBuf>,
+    /// Format or Minify is at work.
+    laying_out: bool,
     /// The status bar's list of languages, open where it was clicked.
     lang_menu: Option<gpui::Point<gpui::Pixels>>,
 }
@@ -417,6 +428,9 @@ impl Editor {
             bare: false,
             read_only: false,
             lang,
+            driver: None,
+            folder: None,
+            laying_out: false,
             lang_menu: None,
         };
         this.recolour(cx);
@@ -504,37 +518,10 @@ impl Editor {
         }
     }
 
-    /// What Format lays out in an SQL script, and Run runs of one with a single statement: the
-    /// selection, else all of the text.
+    /// What Run runs of an SQL script with a single statement: the selection, else all of the
+    /// text.
     pub fn run_text(&self) -> String {
         self.selected_text().unwrap_or_else(|| self.text())
-    }
-
-    /// Replaces what Run would run (the selection, else all of the text) with `f` of it, as one
-    /// undo step, and selects what it put in. False when `f` changed nothing.
-    pub fn rewrite_run_text(
-        &mut self,
-        f: impl FnOnce(&str) -> String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let old = self.run_text();
-        let new = edits::lf(&f(&old)).into_owned();
-        if new == old {
-            return false;
-        }
-        if self.selection().is_none() {
-            self.anchor = Some((0, 0));
-            let last = self.lines.len() - 1;
-            self.cursor = (last, self.lines[last].len());
-        }
-        let start = self.selection().map_or(self.cursor, |s| s.0);
-        self.put(&new, history::Kind::Other, cx);
-        self.anchor = Some(start);
-        // The lines are new: from the left edge again, the caret in view.
-        self.hcol.set(0);
-        self.reveal();
-        cx.notify();
-        true
     }
 
     fn selection(&self) -> Option<(Pos, Pos)> {
@@ -550,9 +537,13 @@ impl Editor {
     }
 
     fn selected_text(&self) -> Option<String> {
-        let ((l0, b0), (l1, b1)) = self.selection()?;
+        self.selection().map(|(a, b)| self.between(a, b))
+    }
+
+    /// The text from one place to a later one.
+    fn between(&self, (l0, b0): Pos, (l1, b1): Pos) -> String {
         if l0 == l1 {
-            return Some(self.lines[l0][b0..b1].to_string());
+            return self.lines[l0][b0..b1].to_string();
         }
         let mut s = self.lines[l0][b0..].to_string();
         for l in &self.lines[l0 + 1..l1] {
@@ -561,7 +552,7 @@ impl Editor {
         }
         s.push('\n');
         s.push_str(&self.lines[l1][..b1]);
-        Some(s)
+        s
     }
 
     /// (lines, characters) selected, counted from the lines (the text isn't copied), and kept
@@ -1002,6 +993,8 @@ impl Render for Editor {
             .when(!self.read_only, |d| {
                 d.on_action(cx.listener(|_, _: &Save, _, cx| cx.emit(EditorEvent::Save)))
                     .on_action(cx.listener(Self::open_replace))
+                    .on_action(cx.listener(|this, _: &Format, _, cx| this.format(cx)))
+                    .on_action(cx.listener(|this, _: &Minify, _, cx| this.minify(cx)))
                     .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace_all(cx)))
             })
             .on_action(cx.listener(Self::open_find))

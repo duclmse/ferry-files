@@ -232,6 +232,92 @@ pub fn places(sql: &str, mysql: bool) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// `sql` without its comments and with one space where it had white space, or none beside a comma,
+/// a semicolon or inside brackets. Hints (`/*+ … */`, `/*! … */`) stay. `mysql`: whether it's read
+/// by MySQL's rules; None: it isn't known, so SQL the two read differently is refused, as leaving
+/// out a comment could then leave out code.
+pub fn squeezed(sql: &str, mysql: Option<bool>) -> std::result::Result<String, String> {
+    let toks = tokens_in(sql, mysql.unwrap_or(false));
+    let line = |at: usize| sql[..at].matches('\n').count() + 1;
+    if mysql.is_none() {
+        let other = tokens_in(sql, true);
+        let differs = (0..toks.len().max(other.len()))
+            .find(|&i| toks.get(i).map(|t| &t.at) != other.get(i).map(|t| &t.at));
+        if let Some(i) = differs {
+            let at = [&toks, &other]
+                .iter()
+                .filter_map(|t| Some(t.get(i)?.at.start))
+                .min()
+                .unwrap_or(0);
+            return Err(format!(
+                "Line {}: databases read this differently (a # comment, or a \\ in quotes). \
+                 Minify it in a query tab of its database.",
+                line(at)
+            ));
+        }
+    }
+    let mut out = String::with_capacity(sql.len());
+    let mut end = 0;
+    for (i, t) in toks.iter().enumerate() {
+        let gap = &sql[end..t.at.start];
+        let text = &sql[t.at.clone()];
+        let tight = |k: &Kind| matches!(k, Kind::Comma | Kind::Semi);
+        let before = i.checked_sub(1).map(|i| &toks[i].kind);
+        if keeps(gap)? {
+            out.push_str(gap);
+        } else if gap.is_empty()
+            || before.is_none_or(|k| tight(k) || *k == Kind::Open)
+            || tight(&t.kind)
+            || t.kind == Kind::Close
+        {
+        } else if gap.contains('\n') && out.ends_with('\'') && text.starts_with('\'') {
+            // Postgres joins two strings only when a line break is between them.
+            out.push('\n');
+        } else {
+            out.push(' ');
+        }
+        out.push_str(text);
+        end = t.at.end;
+    }
+    let rest = &sql[end..];
+    if keeps(rest)? {
+        out.push_str(rest);
+    }
+    Ok(out)
+}
+
+/// Whether the white space and comments `gap` stay as they are: they hold a hint, or a `--` with
+/// no space after it, which MySQL reads as two minus signs.
+fn keeps(gap: &str) -> std::result::Result<bool, String> {
+    let mut rest = gap;
+    while let Some(i) = rest.find(['-', '/', '#']) {
+        rest = &rest[i..];
+        if let Some(c) = rest.strip_prefix("/*") {
+            if c.starts_with(['!', '+']) {
+                return Ok(true);
+            }
+            let n = c
+                .find("*/")
+                .ok_or("A comment has no closing */.".to_string())?;
+            if c[..n].contains("/*") {
+                return Err("There's a comment inside a comment, which databases read \
+                            differently. Take one out, and minify again."
+                    .into());
+            }
+            rest = &c[n + 2..];
+        } else {
+            if let Some(c) = rest.strip_prefix("--")
+                && !c.is_empty()
+                && !c.starts_with(char::is_whitespace)
+            {
+                return Ok(true);
+            }
+            rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+        }
+    }
+    Ok(false)
+}
+
 /// A name at `t`, with its schema (`main.notes`), and what follows it.
 fn name(t: &[Tok]) -> (String, &[Tok]) {
     let mut parts = Vec::new();
@@ -480,6 +566,34 @@ mod tests {
         let w = warnings(sql);
         assert_eq!(w.len(), 1, "{sql}: {w:?}");
         w[0].clone()
+    }
+
+    #[test]
+    fn sql_is_squeezed_without_changing_what_it_says() {
+        let is = |sql: &str, want: &str| assert_eq!(squeezed(sql, None).unwrap(), want, "{sql}");
+        is(
+            "-- all\nSELECT a ,  b -- why\nFROM t /* x */ WHERE ( a = 'x  -- y' ) ;\n\nselect 1 ;\n",
+            "SELECT a,b FROM t WHERE (a = 'x  -- y');select 1;",
+        );
+        is("select count (x), 1 - -1", "select count (x),1 - -1");
+        is("select 'a'\n  'b'", "select 'a'\n'b'");
+        is("select /*+ full(t) */  a", "select /*+ full(t) */  a");
+        is("select 5--3\n+1", "select 5--3\n+1");
+        is(
+            "select $$ -- a\n $$  , 'C:\\dir'",
+            "select $$ -- a\n $$,'C:\\dir'",
+        );
+        is("select a/**/from t", "select a from t");
+        is("", "");
+        assert_eq!(
+            squeezed("select 'it\\'s' # it's\n, 2", Some(true)).unwrap(),
+            "select 'it\\'s',2"
+        );
+        let e = squeezed("select 1,\n'it\\'s', 2 -- '", None).unwrap_err();
+        assert!(e.starts_with("Line 2:"), "{e}");
+        assert!(squeezed("select 1 # one", None).is_err());
+        assert!(squeezed("select /* a /* b */ c */ 1", None).is_err());
+        assert!(squeezed("select 1 /* a", None).is_err());
     }
 
     #[test]

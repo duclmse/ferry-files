@@ -398,6 +398,20 @@ pub const COMMANDS: &[Command] = &[
         "Editor || EditorFind",
         "secondary-s",
     ),
+    c(
+        "format",
+        "Format: lay out the code selected, or all of it (the editor)",
+        "editor::Format",
+        "Editor || EditorFind",
+        "alt-secondary-l",
+    ),
+    c(
+        "minify",
+        "Minify the code selected, or all of it (the editor)",
+        "editor::Minify",
+        "Editor || EditorFind",
+        "alt-secondary-m",
+    ),
     ce(
         "run_sql",
         "Run the SQL selected, or the statement at the cursor",
