@@ -97,6 +97,10 @@ fn which(name: &str) -> Option<Which> {
         }
         _ => {}
     }
+    // JavaScript with Flow's types; a `.flow` alone is a flow of requests.
+    if file.ends_with(".js.flow") {
+        return Some(Which::Js);
+    }
     let ext = file.rsplit_once('.')?.1;
     Some(match ext {
         "java" => Which::Java,

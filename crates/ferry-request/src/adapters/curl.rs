@@ -338,6 +338,16 @@ impl CurlArgs {
     }
 }
 
+/// Whether curl's option `--name` is followed by a value, for what colours or completes a command.
+pub fn long_takes_value(name: &str) -> bool {
+    CurlArgs::default().long(name).is_some() || LONG_WITH_VALUE.contains(&name)
+}
+
+/// The same for the option `-letter`.
+pub fn short_takes_value(letter: char) -> bool {
+    CurlArgs::default().short(letter).is_some() || SHORT_WITH_VALUE.contains(letter)
+}
+
 /// Where an option's value goes.
 enum Slot<'a> {
     Last(&'a mut Option<String>),

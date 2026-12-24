@@ -11,13 +11,17 @@
 //!
 //! Java, Go, Rust, JavaScript, TypeScript, Python, JSON, TOML and PowerShell are coloured from tree-sitter's
 //! grammars instead (`tree`), many times faster. The other languages' are two-face's, the ones
-//! `bat` uses, except HTTP request files', whose parts are told apart here (`http`).
+//! `bat` uses, except request files', whose parts are told apart here (`http`, `bruno`,
+//! `curl`, `flow`).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
+mod bruno;
+mod curl;
+mod flow;
 mod http;
 mod log;
 mod tree;
@@ -231,6 +235,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("Bash", "sh"),
     ("Batch", "bat"),
     ("BibTeX", "bib"),
+    ("Bruno request", "bru"),
     ("C", "c"),
     ("C#", "cs"),
     ("C++", "cpp"),
@@ -240,6 +245,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("Crystal", "cr"),
     ("CSS", "css"),
     ("CSV", "csv"),
+    ("curl commands", "curl"),
     ("D", "d"),
     ("Dart", "dart"),
     ("Diff", "diff"),
@@ -285,6 +291,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("Protobuf", "proto"),
     ("Python", "py"),
     ("R", "r"),
+    ("Request flow", "flow"),
     ("reStructuredText", "rst"),
     ("Ruby", "rb"),
     ("Rust", "rs"),
@@ -321,8 +328,8 @@ pub fn language_of(name: &str, first_line: &str) -> &'static str {
     if let Some(ext) = tree::language(name) {
         return ext;
     }
-    if http::is_http(name) {
-        return "http";
+    if let Some((ext, _)) = request_file(name) {
+        return ext;
     }
     let ss = syntaxes();
     let Some(found) = syntax_for(&ss, name, first_line) else {
@@ -452,6 +459,21 @@ pub struct LineState(Reads);
 enum Reads {
     Code(Code),
     Http(Box<http::State>),
+    Bruno(Box<bruno::State>),
+    Curl(Box<curl::State>),
+    Flow(Box<flow::State>),
+}
+
+/// For a request file: its extension in `LANGUAGES`, and the state before its first line.
+fn request_file(name: &str) -> Option<(&'static str, Reads)> {
+    let ext = name.rsplit('/').next()?.rsplit_once('.')?.1;
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "http" | "rest" => ("http", Reads::Http(Box::default())),
+        "bru" => ("bru", Reads::Bruno(Box::default())),
+        "curl" => ("curl", Reads::Curl(Box::default())),
+        "flow" => ("flow", Reads::Flow(Box::default())),
+        _ => return None,
+    })
 }
 
 /// Where one of syntect's grammars is in a text.
@@ -475,12 +497,13 @@ impl LineState {
         runs: &mut Vec<(u8, u32)>,
     ) -> bool {
         match &mut self.0 {
-            Reads::Code(c) => c.line(line, ss, kinds, runs),
-            Reads::Http(h) => {
-                h.line(line, ss, kinds, runs);
-                true
-            }
+            Reads::Code(c) => return c.line(line, ss, kinds, runs),
+            Reads::Http(r) => r.line(line, ss, kinds, runs),
+            Reads::Bruno(r) => r.line(line, ss, kinds, runs),
+            Reads::Curl(r) => r.line(line, ss, kinds, runs),
+            Reads::Flow(r) => r.line(line, ss, kinds, runs),
         }
+        true
     }
 }
 
@@ -545,8 +568,8 @@ fn cut(runs: &mut Vec<(u8, u32)>, mut len: u32) {
 
 /// The state before the first line of the file `name`; None for plain text.
 pub fn first_state(name: &str, first_line: &str) -> Option<LineState> {
-    if http::is_http(name) {
-        return Some(LineState(Reads::Http(Box::default())));
+    if let Some((_, state)) = request_file(name) {
+        return Some(LineState(state));
     }
     let ss = syntaxes();
     let syntax = syntax_for(&ss, name, first_line)?;
@@ -708,10 +731,53 @@ mod tests {
         }
         assert_eq!(language_of("notes.txt", ""), "txt");
         assert_eq!(language_of("run", "#!/bin/sh"), "sh");
+        // Flow's JavaScript, not a flow of requests.
+        assert_eq!(language_of("index.js.flow", ""), "js");
         assert_eq!(named_as("a.rs", None), "a.rs");
     }
 
     use super::*;
+
+    /// Each line's (kind, text) runs.
+    pub(super) fn lines_of(name: &str, text: &str) -> Vec<Vec<(Kind, String)>> {
+        const KINDS: [Kind; 12] = [
+            Kind::Plain,
+            Kind::Comment,
+            Kind::Str,
+            Kind::Number,
+            Kind::Keyword,
+            Kind::Type,
+            Kind::Function,
+            Kind::Tag,
+            Kind::Attr,
+            Kind::Heading,
+            Kind::Link,
+            Kind::Url,
+        ];
+        let lines: Vec<String> = text.lines().map(String::from).collect();
+        let first = first_state(name, "").expect("coloured");
+        let got = colour_lines(first, &lines, &[], usize::MAX);
+        let mut out = vec![];
+        for (l, runs) in lines.iter().zip(got.runs) {
+            let mut at = 0;
+            let mut line = vec![];
+            for (k, n) in runs {
+                let k = *KINDS.iter().find(|x| **x as u8 == k).expect("a kind used");
+                line.push((k, l[at..at + n as usize].to_string()));
+                at += n as usize;
+            }
+            assert_eq!(at, l.len(), "{l:?} is covered");
+            out.push(line);
+        }
+        out
+    }
+
+    pub(super) fn has(line: &[(Kind, String)], kind: Kind, text: &str) {
+        assert!(
+            line.iter().any(|(k, t)| *k == kind && t.trim() == text),
+            "{text:?} isn't {kind:?} in {line:?}"
+        );
+    }
 
     /// The text of each run of a kind.
     fn of_kind(text: &str, c: &Colours, kind: Kind) -> Vec<String> {

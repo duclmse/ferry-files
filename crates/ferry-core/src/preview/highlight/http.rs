@@ -1,25 +1,18 @@
 //! Colours for HTTP request files (`.http`, `.rest`), as `ferry_request` reads them: `###` lines,
 //! variables, request lines, headers, bodies and scripts. Bodies and scripts are coloured by the
-//! grammar of what they hold (JSON, XML, GraphQL, Lua...). Which part a line is in follows from
+//! grammar of what they hold (JSON, XML, GraphQL, Lua...), and so are a multipart body's parts. Which part a line is in follows from
 //! the lines above it, so the state between lines says that.
 
 use syntect::parsing::SyntaxSet;
 
 use super::{Code, Kind, Kinds, cut, push};
 
-type Runs = Vec<(u8, u32)>;
+pub(super) type Runs = Vec<(u8, u32)>;
 
 /// `{{name}}`, wherever a variable is filled in.
-const VAR: Kind = Kind::Function;
+pub(super) const VAR: Kind = Kind::Function;
 /// What marks a part of the file: a script's `<` and braces, `[form]`, a multipart boundary.
-const MARK: Kind = Kind::Keyword;
-
-/// Whether a file of this name holds HTTP requests.
-pub(super) fn is_http(name: &str) -> bool {
-    let file = name.rsplit('/').next().unwrap_or(name);
-    file.rsplit_once('.')
-        .is_some_and(|(_, e)| e.eq_ignore_ascii_case("http") || e.eq_ignore_ascii_case("rest"))
-}
+pub(super) const MARK: Kind = Kind::Keyword;
 
 /// Where the next line is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -35,8 +28,10 @@ enum At {
     Body,
     /// In a body of `key = value` lines.
     Form,
-    /// In a part of a multipart body, and whether in its headers.
-    Part { headers: bool },
+    /// In the headers of a multipart body's part.
+    PartHeaders,
+    /// After them, with nothing of the part seen yet.
+    PartStart,
     /// In a Lua script, with this many braces open.
     Lua { depth: usize },
     /// In a JavaScript script, up to `%}`.
@@ -51,13 +46,14 @@ pub(super) struct State {
     body: Option<&'static str>,
     /// The body's or script's grammar.
     code: Option<Code>,
+    /// In a multipart body: the line between its parts.
+    boundary: Option<String>,
 }
 
 impl State {
     /// Colours the next line, with or without its break.
     pub(super) fn line(&mut self, line: &str, ss: &SyntaxSet, kinds: &mut Kinds, runs: &mut Runs) {
-        let l = line.strip_suffix('\n').unwrap_or(line);
-        let l = l.strip_suffix('\r').unwrap_or(l);
+        let l = unbroken(line);
         match self.at {
             At::Lua { .. } | At::Js => self.script(l, ss, kinds, runs),
             // These end any part of a request.
@@ -139,17 +135,32 @@ impl State {
                 push(runs, MARK, l.len());
                 return;
             } else if t.starts_with("--") {
-                self.at = At::Part { headers: true };
+                self.boundary = Some(t.to_string());
             } else if self.body == Some("form") {
                 self.at = At::Form;
             } else if !is_file(t) {
-                let lang = self.body.or(match t.as_bytes()[0] {
-                    b'{' | b'[' => Some("json"),
-                    b'<' => Some("xml"),
-                    _ => None,
-                });
-                self.body = lang;
-                self.code = lang.and_then(|x| grammar(ss, x));
+                self.sniff(t, ss);
+            }
+        }
+        if let Some(b) = &self.boundary
+            && let Some(end) = t.strip_prefix(b.as_str())
+            && matches!(end, "" | "--")
+        {
+            push(runs, MARK, l.len());
+            // After the last one there is nothing more to send.
+            self.at = if end.is_empty() {
+                At::PartHeaders
+            } else {
+                At::Body
+            };
+            self.body = None;
+            self.code = None;
+            return;
+        }
+        if self.at == At::PartStart && !t.is_empty() {
+            self.at = At::Body;
+            if !is_file(t) {
+                self.sniff(t, ss);
             }
         }
         if self.code.is_none() && is_file(t) {
@@ -159,27 +170,29 @@ impl State {
         match self.at {
             At::Form if t.starts_with('#') => push(runs, Kind::Comment, l.len()),
             At::Form => form(l, runs),
-            At::Part { .. } if t.starts_with("--") => {
-                push(runs, MARK, l.len());
-                self.at = At::Part { headers: true };
+            At::PartHeaders if t.is_empty() => {
+                push(runs, Kind::Plain, l.len());
+                self.at = At::PartStart;
             }
-            At::Part { headers: true } => {
-                if t.is_empty() {
-                    self.at = At::Part { headers: false };
+            At::PartHeaders => match name_and_value(l, runs) {
+                Some((name, value)) if name.eq_ignore_ascii_case("content-type") => {
+                    self.body = content(value).filter(|is| *is != "form");
                 }
-                if name_and_value(l, runs).is_none() {
-                    push(runs, Kind::Plain, l.len());
-                }
-            }
-            _ => {
-                let mut own = Runs::new();
-                self.code_line(&without_vars(l), ss, kinds, &mut own);
-                if self.body == Some("json") {
-                    json_keys(l, &mut own);
-                }
-                with_vars(l, &own, runs);
-            }
+                Some(_) => {}
+                None => push(runs, Kind::Plain, l.len()),
+            },
+            _ => body_line(&mut self.code, self.body, l, ss, kinds, runs),
         }
+    }
+
+    /// Picks the grammar of a body that starts with `t`.
+    fn sniff(&mut self, t: &str, ss: &SyntaxSet) {
+        self.body = self.body.or(match t.as_bytes().first() {
+            Some(b'{' | b'[') => Some("json"),
+            Some(b'<') => Some("xml"),
+            _ => None,
+        });
+        self.code = self.body.and_then(|x| grammar(ss, x));
     }
 
     /// A script's first line: `< {`, `> {%` or a file's name.
@@ -218,32 +231,61 @@ impl State {
             _ => l.find("%}").map(|i| (i, 2)),
         };
         let Some((end, close)) = end else {
-            self.code_line(l, ss, kinds, runs);
+            code_line(&mut self.code, l, ss, kinds, runs);
             return;
         };
-        self.code_line(&l[..end], ss, kinds, runs);
+        code_line(&mut self.code, &l[..end], ss, kinds, runs);
         push(runs, MARK, close);
         push(runs, Kind::Plain, l.len() - end - close);
         *self = State::default();
     }
+}
 
-    /// Colours `l` with the grammar there is.
-    fn code_line(&mut self, l: &str, ss: &SyntaxSet, kinds: &mut Kinds, runs: &mut Runs) {
-        if let Some(c) = &mut self.code
-            && c.line(&format!("{l}\n"), ss, kinds, runs)
-        {
-            cut(runs, 1);
-        } else {
-            push(runs, Kind::Plain, l.len());
-        }
+/// A line without its break.
+pub(super) fn unbroken(line: &str) -> &str {
+    let l = line.strip_suffix('\n').unwrap_or(line);
+    l.strip_suffix('\r').unwrap_or(l)
+}
+
+/// Colours `l`, a line of a script, with its grammar if there is one.
+pub(super) fn code_line(
+    code: &mut Option<Code>,
+    l: &str,
+    ss: &SyntaxSet,
+    kinds: &mut Kinds,
+    runs: &mut Runs,
+) {
+    if let Some(c) = code
+        && c.line(&format!("{l}\n"), ss, kinds, runs)
+    {
+        cut(runs, 1);
+    } else {
+        push(runs, Kind::Plain, l.len());
     }
 }
 
-fn grammar(ss: &SyntaxSet, ext: &str) -> Option<Code> {
+/// Colours `l`, a line of a body in language `lang`, with its grammar and its variables.
+pub(super) fn body_line(
+    code: &mut Option<Code>,
+    lang: Option<&str>,
+    l: &str,
+    ss: &SyntaxSet,
+    kinds: &mut Kinds,
+    runs: &mut Runs,
+) {
+    let mut own = Runs::new();
+    code_line(code, &without_vars(l), ss, kinds, &mut own);
+    if lang == Some("json") {
+        json_keys(l, &mut own);
+    }
+    with_vars(l, &own, runs);
+}
+
+pub(super) fn grammar(ss: &SyntaxSet, ext: &str) -> Option<Code> {
     ss.find_syntax_by_extension(ext).map(Code::new)
 }
 
-fn is_comment(t: &str) -> bool {
+pub(super) fn is_comment(t: &str) -> bool {
     t.starts_with('#') || t.starts_with("//")
 }
 
@@ -323,7 +365,7 @@ fn variable(l: &str, runs: &mut Runs) -> bool {
 }
 
 /// Colours `Name: value` and gives the two; None, with nothing coloured, when it isn't that.
-fn name_and_value<'a>(l: &'a str, runs: &mut Runs) -> Option<(&'a str, &'a str)> {
+pub(super) fn name_and_value<'a>(l: &'a str, runs: &mut Runs) -> Option<(&'a str, &'a str)> {
     let (name, value) = l.split_once(':')?;
     if name.is_empty() || name.contains([' ', '\t', '"', '<', '>', '[', ']', '(', ')', ',']) {
         return None;
@@ -335,7 +377,7 @@ fn name_and_value<'a>(l: &'a str, runs: &mut Runs) -> Option<(&'a str, &'a str)>
 }
 
 /// An address and its query, or one of the query's own lines, then `HTTP/1.1` if it's there.
-fn url(s: &str, runs: &mut Runs) {
+pub(super) fn url(s: &str, runs: &mut Runs) {
     let kept = s.trim_end();
     let version = kept
         .rfind([' ', '\t'])
@@ -377,7 +419,7 @@ fn pairs(s: &str, runs: &mut Runs) {
 }
 
 /// A form's line: `key = value`, `key: value` or `a=1&b=2`.
-fn form(l: &str, runs: &mut Runs) {
+pub(super) fn form(l: &str, runs: &mut Runs) {
     if let Some((name, value)) = l.split_once(" = ") {
         text(name, Kind::Attr, runs);
         push(runs, Kind::Plain, 3);
@@ -414,7 +456,7 @@ fn vars(s: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 /// `s` in `kind`, with its variables in theirs.
-fn text(s: &str, kind: Kind, runs: &mut Runs) {
+pub(super) fn text(s: &str, kind: Kind, runs: &mut Runs) {
     with_vars(s, &[(kind as u8, s.len() as u32)], runs);
 }
 
@@ -471,6 +513,7 @@ fn json_keys(l: &str, runs: &mut Runs) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{has, lines_of};
     use super::super::{Kind, LineState, colour, colour_lines, first_state};
 
     const FILE: &str = r#"@host = https://a.test
@@ -498,45 +541,8 @@ Content-Type: application/json
 GET https://a.test/x
 "#;
 
-    /// Each line's (kind, text) runs.
     fn lines(text: &str) -> Vec<Vec<(Kind, String)>> {
-        const KINDS: [Kind; 12] = [
-            Kind::Plain,
-            Kind::Comment,
-            Kind::Str,
-            Kind::Number,
-            Kind::Keyword,
-            Kind::Type,
-            Kind::Function,
-            Kind::Tag,
-            Kind::Attr,
-            Kind::Heading,
-            Kind::Link,
-            Kind::Url,
-        ];
-        let lines: Vec<String> = text.lines().map(String::from).collect();
-        let first = first_state("a.http", "").expect("coloured");
-        let got = colour_lines(first, &lines, &[], usize::MAX);
-        let mut out = vec![];
-        for (l, runs) in lines.iter().zip(got.runs) {
-            let mut at = 0;
-            let mut line = vec![];
-            for (k, n) in runs {
-                let k = *KINDS.iter().find(|x| **x as u8 == k).expect("a kind used");
-                line.push((k, l[at..at + n as usize].to_string()));
-                at += n as usize;
-            }
-            assert_eq!(at, l.len(), "{l:?} is covered");
-            out.push(line);
-        }
-        out
-    }
-
-    fn has(line: &[(Kind, String)], kind: Kind, text: &str) {
-        assert!(
-            line.iter().any(|(k, t)| *k == kind && t.trim() == text),
-            "{text:?} isn't {kind:?} in {line:?}"
-        );
+        lines_of("a.http", text)
     }
 
     #[test]
@@ -603,6 +609,15 @@ GET https://a.test/x
         has(&l[4], Kind::Attr, "Content-Type");
         assert_eq!(l[6], [(Kind::Plain, "a: b".to_string())]);
         has(&l[7], Kind::Keyword, "--x--");
+        // A part is what its Content-Type says, or what it starts as.
+        let l = lines(
+            "POST http://a\n\n--x\nContent-Type: application/json\n\n{\"a\":\n--1}\n--x\n\n<b>c</b>\n--x\n\n< d.png\n--x--\n",
+        );
+        has(&l[5], Kind::Attr, "\"a\"");
+        has(&l[7], Kind::Keyword, "--x");
+        has(&l[9], Kind::Tag, "b");
+        has(&l[12], Kind::Str, "d.png");
+        has(&l[13], Kind::Keyword, "--x--");
         // Text says nothing of itself, and closing braces aren't variables.
         let l = lines("POST http://a\n\nhello {there}\n###\nPOST http://a\n\n{\"a\":{\"b\":{}}}\n");
         assert_eq!(l[2], [(Kind::Plain, "hello {there}".to_string())]);

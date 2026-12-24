@@ -26,11 +26,11 @@ began as hello_api's parsers:
 | `.har`, or `.json` with `log.entries`           | a HAR capture                                       | from its URL to the next one's                  |
 | `.flow`                                         | hello_api's flow: requests of other files, in order | a step (see Flows)                              |
 
-`.http` and `.rest` files are coloured in the editor and the preview: `###`
-lines, request lines, headers and `{{variables}}`, with JSON, XML, GraphQL and
-script parts in their own language's colours
-(`ferry-core/src/preview/highlight/http.rs`). Any other file can be shown so with
-the language **HTTP**.
+`.http`, `.rest`, `.bru`, `.curl` and `.flow` files are coloured in the editor and
+the preview, `{{variables}}` included; bodies and scripts in them have their own
+language's colours (`ferry-core/src/preview/highlight/`: `http.rs`, `bruno.rs`,
+`curl.rs`, `flow.rs`). Any other file can be shown as one of them from the
+language menu. The JSON and YAML collections are coloured as JSON and YAML.
 
 In a collection, a request is found by its name (or URL) in the text, in the
 order the collection lists them. A request whose name isn't found isn't sent by
