@@ -979,6 +979,11 @@ fn a_drive_listed_shows_its_space(cx: &mut gpui::TestAppContext) {
     };
     pane.update(cx, |p, _| {
         p.space = vec![disk("/"), disk("/C:"), disk("/D:/"), disk("/Users")];
+        for view in [super::View::Thumbs, super::View::Columns, super::View::Code] {
+            p.view = view;
+            assert!(p.disk_at("/C:").is_none(), "only the list has room for it");
+        }
+        p.view = super::View::List;
         // Windows' drives, as "/" lists them on the computer or a server.
         assert!(p.disk_at("/C:").is_some());
         assert!(p.disk_at("/D:").is_some());

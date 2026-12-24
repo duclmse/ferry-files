@@ -531,10 +531,11 @@ impl Pane {
     }
 
     /// The disk at `path`, when it's a drive ("/C:", as Windows' are listed in "/"): its space.
+    /// Only in the list: a column or a tile has no room for it.
     pub(super) fn disk_at(&self, path: &str) -> Option<&ferry_core::device::Space> {
         let b = path.as_bytes();
         let drive = b.len() == 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':';
-        drive
+        (drive && self.view == View::List)
             .then(|| {
                 self.space
                     .iter()
