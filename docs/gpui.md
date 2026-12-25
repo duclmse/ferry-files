@@ -131,8 +131,9 @@ cargo fmt                        # rustfmt
 cargo build --no-default-features  # without fsd: keep this building too
 ```
 
-fsd (the palette's `:` search, folders that list again when fsd sees them
-change, Settings > Search's index) is the `fsd` feature, on by default here.
+fsd (the palette's `:` search, Settings > Search's index, and one of the two
+ways a changed folder is known to need listing again: the other is
+`platform::follow_folders`, the system itself, for the folders shown) is the `fsd` feature, on by default here.
 
 Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
 with `--features fsd`). A change there must keep this crate building.
@@ -310,7 +311,7 @@ ferry-core from `render`: it runs on every frame that something changed.
 A shell's output, a script's lines, fsd's changed folders, ffmpeg's frames come
 from threads ferry-core starts. Send them through a channel and read it in a
 spawned task: `futures::channel::mpsc::unbounded` for messages (`terminal.rs`,
-`scripts.rs`, `app.rs`'s `follow_fsd`), or a bounded
+`scripts.rs`, `follow_changes` in `app/devices.rs`), or a bounded
 `std::sync::mpsc::sync_channel` read with `try_recv` on a timer when the
 producer should wait (the player's frames).
 

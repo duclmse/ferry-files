@@ -1,80 +1,94 @@
 //! Phones and disks: looking for them, connecting, Wi-Fi, ejecting, and following fsd.
 
+use super::debounce::{Changed, Debounce};
 use super::*;
 use std::time::Instant;
 
 impl Ferry {
-    /// While the app runs: the computer's folders fsd sees change are listed again in the panes
-    /// showing them (all the computer's, when fsd may have left some out).
-    #[cfg(feature = "fsd")]
-    pub(super) fn follow_fsd(&mut self, cx: &mut Context<Self>) {
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
-        ferry_core::fsd::follow(move |dirs| {
-            let _ = tx.unbounded_send(dirs);
-        });
-        cx.spawn(async move |this, cx| {
-            use super::debounce::{Changed, Debounce};
-            use futures::{FutureExt, StreamExt};
-            use std::time::Instant;
-            // A burst of messages is listed once: after a quiet moment, or a longest wait.
-            let mut gathered = Debounce::new(
-                Duration::from_millis(400),
-                Duration::from_secs(3),
-                Instant::now(),
-            );
-            loop {
-                let due = match gathered.wait(Instant::now()) {
-                    None => match rx.next().await {
-                        Some(dirs) => {
-                            gathered.push(dirs, Instant::now());
-                            None
-                        }
-                        None => break,
-                    },
-                    Some(wait) => {
-                        futures::select! {
-                            more = rx.next().fuse() => match more {
-                                Some(dirs) => {
-                                    gathered.push(dirs, Instant::now());
-                                    None
-                                }
-                                None => break,
+    /// While the app runs: the computer's folders seen to change are listed again in the panes
+    /// showing them, the first change at once. They're told by fsd (all the computer's, when it
+    /// may have left some out), and for the folders shown by the system itself
+    /// (`platform::follow_folders`), without fsd and on disks it doesn't follow.
+    pub(super) fn follow_changes(&mut self, cx: &mut Context<Self>) {
+        let (tx, rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
+        let to = tx.clone();
+        self.followed = ferry_core::platform::follow_folders(move |dirs| {
+            let _ = to.unbounded_send(dirs);
+        })
+        .map(|f| (f, vec![]));
+        #[cfg(feature = "fsd")]
+        {
+            // The rules get fsd's alone, once they've settled: a file gone from one folder and
+            // new in another is a move to them only when both are told together.
+            let (rules, settled) = futures::channel::mpsc::unbounded::<Vec<String>>();
+            ferry_core::fsd::follow_at_once(move |dirs| {
+                let _ = rules.unbounded_send(dirs.clone());
+                let _ = tx.unbounded_send(dirs);
+            });
+            cx.spawn(async move |this, cx| {
+                gathered(settled, debounced(), cx, |changed, cx| {
+                    this.update(cx, |_, cx| {
+                        crate::rules::folders(
+                            match changed {
+                                Changed::All => None,
+                                Changed::Some(dirs) => Some(dirs.into_iter().collect()),
                             },
-                            _ = cx.background_executor().timer(wait).fuse() => {
-                                gathered.take(Instant::now())
-                            }
-                        }
-                    }
-                };
-                let Some(changed) = due else { continue };
-                let alive = this.update(cx, |this, cx| {
-                    crate::rules::folders(
-                        match &changed {
-                            Changed::All => None,
-                            Changed::Some(dirs) => Some(dirs.iter().cloned().collect()),
-                        },
-                        cx,
-                    );
-                    let shown = this.panes.clone();
-                    for p in this.every() {
-                        let shown = shown.contains(&p);
-                        p.update(cx, |p, cx| {
-                            let hit = match &changed {
-                                Changed::All => true,
-                                Changed::Some(dirs) => dirs.contains(&p.path),
-                            };
-                            if p.src == "pc" && hit {
-                                p.reload(shown, cx);
-                            }
-                        });
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
+                            cx,
+                        );
+                    })
+                    .is_ok()
+                })
+                .await
+            })
+            .detach();
+        }
+        #[cfg(not(feature = "fsd"))]
+        drop(tx);
+        cx.spawn(async move |this, cx| {
+            gathered(rx, debounced().at_once(), cx, |changed, cx| {
+                this.update(cx, |this, cx| this.list_changed(&changed, cx))
+                    .is_ok()
+            })
+            .await
         })
         .detach();
+        // Its own redraws follow every change of tabs; the panes' are observed in `watch`.
+        cx.observe_self(|this, cx| this.follow_shown(cx)).detach();
+        self.follow_shown(cx);
+    }
+
+    fn list_changed(&mut self, changed: &Changed, cx: &mut Context<Self>) {
+        for p in self.every() {
+            let shown = self.panes.contains(&p);
+            p.update(cx, |p, cx| {
+                let hit = match changed {
+                    Changed::All => p.src == "pc",
+                    Changed::Some(dirs) => dirs.iter().any(|d| p.lists("pc", d)),
+                };
+                if hit {
+                    p.reload(shown, cx);
+                }
+            });
+        }
+    }
+
+    /// Has the system tell of changes in the folders the panes list now, the shown ones' first.
+    pub(super) fn follow_shown(&mut self, cx: &gpui::App) {
+        let Some((followed, dirs)) = &mut self.followed else {
+            return;
+        };
+        let mut now: Vec<String> = vec![];
+        for p in self.panes.iter().chain(self.tabs.iter().flatten()) {
+            for d in p.read(cx).on_computer() {
+                if now.len() < FOLLOWED_MAX && !now.contains(d) {
+                    now.push(d.clone());
+                }
+            }
+        }
+        if now != *dirs {
+            followed.set(now.clone());
+            *dirs = now;
+        }
     }
 
     /// Looks for devices now, then again when something changes: a device plugged into USB or
@@ -754,6 +768,50 @@ pub(super) fn device_key(serial: Option<&str>, usb: Option<&str>) -> Option<Stri
         .or_else(|| usb.strip_prefix("adb:"))
         .or_else(|| usb.strip_prefix("iphone:"))
         .map(str::to_string)
+}
+
+/// The most folders followed by the system at once: each holds a descriptor on a Mac, where a
+/// program may have only 256.
+const FOLLOWED_MAX: usize = 64;
+
+/// A burst of changes is taken once: after a quiet moment, or a longest wait.
+fn debounced() -> Debounce {
+    Debounce::new(
+        Duration::from_millis(400),
+        Duration::from_secs(3),
+        Instant::now(),
+    )
+}
+
+/// Until `rx` closes or `each` is false: `each` with the folders `rx` says changed, as `by`
+/// gathers them.
+async fn gathered(
+    mut rx: futures::channel::mpsc::UnboundedReceiver<Vec<String>>,
+    mut by: Debounce,
+    cx: &mut gpui::AsyncApp,
+    mut each: impl FnMut(Changed, &mut gpui::AsyncApp) -> bool,
+) {
+    use futures::{FutureExt, StreamExt};
+    loop {
+        let more = match by.wait(Instant::now()) {
+            None => rx.next().await.map(Some),
+            Some(wait) if wait.is_zero() => Some(None),
+            Some(wait) => futures::select! {
+                more = rx.next().fuse() => more.map(Some),
+                _ = cx.background_executor().timer(wait).fuse() => Some(None),
+            },
+        };
+        match more {
+            None => break,
+            Some(Some(dirs)) => by.push(dirs, Instant::now()),
+            Some(None) => {}
+        }
+        if let Some(changed) = by.take(Instant::now())
+            && !each(changed, cx)
+        {
+            break;
+        }
+    }
 }
 
 /// How many times in all a watcher that stopped is started again.

@@ -872,7 +872,7 @@ Whenever a backend loses changes, a timestamp scan finds them.
 | `live_folders` | `[]`    | Folders followed as they change on a disk without a change log; the rest of its watch paths is checked every `scan_secs`. Empty: all of them are followed live                                                              |
 | `scan_secs`    | `900`   | How often, in seconds, the watch paths not followed live are checked for changes (at least 60)                                                                                                                           |
 | `elevate`      | `false` | Started by hand rather than as a service, ask for the rights a change log needs: a UAC prompt on Windows (fsd starts again as administrator), on Linux pkexec giving the fsd program fanotify's two capabilities (`setcap`); a new build asks again |
-| `debounce_ms`  | `500`   | How long a path's changes gather before they're applied                                                                                                                                                                  |
+| `debounce_ms`  | `200`   | How long a path's changes gather before they're applied                                                                                                                                                                  |
 
 **Large drives.** On Windows, `indexer.use_mft = "auto"` crawls a whole-drive
 root from the NTFS file table, given administrator rights: 33 s against 650 s

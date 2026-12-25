@@ -13,6 +13,8 @@ mod attributes;
 pub use attributes::*;
 mod listing;
 pub use listing::*;
+mod follow;
+pub use follow::*;
 mod shares;
 pub use shares::*;
 mod mounts;

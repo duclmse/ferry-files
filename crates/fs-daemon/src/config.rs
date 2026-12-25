@@ -171,7 +171,7 @@ pub struct WatcherConfig {
 }
 
 fn default_debounce_ms() -> u64 {
-    500
+    200
 }
 
 fn default_watch_buffer_kib() -> u32 {

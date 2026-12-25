@@ -43,9 +43,20 @@ pub fn ipc_path() -> std::path::PathBuf {
 
 /// While the app runs: tells `changed` which of the computer's folders changed, as fsd sees them
 /// (app paths; empty when fsd may have left some out, so every folder shown should be listed
-/// again). Changes close together are told together, at most every `GATHER`. When fsd isn't
+/// again). Changes close together are told together, `GATHER` after the first. When fsd isn't
 /// running, or stops, it's asked again every `RETRY`. `changed` runs on a thread of its own.
 pub fn follow(changed: impl Fn(Vec<String>) + Send + 'static) {
+    follow_as(false, changed);
+}
+
+/// `follow`, but a change after a quiet `GATHER` is told at once, and only those that come soon
+/// after it are told together: for what's shown. The two halves of a move can then be told apart,
+/// so what pairs them (the script rules) gathers them itself or uses `follow`.
+pub fn follow_at_once(changed: impl Fn(Vec<String>) + Send + 'static) {
+    follow_as(true, changed);
+}
+
+fn follow_as(at_once: bool, changed: impl Fn(Vec<String>) + Send + 'static) {
     std::thread::spawn(move || {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -56,7 +67,7 @@ pub fn follow(changed: impl Fn(Vec<String>) + Send + 'static) {
         rt.block_on(async {
             loop {
                 if let Ok(fsd) = IpcClient::connect(&ipc_path()).await {
-                    follow_notices(fsd, &changed).await;
+                    follow_notices(fsd, at_once, &changed).await;
                 }
                 tokio::time::sleep(RETRY).await;
             }
@@ -69,7 +80,7 @@ const RETRY: Duration = Duration::from_secs(15);
 
 /// Until fsd stops answering, or turns the subscription down: `changed` with each gathering of
 /// changed folders.
-async fn follow_notices(mut fsd: IpcClient, changed: impl Fn(Vec<String>)) {
+async fn follow_notices(mut fsd: IpcClient, at_once: bool, changed: impl Fn(Vec<String>)) {
     let subscribe = Request::Subscribe {
         kinds: vec![NoticeKind::Applied],
     };
@@ -78,7 +89,7 @@ async fn follow_notices(mut fsd: IpcClient, changed: impl Fn(Vec<String>)) {
     }
     // Reading a notice isn't safe to break off halfway, so one task only reads, and the
     // gathering waits on the channel.
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let reader = tokio::spawn(async move {
         while let Ok(n) = fsd.next_notice().await {
             if tx.send(n).is_err() {
@@ -86,9 +97,27 @@ async fn follow_notices(mut fsd: IpcClient, changed: impl Fn(Vec<String>)) {
             }
         }
     });
+    gather_notices(rx, at_once, changed).await;
+    reader.abort();
+}
+
+/// Until `rx` closes: `changed` with each gathering of its notices, `GATHER` after the first of
+/// them, or `at_once` when none was told in the last `GATHER`.
+async fn gather_notices(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<Notice>,
+    at_once: bool,
+    changed: impl Fn(Vec<String>),
+) {
+    // Until when what comes is gathered, `at_once`: from the last telling.
+    let mut busy: Option<tokio::time::Instant> = None;
     while let Some(first) = rx.recv().await {
         let mut dirs = Some(Vec::new());
-        let until = tokio::time::Instant::now() + GATHER;
+        let now = tokio::time::Instant::now();
+        let until = if at_once {
+            busy.unwrap_or(now)
+        } else {
+            now + GATHER
+        };
         let mut next = Some(first);
         while let Some(n) = next.take() {
             gather(&mut dirs, n);
@@ -97,9 +126,13 @@ async fn follow_notices(mut fsd: IpcClient, changed: impl Fn(Vec<String>)) {
                 .ok()
                 .flatten();
         }
+        // Only notices that name no folder (a disk's state) came: that isn't "any folder".
+        if dirs.as_ref().is_some_and(|d| d.is_empty()) {
+            continue;
+        }
+        busy = Some(tokio::time::Instant::now() + GATHER);
         changed(dirs.unwrap_or_default());
     }
-    reader.abort();
 }
 
 /// Adds what notice `n` names to `dirs`; None once it may be anything.
@@ -1049,6 +1082,43 @@ fn plain_query_error(e: String) -> String {
 mod tests {
     use super::*;
 
+    /// What `gather_notices` tells of a change to /a, then of /b and /c together once it has told
+    /// of the first or (not `at_once`) right after it.
+    fn gatherings(at_once: bool) -> Vec<Vec<String>> {
+        let applied = |d: &str| Notice::Applied {
+            events: 1,
+            folders: vec![crate::platform::native(d).to_string_lossy().into_owned()],
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let told = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let into = told.clone();
+        rt.block_on(async {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let gather = tokio::spawn(gather_notices(rx, at_once, move |d| {
+                into.lock().unwrap().push(d)
+            }));
+            let _ = tx.send(applied("/C:/a"));
+            while at_once && told.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            let _ = tx.send(applied("/C:/b"));
+            tokio::task::yield_now().await;
+            let _ = tx.send(applied("/C:/c"));
+            drop(tx);
+            gather.await.unwrap();
+        });
+        std::mem::take(&mut *told.lock().unwrap())
+    }
+
+    #[test]
+    fn a_first_change_is_told_at_once_or_with_the_next() {
+        assert_eq!(gatherings(true), [vec!["/C:/a"], vec!["/C:/b", "/C:/c"]]);
+        assert_eq!(gatherings(false), [vec!["/C:/a", "/C:/b", "/C:/c"]]);
+    }
+
     /// A disk an fsd at FERRY_FSD_IPC indexed and that's now ejected, at FERRY_TEST_OFFLINE: it's
     /// offline, and its top folder is listed from the index.
     #[test]
@@ -1234,7 +1304,7 @@ mod tests {
                 .await
                 .expect("fsd isn't running");
             let into = seen.clone();
-            let follow = tokio::spawn(follow_notices(fsd, move |dirs| {
+            let follow = tokio::spawn(follow_notices(fsd, false, move |dirs| {
                 into.lock().unwrap().push(dirs)
             }));
             tokio::time::sleep(Duration::from_millis(300)).await;

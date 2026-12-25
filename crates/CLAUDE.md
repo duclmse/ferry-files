@@ -100,7 +100,7 @@ daemon's `fs.lock` or mutex ensures.
 - No watcher crate: `watcher/live/` has its own backends, a disk's change log
   (`usn.rs`, `fsevents.rs`, `fanotify.rs`) and folder by folder where there is
   none (`rdcw.rs`, `inotify.rs`), all on the OS's API (`windows`,
-  `objc2-core-services`, `libc`). Debounce is `watcher.debounce_ms`, 500 ms.
+  `objc2-core-services`, `libc`). Debounce is `watcher.debounce_ms`, 200 ms.
 - `tantivy` - full-text index. Schema is defined once in `tantivy_store.rs`; do
   not add fields without migrating existing indices.
 - `nucleo` - SIMD fuzzy matcher (used for `fuzzy:` queries). Called from rayon

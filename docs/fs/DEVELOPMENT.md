@@ -99,7 +99,7 @@ cargo test -p fs-daemon -- --nocapture     # see output
 - The store is never mocked: use `FileStore::empty()` or a `MemoryStore` on a
   `tempfile::TempDir`.
 - `crates/fs-daemon/tests/integration.rs` starts real stores and APIs.
-- Watcher tests are timing-sensitive (500 ms debounce in fsd). Wait for the
+- Watcher tests are timing-sensitive (200 ms debounce in fsd). Wait for the
   event, don't sleep a fixed short time.
 
 ## 6. Before you push

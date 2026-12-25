@@ -238,7 +238,7 @@ event_batch_size = 100
 # scripts/bench-live.py compares them.
 backend = "native"
 # Changes are collected this long and applied together.
-debounce_ms = 500
+debounce_ms = 200
 # "native": change buffer per watch root, KiB (network shares: at most 64).
 buffer_kib = 1024
 

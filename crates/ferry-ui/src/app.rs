@@ -39,7 +39,6 @@ use std::time::Duration;
 mod activity;
 mod commands;
 mod compare;
-#[cfg(any(feature = "fsd", test))]
 mod debounce;
 mod developer;
 mod devices;
@@ -608,6 +607,8 @@ pub struct Ferry {
     _subs: Vec<Subscription>,
     /// The panes' events, dropped with the panes when a workspace is opened.
     watches: Vec<Subscription>,
+    /// What has the system tell of changes in the folders shown, and those folders.
+    followed: Option<(ferry_core::platform::Followed, Vec<String>)>,
     /// Whether the launch has settled (the session is in): not remembered before.
     started: bool,
     /// The newest workspace opening.
@@ -999,6 +1000,7 @@ impl Ferry {
                 Self::script_keys(cx),
             ],
             watches: vec![],
+            followed: None,
             started: false,
             apply_gen: Default::default(),
         };
@@ -1050,8 +1052,7 @@ impl Ferry {
         crate::rules::start(this.st.pc.clone(), cx);
         this.keep_looking(cx);
         this.reconnect_wifi(cx);
-        #[cfg(feature = "fsd")]
-        this.follow_fsd(cx);
+        this.follow_changes(cx);
         // The servers are connected again at launch; shares stay as the system has them.
         for c in this.servers.clone() {
             if !c.kind.mounted() {

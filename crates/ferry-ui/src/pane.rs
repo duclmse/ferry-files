@@ -714,6 +714,16 @@ impl Pane {
             && (self.path == dir || (self.kids_of == self.path && self.kids.contains_key(dir)))
     }
 
+    /// The computer's folders `lists` is true for, for the system to follow: none in an archive,
+    /// nor under a Search tab's results.
+    pub fn on_computer(&self) -> impl Iterator<Item = &String> {
+        let here = self.src == "pc" && !self.is_search();
+        let open = (self.kids_of == self.path).then(|| self.kids.keys());
+        std::iter::once(&self.path)
+            .chain(open.into_iter().flatten())
+            .filter(move |d| here && !ferry_core::inside::is_inside(d))
+    }
+
     /// Lists the folder now when the tab is shown, else when it next is (`wake`): a change
     /// elsewhere isn't worth a listing nobody sees.
     pub fn reload(&mut self, shown: bool, cx: &mut Context<Self>) {

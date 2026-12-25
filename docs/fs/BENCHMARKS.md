@@ -154,6 +154,23 @@ loss (`MARK_MARGIN_SECS`), it started at the newest event id when the last
 batch arrived, past changes notify's stream hadn't delivered yet: 9,486
 deleted files stayed indexed.
 
+### The debounce window, 500 or 200 ms
+
+`follow_bench` (`cargo run --release -p ferry-core --features fsd --example
+follow_bench -- --fsd PATH --window MS`), macOS on 26 December 2026, on a busy
+machine: how long after a file is made Ferry hears of it from fsd (median), and
+fsd's CPU time while about 220 files a second are written and moved into place.
+
+| `debounce_ms` | Told after | CPU, empty index, 8 s | CPU, 100,000 files indexed, 10 s |
+| ------------- | ---------: | --------------------: | -------------------------------: |
+| 500           |     525 ms |                0.16 s |                           0.19 s |
+| 200           |     223 ms |                0.22 s |                           0.28 s |
+| 100           |     122 ms |                0.26 s |                     not measured |
+
+200 ms is the default since: 0.3 s sooner, for 3% of a core rather than 2% while
+files keep changing. Folders the system tells Ferry of itself
+(`platform::follow_folders`) were told within 3 ms.
+
 ## All of C:, in CI
 
 The `windows-everything` and `windows-whole-volume` jobs of `.github/workflows/fs.yml`
