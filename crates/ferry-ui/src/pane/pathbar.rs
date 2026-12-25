@@ -544,8 +544,10 @@ impl Pane {
             )
             .children(all.into_iter().enumerate().map(|(i, (name, path))| {
                 let last = i + 1 == n;
-                // The archive and the folders in it, in the accent: they can't be changed.
+                // The archive and the folders in it, in the accent.
                 let archived = name != "…" && ferry_core::inside::is_inside(&path);
+                // An archive that's only read takes nothing.
+                let drops = name != "…" && ferry_core::inside::fixed(&path).is_none();
                 let src = self.src.clone();
                 div()
                     .flex()
@@ -598,7 +600,7 @@ impl Pane {
                                 )
                                 .drags_out()
                             })
-                            .when(!archived && !(i == 0 && self.src == "pc"), |d| {
+                            .when(drops && !(i == 0 && self.src == "pc"), |d| {
                                 d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
                                     .on_drop({
                                         let path = path.clone();

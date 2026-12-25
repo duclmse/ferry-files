@@ -227,7 +227,16 @@ isn't the user's own session.
 - **Archives open as folders.** `/a/b.zip!/docs/c.txt` is a file in an archive:
   `Device` lists, stats and reads such paths through
   `crates/ferry-core/src/inside.rs` (streamed from the archive, a compressed
-  file unpacked into this run's scratch folder) and refuses changes there. Code
+  file unpacked into this run's scratch folder). A ZIP's files can be written,
+  renamed, deleted and merged in (`inside/change.rs`, `inside/merge.rs`): each
+  change writes the whole ZIP anew, the other entries copied as they are, and
+  puts it in the old one's place with `Device::write_from`, which backs that up.
+  Files copied or moved in, about or out (`inside/into.rs`, `transfer/zips.rs`)
+  change the ZIP once for all of them, and originals go only after the copies read
+  back right, with a backup. Every other archive is only read
+  (`inside::can_change`, `inside::fixed`). A UI action that changes a ZIP calls
+  `ask::signed::first` before, which warns when `inside::signed` finds a
+  signature. Code
   that opens one of the computer's files by its native path must check
   `inside::is_inside` first (the pane's `on_disk`), or it looks for a file that
   isn't on the disk.

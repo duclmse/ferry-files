@@ -9,6 +9,7 @@
 //! known, and a read past them says which part it needed, for the page to fetch and try again.
 //! It runs as WebAssembly, so nothing here needs files, a clock or threads.
 
+mod copy;
 mod crc;
 mod crypt;
 mod date;
@@ -18,6 +19,7 @@ mod pieces;
 mod tests;
 mod write;
 
+pub use copy::Directory;
 pub use crc::crc32;
 pub use date::{dos_time, unix_time};
 pub use entry::EntryReader;
@@ -101,6 +103,13 @@ fn damaged(why: &str) -> Error {
     Error::Damaged(why.to_string())
 }
 
+/// Whose attributes an entry has (the system that made it, and its version), and which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attributes {
+    pub made_by: u16,
+    pub external: u32,
+}
+
 /// An entry as the zip's directory lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -118,6 +127,11 @@ pub struct Entry {
     /// When it was changed, in MS-DOS's form.
     pub time: u16,
     pub date: u16,
+    /// The program that made it and the attributes it gave it: a file's permissions, when it
+    /// was made on Unix.
+    pub attributes: Attributes,
+    /// Where its record is in the directory.
+    record: u64,
     /// The name's and extra field's lengths in the directory, to read the local header with the
     /// data in one go.
     name_len: u16,
@@ -157,6 +171,9 @@ pub struct Zip<R> {
     len: u64,
     pub entries: Vec<Entry>,
     by_name: HashMap<String, usize>,
+    /// Where the directory is, and how long.
+    dir: (u64, u64),
+    comment: Vec<u8>,
 }
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
@@ -262,12 +279,23 @@ impl<R: Read + Seek> Zip<R> {
         {
             by_name.entry(e.name.replace('\\', "/")).or_insert(i);
         }
+        let said = field(20)? as usize;
+        let comment = &tail[end + 22..];
+        let comment = comment[..said.min(comment.len())].to_vec();
         Ok(Zip {
             src,
             len,
             entries,
             by_name,
+            dir: (at, size),
+            comment,
         })
+    }
+
+    /// Where the directory starts in the file: the entries, and anything put after them (an
+    /// APK's signing block), are before it.
+    pub fn directory_start(&self) -> u64 {
+        self.dir.0
     }
 
     /// Which entry is named `name`. Some Windows programs write `\` between folders: `/` finds
@@ -464,6 +492,11 @@ fn directory(dir: &[u8], count: u64) -> Result<Vec<Entry>, Error> {
             offset: u32_at(dir, p + 42).ok_or_else(bad)? as u64,
             time: u16_at(dir, p + 12).ok_or_else(bad)?,
             date: u16_at(dir, p + 14).ok_or_else(bad)?,
+            attributes: Attributes {
+                made_by: u16_at(dir, p + 4).ok_or_else(bad)?,
+                external: u32_at(dir, p + 38).ok_or_else(bad)?,
+            },
+            record: p as u64,
             name_len,
             extra_len,
             aes: None,

@@ -134,6 +134,15 @@ pub const SCRIPTS: Kinds = Kinds {
     exts: &["lua"],
 };
 
+/// What Ferry opens as folders.
+pub const ARCHIVES: Kinds = Kinds {
+    label: "Archives",
+    exts: &[
+        "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg", "rar",
+        "cbr", "7z", "cb7", "tar", "cbt", "tgz", "gz", "tbz", "tbz2", "bz2", "tzst", "zst", "iso",
+    ],
+};
+
 pub const FILE_LISTS: Kinds = Kinds {
     label: "Everything file lists",
     exts: &["efu"],

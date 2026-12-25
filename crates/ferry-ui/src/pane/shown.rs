@@ -15,6 +15,15 @@ struct Remade {
     replaced: String,
 }
 
+/// An archive's error, saying where its password is typed when that's what is wrong.
+fn with_password_hint(why: String) -> String {
+    if crate::ask::password::wanted(&why) {
+        format!("{why} Open it in the preview to type its password, then try again.")
+    } else {
+        why
+    }
+}
+
 impl Pane {
     /// Shows a database session opened elsewhere (a server's) in place of the files.
     pub fn open_db_session(
@@ -253,6 +262,133 @@ impl Pane {
             cx,
         );
         self.counting(doing, meter, cx);
+    }
+
+    /// The folder Add from an archive… adds to: the one ZIP picked, or with nothing picked the
+    /// folder of a ZIP shown.
+    pub(super) fn zip_to_add_to(&self) -> Option<String> {
+        use ferry_core::inside;
+        if self.dev.only_read() {
+            return None;
+        }
+        let at = match self.chosen().as_slice() {
+            [e] if !e.dir && inside::is_archive(&e.name) => inside::folder_of(&e.path),
+            [] if !self.is_search() => self.path.clone(),
+            _ => return None,
+        };
+        inside::can_change(&at).then_some(at)
+    }
+
+    /// Add from an archive…: asks for an archive on the computer, then which of its files, and
+    /// adds them to the ZIP.
+    pub(super) fn merge_archive(
+        &mut self,
+        _: &MergeArchive,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(folder) = self.zip_to_add_to() else {
+            self.tell("Pick a ZIP to add files to, or open one.".into(), true, cx);
+            return;
+        };
+        let o = gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose what to add".into()),
+        };
+        let picked = crate::browse::paths_of(cx, o, crate::browse::ARCHIVES);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(got))) = picked.await else {
+                return;
+            };
+            let Some(from) = got.first().map(|p| platform::app_path(p)) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.merge_from(folder, from, cx));
+        })
+        .detach();
+    }
+
+    /// Asks which files of the computer's archive `from` go into `folder` of a ZIP, then adds
+    /// them.
+    pub(super) fn merge_from(&mut self, folder: String, from: String, cx: &mut Context<Self>) {
+        use ferry_core::inside;
+        let (dev, pc) = (self.dev.clone(), self.st.pc.clone());
+        let (me, places) = (cx.entity().downgrade(), [(dev.clone(), folder.clone())]);
+        let (folder2, from2) = (folder.clone(), from.clone());
+        let go = move |cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.merge_from(folder2, from2, cx));
+        };
+        if crate::ask::signed::first(&places, cx, go) {
+            return;
+        }
+        let src = self.src.clone();
+        self.notice = Some(Notice::Working(format!("Reading {}", basename(&from))));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (d, p, f, a) = (dev.clone(), pc.clone(), folder.clone(), from.clone());
+            let picks = cx
+                .background_executor()
+                .spawn(async move { inside::picks(&d, &f, &p, &a).map_err(|e| e.to_string()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let picks = match picks {
+                    Ok(picks) => picks,
+                    Err(why) => {
+                        this.notice = Some(Notice::Error(with_password_hint(why)));
+                        return cx.notify();
+                    }
+                };
+                this.notice = None;
+                cx.notify();
+                let zip = inside::split(&folder).map_or("", |x| basename(x.0));
+                let me = cx.entity().downgrade();
+                let (from_name, zip) = (basename(&from).to_string(), zip.to_string());
+                let (to, other) = (zip.clone(), from_name.clone());
+                let done = move |chosen: Vec<String>, _: usize, _: &mut Window, cx: &mut App| {
+                    let (dev, pc) = (dev.clone(), pc.clone());
+                    let (folder, from, src) = (folder.clone(), from.clone(), src.clone());
+                    let (from_name, zip) = (from_name.clone(), to.clone());
+                    let _ = me.update(cx, |this, cx| {
+                        let doing = format!("Adding to {zip} from {from_name}");
+                        let meter = Meter::percent();
+                        let m = meter.clone();
+                        this.work_then(
+                            doing.clone(),
+                            move || {
+                                let far = |f| m.far(f);
+                                let got = inside::merge(
+                                    &dev, &folder, &pc, &from, &chosen, &m.stop, &far,
+                                );
+                                let changed = match got {
+                                    Ok(changed) => changed,
+                                    Err(_) if m.stopped() => {
+                                        let said = format!("Stopped: {zip} is as it was.");
+                                        return Ok((Some(said), None));
+                                    }
+                                    Err(e) => return Err(with_password_hint(e.to_string())),
+                                };
+                                let n = changed.files;
+                                let files = if n == 1 { "file" } else { "files" };
+                                let did = format!("Added {n} {files} to {zip} from {from_name}");
+                                let undo = Undo::Archive(ferry_core::undo::Zipped {
+                                    src,
+                                    folder,
+                                    changed,
+                                });
+                                Ok((Some(format!("{did}.")), Some((did, undo))))
+                            },
+                            None,
+                            cx,
+                        );
+                        this.counting(doing, meter, cx);
+                    });
+                };
+                crate::ask::merge::ask(&other, &zip, picks, done, cx);
+            });
+        })
+        .detach();
     }
 
     /// Convert to Ferry index: the file list picked made an index beside it (`x.fsid`, or

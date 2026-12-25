@@ -65,7 +65,7 @@ fn local(dev: &Device, path: &str, size: u64) -> Result<PathBuf, String> {
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (dev.key(), path, size).hash(&mut h);
+    (dev.key(), path, size, crate::inside::changes()).hash(&mut h);
     let dir = copies_dir();
     let file = dir.join(crate::preview::archive::zipped::scratch_name(
         &format!("{:016x}", h.finish()),
@@ -141,7 +141,11 @@ fn listing(
     use std::sync::{Arc, Mutex};
     type Kept = (String, Arc<ferry_ext_archive::Listing>);
     static LAST: Mutex<Option<Kept>> = Mutex::new(None);
-    let key = format!("{}\n{path}\n{size}", dev.key());
+    let key = format!(
+        "{}\n{path}\n{size}\n{}",
+        dev.key(),
+        crate::inside::changes()
+    );
     if let Some((k, l)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && *k == key
     {
@@ -195,6 +199,7 @@ pub fn list(dev: &Device, path: &str, size: u64) -> Result<Listing, String> {
                         }
                     },
                     stored: i.at.is_some(),
+                    crc: None,
                 })
                 .collect(),
             total: l.total,
@@ -386,7 +391,26 @@ pub fn to_zip(
     stop: &AtomicBool,
     far: &dyn Fn(f64),
 ) -> Result<(String, u64), String> {
-    crate::preview::password::with(dev, path, || to_zip_now(dev, path, size, stop, far))
+    let tmp = crate::files::pack::pack_tmp("to-zip");
+    let made = zip_at(dev, path, size, &tmp, stop, far).and_then(|n| {
+        let name = zip_name(crate::device::basename(path));
+        Ok((crate::files::put_beside(dev, path, &name, &tmp)?, n))
+    });
+    let _ = std::fs::remove_file(&tmp);
+    made
+}
+
+/// The archive at `path` made a ZIP at `to` on the computer, as `to_zip` does: how many files
+/// are in it. Nothing is left at `to` when it fails.
+pub(crate) fn zip_at(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    to: &Path,
+    stop: &AtomicBool,
+    far: &dyn Fn(f64),
+) -> Result<u64, String> {
+    crate::preview::password::with(dev, path, || zip_at_now(dev, path, size, to, stop, far))
 }
 
 /// Tells `far` how much of `size` bytes was read through it.
@@ -415,53 +439,44 @@ impl<R: std::io::Seek> std::io::Seek for Counted<'_, R> {
     }
 }
 
-fn to_zip_now(
+fn zip_at_now(
     dev: &Device,
     path: &str,
     size: u64,
+    to: &Path,
     stop: &AtomicBool,
     far: &dyn Fn(f64),
-) -> Result<(String, u64), String> {
+) -> Result<u64, String> {
     #[cfg(feature = "archive")]
     {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         let format = format_of(path)?;
-        let tmp = std::env::temp_dir().join(format!(
-            "ferry-to-zip-{}-{}.zip",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
         let name = device::basename(path);
-        let n = if format == ferry_ext_archive::Format::Rar {
+        if format == ferry_ext_archive::Format::Rar {
             let file = local(dev, path, size)?;
             // UnRAR reads the file itself, so this goes by the files done.
             let total: u64 =
                 listing(dev, path, size).map_or(0, |l| l.items.iter().map(|i| i.size).sum());
             let done = std::cell::Cell::new(0u64);
-            ferry_ext_archive::rar_to_zip(&file, &tmp, stop, &|bytes| {
+            ferry_ext_archive::rar_to_zip(&file, to, stop, &|bytes| {
                 done.set(done.get() + bytes);
                 far((done.get() as f64 / total.max(1) as f64).min(1.0));
-            })?
+            })
         } else if let Some(file) = on_computer(dev, path) {
             let r = std::fs::File::open(&file).map_err(|e| format!("Couldn't read {name}: {e}"))?;
             let read = 0;
             let mut r =
                 std::io::BufReader::with_capacity(256 * 1024, Counted { r, read, size, far });
-            ferry_ext_archive::to_zip_in(&mut r, name, format, &tmp, stop)?
+            ferry_ext_archive::to_zip_in(&mut r, name, format, to, stop)
         } else {
             let r = ranges(dev, path, size, format);
             let read = 0;
             let mut r = Counted { r, read, size, far };
-            ferry_ext_archive::to_zip_in(&mut r, name, format, &tmp, stop)?
-        };
-        let put = crate::files::put_beside(dev, path, &zip_name(name), &tmp);
-        let _ = std::fs::remove_file(&tmp);
-        Ok((put?, n))
+            ferry_ext_archive::to_zip_in(&mut r, name, format, to, stop)
+        }
     }
     #[cfg(not(feature = "archive"))]
     {
-        let _ = (dev, path, size, stop, far);
+        let _ = (dev, path, size, to, stop, far);
         Err(NOT_BUILT.into())
     }
 }

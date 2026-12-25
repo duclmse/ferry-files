@@ -18,7 +18,8 @@ use std::sync::Mutex;
 const COPY: u64 = 4 * 1024 * 1024;
 
 fn key(dev: &Device, path: &str, size: u64, name: &str) -> String {
-    format!("{}\n{path}\n{size}\n{name}", dev.key())
+    let changes = crate::inside::changes();
+    format!("{}\n{path}\n{size}\n{name}\n{changes}", dev.key())
 }
 
 fn msg(e: impl ToString) -> String {

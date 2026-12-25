@@ -70,6 +70,19 @@ impl BookView {
         if self.saving || !self.commit_chapter(cx) {
             return;
         }
+        // Closed after only if the answer is yes.
+        let (me, close) = (cx.entity().downgrade(), self.close_after_save);
+        let places = [(self.dev.clone(), self.path.clone())];
+        let go = move |cx: &mut gpui::App| {
+            let _ = me.update(cx, |this, cx| {
+                this.close_after_save = close;
+                this.save(cx)
+            });
+        };
+        if crate::ask::signed::first(&places, cx, go) {
+            self.close_after_save = false;
+            return;
+        }
         let (bytes, version, rev) = {
             let b = book.borrow();
             (b.to_bytes(), b.version.clone(), b.rev)

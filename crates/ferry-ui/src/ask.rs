@@ -5,8 +5,10 @@
 //! (`layer`); a new question replaces the one before.
 
 pub mod clash;
+pub mod merge;
 pub mod name;
 pub mod password;
+pub mod signed;
 
 use crate::icons::Icon;
 use crate::theme::{size, theme};

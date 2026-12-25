@@ -213,9 +213,10 @@ impl Ferry {
             PaneEvent::Clip { paths, moving } => {
                 let n = paths.len();
                 let src = pane.read(cx).src.clone();
-                // An archive's files can't be taken out of it, only copied.
+                // An archive that's only read keeps its files: they're copied.
                 let packed = paths.iter().any(|p| ferry_core::inside::is_inside(p));
-                let moving = *moving && !packed;
+                let fixed = |p: &String| ferry_core::inside::fixed(p).is_some();
+                let moving = *moving && !paths.iter().any(fixed);
                 // Finder gets the computer's files; for a phone's or an archive's, their names.
                 let mac = if src == "pc" && !packed {
                     paths.clone()

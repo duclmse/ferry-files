@@ -99,14 +99,14 @@ impl Ferry {
                 None => (t.src.clone(), t.path.clone(), t.label.clone()),
             }
         };
-        if ferry_core::inside::is_inside(&to_dir) {
+        if ferry_core::inside::fixed(&to_dir).is_some() {
             to.update(cx, |p, cx| {
                 p.tell(ferry_core::inside::NOT_INTO.into(), true, cx)
             });
             return;
         }
-        // An archive's files stay in it: dragged or moved out, they're copied.
-        let moving = moving && !paths.iter().any(|p| ferry_core::inside::is_inside(p));
+        // An archive that's only read keeps its files: moved out, they're copied.
+        let moving = moving && !paths.iter().any(|p| ferry_core::inside::fixed(p).is_some());
         let devs = (self.st.source(Some(&src)), self.st.source(Some(&to_src)));
         let (a, b) = match devs {
             (Ok(a), Ok(b)) => (a, b),
@@ -116,11 +116,37 @@ impl Ferry {
             }
         };
         let same = src == to_src;
-        if same && paths.iter().all(|p| dirname(p) == to_dir) {
+        if same && !paths.is_empty() && paths.iter().all(|p| dirname(p) == to_dir) {
             to.update(cx, |p, cx| {
                 p.tell("They're already in this folder.".into(), true, cx)
             });
             return;
+        }
+        if choices.is_none() {
+            let mut changed = vec![(b.clone(), to_dir.clone())];
+            if moving {
+                changed.extend(paths.iter().map(|p| (a.clone(), p.clone())));
+            }
+            let me = cx.entity().downgrade();
+            let again = Go {
+                src: src.clone(),
+                paths: paths.clone(),
+                into: Some((to_src.clone(), to_dir.clone())),
+                moving,
+                replace,
+                resume,
+                choices: None,
+                then_remove: then_remove.clone(),
+            };
+            let pane = to.clone();
+            let go = move |cx: &mut gpui::App| {
+                let _ = me.update(cx, |this, cx| this.transfer_go(again, pane, cx));
+            };
+            if crate::ask::signed::first(&changed, cx, go) {
+                // Counted as started, as below.
+                self.next_job += 1;
+                return;
+            }
         }
         // Names taken where they go: asked about first, then it starts again with the answers.
         let Some(choices) = choices.or((replace || resume).then(Default::default)) else {
@@ -268,30 +294,20 @@ impl Ferry {
                 .background_executor()
                 .spawn(async move {
                     crate::player::settle(held);
-                    let done = transfer::run_transfer_choosing(
-                        &a,
-                        &b,
-                        same,
-                        id,
-                        &paths,
-                        &to_dir2,
-                        opts,
-                        &choices,
-                        &stop,
-                        |p| {
-                            if let Ok(mut slot) = progress.lock() {
-                                *slot = Some(p);
-                            }
-                        },
-                    );
-                    // Folders combined: the one renamed goes once all it held has moved.
-                    if let (Ok(r), Some(dir)) = (&done, &then_remove)
-                        && !r.cancelled
-                        && a.listdir(dir).is_ok_and(|k| k.is_empty())
-                    {
-                        let _ = a.remove(dir);
+                    let told = |p| {
+                        if let Ok(mut slot) = progress.lock() {
+                            *slot = Some(p);
+                        }
+                    };
+                    match &then_remove {
+                        // Folders combined: the one renamed goes once all it held has moved.
+                        Some(dir) => transfer::run_combine(
+                            &a, id, dir, &to_dir2, opts, &choices, &stop, told,
+                        ),
+                        None => transfer::run_transfer_choosing(
+                            &a, &b, same, id, &paths, &to_dir2, opts, &choices, &stop, told,
+                        ),
                     }
-                    done
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -320,7 +336,12 @@ impl Ferry {
                         crate::rules::copied(dev, to_dir.clone(), r.made.clone(), cx);
                     }
                     let what = report_words(&done, moving).0;
-                    if !moving && !r.made.is_empty() {
+                    let n = from_dirs.len();
+                    if !r.zips.is_empty() {
+                        if let Some(u) = Undo::of_zips(r, &src, &to_src, &to_dir, n) {
+                            this.did(what, u);
+                        }
+                    } else if !moving && !r.made.is_empty() {
                         this.did(
                             what,
                             Undo::Copy {
@@ -360,6 +381,15 @@ impl Ferry {
                     replace,
                 });
                 to.update(cx, |p, cx| p.tell_again(words, error, again, cx));
+                // The folders ZIPs changed are in: the ZIPs' sizes and dates there.
+                let zips: Vec<(String, String)> = done
+                    .iter()
+                    .flat_map(|r| &r.zips)
+                    .map(|(at_to, z)| {
+                        let on = if *at_to { &to_src } else { &src };
+                        (on.clone(), dirname(&z.archive))
+                    })
+                    .collect();
                 // Both ends changed: the panes that show them list them again.
                 for p in &this.every() {
                     p.update(cx, |p, cx| {
@@ -370,6 +400,7 @@ impl Ferry {
                         if moving && p.src == src {
                             dirs.extend(from_dirs.iter().map(String::as_str));
                         }
+                        dirs.extend(zips.iter().filter(|z| z.0 == p.src).map(|z| &*z.1));
                         p.relist_if_shown(&dirs, cx);
                     });
                 }

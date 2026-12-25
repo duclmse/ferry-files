@@ -18,6 +18,20 @@ pub fn check_box(on: bool, t: Theme) -> impl IntoElement {
         })
 }
 
+/// A folder's [`check_box`] when only some of what's in it is checked.
+pub fn check_box_partly(t: Theme) -> impl IntoElement {
+    div()
+        .size(px(16.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(size::r4())
+        .border_1()
+        .border_color(t.accent)
+        .child(div().w(px(8.)).h(px(2.)).bg(t.accent))
+}
+
 pub struct Tip {
     text: SharedString,
 }

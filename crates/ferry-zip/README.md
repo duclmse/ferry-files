@@ -13,6 +13,7 @@ an entry is unpacked as it's read, neither held whole in memory.
 | `entry`  | `EntryReader`: an entry unlocked, inflated and checked against its size and checksum as it's read      |
 | `crypt`  | Locked entries: ZipCrypto, and WinZip's AES (128, 192 and 256 bits) with the `aes` feature             |
 | `write`  | `Writer`: a zip written an entry at a time, to what can seek; `write`: a small one in memory           |
+| `copy`   | Entries copied from one zip to another as they are, still packed (and locked), under another name too  |
 | `pieces` | `Pieces`: a file of which only the parts fetched are known, for the web page to fetch what a read lacks |
 | `date`   | A zip's dates, to and from seconds since 1970                                                          |
 | `crc`    | CRC-32: crc32fast's, and the single steps ZipCrypto takes                                              |
@@ -30,7 +31,8 @@ Ferry and fsd have both. The web page has neither, to stay small.
 - Other ways of packing (Deflate64, bzip2, LZMA, Zstandard): such an entry is
   listed, and reading it is an error that says so.
 - Zips in several parts, and the strong encryption of PKWARE's own.
-- Lock the zips it writes.
+- Lock the zips it writes: a locked entry copied from another stays locked with its own password.
+- Change a zip in its place: a changed one is written anew.
 
 ZipCrypto keeps only one byte to check a password by, so one wrong password in
 256 gets past it; the entry's checksum catches it once it's read to the end.

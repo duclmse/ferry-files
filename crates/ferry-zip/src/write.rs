@@ -1,6 +1,6 @@
 //! Zips written an entry at a time, as the entries' data comes.
 
-use crate::{CENTRAL, END, END64, Error, LOCAL, LOCATOR64, crc32, dos_time};
+use crate::{Attributes, CENTRAL, END, END64, Error, LOCAL, LOCATOR64, crc32, dos_time};
 use crc32fast::Hasher;
 use flate2::write::DeflateEncoder;
 use flate2::{Compress, Compression, FlushCompress, Status};
@@ -10,7 +10,7 @@ use std::io::{self, Cursor, Seek, SeekFrom, Write};
 /// Deflate's usual level, between fast (1) and small (9).
 const LEVEL: Compression = Compression::new(6);
 /// A 32-bit field at this says its number is in the zip64 extra field.
-const IN_64: u32 = u32::MAX;
+pub(crate) const IN_64: u32 = u32::MAX;
 
 /// How an entry is written.
 #[derive(Debug, Clone, Copy, Default)]
@@ -23,6 +23,9 @@ pub struct How {
     /// Whether it may be 4 GB or more, packed or not: some old tools don't read an entry that
     /// says so. One that turns out that big without it fails.
     pub big: bool,
+    /// The attributes of the entry it's written in place of; without any, a file anyone reads
+    /// and its owner changes.
+    pub attributes: Option<Attributes>,
 }
 
 /// An entry's header, for the directory and in front of its data.
@@ -37,6 +40,7 @@ struct Head {
     offset: u64,
     /// Its local header has room for 64-bit sizes.
     big: bool,
+    attributes: Option<Attributes>,
 }
 
 impl Head {
@@ -86,7 +90,9 @@ impl Head {
         };
         // Written as on Unix, so the permissions below are read: 644, and 755 for a folder (which
         // is one for MS-DOS too, bit 4).
-        let (made_by, attributes) = if self.name.ends_with('/') {
+        let (made_by, attributes) = if let Some(a) = self.attributes {
+            (a.made_by, a.external)
+        } else if self.name.ends_with('/') {
             (3u16 << 8 | 20, 0o40_755u32 << 16 | 0x10)
         } else {
             (3u16 << 8 | 20, 0o100_644u32 << 16)
@@ -105,26 +111,27 @@ impl Head {
     }
 }
 
-fn put_extra64(out: &mut Vec<u8>, wide: &[u64]) {
+pub(crate) fn put_extra64(out: &mut Vec<u8>, wide: &[u64]) {
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&(8 * wide.len() as u16).to_le_bytes());
     wide.iter()
         .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
 }
 
-fn invalid(why: impl Into<String>) -> io::Error {
+pub(crate) fn invalid(why: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, why.into())
 }
 
 /// A zip being written to `out`: `start` an entry and write its data, for each, then `finish`.
 /// Only the directory is kept in memory. An error leaves the zip unusable.
 pub struct Writer<W> {
-    out: W,
+    pub(crate) out: W,
     /// Where the next byte goes.
-    at: u64,
-    dir: Vec<u8>,
-    count: u64,
-    names: HashSet<String>,
+    pub(crate) at: u64,
+    pub(crate) dir: Vec<u8>,
+    pub(crate) count: u64,
+    pub(crate) names: HashSet<String>,
+    comment: Vec<u8>,
     now: Option<Now>,
     /// Kept between entries, as it's 300 KB or so.
     deflater: Option<Compress>,
@@ -147,6 +154,7 @@ impl<W: Write + Seek> Writer<W> {
             dir: Vec::new(),
             count: 0,
             names: HashSet::new(),
+            comment: Vec::new(),
             now: None,
             deflater: None,
             buf: Vec::new(),
@@ -170,6 +178,7 @@ impl<W: Write + Seek> Writer<W> {
             size: 0,
             offset: self.at,
             big: how.big,
+            attributes: how.attributes,
         };
         self.put_head(&head)?;
         if how.deflate {
@@ -199,6 +208,11 @@ impl<W: Write + Seek> Writer<W> {
         self.end_entry()
     }
 
+    /// The whole zip's comment: its bytes, 65,535 at most.
+    pub fn comment(&mut self, comment: &[u8]) {
+        self.comment = comment[..comment.len().min(u16::MAX as usize)].to_vec();
+    }
+
     /// Writes the directory, and gives back what it was all written to (not flushed).
     pub fn finish(mut self) -> io::Result<W> {
         self.end_entry()?;
@@ -225,7 +239,8 @@ impl<W: Write + Seek> Writer<W> {
         end.extend_from_slice(&few.to_le_bytes());
         end.extend_from_slice(&(size.min(IN_64 as u64) as u32).to_le_bytes());
         end.extend_from_slice(&(at.min(IN_64 as u64) as u32).to_le_bytes());
-        end.extend_from_slice(&[0; 2]);
+        end.extend_from_slice(&(self.comment.len() as u16).to_le_bytes());
+        end.extend_from_slice(&self.comment);
         self.out.write_all(&self.dir)?;
         self.out.write_all(&end)?;
         Ok(self.out)
@@ -242,7 +257,7 @@ impl<W: Write + Seek> Writer<W> {
     }
 
     /// Finishes the entry being written: its sizes and checksum, known now, go in its header.
-    fn end_entry(&mut self) -> io::Result<()> {
+    pub(crate) fn end_entry(&mut self) -> io::Result<()> {
         let Some(mut now) = self.now.take() else {
             return Ok(());
         };
@@ -308,6 +323,7 @@ impl<W: Write + Seek> Writer<W> {
             size: data.len() as u64,
             offset: self.at,
             big: data.len() as u64 >= IN_64 as u64,
+            attributes: None,
         };
         self.put_head(&head)?;
         self.out.write_all(body)?;

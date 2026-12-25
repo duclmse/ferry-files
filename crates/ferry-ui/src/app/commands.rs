@@ -80,6 +80,12 @@ impl Ferry {
                 k("⌥⌘F", "Ctrl+Alt+F"),
                 Box::new(p::ReplaceNames),
             ),
+            act(
+                "Here",
+                "Add to this ZIP from an archive…",
+                "",
+                Box::new(p::MergeArchive),
+            ),
             act("Here", "Copy name", "", Box::new(p::CopyName)),
             act("Sort by", "Name", "", Box::new(p::SortByName)),
             act("Sort by", "Kind", "", Box::new(p::SortByKind)),

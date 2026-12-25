@@ -172,6 +172,7 @@ fn writes_as_it_goes_and_reads_as_it_goes() {
         deflate: true,
         modified: Some(1_709_618_828),
         big: false,
+        attributes: None,
     };
     w.start("big.bin", how).unwrap();
     big.chunks(7777).for_each(|c| w.write_all(c).unwrap());
@@ -317,4 +318,70 @@ fn a_name_with_backslashes_is_found_with_slashes() {
     assert_eq!(z.find("a/b.txt"), Some(0));
     assert_eq!(z.find("a\\b.txt"), Some(0));
     assert_eq!(z.find("b.txt"), None);
+}
+
+#[test]
+fn what_surrounds_the_entries_can_be_kept() {
+    let zip = write([("a", &b"abc"[..], false), ("b/", b"", false)]).unwrap();
+    let mut said = b"#!/bin/sh\n".to_vec();
+    said.extend(changed(&zip, END, |e| e[20] = 5));
+    said.extend(b"hello");
+    let mut z = Zip::open(Cursor::new(&said)).unwrap();
+    assert_eq!((z.comment(), z.front()), (&b"hello"[..], 10));
+    let dir = z.directory().unwrap();
+    let mut out = Cursor::new(Vec::new());
+    z.copy_front(&mut out).unwrap();
+    let mut w = Writer::new(out).unwrap();
+    w.comment(z.comment());
+    let mut go = |_: u64| Ok(());
+    w.copy(&mut z, &dir, 0, None, &mut go).unwrap();
+    // A new name that's there already is refused; the entry's own, twice, isn't.
+    assert!(w.copy(&mut z, &dir, 1, Some("a"), &mut go).is_err());
+    w.copy(&mut z, &dir, 0, None, &mut go).unwrap();
+    let made = w.finish().unwrap().into_inner();
+    assert!(made.starts_with(b"#!/bin/sh\nPK"));
+    let mut z = Zip::open(Cursor::new(&made)).unwrap();
+    assert_eq!((z.comment(), z.front()), (&b"hello"[..], 10));
+    assert_eq!(z.entries.len(), 2);
+    assert_eq!(z.read(0, 10).unwrap(), b"abc");
+}
+
+/// A file written in place of another keeps its permissions, and one renamed keeps a comment
+/// that was in the old code page.
+#[test]
+fn attributes_and_comments_stay() {
+    let zip = write([("run.sh", &b"echo"[..], false)]).unwrap();
+    // 0755, and a comment of one byte: é in code page 437.
+    let at = (0..zip.len())
+        .find(|&i| u32_at(&zip, i) == Some(CENTRAL))
+        .unwrap();
+    let mut said = zip.clone();
+    said[at + 38..at + 42].copy_from_slice(&(0o100_755u32 << 16).to_le_bytes());
+    said[at + 32] = 1;
+    said.insert(at + 46 + 6, 0x82);
+    let end = said.len() - 22;
+    let size = u32_at(&said, end + 12).unwrap() + 1;
+    said[end + 12..end + 16].copy_from_slice(&size.to_le_bytes());
+    let mut z = Zip::open(Cursor::new(&said)).unwrap();
+    let dir = z.directory().unwrap();
+    let mut w = Writer::new(Cursor::new(Vec::new())).unwrap();
+    w.copy(&mut z, &dir, 0, Some("ü.sh"), &mut |_| Ok(()))
+        .unwrap();
+    let how = How {
+        attributes: Some(z.entries[0].attributes),
+        ..How::default()
+    };
+    w.start("new.sh", how).unwrap();
+    w.write_all(b"echo 2").unwrap();
+    let made = w.finish().unwrap().into_inner();
+    let mut z = Zip::open(Cursor::new(&made)).unwrap();
+    for e in &z.entries {
+        assert_eq!(e.attributes.external >> 16, 0o100_755, "{}", e.name);
+    }
+    assert_eq!(z.entries[0].name, "ü.sh");
+    let dir = z.dir;
+    let rec = &made[dir.0 as usize..];
+    let at = 46 + "ü.sh".len();
+    assert_eq!(&rec[at..at + 2], "é".as_bytes());
+    assert_eq!(z.read(0, 10).unwrap(), b"echo");
 }

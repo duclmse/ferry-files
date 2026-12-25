@@ -21,6 +21,8 @@ pub struct Packed {
     pub mtime: i64,
     /// Packed without compression or encryption: it can be read in place, a range at a time.
     pub stored: bool,
+    /// Its checksum, when the archive's listing says it.
+    pub crc: Option<u32>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -166,6 +168,10 @@ pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
             packed: Some(packed),
             mtime,
             stored,
+            // A file locked with AES can have none, said as 0.
+            crc: u32_at(&dir, at + 16)
+                .map(|crc| crc as u32)
+                .filter(|crc| *crc != 0 || size == 0),
         });
         at = name_at + (name_len + extra_len + note_len) as usize;
     }
@@ -750,6 +756,7 @@ mod tree_tests {
             dir,
             mtime: size as i64,
             stored: size == 7,
+            crc: None,
         }
     }
 
@@ -879,6 +886,7 @@ mod tree_tests {
             dir: false,
             mtime: 0,
             stored: false,
+            crc: None,
         };
         let nodes = tree(&[
             p("img10.jpg"),

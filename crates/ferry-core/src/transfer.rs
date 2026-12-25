@@ -36,16 +36,24 @@ pub struct TransferReport {
     /// What the transfer made at the target's top level that wasn't there before (a file, or a
     /// folder with everything in it): what undoing the copy removes, or the move moves back.
     pub made: Vec<String>,
+    /// ZIPs changed whole: whether each is on the device copied to, and what changed.
+    #[serde(skip)]
+    pub zips: Vec<(bool, crate::inside::Changed)>,
+    /// Originals removed with a backup, as they went into a ZIP: (path, was a folder, backup).
+    #[serde(skip)]
+    pub gone: Vec<(String, bool, Option<String>)>,
 }
 
 /// One file or folder to make at the target, found by walking the sources.
 pub struct Item {
-    from: String,
-    to: String,
-    dir: bool,
-    size: u64,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) dir: bool,
+    pub(crate) size: u64,
+    /// 0 when it isn't known.
+    pub(crate) mtime: i64,
     /// Write over the file at `to` (backed up first), whatever `Opts::replace` says.
-    replace: bool,
+    pub(crate) replace: bool,
 }
 
 impl Item {
@@ -56,6 +64,7 @@ impl Item {
             to,
             dir: false,
             size,
+            mtime: 0,
             replace: false,
         }
     }
@@ -87,6 +96,7 @@ pub fn walk(dev: &Device, from: &str, to_dir: &str, out: &mut Vec<Item>) -> Resu
         to: to.clone(),
         dir: st.dir,
         size: st.size,
+        mtime: st.mtime,
         replace: false,
     });
     if st.dir {
@@ -183,13 +193,13 @@ impl Copied {
 /// A file's contents on this computer, for copying a big file without holding it in memory: the
 /// file itself when it's on this computer, otherwise a copy in the temporary folder, deleted when
 /// this is dropped.
-struct Spooled {
-    path: std::path::PathBuf,
-    temp: bool,
+pub(crate) struct Spooled {
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) temp: bool,
 }
 
 impl Spooled {
-    fn of(
+    pub(crate) fn of(
         a: &Device,
         path: &str,
         stop: &std::sync::atomic::AtomicBool,
@@ -386,6 +396,62 @@ pub fn run_transfer_choosing(
     stop: &std::sync::atomic::AtomicBool,
     emit: impl Fn(Progress),
 ) -> Result<TransferReport, String> {
+    let combined = None;
+    transfer_all(
+        a, b, same, job, paths, to_dir, opts, choices, combined, stop, emit,
+    )
+}
+
+/// Moves what's in the folder `from` of `dev` into its folder `into`, then removes `from` if
+/// nothing is left in it. `choices` as in `run_transfer_choosing`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_combine(
+    dev: &Device,
+    job: u32,
+    from: &str,
+    into: &str,
+    opts: Opts,
+    choices: &Choices,
+    stop: &std::sync::atomic::AtomicBool,
+    emit: impl Fn(Progress),
+) -> Result<TransferReport, String> {
+    let kids = dev.listdir(from).map_err(msg)?;
+    let paths: Vec<String> = kids.into_iter().map(|k| k.path).collect();
+    let opts = Opts {
+        moving: true,
+        ..opts
+    };
+    let combined = Some(from);
+    let r = transfer_all(
+        dev, dev, true, job, &paths, into, opts, choices, combined, stop, emit,
+    )?;
+    // One in a ZIP went as the ZIP was written.
+    if !r.cancelled
+        && !crate::inside::is_inside(from)
+        && dev.listdir(from).is_ok_and(|k| k.is_empty())
+    {
+        let _ = dev.remove(from);
+    }
+    Ok(r)
+}
+
+/// `run_transfer_choosing`; `combined` is the folder `paths` are all of, going too when it's in
+/// a ZIP and nothing is left in it.
+#[allow(clippy::too_many_arguments)]
+fn transfer_all(
+    a: &Device,
+    b: &Device,
+    same: bool,
+    job: u32,
+    paths: &[String],
+    to_dir: &str,
+    opts: Opts,
+    choices: &Choices,
+    combined: Option<&str>,
+    stop: &std::sync::atomic::AtomicBool,
+    emit: impl Fn(Progress),
+) -> Result<TransferReport, String> {
+    let into_zip = zips::may_go(same, paths, to_dir, opts.moving)?;
     let mut report = TransferReport::default();
     let mut items = vec![];
     let mut new = vec![];
@@ -410,7 +476,8 @@ pub fn run_transfer_choosing(
         }
         // Moving to a free place on the same disk: the file system moves it whole, at once, as
         // Finder and File Explorer do. Otherwise (another disk, a phone) it's copied, then removed.
-        if same && opts.moving && free && !stop.load(Ordering::Relaxed) {
+        let on_disk = !into_zip && !crate::inside::is_inside(p);
+        if same && opts.moving && free && on_disk && !stop.load(Ordering::Relaxed) {
             match a.move_to(p, &target) {
                 Ok(true) => {
                     report.moved += 1;
@@ -467,7 +534,29 @@ pub fn run_transfer_choosing(
             let _ = it;
         }
     }
-    let mut report = run_items_on(a, b, same, job, &items, opts, stop, emit, report)?;
+    let from_zip = opts.moving && paths.iter().any(|p| crate::inside::is_inside(p));
+    let mut report = if into_zip {
+        let emptied = combined.and_then(crate::inside::split).map(|x| x.1);
+        zips::into(
+            a, b, same, job, to_dir, &items, opts, emptied, stop, emit, report,
+        )?
+    } else if from_zip {
+        zips::out(a, b, same, job, &items, opts, stop, emit, report)?
+    } else {
+        let mut undone = vec![];
+        run_items_on(
+            a,
+            b,
+            same,
+            job,
+            &items,
+            opts,
+            stop,
+            emit,
+            report,
+            &mut undone,
+        )?
+    };
     report.made = new
         .into_iter()
         .filter(|t| b.stat(t).ok().flatten().is_some())
@@ -509,11 +598,24 @@ pub fn run_items(
     emit: impl Fn(Progress),
     report: TransferReport,
 ) -> Result<TransferReport, String> {
-    run_items_on(a, b, false, job, items, opts, stop, emit, report)
+    let mut undone = vec![];
+    run_items_on(
+        a,
+        b,
+        false,
+        job,
+        items,
+        opts,
+        stop,
+        emit,
+        report,
+        &mut undone,
+    )
 }
 
 /// As `run_items`; `within` when `a` and `b` are one device: a moved file's original then goes
-/// without a backup once its copy reads back the same (`Device::remove_moved`).
+/// without a backup once its copy reads back the same (`Device::remove_moved`). The items not
+/// done, by their place in the list, go in `undone`.
 #[allow(clippy::too_many_arguments)]
 fn run_items_on(
     a: &Device,
@@ -525,6 +627,7 @@ fn run_items_on(
     stop: &std::sync::atomic::AtomicBool,
     emit: impl Fn(Progress),
     mut report: TransferReport,
+    undone: &mut Vec<usize>,
 ) -> Result<TransferReport, String> {
     let moving = opts.moving;
     let run = Run {
@@ -555,6 +658,7 @@ fn run_items_on(
         skipped: vec![],
         backups: vec![],
         emptied: vec![],
+        already: vec![],
     };
     // Folders that couldn't be made, so what's inside them is skipped too.
     let mut failed: Vec<String> = vec![];
@@ -566,6 +670,7 @@ fn run_items_on(
             break;
         }
         if failed.iter().any(|f| it.from.starts_with(&format!("{f}/"))) {
+            undone.push(i);
             continue;
         }
         if !it.dir {
@@ -615,6 +720,8 @@ fn run_items_on(
     // In the items' order, whichever was done first.
     t.skipped.sort_by_key(|(i, _, _)| *i);
     t.backups.sort_by_key(|(i, _)| *i);
+    undone.extend(t.skipped.iter().map(|s| s.0));
+    undone.extend(t.already);
     let skipped = t.skipped.into_iter().map(|(_, name, why)| (name, why));
     report.skipped.extend(skipped);
     report.backups.extend(t.backups.into_iter().map(|(_, b)| b));
@@ -695,6 +802,8 @@ struct Tally {
     backups: Vec<(usize, String)>,
     /// Folders whose contents were all moved, removed afterwards (deepest first).
     emptied: Vec<String>,
+    /// Resuming: the items that were there already.
+    already: Vec<usize>,
 }
 
 /// What came of one file.
@@ -723,7 +832,10 @@ impl Tally {
         }
         match done {
             Done::Copied => report.copied += 1,
-            Done::Already => report.already += 1,
+            Done::Already => {
+                report.already += 1;
+                self.already.push(i);
+            }
             Done::Skipped(why) => {
                 let name = device::basename(&it.from).to_string();
                 self.skipped.push((i, name, why));
@@ -990,6 +1102,7 @@ pub fn compare_dirs(
                         to: t.path.clone(),
                         dir: false,
                         size: e.size,
+                        mtime: e.mtime,
                         replace: true,
                     });
                 }
@@ -1206,3 +1319,4 @@ pub fn compare_report(
 mod tests;
 
 mod stream;
+mod zips;

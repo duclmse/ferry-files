@@ -107,6 +107,7 @@ fn a_zip_folder_lists_its_folders_first_made_up_from_names_too() {
     use super::strip::zip_items;
     use ferry_core::preview::archive::Packed;
     let p = |name: &str, size| Packed {
+        crc: None,
         packed: None,
         name: name.into(),
         size,
@@ -2442,5 +2443,165 @@ fn a_request_file_of_another_folder_is_edited(cx: &mut gpui::TestAppContext) {
         })
     });
     assert!(text.read_with(cx, |e, _| e.all_text()).starts_with("# GET"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a ZIP: what's deleted goes with everything in it and comes back with Undo, another
+/// archive's files are added once they're checked, and other archives are only read.
+#[gpui::test]
+fn a_zip_is_changed_from_the_pane(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-zip-pane-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let zip = |name: &str, files: &[&str]| {
+        let files = files.iter().map(|n| (*n, n.as_bytes(), true));
+        std::fs::write(dir.join(name), ferry_zip::write(files).unwrap()).unwrap();
+        ferry_core::platform::app_path(&dir.join(name))
+    };
+    let to = zip("to.zip", &["d/a", "d/s/b", "c"]);
+    let from = zip("from.zip", &["c", "n/new"]);
+    let top = format!("{to}!");
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), top.clone(), cx));
+    cx.executor().allow_parking();
+    let did = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let seen = did.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| {
+            if let super::PaneEvent::Did(what, u) = ev {
+                seen.borrow_mut().push((what.clone(), u.clone()));
+            }
+        })
+    });
+    cx.run_until_parked();
+    let names = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| {
+            p.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(names(cx), ["d", "c"]);
+    pane.update(cx, |p, cx| {
+        let d = p.entries[0].clone();
+        p.delete_now(vec![d], cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(names(cx), ["c"]);
+    let (what, undo) = did.borrow_mut().pop().unwrap();
+    assert_eq!(what, "Deleted d from to.zip");
+    ferry_core::undo::run(&Default::default(), &undo).unwrap();
+
+    pane.update(cx, |p, cx| {
+        assert_eq!(p.zip_to_add_to().as_deref(), Some(&*top));
+        p.merge_from(top.clone(), from, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(crate::ask::merge::asking(cx));
+        crate::ask::merge::answer(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(names(cx), ["d", "n", "c"]);
+    let (what, _) = did.borrow_mut().pop().unwrap();
+    assert_eq!(what, "Added 1 file to to.zip from from.zip");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_signed_zip_is_asked_about_once_before_its_changed(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-signed-pane-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = ["META-INF/A.SF", "META-INF/A.RSA", "x/a", "y/b", "c"];
+    let files = files.iter().map(|n| (*n, n.as_bytes(), true));
+    std::fs::write(dir.join("app.jar"), ferry_zip::write(files).unwrap()).unwrap();
+    let jar = ferry_core::platform::app_path(&dir.join("app.jar"));
+    let top = format!("{jar}!");
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), top.clone(), cx));
+    cx.executor().allow_parking();
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let seen = sent.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| match ev {
+            super::PaneEvent::Drop { moving, .. } => {
+                seen.borrow_mut().push(format!("drop {moving}"))
+            }
+            super::PaneEvent::Combine { from, into, .. } => {
+                let names = [from, into].map(|p| ferry_core::device::basename(p).to_string());
+                seen.borrow_mut().push(names.join(">"))
+            }
+            _ => {}
+        })
+    });
+    cx.run_until_parked();
+    let has = |cx: &mut gpui::VisualTestContext, name: &str| {
+        pane.read_with(cx, |p, _| p.entries.iter().any(|e| e.name == name))
+    };
+    assert!(has(cx, "c"));
+    let pick = |cx: &mut gpui::VisualTestContext, name: &str| {
+        pane.update_in(cx, |p, window, cx| {
+            p.pick_none();
+            let e = p.entries.iter().find(|e| e.name == name).unwrap().clone();
+            p.rename_entry(&e, window, cx);
+        })
+    };
+    // Renamed: asked first, and nothing done until yes.
+    pick(cx, "c");
+    pane.update(cx, |p, cx| p.finish_edit("d".into(), cx));
+    cx.run_until_parked();
+    let asked = cx.update(|_, cx| crate::ask::asked(cx)).unwrap();
+    assert!(
+        asked.contains("app.jar") && asked.contains("signed"),
+        "{asked}"
+    );
+    assert!(has(cx, "c"));
+    cx.update(crate::ask::say_yes);
+    cx.run_until_parked();
+    assert!(has(cx, "d") && !has(cx, "c"));
+    // Not asked again; and a folder given another's name is combined with it.
+    pick(cx, "x");
+    pane.update(cx, |p, cx| p.finish_edit("y".into(), cx));
+    cx.run_until_parked();
+    let asked = cx.update(|_, cx| crate::ask::asked(cx)).unwrap();
+    assert!(asked.starts_with("Combine"), "{asked}");
+    cx.update(crate::ask::say_yes);
+    cx.run_until_parked();
+    assert_eq!(sent.borrow_mut().drain(..).collect::<Vec<_>>(), ["x>y"]);
+
+    // Dropped into it or out of it: copied. About in it: moved.
+    let disk = ferry_core::platform::app_path(&dir);
+    for (from, to) in [
+        (format!("{disk}/loose"), top.clone()),
+        (format!("{top}/d"), disk.clone()),
+        (format!("{top}/d"), format!("{top}/y")),
+        (jar.clone(), top.clone()),
+    ] {
+        pane.update_in(cx, |p, window, cx| {
+            let d = super::drag::Dragged {
+                src: "pc".into(),
+                paths: vec![from],
+                folders: false,
+            };
+            p.dropped(&d, to, window, cx)
+        });
+    }
+    assert_eq!(
+        *sent.borrow(),
+        ["drop false", "drop false", "drop true", "drop false"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

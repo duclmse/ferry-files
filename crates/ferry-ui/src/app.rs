@@ -1060,6 +1060,7 @@ impl Render for Ferry {
         let password = crate::ask::password::layer(window, cx);
         let naming = crate::ask::name::layer(window, cx);
         let clashing = crate::ask::clash::layer(window, cx);
+        let merging = crate::ask::merge::layer(window, cx);
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.
@@ -1486,6 +1487,7 @@ impl Render for Ferry {
             .children(password)
             .children(naming)
             .children(clashing)
+            .children(merging)
             .children(asked)
     }
 }

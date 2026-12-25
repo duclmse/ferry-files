@@ -68,6 +68,7 @@ actions!(
         OpenAsZip,
         OpenAsVideo,
         ConvertToZip,
+        MergeArchive,
         ConvertToFsid,
         ReducePdf,
         UnlockPdf,

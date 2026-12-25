@@ -1,17 +1,33 @@
 //! Archives opened as folders. A ZIP (or APK, JAR…, RAR, 7z, tar, gz, ISO) at `/a/b.zip` is the folder
 //! `/a/b.zip!`, and a file in it `/a/b.zip!/docs/c.txt`, as fsd names files in a ZIP. `Device`
 //! lists, stats and reads such paths through here, so every view, the preview and copies work
-//! in an archive as in a folder; changing one is refused.
+//! in an archive as in a folder. A ZIP's files can be changed, renamed and deleted (`change`),
+//! files copied and moved into, about and out of it (`into`), and another archive's added to it
+//! (`merge`); any other archive is only read.
 //!
 //! Nothing is unpacked to list an archive: its directory is read (`zipped::list`) and kept for
 //! the last few archives. A file stored as it is is read in place, a range at a time; a
 //! compressed one is unpacked as it's read into a scratch file (`zipped::extracted`), so no
 //! size of it is held in memory, and that copy serves the ranges asked of it after.
 
+mod change;
+mod into;
+mod merge;
+mod signed;
+#[cfg(test)]
+mod tests;
+
+pub use change::{Changed, remove_all};
+pub(crate) use change::{mkdir, put, remove, rename};
+pub(crate) use into::{Into, Went, put_all, take_moved};
+pub use merge::{Pick, Picks, State, merge, picks};
+pub use signed::signed;
+
 use crate::device::{Device, Entry, basename, sort_listing};
 use crate::preview::archive::{packed, zipped};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Packed files' names that open as folders (with `packed::is_packed`'s RAR, 7z, tar, gz and ISO).
@@ -72,12 +88,54 @@ pub fn path_in(archive: &str, name: &str) -> Option<String> {
     (!inner.is_empty() && split(&path) == Some((archive, inner))).then_some(path)
 }
 
-/// What putting files into an archive says.
-pub const NOT_INTO: &str =
-    "Files can't be put into an archive here. Paste them into a folder outside it.";
+/// Whether the files in the archive's folder `path` (or `path` itself, a file in one) can be
+/// changed: a ZIP's, in no other kind of archive.
+pub fn can_change(path: &str) -> bool {
+    let mut at = path;
+    let mut any = false;
+    while let Some((archive, _)) = split(at) {
+        if packed::is_packed(archive) {
+            return false;
+        }
+        any = true;
+        at = archive;
+    }
+    any
+}
 
-/// What changing a file in an archive says.
-pub const READ_ONLY: &str = "Files in an archive can't be changed here. Copy them out of it first.";
+/// What stops the files in the folder `path` being changed, if it's in an archive that can only
+/// be read.
+pub fn fixed(path: &str) -> Option<&'static str> {
+    (is_inside(path) && !can_change(path)).then_some(READ_ONLY)
+}
+
+/// How many times an archive was changed by this program: part of what's kept of archives is
+/// kept by (their listings and unpacked files), as a changed one can be as big as it was, and
+/// changed in the same second.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn changes() -> u64 {
+    CHANGES.load(Ordering::Acquire)
+}
+
+/// The archive at `path` was written: nothing kept of any is used again.
+pub(crate) fn written(path: &str) {
+    if is_archive(basename(path)) {
+        CHANGES.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// What copying files into an archive that isn't a ZIP says.
+pub const NOT_INTO: &str =
+    "Files can only be copied into a ZIP. Convert this archive to ZIP first.";
+
+/// What changing a file in an archive that isn't a ZIP says.
+pub const READ_ONLY: &str = "Only a ZIP's files can be changed. Copy these out of the archive, or \
+     convert it to ZIP, first.";
+
+/// What trashing a file in an archive says, or deleting it with no backup.
+pub const NOT_MOVED: &str = "Files in an archive can't go to the Trash or be deleted for good. \
+     Delete them from it instead: the archive is backed up first.";
 
 #[derive(Clone)]
 struct Item {
@@ -86,6 +144,17 @@ struct Item {
     packed_as: String,
     dir: bool,
     size: u64,
+    /// What tells one version of it from another, when the archive says its checksum.
+    mark: Option<String>,
+}
+
+/// The path in an archive of the item it calls `name`: "" for none ("./"), or one outside it.
+fn clean(name: &str) -> &str {
+    let name = name.trim_start_matches("./").trim_matches('/');
+    if name.split('/').any(|s| s.is_empty() || s == "..") {
+        return "";
+    }
+    name
 }
 
 /// An archive's files by folder.
@@ -107,24 +176,27 @@ impl Tree {
             all: HashMap::new(),
         };
         for p in items {
-            let clean = p.name.trim_start_matches("./").trim_matches('/');
-            // Nothing outside the archive's top: no "..", no empty names.
-            if clean.is_empty() || clean.split('/').any(|s| s.is_empty() || s == "..") {
+            let clean = clean(&p.name);
+            if clean.is_empty() {
                 continue;
             }
             // Its folders, named or not.
             let mut at = 0;
             while let Some(i) = clean[at..].find('/') {
                 let dir = &clean[..at + i];
-                t.add(dir, format!("{dir}/"), true, 0);
+                t.add(dir, format!("{dir}/"), true, 0, None);
                 at += i + 1;
             }
-            t.add(clean, p.name.clone(), p.dir, p.size);
+            let mark = p.crc.map(|crc| {
+                let packed = p.packed.unwrap_or(0);
+                format!("{crc:08x}-{}-{packed}-{}", p.size, p.mtime)
+            });
+            t.add(clean, p.name.clone(), p.dir, p.size, mark);
         }
         t
     }
 
-    fn add(&mut self, path: &str, packed_as: String, dir: bool, size: u64) {
+    fn add(&mut self, path: &str, packed_as: String, dir: bool, size: u64, mark: Option<String>) {
         if self.all.contains_key(path) {
             return;
         }
@@ -133,6 +205,7 @@ impl Tree {
             packed_as,
             dir,
             size,
+            mark,
         };
         if dir {
             self.dirs.entry(path.to_string()).or_default();
@@ -145,12 +218,16 @@ impl Tree {
     }
 }
 
-/// A listing kept: the archive's path, size and mtime, and its tree.
-type Listed = (String, u64, i64, Arc<Tree>);
+/// A listing kept: the archive's path, size, mtime and `changes`, and its tree.
+type Listed = ((String, u64, i64, u64), Arc<Tree>);
 
-/// The listings kept, newest last.
+/// The listings kept, newest last, and what one change of an archive holds, so two files of one
+/// saved together are written one after the other.
 #[derive(Default)]
-pub(crate) struct Kept(Mutex<Vec<Listed>>);
+pub(crate) struct Kept {
+    listed: Mutex<Vec<Listed>>,
+    changing: Mutex<()>,
+}
 
 /// The archive at `archive` on `dev`, as a file, and its tree.
 fn opened(dev: &Device, archive: &str) -> crate::device::Result<(Entry, Arc<Tree>)> {
@@ -158,22 +235,20 @@ fn opened(dev: &Device, archive: &str) -> crate::device::Result<(Entry, Arc<Tree
         .stat(archive)?
         .filter(|e| !e.dir)
         .ok_or_else(|| crate::device::DevError::Msg(format!("No such archive: {archive}")))?;
-    let mut kept = dev.inside.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(i) = kept
-        .iter()
-        .position(|k| k.0 == archive && k.1 == st.size && k.2 == st.mtime)
-    {
+    let key = (archive.to_string(), st.size, st.mtime, changes());
+    let mut kept = dev.inside.listed.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = kept.iter().position(|k| k.0 == key) {
         let k = kept.remove(i);
-        let tree = k.3.clone();
+        let tree = k.1.clone();
         kept.push(k);
         return Ok((st, tree));
     }
     drop(kept);
     let listing = zipped::list(dev, archive, st.size).map_err(crate::device::DevError::Msg)?;
     let tree = Arc::new(Tree::of(&listing.items));
-    let mut kept = dev.inside.0.lock().unwrap_or_else(|e| e.into_inner());
-    kept.retain(|k| k.0 != archive);
-    kept.push((archive.to_string(), st.size, st.mtime, tree.clone()));
+    let mut kept = dev.inside.listed.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| k.0.0 != archive);
+    kept.push((key, tree.clone()));
     let over = kept.len().saturating_sub(KEPT);
     kept.drain(..over);
     Ok((st, tree))
@@ -253,7 +328,8 @@ fn file(dev: &Device, archive: &str, inner: &str) -> crate::device::Result<(Entr
     }
 }
 
-/// The version of a file in the archive: the archive's, and the file's name.
+/// The version of a file in the archive: by its checksum, size and time, so another file of the
+/// archive changing leaves it, or the archive's own when it doesn't say them.
 pub(crate) fn version(
     dev: &Device,
     archive: &str,
@@ -262,7 +338,15 @@ pub(crate) fn version(
     let Some(v) = dev.version(archive)? else {
         return Ok(None);
     };
-    Ok(stat(dev, archive, inner)?.map(|_| format!("{v}!/{inner}")))
+    if inner.is_empty() {
+        return Ok(Some(format!("{v}!/")));
+    }
+    let (_, tree) = opened(dev, archive)?;
+    Ok(tree.all.get(inner).map(|i| version_of(i, &v, inner)))
+}
+
+fn version_of(item: &Item, archive: &str, inner: &str) -> String {
+    format!("{}!/{inner}", item.mark.as_deref().unwrap_or(archive))
 }
 
 /// This run's scratch folder for files unpacked from archives.
@@ -273,11 +357,12 @@ pub fn scratch() -> PathBuf {
 /// The folder of one version of an archive's unpacked files.
 fn scratch_for(dev: &Device, archive: &Entry) -> PathBuf {
     let key = format!(
-        "{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}",
         dev.key(),
         archive.path,
         archive.size,
-        archive.mtime
+        archive.mtime,
+        changes()
     );
     let h = blake3::hash(key.as_bytes()).to_hex();
     scratch().join(&h.as_str()[..16])
@@ -350,11 +435,10 @@ pub(crate) fn read(
     archive: &str,
     inner: &str,
 ) -> crate::device::Result<(Vec<u8>, String)> {
-    let (st, item) = file(dev, archive, inner)?;
+    let (_, item) = file(dev, archive, inner)?;
     let data = read_range(dev, archive, inner, 0, item.size)?;
     let v = dev.version(archive)?.unwrap_or_default();
-    let _ = st;
-    Ok((data, format!("{v}!/{inner}")))
+    Ok((data, version_of(&item, &v, inner)))
 }
 
 /// The file copied into `to` on the computer, a piece at a time (a compressed one unpacked as
@@ -377,7 +461,7 @@ pub(crate) fn read_to(
         let mut out = std::fs::File::create(to).map_err(io)?;
         let mut done = 0;
         while done < n {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) {
                 return Err(crate::device::DevError::Msg("Stopped.".into()));
             }
             let piece = dev.read_range(archive, at + done, PIECE.min(n - done))?;
@@ -398,11 +482,11 @@ pub(crate) fn read_to(
         read(n);
     }
     let v = dev.version(archive)?.unwrap_or_default();
-    Ok(format!("{v}!/{inner}"))
+    Ok(version_of(&item, &v, inner))
 }
 
 #[cfg(test)]
-mod tests {
+mod listed_tests {
     use super::*;
 
     #[test]
@@ -539,17 +623,12 @@ mod tests {
             11_000
         );
 
-        // Changes are refused.
-        let refused = |r: crate::device::Result<()>| {
-            assert!(r.is_err_and(|e| e.to_string() == READ_ONLY));
-        };
-        refused(
-            mac.write(&format!("{top}/new.txt"), b"x", None, true)
-                .map(drop),
-        );
-        refused(mac.mkdir(&format!("{top}/new")));
-        refused(mac.remove(&format!("{top}/top.txt")).map(drop));
-        refused(mac.rename(&format!("{top}/top.txt"), "b.txt").map(drop));
+        // A delete with no backup and a move without a copy are refused.
+        let file = format!("{top}/top.txt");
+        assert!(mac.trash(&file).is_err());
+        assert!(mac.remove_forever(&file).is_err());
+        assert!(mac.move_to(&file, &format!("{top}/docs/top.txt")).is_err());
+        assert_eq!(mac.read(&file).unwrap().0, b"hello, top");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The archive all of `items` are in, when it's one.
+fn one_zip(items: &[Entry]) -> Option<String> {
+    let zip = |e: &Entry| ferry_core::inside::split(&e.path).map(|x| x.0.to_string());
+    let first = zip(items.first()?)?;
+    let same = items.iter().all(|e| zip(e).as_ref() == Some(&first));
+    same.then_some(first)
+}
+
 impl Pane {
     /// Runs `job` (slow: it touches the device) in the background, saying `doing` meanwhile;
     /// then shows its message (or error) and lists the folder again, telling other panes.
@@ -195,13 +203,23 @@ impl Pane {
         true
     }
 
+    /// Whether the folder shown is in an archive that can only be read, said when asked to change
+    /// something in it.
+    fn is_fixed(&mut self, cx: &mut Context<Self>) -> bool {
+        let why = ferry_core::inside::fixed(&self.path);
+        if let Some(why) = why {
+            self.tell(why.into(), true, cx);
+        }
+        why.is_some()
+    }
+
     pub(super) fn new_folder(
         &mut self,
         _: &NewFolder,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.no_folder_here(cx) {
+        if self.no_folder_here(cx) || self.is_fixed(cx) {
             return;
         }
         let name = "New folder";
@@ -219,7 +237,7 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.no_folder_here(cx) {
+        if self.no_folder_here(cx) || self.is_fixed(cx) {
             return;
         }
         let name = "notes.txt";
@@ -256,6 +274,9 @@ impl Pane {
         if items.is_empty() {
             return;
         }
+        if self.is_fixed(cx) {
+            return;
+        }
         let words = self.filter_text.trim();
         let find = if words.contains(['*', '?']) {
             String::new()
@@ -267,6 +288,9 @@ impl Pane {
     }
 
     pub(super) fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_fixed(cx) {
+            return;
+        }
         let chosen = self.chosen();
         if chosen.len() > 1 && self.found.is_none() {
             let names = self.all.iter().map(|e| e.name.clone()).collect();
@@ -311,10 +335,35 @@ impl Pane {
             cx.notify();
             return;
         }
-        let dev = self.dev.clone();
+        self.finish_edit_in(edit, name, self.path.clone(), cx);
+    }
+
+    /// Makes or renames what `edit` says, in `folder`.
+    fn finish_edit_in(&mut self, edit: Edit, name: String, folder: String, cx: &mut Context<Self>) {
+        let (dev, me) = (self.dev.clone(), cx.entity().downgrade());
+        let at = match &edit {
+            Edit::Rename(path, _) => path.clone(),
+            _ => folder.clone(),
+        };
+        let same = matches!(&edit, Edit::Rename(path, _) if basename(path) == name);
+        let edit = std::rc::Rc::new(std::cell::RefCell::new(Some(edit)));
+        let (e2, n2, f2) = (edit.clone(), name.clone(), folder.clone());
+        let go = move |cx: &mut App| {
+            let Some(edit) = e2.borrow_mut().take() else {
+                return;
+            };
+            let _ = me.update(cx, |this, cx| this.finish_edit_in(edit, n2, f2, cx));
+        };
+        if !same && crate::ask::signed::first(&[(dev.clone(), at)], cx, go) {
+            cx.notify();
+            return;
+        }
+        let Some(edit) = edit.borrow_mut().take() else {
+            return;
+        };
         match edit {
             Edit::NewFolder(_) => {
-                let at = join(&self.path, &name);
+                let at = join(&folder, &name);
                 let made = at.clone();
                 let src = self.src.clone();
                 self.work_then(
@@ -333,7 +382,7 @@ impl Pane {
                 );
             }
             Edit::NewFile(_) => {
-                let at = join(&self.path, &name);
+                let at = join(&folder, &name);
                 let src = self.src.clone();
                 self.notice = Some(Notice::Working(format!("Making {name}")));
                 cx.notify();
@@ -381,8 +430,9 @@ impl Pane {
     /// it goes once empty.
     pub(super) fn rename_or_combine(&mut self, path: String, name: String, cx: &mut Context<Self>) {
         let into = join(&dirname(&path), &name);
-        // Only the case changed (the computer's names don't tell "a" from "A"): a rename.
-        let same_one = self.src == "pc" && into.to_lowercase() == path.to_lowercase();
+        // Only the case changed (the computer's names don't tell "a" from "A", a ZIP's do): a
+        // rename.
+        let same_one = self.on_disk() && into.to_lowercase() == path.to_lowercase();
         let dev = self.dev.clone();
         let (p2, i2) = (path.clone(), into.clone());
         cx.spawn(async move |this, cx| {
@@ -471,8 +521,43 @@ impl Pane {
         if items.is_empty() {
             return;
         }
+        if self.is_fixed(cx) {
+            return;
+        }
+        self.ask_delete(items, cx)
+    }
+
+    fn ask_delete(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let places = [(self.dev.clone(), items[0].path.clone())];
+        let again = items.clone();
+        let go = move |cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.ask_delete(again, cx));
+        };
+        if crate::ask::signed::first(&places, cx, go) {
+            return;
+        }
         let mac = self.on_disk();
         let (title, body) = match (items.as_slice(), mac) {
+            (some, _) if let Some(zip) = one_zip(some) => {
+                let zip = basename(&zip).to_string();
+                (
+                    match some {
+                        [e] => format!("Delete “{}” from {zip}?", e.name),
+                        _ => format!("Delete {} items from {zip}?", some.len()),
+                    },
+                    format!(
+                        "{}{zip} is backed up on {} first, and {} puts it back as it was.",
+                        if some.iter().any(|e| e.dir) {
+                            "Folders go with everything in them. "
+                        } else {
+                            ""
+                        },
+                        platform::COMPUTER,
+                        keys("⌘Z", "Ctrl+Z")
+                    ),
+                )
+            }
             ([e], true) => (
                 format!("Move “{}” to the {}?", e.name, trash_name()),
                 format!(
@@ -518,6 +603,9 @@ impl Pane {
     /// that can't go there is left, not deleted), elsewhere, as on a phone: files backed up first,
     /// folders only when empty (`Device::remove`).
     pub(super) fn delete_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
+        if let Some(zip) = one_zip(&items) {
+            return self.delete_from_zip(zip, items, cx);
+        }
         let (dev, mac, place) = (self.dev.clone(), self.on_disk(), self.label.clone());
         let src = self.src.clone();
         let n = items.len();
@@ -629,6 +717,44 @@ impl Pane {
         }
     }
 
+    /// Deletes files and folders of the ZIP `zip` in one go, folders with everything in them.
+    fn delete_from_zip(&mut self, zip: String, items: Vec<Entry>, cx: &mut Context<Self>) {
+        let dev = self.dev.clone();
+        let (src, folder) = (self.src.clone(), self.path.clone());
+        let what = match items.as_slice() {
+            [e] => e.name.clone(),
+            _ => format!("{} items", items.len()),
+        };
+        let doing = format!("Deleting {what} from {}", basename(&zip));
+        let meter = Meter::percent();
+        let m = meter.clone();
+        self.work_then(
+            doing.clone(),
+            move || {
+                let paths: Vec<String> = items.into_iter().map(|e| e.path).collect();
+                ferry_core::scripts::rules::before_delete(&dev, &paths)?;
+                let far = |f| m.far(f);
+                let changed = match ferry_core::inside::remove_all(&dev, &paths, &m.stop, &far) {
+                    Ok(changed) => changed,
+                    Err(_) if m.stopped() => {
+                        return Ok((Some("Stopped: nothing was deleted.".into()), None));
+                    }
+                    Err(e) => return Err(e.to_string()),
+                };
+                let did = format!("Deleted {what} from {}", basename(&zip));
+                let undo = Undo::Archive(ferry_core::undo::Zipped {
+                    src,
+                    folder,
+                    changed,
+                });
+                Ok((Some(format!("{did}.")), Some((did, undo))))
+            },
+            None,
+            cx,
+        );
+        self.counting(doing, meter, cx);
+    }
+
     pub(super) fn paths(&self) -> Vec<String> {
         self.chosen_whole().into_iter().map(|e| e.path).collect()
     }
@@ -716,6 +842,18 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_fixed(cx) {
+            return;
+        }
+        if ferry_core::inside::is_inside(&self.path) {
+            self.tell(
+                "A ZIP's files can't be deleted permanently: Delete keeps a backup of the ZIP."
+                    .into(),
+                true,
+                cx,
+            );
+            return;
+        }
         if self.src != "pc" && !ferry_core::device::is_phone(self.dev.kind()) {
             self.tell(
                 "A server's files can't be deleted permanently: Delete keeps a backup of them."

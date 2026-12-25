@@ -374,6 +374,7 @@ pub(crate) fn zip_how(name: &str, size: u64, mtime: i64) -> ferry_zip::How {
         deflate: !packed_already(name),
         modified: Some(mtime),
         big: size >= u64::from(u32::MAX),
+        attributes: None,
     }
 }
 

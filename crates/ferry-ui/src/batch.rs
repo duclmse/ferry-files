@@ -215,6 +215,14 @@ impl BatchView {
             .filter(|r| r.new != r.entry.name)
             .map(|r| (r.entry.path.clone(), r.new.clone()))
             .collect();
+        let me = cx.entity().downgrade();
+        let places = [(self.dev.clone(), items[0].0.clone())];
+        let go = move |cx: &mut gpui::App| {
+            let _ = me.update(cx, |this, cx| this.run(cx));
+        };
+        if crate::ask::signed::first(&places, cx, go) {
+            return;
+        }
         self.busy = true;
         cx.notify();
         let dev = self.dev.clone();

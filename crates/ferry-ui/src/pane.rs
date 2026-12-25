@@ -1685,6 +1685,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::open_as_video))
             .on_action(cx.listener(Self::open_location))
             .on_action(cx.listener(Self::convert_to_zip))
+            .on_action(cx.listener(Self::merge_archive))
             .on_action(cx.listener(Self::convert_to_fsid))
             .on_action(cx.listener(Self::reduce_pdf))
             .on_action(cx.listener(Self::unlock_pdf))

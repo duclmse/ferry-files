@@ -9,8 +9,8 @@ and finds any file on the computer as you type.
 
 - **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W, ⇧⌘T reopens a closed one;
   drag them between panes), as a list, thumbnails or columns. The list can show
-  a folder tree (a folder with only a folder in it is on its row) and group by name,
-  kind, date or size. Pane sizes are remembered.
+  a folder tree (a folder with only a folder in it is on its row) and group by
+  name, kind, date or size. Pane sizes are remembered.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), type a name's first letters to pick it, sort, show hidden files (⌘.).
   Folders on the computer list again as soon as they change.
@@ -25,9 +25,14 @@ and finds any file on the computer as you type.
   and tokens stay in the system keychain, or, for the connections you choose, in
   a file of Ferry's, encrypted so it only opens on this computer.
 - **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar, gzip and ISO disc
-  images, read without unpacking. A locked one asks for its password, kept until Ferry quits.
-  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar, tar.gz,
-  tar.bz2 or tar.zst of a folder or of everything picked.
+  images, read without unpacking. A locked one asks for its password, kept until
+  Ferry quits. Files in a ZIP can be edited, renamed, deleted and made, pasted
+  or dragged in, moved out, and Add from an archive… adds the files you check in
+  another archive; the ZIP is backed up first. Dragging into or out of a ZIP
+  copies; hold ⌘ (Shift on Windows and Linux) to move. Ferry asks before it
+  changes a signed archive (an APK, IPA, JAR…), as that breaks its signature.
+  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar,
+  tar.gz, tar.bz2 or tar.zst of a folder or of everything picked.
 - **Preview** beside the files: pictures (zoom, turn, flip, full screen), video
   and audio streamed from any device (subtitles, pop-out window), text and code
   in colour, hex, PDFs (search, selectable text, links, a contents list you can
@@ -89,10 +94,10 @@ large files 1.16 s (`cp -R`: 1.75 s).
 - **Editor**: any text file, whatever its name, on any device in tabs, with a
   folder tree, find and replace, and a timeline of earlier saves. Files in
   UTF-16 or an older encoding (Latin-1, Cyrillic, Shift_JIS, GBK…) are saved in
-  their own, which the status bar can change. Format (⌥⌘L) lays out JSON,
-  XML, CSS and SQL, and other languages with their own formatter when it's
-  installed (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of
-  yours (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML, CSS, JavaScript and SQL
+  their own, which the status bar can change. Format (⌥⌘L) lays out JSON, XML,
+  CSS and SQL, and other languages with their own formatter when it's installed
+  (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of yours
+  (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML, CSS, JavaScript and SQL
   small.
 - **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
   PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,
@@ -153,9 +158,9 @@ cargo test -p ferry-core                      # backend tests
 cargo test -p ferry-ui                        # the app's tests
 ```
 
-The bundle goes in `target/<profile>/bundle/` (`Ferry.app` on
-macOS, a `Ferry` folder elsewhere). The build script fetches into `libs/` what a
-plain `cargo run` goes without:
+The bundle goes in `target/<profile>/bundle/` (`Ferry.app` on macOS, a `Ferry`
+folder elsewhere). The build script fetches into `libs/` what a plain
+`cargo run` goes without:
 
 - **fsd**, built from `crates/fs-daemon` and carried as `ferry-fsd`. Without it
   there's no search of the computer.

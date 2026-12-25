@@ -35,9 +35,76 @@ pub enum Undo {
         to: String,
         back: Vec<(String, String)>,
     },
+    /// Files deleted from a ZIP, or added to it, in one go.
+    Archive(Zipped),
+    /// Files moved into a ZIP or out of one: each part taken back in turn, so nothing is gone
+    /// from both places meanwhile.
+    Several(Vec<Undo>),
+}
+
+/// A change of a whole ZIP, taken back and done again by putting the ZIP as it was in its place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zipped {
+    pub src: String,
+    /// The folder shown in it, listed again too.
+    pub folder: String,
+    pub changed: crate::inside::Changed,
 }
 
 impl Undo {
+    /// How to take back a transfer into `to_dir`, or a move, that changed ZIPs; `from` and `to`
+    /// are the devices. None when it changed none, or can't be taken back whole.
+    pub fn of_zips(
+        r: &crate::transfer::TransferReport,
+        from: &str,
+        to: &str,
+        to_dir: &str,
+        moved: usize,
+    ) -> Option<Undo> {
+        let mut parts = vec![];
+        if !r.gone.is_empty() {
+            parts.push(Undo::Delete {
+                src: from.to_string(),
+                items: r.gone.clone(),
+            });
+        }
+        // Where they came from first: they're in both places until the rest is taken back.
+        for (at_to, changed) in r.zips.iter().rev() {
+            let (src, folder) = if *at_to {
+                (to, to_dir.to_string())
+            } else {
+                (from, crate::inside::folder_of(&changed.archive))
+            };
+            parts.push(Undo::Archive(Zipped {
+                src: src.to_string(),
+                folder,
+                changed: changed.clone(),
+            }));
+        }
+        if r.zips.is_empty() {
+            return None;
+        }
+        if r.zips.iter().all(|z| !z.0) {
+            // Moved out: the copies go too, which can only be told apart in new places.
+            let whole = !r.cancelled
+                && r.skipped.is_empty()
+                && r.already == 0
+                && r.left == 0
+                && r.made.len() == moved;
+            if !whole {
+                return None;
+            }
+            parts.push(Undo::Copy {
+                to: to.to_string(),
+                made: r.made.clone(),
+            });
+        }
+        match parts.len() {
+            1 => parts.pop(),
+            _ => Some(Undo::Several(parts)),
+        }
+    }
+
     /// The folders it changes, on which device: panes showing them list them again.
     pub fn folders(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = match self {
@@ -59,6 +126,17 @@ impl Undo {
                 .iter()
                 .flat_map(|(now, dir)| [(to.clone(), dirname(now)), (from.clone(), dir.clone())])
                 .collect(),
+            Undo::Archive(z) => {
+                let zip = &z.changed.archive;
+                [
+                    dirname(zip),
+                    crate::inside::folder_of(zip),
+                    z.folder.clone(),
+                ]
+                .map(|dir| (z.src.clone(), dir))
+                .into()
+            }
+            Undo::Several(parts) => parts.iter().flat_map(Undo::folders).collect(),
         };
         out.sort();
         out.dedup();
@@ -107,6 +185,9 @@ enum Act {
         to: String,
         back: Vec<(String, String)>,
     },
+    Archive(Zipped),
+    /// In the order undo took them back: done again from the last.
+    Several(Vec<Act>),
 }
 
 /// What's at a path, as far as redo has to know: a folder by what's directly in it.
@@ -163,6 +244,8 @@ impl Act {
                 .iter()
                 .flat_map(|(was, dir)| [on(from, &join(dir, basename(was))), on(to, was)])
                 .collect(),
+            Act::Archive(z) => vec![on(&z.src, &z.changed.archive)],
+            Act::Several(parts) => parts.iter().flat_map(Act::paths).collect(),
         }
     }
 }
@@ -192,7 +275,6 @@ pub fn redo(st: &AppState, r: &Redo) -> (Option<Undo>, Result<String, String>) {
 }
 
 fn again(st: &AppState, r: &Redo, undo: &mut Option<Undo>) -> Result<String, String> {
-    let msg = |e: crate::device::DevError| e.to_string();
     let dev = |src: &str| st.source(Some(src));
     for (src, path, left) in &r.left {
         let name = basename(path);
@@ -203,7 +285,28 @@ fn again(st: &AppState, r: &Redo, undo: &mut Option<Undo>) -> Result<String, Str
             _ => return Err(format!("{name} has changed since.")),
         }
     }
-    match &r.act {
+    do_again(st, &r.act, undo)
+}
+
+fn do_again(st: &AppState, act: &Act, undo: &mut Option<Undo>) -> Result<String, String> {
+    let msg = |e: crate::device::DevError| e.to_string();
+    let dev = |src: &str| st.source(Some(src));
+    match act {
+        Act::Several(parts) => {
+            let mut done = vec![];
+            let mut said = Ok(String::new());
+            for part in parts.iter().rev() {
+                let mut one = None;
+                said = do_again(st, part, &mut one);
+                // What's taken back first is what's done last.
+                done.splice(0..0, one);
+                if said.is_err() {
+                    break;
+                }
+            }
+            *undo = (!done.is_empty()).then_some(Undo::Several(done));
+            said.map(|_| "Moved them again.".to_string())
+        }
         Act::Renames { src, items } => {
             let (done, err) = crate::rename::rename_all(&*dev(src)?, items.clone());
             let n = done.len();
@@ -288,6 +391,10 @@ fn again(st: &AppState, r: &Redo, undo: &mut Option<Undo>) -> Result<String, Str
                 )),
             }
         }
+        Act::Archive(z) => {
+            *undo = Some(Undo::Archive(swap(st, z)?));
+            Ok(format!("Changed {} again.", basename(&z.changed.archive)))
+        }
         Act::Copy { to, made, items } => {
             put_back(st, to, items)?;
             *undo = Some(Undo::Copy {
@@ -340,6 +447,28 @@ fn again(st: &AppState, r: &Redo, undo: &mut Option<Undo>) -> Result<String, Str
     }
 }
 
+/// Refuses if the ZIP isn't as the change `z` left it.
+fn unchanged(d: &Device, z: &Zipped) -> Result<(), String> {
+    let zip = &z.changed.archive;
+    if d.version(zip).map_err(|e| e.to_string())?.as_deref() != Some(&*z.changed.version) {
+        return Err(format!("{} has changed since.", basename(zip)));
+    }
+    Ok(())
+}
+
+/// Puts the ZIP as it was before the change `z` in its place; how to take that back.
+fn swap(st: &AppState, z: &Zipped) -> Result<Zipped, String> {
+    let d = st.source(Some(&z.src))?;
+    let zip = &z.changed.archive;
+    unchanged(&d, z)?;
+    d.backup_anew(zip);
+    let w = crate::safety::restore(&d, z.src == "pc", &z.changed.backup, zip, &st.dbs)?;
+    let mut now = z.clone();
+    now.changed.backup = w.backup.unwrap_or_default();
+    now.changed.version = w.version;
+    Ok(now)
+}
+
 /// Puts deleted items back from their backups.
 fn put_back(
     st: &AppState,
@@ -382,6 +511,36 @@ fn take_out(
     Ok(())
 }
 
+/// Whether a part of `Undo::Several` can be taken back, before any is.
+fn can_take_back(st: &AppState, u: &Undo) -> Result<(), String> {
+    let msg = |e: crate::device::DevError| e.to_string();
+    match u {
+        Undo::Archive(z) => unchanged(&*st.source(Some(&z.src))?, z),
+        Undo::Delete { src, items } => {
+            let d = st.source(Some(src))?;
+            for (path, _, _) in items {
+                if d.stat(path).map_err(msg)?.is_some() {
+                    return Err(format!(
+                        "Something called {} is there again.",
+                        basename(path)
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Undo::Copy { to, made } => {
+            let d = st.source(Some(to))?;
+            for path in made {
+                if d.stat(path).map_err(msg)?.is_none() {
+                    return Err(format!("{} isn't there any more.", basename(path)));
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
     let msg = |e: crate::device::DevError| e.to_string();
     let dev = |src: &str| st.source(Some(src));
@@ -405,6 +564,21 @@ fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
             let src = src.clone();
             Ok((said, Act::Renames { src, items: now }))
         }
+        Undo::Several(parts) => {
+            for part in parts {
+                can_take_back(st, part)?;
+            }
+            let mut acts = vec![];
+            for part in parts {
+                acts.push(take_back(st, part)?.1);
+            }
+            Ok(("Moved them back.".into(), Act::Several(acts)))
+        }
+        Undo::Archive(z) => {
+            let now = swap(st, z)?;
+            let said = format!("{} is as it was before.", basename(&z.changed.archive));
+            Ok((said, Act::Archive(now)))
+        }
         Undo::Create { src, path, folder } => {
             let d = dev(src)?;
             match d.stat(path).map_err(msg)? {
@@ -426,15 +600,7 @@ fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
             Ok((format!("Removed {}.", basename(path)), act))
         }
         Undo::Delete { src, items } => {
-            let d = dev(src)?;
-            for (path, _, _) in items {
-                if d.stat(path).map_err(msg)?.is_some() {
-                    return Err(format!(
-                        "Something called {} is there again.",
-                        basename(path)
-                    ));
-                }
-            }
+            can_take_back(st, u)?;
             put_back(st, src, items)?;
             let act = Act::Delete {
                 src: src.clone(),
@@ -455,12 +621,8 @@ fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
             Ok((said, Act::Trash { items }))
         }
         Undo::Copy { to, made } => {
+            can_take_back(st, u)?;
             let d = dev(to)?;
-            for path in made {
-                if d.stat(path).map_err(msg)?.is_none() {
-                    return Err(format!("{} isn't there any more.", basename(path)));
-                }
-            }
             let mut items = vec![];
             for path in made {
                 take_out(&d, path, &mut items)?;

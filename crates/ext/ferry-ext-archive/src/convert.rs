@@ -143,6 +143,7 @@ fn start(zip: &mut Zip, name: &str, dir: bool, stored: bool) -> Result<(), Strin
             modified: None,
             // Its size isn't always known before it's unpacked.
             big: true,
+            attributes: None,
         };
         zip.start(name, how)
     }

@@ -71,9 +71,9 @@ impl Pane {
                     cx.listener(|this, _, w, cx| this.find(&Find, w, cx)),
                 ))
             })
-            // A Search tab's results aren't a folder to make one in, nor is an archive.
+            // A Search tab's results aren't a folder to make one in, nor is an archive that's only read.
             .when(
-                !self.is_search() && !ferry_core::inside::is_inside(&self.path),
+                !self.is_search() && ferry_core::inside::fixed(&self.path).is_none(),
                 |d| {
                     d.child(icon_button(
                         "new-folder",

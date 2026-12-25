@@ -39,7 +39,9 @@ impl Pane {
         } else {
             (m.control, m.shift)
         };
-        let moving = !copy && (mv || d.src == self.src);
+        // An archive is as another device: into or out of it, they're copied.
+        let near = d.src == self.src && d.paths.iter().all(|p| archive(p) == archive(&dir));
+        let moving = !copy && (mv || near);
         cx.emit(PaneEvent::Drop {
             src: d.src.clone(),
             paths: d.paths.clone(),
@@ -81,6 +83,11 @@ impl Pane {
             moving: false,
         });
     }
+}
+
+/// The archive `path` is in.
+fn archive(path: &str) -> Option<&str> {
+    ferry_core::inside::split(path).map(|x| x.0)
 }
 
 /// Whether `dir` is one of the folders in `paths`, in one, or the folder they're in: what they

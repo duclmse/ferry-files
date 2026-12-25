@@ -943,8 +943,10 @@ impl Pane {
         match on {
             Some(e) => {
                 let p = e.path.clone();
-                // An item inside an archive opened as a folder: not on disk, not to be changed.
+                // Not an item inside an archive opened as a folder: on disk. One in a ZIP can
+                // still be changed.
                 let real = !ferry_core::inside::is_inside(&p);
+                let fixed = ferry_core::inside::fixed(&p).is_some();
                 let mac = mac && real;
                 // Its place in the tree, opening it, copying its name, changing it, the rest.
                 if e.dir {
@@ -1092,7 +1094,7 @@ impl Pane {
                     cx,
                 )));
                 parts.push(None);
-                if real {
+                if !fixed {
                     parts.push(Some(self.tree_item(
                         "t-rename",
                         Icon::Rename,
@@ -1177,7 +1179,7 @@ impl Pane {
                     cx,
                 )));
                 parts.push(None);
-                if real {
+                if ferry_core::inside::fixed(&p).is_none() {
                     parts.push(Some(self.tree_item(
                         "t-new-folder",
                         Icon::FolderPlus,

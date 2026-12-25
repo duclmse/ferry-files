@@ -531,6 +531,7 @@ mod tests {
     #[test]
     fn a_zip_in_one_folder_opens_with_it_open_and_folders_toggle() {
         let p = |name: &str, size| Packed {
+            crc: None,
             name: name.into(),
             size,
             packed: None,

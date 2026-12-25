@@ -735,8 +735,10 @@ impl Pane {
             _ => None,
         };
         let mac = cfg!(target_os = "macos");
-        // Inside an archive nothing can be changed: what would change it isn't offered.
+        // Inside a ZIP files can be changed, brought in and moved, but not converted there; inside
+        // another archive, nothing. What can't be done isn't offered.
         let can_change = !ferry_core::inside::is_inside(&self.path);
+        let can_edit = ferry_core::inside::fixed(&self.path).is_none();
         let item = |id: &'static str,
                     i: Icon,
                     label: &'static str,
@@ -899,7 +901,7 @@ impl Pane {
             }
             parts.push(None);
             parts.push(Some(self.copy_menu(counted("Copy"), cx)));
-            if can_change {
+            if can_edit {
                 parts.push(Some(item_s(
                     "m-cut",
                     Icon::Cut,
@@ -912,7 +914,7 @@ impl Pane {
             }
             // One Paste: into the one folder picked, else into the folder shown, as from its
             // empty space (a list full of files may have none left to right-click).
-            if self.can_paste && can_change {
+            if self.can_paste && can_edit {
                 parts.push(Some(match &one_dir {
                     Some(name) => item_s(
                         "m-paste-into",
@@ -945,7 +947,7 @@ impl Pane {
                     Box::new(CopyToOther),
                     cx,
                 )));
-                if can_change {
+                if can_edit {
                     parts.push(Some(item(
                         "m-move-other",
                         Icon::Move,
@@ -969,7 +971,7 @@ impl Pane {
                 )));
             }
             parts.push(None);
-            if can_change && (one || self.found.is_none()) {
+            if can_edit && (one || self.found.is_none()) {
                 parts.push(Some(item_s(
                     "m-rename",
                     Icon::Rename,
@@ -981,6 +983,17 @@ impl Pane {
                     "F2",
                     true,
                     Box::new(Rename),
+                    cx,
+                )));
+            }
+            if self.zip_to_add_to().is_some() {
+                parts.push(Some(item(
+                    "m-merge",
+                    Icon::FilePlus,
+                    "Add from an archive…",
+                    "",
+                    true,
+                    Box::new(MergeArchive),
                     cx,
                 )));
             }
@@ -1084,7 +1097,7 @@ impl Pane {
                 )));
             }
             parts.push(None);
-            if can_change {
+            if can_edit {
                 parts.push(Some(
                     act_item_in(
                         "m-delete",
@@ -1116,8 +1129,8 @@ impl Pane {
             // it, the second pane, and the folder itself.
             let mut parts: Vec<Option<gpui::AnyElement>> = Vec::new();
             // A Search tab's results aren't a folder to make or paste things in, nor is
-            // a folder inside an archive.
-            if !self.is_search() && can_change {
+            // a folder inside an archive that's only read.
+            if !self.is_search() && can_edit {
                 parts.push(Some(item(
                     "m-new",
                     Icon::FolderPlus,
@@ -1136,6 +1149,19 @@ impl Pane {
                     Box::new(NewTextFile),
                     cx,
                 )));
+            }
+            if !can_change && self.zip_to_add_to().is_some() {
+                parts.push(Some(item(
+                    "m-merge-here",
+                    Icon::FilePlus,
+                    "Add from an archive…",
+                    "",
+                    true,
+                    Box::new(MergeArchive),
+                    cx,
+                )));
+            }
+            if !self.is_search() && can_edit {
                 parts.push(Some(item_s(
                     "m-paste",
                     Icon::Paste,
@@ -1189,7 +1215,7 @@ impl Pane {
                 cx,
             )));
             parts.push(None);
-            if can_change {
+            if can_edit {
                 parts.push(Some(item(
                     "m-replace",
                     Icon::Replace,

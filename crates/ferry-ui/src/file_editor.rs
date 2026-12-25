@@ -192,6 +192,14 @@ impl FileEditor {
         if self.busy {
             return;
         }
+        let me = cx.entity().downgrade();
+        let places = [(self.dev.clone(), self.path.clone())];
+        let go = move |cx: &mut gpui::App| {
+            let _ = me.update(cx, |this, cx| this.write(check, cx));
+        };
+        if crate::ask::signed::first(&places, cx, go) {
+            return;
+        }
         let e = self.text.read(cx);
         let (encoding, text) = (e.encoding, e.saved_text());
         let data = match encoding.encode(&text) {

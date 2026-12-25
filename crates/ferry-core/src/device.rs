@@ -809,6 +809,9 @@ impl Device {
         base_version: Option<&str>,
         create: bool,
     ) -> Result<Option<WriteResult>> {
+        if crate::inside::is_inside(&norm(path)?) {
+            return Ok(None);
+        }
         let from_path = norm(from_path)?;
         let declined = std::cell::Cell::new(false);
         let r = self.write_with(path, base_version, create, |t, p, exists| {
@@ -840,6 +843,11 @@ impl Device {
         base_version: Option<&str>,
         create: bool,
     ) -> Result<WriteResult> {
+        if let Some((archive, inner)) = crate::inside::split(&norm(path)?) {
+            let size = data.len() as u64;
+            let data = &mut std::io::Cursor::new(data);
+            return crate::inside::put(self, archive, inner, data, size, base_version, create);
+        }
         self.write_with(path, base_version, create, |t, p, exists| {
             t.replace(p, data, exists)
         })
@@ -854,6 +862,13 @@ impl Device {
         base_version: Option<&str>,
         create: bool,
     ) -> Result<WriteResult> {
+        if let Some((archive, inner)) = crate::inside::split(&norm(path)?) {
+            let bad = |e: std::io::Error| DevError::Msg(format!("{}: {e}", from.display()));
+            let mut file = std::fs::File::open(from).map_err(bad)?;
+            let size = file.metadata().map_err(bad)?.len();
+            let data = &mut file;
+            return crate::inside::put(self, archive, inner, data, size, base_version, create);
+        }
         self.write_with(path, base_version, create, |t, p, exists| {
             t.replace_from(p, from, exists)
         })
@@ -868,6 +883,9 @@ impl Device {
         base_version: Option<&str>,
         create: bool,
     ) -> Result<WriteResult> {
+        if let Some((archive, inner)) = crate::inside::split(&norm(path)?) {
+            return crate::inside::put(self, archive, inner, from, size, base_version, create);
+        }
         self.write_with(path, base_version, create, |t, p, exists| {
             t.replace_reader(p, from, size, exists)
         })
@@ -932,6 +950,7 @@ impl Device {
             None
         };
         let version = put(self.t.as_ref(), &path, current.is_some())?;
+        crate::inside::written(&path);
         Ok(WriteResult {
             version,
             backup: backup.map(|p| p.display().to_string()),
@@ -941,8 +960,8 @@ impl Device {
     /// Deletes a file (backed up first) or an empty folder. Returns the backup path.
     pub fn remove(&self, path: &str) -> Result<Option<String>> {
         let path = norm(path)?;
-        if crate::inside::is_inside(&path) {
-            return err(crate::inside::READ_ONLY);
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::remove(self, archive, inner);
         }
         let _g = self.lock();
         let Some(st) = self.t.stat(&path)? else {
@@ -971,7 +990,7 @@ impl Device {
     pub fn remove_moved(&self, path: &str, copy: &str) -> Result<()> {
         let (path, copy) = (norm(path)?, norm(copy)?);
         if crate::inside::is_inside(&path) || crate::inside::is_inside(&copy) {
-            return err(crate::inside::READ_ONLY);
+            return err(crate::inside::NOT_MOVED);
         }
         if path == copy {
             return err(format!("{} is its own copy.", self.shown(&path)));
@@ -998,7 +1017,7 @@ impl Device {
     pub fn move_to(&self, from: &str, to: &str) -> Result<bool> {
         let (from, to) = (norm(from)?, norm(to)?);
         if crate::inside::is_inside(&from) || crate::inside::is_inside(&to) {
-            return err(crate::inside::READ_ONLY);
+            return err(crate::inside::NOT_MOVED);
         }
         if to == from || to.starts_with(&format!("{from}/")) {
             return err("A folder can't go inside itself.");
@@ -1029,7 +1048,7 @@ impl Device {
     pub fn trash(&self, path: &str) -> Result<bool> {
         let path = norm(path)?;
         if crate::inside::is_inside(&path) {
-            return err(crate::inside::READ_ONLY);
+            return err(crate::inside::NOT_MOVED);
         }
         let _g = self.lock();
         if self.t.stat(&path)?.is_none() {
@@ -1044,7 +1063,7 @@ impl Device {
     pub fn remove_forever(&self, path: &str) -> Result<()> {
         let path = norm(path)?;
         if crate::inside::is_inside(&path) {
-            return err(crate::inside::READ_ONLY);
+            return err(crate::inside::NOT_MOVED);
         }
         let phone = is_phone(self.t.kind());
         // A phone's storages are its top folders.
@@ -1078,8 +1097,8 @@ impl Device {
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         let path = norm(path)?;
-        if crate::inside::is_inside(&path) {
-            return err(crate::inside::READ_ONLY);
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::mkdir(self, archive, inner);
         }
         let _g = self.lock();
         if self.t.stat(&path)?.is_some() {
@@ -1095,12 +1114,12 @@ impl Device {
     /// Renames a file or folder in place. Refuses if the new name is taken. Returns the new path.
     pub fn rename(&self, path: &str, new_name: &str) -> Result<String> {
         let path = norm(path)?;
-        if crate::inside::is_inside(&path) {
-            return err(crate::inside::READ_ONLY);
-        }
         let new_name = new_name.trim();
         if new_name.is_empty() || new_name.contains('/') || new_name == "." || new_name == ".." {
             return err("Enter a name without /.");
+        }
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::rename(self, archive, inner, new_name);
         }
         let target = join(&dirname(&path), new_name);
         let _g = self.lock();
@@ -1173,6 +1192,21 @@ impl Device {
         let path = norm(path)?;
         let _g = self.lock();
         self.backup_by(&path, "replaced", copy)
+    }
+
+    /// Backs up a file in an archive before it's changed there.
+    pub(crate) fn backup_inside(&self, path: &str, reason: &str) -> Result<PathBuf> {
+        self.backup_by(path, reason, |dest| {
+            let stop = AtomicBool::new(false);
+            self.read_to(path, dest, &mut |_| {}, &stop).map(drop)
+        })
+    }
+
+    /// The next write over `path` makes a backup of its own, of the file just as it is, rather
+    /// than keep the one made as it began to be saved a moment ago: for undo to put back.
+    pub(crate) fn backup_anew(&self, path: &str) {
+        let key = (self.place(), self.ident.clone(), path.to_string());
+        note_backup(key, false, Path::new(""));
     }
 
     fn backup(&self, path: &str, reason: &str) -> Result<PathBuf> {
