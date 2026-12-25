@@ -475,9 +475,7 @@ impl Pane {
         let previewed = (view == View::Code && self.preview_on && self.selected.len() == 1)
             .then(|| self.chosen().into_iter().next())
             .flatten()
-            .filter(|e| {
-                !e.dir && Self::edits_as_text(&e.name) && e.size <= crate::file_editor::TEXT_MAX
-            });
+            .filter(|e| !e.dir);
         self.view = view;
         self.focus_next = true;
         if self.view == View::Columns && self.found.is_none() {
@@ -492,7 +490,7 @@ impl Pane {
             self.rearrange();
         }
         if let Some(e) = previewed {
-            self.preview_text(e.path, cx);
+            self.if_text(e, |p, e, cx| p.preview_text(e.path, cx), |_, _, _| {}, cx);
         }
         cx.emit(PaneEvent::Moved);
         cx.notify();

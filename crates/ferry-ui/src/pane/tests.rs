@@ -2252,3 +2252,107 @@ fn a_pdf_loses_its_password(cx: &mut gpui::TestAppContext) {
     assert!(said(cx).contains("has no password"), "{}", said(cx));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn request_files_open_in_the_editor() {
+    for name in [
+        "a.http", "A.REST", "a.bru", "a.curl", "a.har", "a.flow", "a.json",
+    ] {
+        assert_eq!(super::Pane::opens_as_text(name), Some(true), "{name}");
+    }
+    for name in ["a.png", "a.docx", "a.mp4", "a.zip", "a.epub", "a.db"] {
+        assert_eq!(super::Pane::opens_as_text(name), Some(false), "{name}");
+    }
+    for name in ["http", "Dockerfile", ".gitignore", "a.proto"] {
+        assert_eq!(super::Pane::opens_as_text(name), None, "{name}");
+    }
+}
+
+/// A file whose name doesn't say what it is opens in the editor when it's text, and in the
+/// Editor's preview when it isn't; a file picked after it takes its place.
+#[gpui::test]
+fn text_of_any_name_opens_in_the_editor(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-any-text-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Dockerfile"), "FROM rust\n").unwrap();
+    std::fs::write(dir.join(".env"), "A=1\n").unwrap();
+    std::fs::write(dir.join("blob"), b"\x01\0\xFF").unwrap();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let at = ferry_core::platform::app_path(&dir);
+    let (pane, cx) = cx.add_window_view(|_, cx| super::Pane::new(Default::default(), at, cx));
+    cx.run_until_parked();
+    let entry = |name: &str| {
+        let path = ferry_core::platform::app_path(&dir.join(name));
+        ferry_core::device::Device::new(Box::new(ferry_core::local::Local))
+            .stat(&path)
+            .unwrap()
+            .unwrap()
+    };
+    let open = |p: &mut super::Pane, name: &str, cx: &mut gpui::Context<super::Pane>| {
+        let src = p.src.clone();
+        p.open_found(&src, entry(name), cx)
+    };
+    let edited = |p: &super::Pane, cx: &gpui::App| -> Vec<String> {
+        p.docs
+            .iter()
+            .map(|d| super::basename(&super::Pane::doc_path(d, cx)).to_string())
+            .collect()
+    };
+    pane.update(cx, |p, cx| open(p, "Dockerfile", cx));
+    cx.run_until_parked();
+    assert_eq!(pane.read_with(cx, edited), ["Dockerfile"]);
+
+    pane.update(cx, |p, cx| open(p, "blob", cx));
+    cx.run_until_parked();
+    assert_eq!(pane.read_with(cx, edited), ["Dockerfile"]);
+    let peeked = pane.read_with(cx, |p, _| p.peek.as_ref().map(|(e, _)| e.name.clone()));
+    assert_eq!(peeked.as_deref(), Some("blob"));
+
+    pane.update(cx, |p, cx| {
+        open(p, "blob", cx);
+        open(p, ".env", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(pane.read_with(cx, edited), ["Dockerfile", ".env"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A request file picked in the Developer view while another folder is shown is edited, and
+/// takes what's typed.
+#[gpui::test]
+fn a_request_file_of_another_folder_is_edited(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-edit-request-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("requests")).unwrap();
+    let file = dir.join("requests/a.http");
+    std::fs::write(&file, "GET http://localhost/\n").unwrap();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let at = ferry_core::platform::app_path(&dir);
+    let (pane, cx) = cx.add_window_view(|_, cx| super::Pane::new(Default::default(), at, cx));
+    cx.run_until_parked();
+    let path = ferry_core::platform::app_path(&file);
+    pane.update(cx, |p, cx| p.edit_file(path, cx));
+    cx.run_until_parked();
+    let ed = pane.read_with(cx, |p, _| p.doc().cloned()).unwrap();
+    let text = ed.read_with(cx, |e, _| e.text.clone());
+    cx.update(|window, cx| {
+        text.update(cx, |e, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(e, None, "# ", window, cx)
+        })
+    });
+    assert!(text.read_with(cx, |e, _| e.all_text()).starts_with("# GET"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

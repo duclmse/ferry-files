@@ -86,7 +86,8 @@ large files 1.16 s (`cp -R`: 1.75 s).
 
 ## More
 
-- **Editor**: text files on any device in tabs, with a folder tree, find and
+- **Editor**: any UTF-8 text file, whatever its name, on any device in tabs,
+  with a folder tree, find and
   replace, and a timeline of earlier saves. Format (⌥⌘L) lays out JSON, XML, CSS
   and SQL, and other languages with their own formatter when it's installed
   (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of yours

@@ -49,12 +49,66 @@ impl Pane {
     }
 
     /// Whether a file of this name opens in the editor rather than its own app.
-    pub(super) fn edits_as_text(name: &str) -> bool {
+    /// None when only what's in the file tells (`if_text`): a name with no ending, or one not known.
+    pub(super) fn opens_as_text(name: &str) -> Option<bool> {
         let x = name
             .rsplit_once('.')
             .map(|(_, x)| x.to_lowercase())
             .unwrap_or_default();
-        TEXT_EXTS.contains(&x.as_str())
+        // A request file (.http, .bru…) is sent from the editor.
+        if TEXT_EXTS.contains(&x.as_str()) || ferry_core::api::format(name, "").is_some() {
+            return Some(true);
+        }
+        let other = OTHER_EXTS.contains(&x.as_str())
+            || crate::preview::is_media(name)
+            || crate::preview::is_pdf(name)
+            || crate::preview::is_zip(name)
+            || crate::preview::is_epub(name)
+            || crate::player::plays(name)
+            || crate::db::opens(name);
+        other.then_some(false)
+    }
+
+    /// Does `text` with file `e` when it opens in the editor, else `other`: at once when its name
+    /// says, else once it's been read in the background. Another file opened, or another device
+    /// shown, before that is done takes its place.
+    pub(super) fn if_text(
+        &mut self,
+        e: Entry,
+        text: impl FnOnce(&mut Self, Entry, &mut Context<Self>) + 'static,
+        other: impl FnOnce(&mut Self, Entry, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.telling += 1;
+        let small = e.size <= crate::file_editor::TEXT_MAX;
+        match Self::opens_as_text(&e.name).map(|t| t && small) {
+            Some(true) => return text(self, e, cx),
+            Some(false) => return other(self, e, cx),
+            None if !small => return other(self, e, cx),
+            None => {}
+        }
+        let (asked, src, dev) = (self.telling, self.src.clone(), self.dev.clone());
+        cx.spawn(async move |this, cx| {
+            let (path, size) = (e.path.clone(), e.size);
+            // One that can't be read is left to `other`, which says why.
+            let is = cx
+                .background_executor()
+                .spawn(async move {
+                    ferry_core::preview::text::is_text(&dev, &path, size).unwrap_or(false)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.telling != asked || this.src != src {
+                    return;
+                }
+                if is {
+                    text(this, e, cx)
+                } else {
+                    other(this, e, cx)
+                }
+            });
+        })
+        .detach();
     }
 
     /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, so
@@ -118,22 +172,28 @@ impl Pane {
         }
     }
 
-    /// Opens file `e`: as text in the Editor view, a database, a book or something to play in
-    /// the preview, else in the computer's app for it.
     /// Whether Open shows file `e` in Ferry (the Editor, a database, a book, the player) rather
-    /// than in the computer's app for it.
+    /// than in the computer's app for it, or may, when only what's in it tells.
     pub(super) fn opens_inside(&self, e: &Entry) -> bool {
-        (Self::edits_as_text(&e.name) && e.size <= crate::file_editor::TEXT_MAX)
+        (Self::opens_as_text(&e.name) != Some(false) && e.size <= crate::file_editor::TEXT_MAX)
             || crate::db::opens(&e.name)
             || e.name.to_lowercase().ends_with(".epub")
             || crate::player::plays(&e.name)
     }
 
+    /// Opens file `e`: as text in the Editor view, a database, a book or something to play in
+    /// the preview, else in the computer's app for it.
     pub(super) fn open_file(&mut self, e: Entry, cx: &mut Context<Self>) {
-        if Self::edits_as_text(&e.name) && e.size <= crate::file_editor::TEXT_MAX {
-            self.preview_text(e.path, cx);
-            return;
-        }
+        self.if_text(
+            e,
+            |this, e, cx| this.preview_text(e.path, cx),
+            Self::open_not_text,
+            cx,
+        );
+    }
+
+    /// Opens file `e`, which the editor doesn't take.
+    pub(super) fn open_not_text(&mut self, e: Entry, cx: &mut Context<Self>) {
         if crate::db::opens(&e.name) {
             // In a tab of its own, so the folder stays here.
             cx.emit(PaneEvent::OpenDbTab(e));

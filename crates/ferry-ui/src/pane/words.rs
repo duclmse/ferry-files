@@ -1,5 +1,15 @@
 //! Fixed words and lists: names that differ by system, and the kinds of file the pane opens.
 
+/// Kinds of file that don't open in the editor, known without looking inside: not text, or text
+/// that's only of use in its app (a link to a web page, RTF). Pictures, videos, archives and
+/// such are known by their own lists (`Pane::opens_as_text`).
+pub(super) const OTHER_EXTS: &[&str] = &[
+    "doc", "docx", "docm", "xls", "xlsx", "xlsm", "xlsb", "ppt", "pptx", "odt", "ods", "odp",
+    "pages", "numbers", "rtf", "ps", "eps", "ai", "psd", "indd", "sketch", "webloc", "url", "lnk",
+    "ttf", "otf", "ttc", "woff", "woff2", "exe", "dll", "msi", "dmg", "pkg", "deb", "rpm",
+    "appimage", "so", "dylib", "a", "o", "lib", "rlib", "class", "pyc", "wasm", "mobi", "azw3",
+];
+
 /// Kinds of file that open in the editor, with code.
 pub(super) const TEXT_EXTS: &[&str] = &[
     "txt",

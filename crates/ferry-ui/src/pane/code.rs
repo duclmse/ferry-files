@@ -183,7 +183,7 @@ impl Pane {
     }
 
     /// The path of the file in tab `d`.
-    fn doc_path(d: &Doc, cx: &App) -> String {
+    pub(super) fn doc_path(d: &Doc, cx: &App) -> String {
         match d {
             Doc::Text { ed: e, .. } => e.read(cx).path().to_string(),
             Doc::File(e, _) => e.path.clone(),
@@ -388,13 +388,29 @@ impl Pane {
         if src != self.src {
             return;
         }
-        if Self::edits_as_text(&e.name) && e.size <= crate::file_editor::TEXT_MAX {
-            self.open_editor(e.path, cx);
-        } else if self.view == View::Code {
-            self.peek_doc(e, cx);
-        } else {
-            self.show_file(src, e.path, cx);
-        }
+        self.if_text(
+            e,
+            |this, e, cx| this.open_editor(e.path, cx),
+            |this, e, cx| {
+                if this.view == View::Code {
+                    this.peek_doc(e, cx);
+                } else {
+                    let src = this.src.clone();
+                    this.show_file(&src, e.path, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Opens the tree's file `e`: text in a tab that stays open, any other as Open does.
+    fn open_kept(&mut self, e: Entry, cx: &mut Context<Self>) {
+        self.if_text(
+            e,
+            |this, e, cx| this.open_editor(e.path, cx),
+            Self::open_not_text,
+            cx,
+        );
     }
 
     /// The file in tab `at` (None for the preview tab).
@@ -980,21 +996,21 @@ impl Pane {
                         cx,
                     )));
                 } else {
-                    let text = Self::edits_as_text(&e.name);
-                    if text {
+                    let text = Self::opens_as_text(&e.name);
+                    if text != Some(false) {
                         parts.push(Some(self.tree_item(
                             "t-open",
                             Icon::FileText,
                             "Open",
                             true,
                             {
-                                let p = p.clone();
-                                move |this, _, cx| this.open_editor(p.clone(), cx)
+                                let e = e.clone();
+                                move |this, _, cx| this.open_kept(e.clone(), cx)
                             },
                             cx,
                         )));
                     }
-                    if !text || mac {
+                    if text != Some(true) || mac {
                         parts.push(Some(self.tree_item(
                             "t-app",
                             Icon::OpenOut,
@@ -1320,12 +1336,12 @@ impl Pane {
         self.follow_reveal(&rows, usize::from(adding.is_some()));
         let has_shown = shown.is_some();
         let rows = rows.iter().cloned().enumerate().map(|(i, (e, at))| {
-            let text = e.dir || Self::edits_as_text(&e.name);
+            // One only its content tells isn't said to be anything else.
+            let text = e.dir || Self::opens_as_text(&e.name) != Some(false);
             let turns = self.code_turns(&e, &at);
             let head = turns.clone().filter(|_| !e.dir).map(|(head, _)| head);
             let over = folder::over_names(&at.over);
             let active = shown.as_deref() == Some(e.path.as_str());
-            let path = e.path.clone();
             let dragged = Dragged {
                 src: self.src.clone(),
                 paths: vec![archive_file(&e).path],
@@ -1409,14 +1425,15 @@ impl Pane {
                             {
                                 this.toggle_code_dir(dir.clone(), cx);
                             }
-                        } else if text && ev.click_count() >= 2 {
-                            this.open_editor(path.clone(), cx);
-                        } else if text {
-                            this.preview_text(path.clone(), cx);
                         } else if ev.click_count() >= 2 {
-                            this.open_file(e.clone(), cx);
+                            this.open_kept(e.clone(), cx);
                         } else {
-                            this.peek_doc(e.clone(), cx);
+                            this.if_text(
+                                e.clone(),
+                                |this, e, cx| this.preview_text(e.path, cx),
+                                Self::peek_doc,
+                                cx,
+                            );
                         }
                     })
                 })

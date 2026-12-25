@@ -460,6 +460,8 @@ pub struct Pane {
     /// The text file in the Editor's preview tab, as in VS Code: a file opened from the tree or
     /// the list takes its place, until it's changed or kept open (double-clicked).
     loose: Option<Entity<FileEditor>>,
+    /// Counts the files opened, so one still being told text or not gives way (`if_text`).
+    telling: usize,
     /// The Editor's tabs closed, the last last, for ⌥⇧⌘T to open again.
     closed_docs: Vec<code::ClosedDoc>,
     code_open: HashMap<String, Option<Vec<Entry>>>,
@@ -763,6 +765,7 @@ impl Pane {
             peek: None,
             peek_on: false,
             loose: None,
+            telling: 0,
             closed_docs: vec![],
             code_open: HashMap::new(),
             timeline: Default::default(),
