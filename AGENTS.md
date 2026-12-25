@@ -15,6 +15,8 @@ what the app does and how the code is laid out.
 ```sh
 cargo test -p ferry-core                      # the backend
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_outline -- --ignored --nocapture   # the contents editor on your own PDFs (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_pages -- --ignored --nocapture   # taking pages out and merging, and that they look and read the same (only read)
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
 FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc -- --ignored reads_and_changes_a_live_fsd hashes_pictures_on_a_live_fsd settings_tries_a_live_fsd_over_grpc   # against a scratch fsd it may change, its picture hashes, and as Settings' Connect tries it
@@ -251,11 +253,23 @@ isn't the user's own session.
   to their page, and only http, https and mailto addresses are opened
   (`pdfium::openable`).
 - **A PDF's contents list** is edited by `preview/pdf_outline.rs`, over the bytes
-  `preview/pdf_file.rs` reads itself, as PDFium can't write an outline. They are
-  for the outline alone: showing a PDF stays with PDFium. Saving adds an update
+  `preview/pdf_file.rs` reads itself, as PDFium can't write an outline. Showing
+  a PDF stays with PDFium. Saving adds an update
   after the file's own bytes, which stay as they are, and refuses encrypted,
   signed and damaged PDFs. The reader's side is `pdf/outline.rs` in ferry-ui;
   `preview/pdfs.rs` there keeps changes not saved while other files are shown.
+- **A PDF is made smaller** by `preview/pdf_shrink.rs`, which writes a new file from
+  what `pdf_file.rs` reads and must leave every page looking the same: check a
+  change to it with its `real_pdfs` test, which compares pages drawn by PDFium.
+  Reduce file size… in the pane's menu (`pane/shown.rs`) asks whether it goes
+  beside the PDF or in its place.
+- **A PDF's pages** are turned, moved, deleted, extracted and merged by
+  `preview/pdf_pages.rs`, which writes a whole new file, so a page deleted is
+  gone from it, and clears up the links, headings and form fields that named
+  that page. It refuses encrypted and signed PDFs and XFA forms. The reader's
+  side is `pdf/pages.rs` in ferry-ui: a draft, which isn't open at the same time
+  as the contents'. `preview/pdf_write.rs` writes the file for it and for
+  `pdf_shrink`; check a change with both their `real_pdfs` tests.
 - **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
   `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a
   C++ compiler is needed); the build scripts put its licence in the bundle.

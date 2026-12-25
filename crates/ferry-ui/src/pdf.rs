@@ -3,6 +3,7 @@
 //! into view (roughly at once, sharp once the reader stops, and for a page zoomed far in only the
 //! piece in view); zoom (as wide as the preview, a whole page, actual size, in and out, panning
 //! across when wider than the preview); the outline, which can be edited (`outline`);
+//! the pages as thumbnails, to move, turn, delete and extract (`pages`);
 //! finding text (match case, whole word, regex),
 //! going from match to match, with the matches marked on the pages and listed in the Search panel;
 //! links, to their page or (web and mail addresses only) the browser; going to a page; turning the
@@ -41,6 +42,7 @@ actions!(
         ToEnd,
         SaveContents,
         UndoHeading,
+        DeletePages,
     ]
 );
 
@@ -74,9 +76,11 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::keys::key("right", LineRight, Some(KEYS), cx),
         crate::keys::key("home", ToStart, Some(KEYS), cx),
         crate::keys::key("end", ToEnd, Some(KEYS), cx),
-        // While the contents are edited.
+        // While the contents or the pages are edited.
         crate::keys::key("secondary-s", SaveContents, Some(CONTEXT), cx),
         crate::keys::key("secondary-z", UndoHeading, Some(KEYS), cx),
+        crate::keys::key("delete", DeletePages, Some(KEYS), cx),
+        crate::keys::key("backspace", DeletePages, Some(KEYS), cx),
     ]);
 }
 
@@ -105,6 +109,9 @@ pub(crate) mod link_tests;
 mod outline;
 #[cfg(test)]
 pub(crate) mod outline_tests;
+mod pages;
+#[cfg(test)]
+mod pages_tests;
 mod places;
 mod select;
 mod side;
@@ -186,6 +193,7 @@ impl Source {
 /// What the side panel shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
+    Pages,
     Contents,
     Search,
     Info,
@@ -219,10 +227,12 @@ struct PageHits {
 pub enum PdfEvent {
     /// Night was turned on or off: the preferences changed, to be saved.
     Prefs,
-    /// The contents edited here were written into the PDF.
+    /// The contents or pages edited here were written into the PDF.
     Saved,
-    /// Editing the contents ended, changes not saved dropped.
+    /// Editing them ended, changes not saved dropped.
     Dropped,
+    /// Some of its pages were saved as a PDF beside it.
+    Made,
 }
 
 pub struct PdfView {
@@ -311,6 +321,12 @@ pub struct PdfView {
     editable: Option<outline::Editable>,
     edit: outline::Edit,
     edit_scroll: gpui::UniformListScrollHandle,
+    /// Where a heading dragged would go (before the one now there) and its level then, and how
+    /// far across its row it was taken.
+    heading_over: Option<(usize, usize)>,
+    grabbed: Rc<Cell<f32>>,
+    /// The Pages panel, and the changes made in it.
+    thumbs: pages::Pages,
     outline_on: bool,
     find_on: bool,
     find: Entity<TextField>,
@@ -465,6 +481,9 @@ impl PdfView {
             editable: None,
             edit: Default::default(),
             edit_scroll: Default::default(),
+            heading_over: None,
+            grabbed: Default::default(),
+            thumbs: Default::default(),
             outline_on: false,
             find_on: false,
             find,
@@ -621,6 +640,15 @@ impl Render for PdfView {
                 crate::widgets::button_group(
                     "pdf-panels",
                     vec![
+                        crate::widgets::group_button(
+                            Icon::Grid,
+                            "Pages",
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                this.show_side(Side::Pages, window, cx)
+                            }),
+                        )
+                        .on(showing == Some(Side::Pages)),
                         crate::widgets::group_button(
                             Icon::Contents,
                             "Contents",
@@ -934,6 +962,8 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &SaveContents, _, cx| {
                 if matches!(this.edit, outline::Edit::On(_)) {
                     this.save_contents(cx);
+                } else if this.pages_unsaved() {
+                    this.save_pages(cx);
                 } else {
                     cx.propagate();
                 }
@@ -941,6 +971,13 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &UndoHeading, _, cx| {
                 if matches!(this.edit, outline::Edit::On(_)) {
                     this.undo_heading(cx);
+                } else if !this.undo_pages(cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DeletePages, _, cx| {
+                if this.pages_keys() {
+                    this.delete_pages(cx);
                 } else {
                     cx.propagate();
                 }

@@ -81,7 +81,7 @@ impl PdfView {
         cx.notify();
     }
 
-    fn clear_found(&mut self) {
+    pub(super) fn clear_found(&mut self) {
         self.search_gen += 1;
         self.query = None;
         self.hits.clear();

@@ -1354,11 +1354,11 @@ impl Pane {
     }
 
     /// Says what in this pane has changes not saved, if anything: a file being edited, a book, a
-    /// PDF's contents.
+    /// PDF's contents or pages.
     pub fn unsaved(&self, cx: &App) -> Option<String> {
         if let Some(name) = self.preview.read(cx).unsaved_pdf(cx) {
             return Some(format!(
-                "The contents of {name} have changes that aren't saved: save or discard them first."
+                "{name} has changes that aren't saved: save or discard them first."
             ));
         }
         let what = if self.editors().any(|e| e.read(cx).is_dirty(cx)) {
@@ -1642,6 +1642,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::open_location))
             .on_action(cx.listener(Self::convert_to_zip))
             .on_action(cx.listener(Self::convert_to_fsid))
+            .on_action(cx.listener(Self::reduce_pdf))
+            .on_action(cx.listener(Self::merge_pdfs))
             .on_action(cx.listener(Self::archive_as_zip))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))

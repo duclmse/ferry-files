@@ -76,7 +76,7 @@ impl Pane {
     }
 
     #[allow(clippy::type_complexity)]
-    fn work_run(
+    pub(super) fn work_run(
         &mut self,
         doing: String,
         job: impl FnOnce() -> Result<(Option<String>, Option<(String, Undo)>), String> + Send + 'static,

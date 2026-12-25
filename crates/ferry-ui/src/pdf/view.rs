@@ -192,6 +192,7 @@ impl PdfView {
         self.redraws += 1;
         self.doomed.extend(self.pages.drain().map(|(_, d)| d.img));
         self.doomed.extend(self.rough.drain().map(|(_, img)| img));
+        self.doomed.extend(self.thumbs.take_images());
         self.wanted.clear();
         self.failed.clear();
     }
@@ -202,6 +203,7 @@ impl PdfView {
         let mut out = std::mem::take(&mut self.doomed);
         out.extend(self.pages.drain().map(|(_, d)| d.img));
         out.extend(self.rough.drain().map(|(_, img)| img));
+        out.extend(self.thumbs.take_images());
         self.wanted.clear();
         out
     }

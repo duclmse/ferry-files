@@ -301,6 +301,7 @@ impl PdfView {
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
                             window.focus(&this.focus, cx);
                             this.menu = None;
+                            this.thumbs.keys = false;
                             this.want_text(i, cx);
                             this.dragging = true;
                             this.all = false;

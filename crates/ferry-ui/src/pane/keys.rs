@@ -69,6 +69,8 @@ actions!(
         OpenAsVideo,
         ConvertToZip,
         ConvertToFsid,
+        ReducePdf,
+        MergePdfs,
         ArchiveAsZip,
         OpenLocation,
     ]

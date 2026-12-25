@@ -1,4 +1,4 @@
-//! The PDFs whose contents are edited in the preview: changes not saved are kept while other
+//! The PDFs whose contents or pages are edited in the preview: changes not saved are kept while other
 //! files are shown, and what's shown stays when its file is the one just saved.
 
 use super::*;
@@ -11,7 +11,7 @@ pub(super) struct KeptPdf {
 }
 
 impl Preview {
-    /// Puts the PDF shown away, when its contents have changes not saved.
+    /// Puts the PDF shown away, when it has changes not saved.
     pub(super) fn keep_pdf(&mut self, cx: &gpui::App) {
         if let Shown::Pdf(name, view) = &self.shown
             && view.read(cx).unsaved()
@@ -69,7 +69,7 @@ impl Preview {
         true
     }
 
-    /// The name of a PDF whose contents have changes not saved, shown or put away.
+    /// The name of a PDF with changes not saved, shown or put away.
     pub fn unsaved_pdf(&self, cx: &gpui::App) -> Option<String> {
         if let Shown::Pdf(name, view) = &self.shown
             && view.read(cx).unsaved()
@@ -79,6 +79,18 @@ impl Preview {
         (self.kept_pdfs.iter())
             .find(|k| k.view.read(cx).unsaved())
             .map(|k| k.name.clone())
+    }
+
+    /// Whether the PDF at `path` on the device `key` has changes not saved here.
+    pub fn unsaved_at(&self, key: &str, path: &str, cx: &gpui::App) -> bool {
+        let shown = match &self.shown {
+            Shown::Pdf(_, view) => Some(view),
+            _ => None,
+        };
+        (shown
+            .into_iter()
+            .chain(self.kept_pdfs.iter().map(|k| &k.view)))
+        .any(|v| v.read(cx).unsaved() && v.read(cx).is_file(key, path))
     }
 
     /// Shows the PDF `unsaved_pdf` names, also when its file is gone or in another folder.
@@ -116,6 +128,7 @@ impl Preview {
         let file = view.read(cx).edited_file();
         match ev {
             PdfEvent::Prefs => cx.emit(PreviewEvent::Prefs),
+            PdfEvent::Made => cx.emit(PreviewEvent::Changed),
             PdfEvent::Saved => {
                 if let (true, Some((key, dev, e))) = (on_show, file) {
                     self.showing = Some((key.clone(), e.path.clone(), e.size, e.mtime));

@@ -672,6 +672,7 @@ impl Pane {
                 .chosen()
                 .first()
                 .is_some_and(|e| crate::db::is_list(&e.name));
+        let pdfs = self.chosen_pdfs().len();
         let one_dir = match self.chosen().as_slice() {
             [e] if e.dir => Some(e.name.clone()),
             _ => None,
@@ -945,6 +946,28 @@ impl Pane {
                     "",
                     true,
                     Box::new(ConvertToFsid),
+                    cx,
+                )));
+            }
+            if pdfs == 1 && can_change && !self.dev.only_read() {
+                parts.push(Some(item(
+                    "m-pdf-smaller",
+                    Icon::Minify,
+                    "Reduce file size…",
+                    "",
+                    true,
+                    Box::new(ReducePdf),
+                    cx,
+                )));
+            }
+            if pdfs > 1 && can_change && !self.dev.only_read() {
+                parts.push(Some(item_s(
+                    "m-pdf-merge",
+                    Icon::FilePlus,
+                    format!("Merge {pdfs} PDFs").into(),
+                    "",
+                    true,
+                    Box::new(MergePdfs),
                     cx,
                 )));
             }

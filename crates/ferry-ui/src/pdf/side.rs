@@ -1,4 +1,4 @@
-//! The side panel (Contents, Search, Info), and the menus.
+//! The side panel (Pages, Contents, Search, Info), and the menus.
 
 use super::*;
 use crate::scrollbar::Scrollbars;
@@ -29,12 +29,16 @@ impl PdfView {
         }
         self.info = Some(Err(String::new()));
         let src = self.src.clone();
+        let key = src.key.clone();
         cx.spawn(async move |this, cx| {
             let info = cx
                 .background_executor()
                 .spawn(async move { src.doc().map(|d| pdf::info(&d)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if this.src.key != key {
+                    return;
+                }
                 this.info = Some(info);
                 cx.notify();
             });
@@ -89,7 +93,7 @@ impl PdfView {
         }
     }
 
-    /// The side panel: what its button in the bar (Contents, Search or Info) lists.
+    /// The side panel: what its button in the bar (Pages, Contents, Search or Info) lists.
     pub(super) fn side_panel(
         &self,
         t: crate::theme::Theme,
@@ -107,6 +111,7 @@ impl PdfView {
             .border_color(t.line)
             .py_1();
         match self.side {
+            Side::Pages => self.pages_panel(col, t, cx),
             Side::Info => col.child(
                 div()
                     .id("pdf-info")
@@ -328,6 +333,7 @@ impl PdfView {
                         t,
                         cx.listener(|this, _, window, cx| {
                             this.menu = None;
+                            this.thumbs.keys = false;
                             this.select_all(&SelectAllText, window, cx);
                         }),
                     ))

@@ -404,3 +404,46 @@ fn real_pdfs() {
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn headings_dragged_land_where_they_fit() {
+    let start = items(&table(&mut sample()));
+    let titles = |h: &[Item]| {
+        (h.iter().map(|h| format!("{}{}", h.title, h.level)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(titles(&start), "One1 Part2 Web1 Two1 Deep2");
+    let put = |i, to, level| {
+        let mut h = start.clone();
+        let at = put(&mut h, i, to, level)?;
+        assert_eq!(h[at].title, start[i].title);
+        let mut last = 0;
+        for h in &h {
+            assert!((1..=last + 1).contains(&h.level), "{}", h.title);
+            last = h.level;
+        }
+        Some(titles(&h))
+    };
+    let is = |s: &str| Some(s.to_string());
+    assert_eq!(put(3, 0, 1), is("Two1 Deep2 One1 Part2 Web1"));
+    assert_eq!(put(3, 0, 5), is("Two1 Deep2 One1 Part2 Web1"));
+    assert_eq!(put(3, 2, 2), is("One1 Part2 Two2 Deep3 Web1"));
+    // Above Part, it's under One as Part is.
+    assert_eq!(put(3, 1, 1), is("One1 Two2 Deep3 Part2 Web1"));
+    assert_eq!(put(0, 5, 3), is("Web1 Two1 Deep2 One3 Part4"));
+    assert_eq!(put(0, 5, 1), is("Web1 Two1 Deep2 One1 Part2"));
+    // Where it is, or among its own: only its level.
+    for to in 3..=5 {
+        assert_eq!(put(3, to, 1), None);
+        assert_eq!(put(3, to, 2), is("One1 Part2 Web1 Two2 Deep3"));
+    }
+    assert_eq!(put(1, 2, 1), is("One1 Part1 Web1 Two1 Deep2"));
+    for i in 0..5 {
+        for to in 0..=5 {
+            for level in 0..5 {
+                put(i, to, level);
+            }
+        }
+    }
+}

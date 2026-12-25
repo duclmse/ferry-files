@@ -1,7 +1,7 @@
 //! A question in a dialog over the window, before something is done that can't easily be undone
-//! (deleting files, forgetting a connection): what will happen, and two buttons. The button
-//! that does it has the focus, so Enter or Space answers yes; Tab moves the focus to Cancel and
-//! back. Esc or a click on the dimmed window cancels. The window draws the one asked last
+//! (deleting files, forgetting a connection): what will happen, and two buttons, or three when
+//! it can be done another way (`or`). The button that does it has the focus, so Enter or Space
+//! answers yes; Tab moves the focus to the others and back. Esc or a click on the dimmed window cancels. The window draws the one asked last
 //! (`layer`); a new question replaces the one before.
 
 use crate::icons::Icon;
@@ -26,6 +26,8 @@ pub struct Ask {
     /// Lost for good (no backup, no Trash): the button is red.
     danger: bool,
     on_yes: Yes,
+    /// Another way to do it, and its button.
+    other: Option<(SharedString, Yes)>,
 }
 
 impl Ask {
@@ -43,7 +45,18 @@ impl Ask {
             icon: None,
             danger: false,
             on_yes: Rc::new(on_yes),
+            other: None,
         }
+    }
+
+    /// Offers another way too, by a button of its own beside the first.
+    pub fn or(
+        mut self,
+        label: impl Into<SharedString>,
+        on_other: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.other = Some((label.into(), Rc::new(on_other)));
+        self
     }
 
     pub fn icon(mut self, i: Icon) -> Self {
@@ -75,6 +88,8 @@ struct Showing {
 #[derive(Clone)]
 struct Focus {
     yes: FocusHandle,
+    /// Used only when there's another way.
+    other: FocusHandle,
     no: FocusHandle,
     before: Option<FocusHandle>,
 }
@@ -94,7 +109,7 @@ pub fn asked(cx: &App) -> Option<String> {
 /// Answers yes, as its button does.
 #[cfg(test)]
 pub fn say_yes(window: &mut Window, cx: &mut App) {
-    answer(window, cx)
+    answer(window, cx, false)
 }
 
 /// Takes the question away, giving the focus back to what had it.
@@ -111,8 +126,8 @@ fn close(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// Answers yes: the question goes, then what it asked about is done.
-fn answer(window: &mut Window, cx: &mut App) {
+/// Answers yes, or the other way: the question goes, then what it asked about is done.
+fn answer(window: &mut Window, cx: &mut App, other: bool) {
     let Some(ask) = cx
         .try_global::<Asking>()
         .and_then(|a| a.0.as_ref())
@@ -121,7 +136,10 @@ fn answer(window: &mut Window, cx: &mut App) {
         return;
     };
     close(window, cx);
-    (ask.on_yes)(window, cx);
+    match ask.other.as_ref().filter(|_| other) {
+        Some((_, act)) => act(window, cx),
+        None => (ask.on_yes)(window, cx),
+    }
 }
 
 /// The question over a dimmed window, if one is asked.
@@ -137,6 +155,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         None => {
             let f = Focus {
                 yes: cx.focus_handle(),
+                other: cx.focus_handle(),
                 no: cx.focus_handle(),
                 before: window.focused(cx),
             };
@@ -148,6 +167,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         }
     };
     let on_no = focus.no.is_focused(window);
+    let on_other = focus.other.is_focused(window);
     let t = theme(cx);
     // A ring around the button with the focus.
     let ring = move |focused: bool, button: gpui::AnyElement| {
@@ -186,7 +206,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         .when_some(ask.icon, |d, i| d.child(icon(i, yes_fg)))
         .child(ask.yes.clone())
         .track_focus(&focus.yes)
-        .on_click(|_, window, cx| answer(window, cx));
+        .on_click(|_, window, cx| answer(window, cx, false));
     let no = div().track_focus(&focus.no).child(word_button(
         "ask-no",
         None,
@@ -195,7 +215,22 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         t,
         |_, window, cx| close(window, cx),
     ));
-    let (yes_f, no_f) = (focus.yes.clone(), focus.no.clone());
+    let other = ask.other.as_ref().map(|(label, _)| {
+        div().track_focus(&focus.other).child(word_button(
+            "ask-other",
+            None,
+            label.clone(),
+            false,
+            t,
+            |_, window, cx| answer(window, cx, true),
+        ))
+    });
+    let (other_f, no_f) = (focus.other.clone(), focus.no.clone());
+    // As they are from left to right.
+    let mut order = vec![focus.no.clone(), focus.yes.clone()];
+    if other.is_some() {
+        order.insert(1, focus.other.clone());
+    }
     Some(
         div()
             .id("ask-layer")
@@ -216,14 +251,13 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
                         match e.keystroke.key.as_str() {
                             "escape" => close(window, cx),
                             "enter" | "space" if no_f.is_focused(window) => close(window, cx),
-                            "enter" | "space" => answer(window, cx),
+                            "enter" | "space" => answer(window, cx, other_f.is_focused(window)),
                             "tab" | "left" | "right" => {
-                                let to = if no_f.is_focused(window) {
-                                    &yes_f
-                                } else {
-                                    &no_f
-                                };
-                                window.focus(to, cx);
+                                let back = e.keystroke.key == "left" || e.keystroke.modifiers.shift;
+                                let n = order.len();
+                                let at = order.iter().position(|f| f.is_focused(window));
+                                let to = at.unwrap_or(n - 1) + if back { n - 1 } else { 1 };
+                                window.focus(&order[to % n], cx);
                                 window.refresh();
                             }
                             _ => return,
@@ -236,11 +270,13 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
                         div()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .justify_end()
                             .gap_2()
                             .pt_1()
                             .child(ring(on_no, no.into_any_element()))
-                            .child(ring(!on_no, yes.into_any_element())),
+                            .children(other.map(|b| ring(on_other, b.into_any_element())))
+                            .child(ring(!on_no && !on_other, yes.into_any_element())),
                     ),
             ),
     )

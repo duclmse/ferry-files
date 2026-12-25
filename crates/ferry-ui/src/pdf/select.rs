@@ -9,6 +9,7 @@ impl PdfView {
             return;
         }
         let src = self.src.clone();
+        let key = src.key.clone();
         cx.spawn(async move |this, cx| {
             let text = cx
                 .background_executor()
@@ -16,6 +17,10 @@ impl PdfView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.reading.remove(&i);
+                // Saved meanwhile: this can be another page's.
+                if this.src.key != key {
+                    return cx.notify();
+                }
                 // A page without text selects nothing.
                 let text = text.unwrap_or_else(|_| pdfium::PageText::default());
                 this.texts.insert(i, Arc::new(text));
@@ -127,6 +132,9 @@ impl PdfView {
 
     /// Selects all the text (the pages' ends are read first).
     pub(super) fn select_all(&mut self, _: &SelectAllText, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pages_keys() {
+            return self.pick_all_pages(cx);
+        }
         self.all = true;
         self.sel = None;
         self.want_text(0, cx);
@@ -140,6 +148,7 @@ impl PdfView {
             return;
         }
         let src = self.src.clone();
+        let key = src.key.clone();
         cx.spawn(async move |this, cx| {
             let links = cx
                 .background_executor()
@@ -147,6 +156,10 @@ impl PdfView {
                 .await
                 .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
+                if this.src.key != key {
+                    this.links_asked.remove(&i);
+                    return cx.notify();
+                }
                 this.links.insert(i, Arc::new(links));
                 cx.notify();
             });

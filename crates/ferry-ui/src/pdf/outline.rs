@@ -16,6 +16,24 @@ const UNDO_MAX: usize = 50;
 /// What a heading added is called until it's named.
 const NEW: &str = "New heading";
 
+/// How much further in each level is, and the first.
+const INDENT: f32 = 12.0;
+const FIRST: f32 = 8.0;
+
+/// A heading being dragged, by its place in the list.
+#[derive(Clone)]
+struct HeadingDrag {
+    view: gpui::EntityId,
+    at: usize,
+    title: SharedString,
+}
+
+impl Render for HeadingDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        super::pages::drag_label(self.title.clone(), theme(cx))
+    }
+}
+
 /// The file whose contents can be edited here: one read from its own place, and not from an
 /// archive or a device that is only read.
 pub(super) struct Editable {
@@ -101,6 +119,10 @@ impl Draft {
     }
 }
 
+fn indent(level: usize) -> f32 {
+    FIRST + level.saturating_sub(1) as f32 * INDENT
+}
+
 /// The headings that go to a page here, as the panel and the bar's menu list them.
 fn headings(items: &[Item]) -> Vec<pdf::Heading> {
     items
@@ -135,8 +157,12 @@ impl PdfView {
         (self.editable.as_ref()).is_some_and(|e| e.key == key && e.entry.path == path)
     }
 
-    /// Whether the contents have changes not saved, or being saved.
+    /// Whether the contents or the pages have changes not saved, or being saved.
     pub fn unsaved(&self) -> bool {
+        self.contents_unsaved() || self.pages_unsaved()
+    }
+
+    pub(super) fn contents_unsaved(&self) -> bool {
         match &self.edit {
             Edit::On(d) => d.saving || !d.undo.is_empty() || d.naming.is_some(),
             _ => false,
@@ -151,6 +177,11 @@ impl PdfView {
         if !matches!(self.edit, Edit::Off) {
             return;
         }
+        if self.pages_unsaved() {
+            self.error = Some("Save or discard the changes to the pages first.".into());
+            return cx.notify();
+        }
+        self.thumbs.forget();
         self.edit = Edit::Opening;
         self.error = None;
         cx.notify();
@@ -160,6 +191,10 @@ impl PdfView {
                 .spawn(async move { pdf_outline::open(&dev, &entry.path) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // The pages were changed meanwhile.
+                if !matches!(this.edit, Edit::Opening) {
+                    return;
+                }
                 this.edit = match read {
                     Ok((items, version)) => Edit::On(Box::new(Draft::new(items, version))),
                     Err(e) => {
@@ -274,6 +309,55 @@ impl PdfView {
         if let Some(at) = d.at {
             self.edit_scroll
                 .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+        }
+    }
+
+    /// Puts the heading at `k`, with those under it, before the one now at `to`.
+    pub(super) fn put_heading(
+        &mut self,
+        k: usize,
+        to: usize,
+        level: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(d) = self.draft(cx) else {
+            return;
+        };
+        let mut items = d.items.clone();
+        if let Some(at) = pdf_outline::put(&mut items, k, to, level) {
+            d.keep();
+            d.items = items;
+            d.at = Some(at);
+        }
+    }
+
+    /// A heading is dragged over the row `k`: it would go above or under it, as deep as it's
+    /// dragged across.
+    fn heading_dragged(
+        &mut self,
+        k: usize,
+        e: &gpui::DragMoveEvent<HeadingDrag>,
+        cx: &mut Context<Self>,
+    ) {
+        if !e.bounds.contains(&e.event.position) {
+            return;
+        }
+        let (from, mine) = (e.drag(cx).at, e.drag(cx).view == cx.entity_id());
+        let Edit::On(d) = &self.edit else {
+            return;
+        };
+        let over = (mine && from < d.items.len())
+            .then(|| {
+                let to = k + (e.event.position.y > e.bounds.center().y) as usize;
+                let x: f32 = (e.event.position.x - e.bounds.left()).into();
+                let steps = ((x - self.grabbed.get()) / INDENT).round();
+                let level = (d.items[from].level as f32 + steps).max(1.0) as usize;
+                Some((to, pdf_outline::landing(&d.items, from, to, level)?))
+            })
+            .flatten();
+        if self.heading_over != over {
+            self.heading_over = over;
+            cx.notify();
         }
     }
 
@@ -461,7 +545,7 @@ impl PdfView {
             )
             .into_any_element()
         };
-        let unsaved = self.unsaved();
+        let unsaved = self.contents_unsaved();
         Some(
             div()
                 .flex_none()
@@ -606,7 +690,8 @@ impl PdfView {
             .flex()
             .items_center()
             .gap_2()
-            .pl(px(8.0 + (h.level.saturating_sub(1)) as f32 * 12.0))
+            .relative()
+            .pl(px(indent(h.level)))
             .pr_2()
             .text_xs()
             .when(picked, |r| r.bg(t.selected));
@@ -628,8 +713,42 @@ impl PdfView {
             _ => title.clone(),
         };
         let page = h.page;
+        let over = self.heading_over.filter(|_| cx.has_active_drag());
+        let line = |to| {
+            over.filter(|o| o.0 == to)
+                .map(|(_, level)| super::pages::drop_line(indent(level), t))
+        };
+        let last = k + 1 == d.items.len();
+        let grabbed = self.grabbed.clone();
+        let drag = HeadingDrag {
+            view: cx.entity_id(),
+            at: k,
+            title: title.clone(),
+        };
         Some(
-            row.hover(|s| s.bg(t.hover))
+            row.debug_selector(move || format!("heading-{k}"))
+                .children(line(k).map(|l| l.top_0()))
+                .children(line(k + 1).filter(|_| last).map(|l| l.bottom_0()))
+                .on_drag(drag, move |d, at, _, cx| {
+                    grabbed.set(at.x.into());
+                    cx.new(|_| d.clone())
+                })
+                .on_drag_move(cx.listener(move |this, e, _, cx| this.heading_dragged(k, e, cx)))
+                .on_drop(cx.listener(|this, h: &HeadingDrag, _, cx| {
+                    cx.stop_propagation();
+                    let over = this.heading_over.take();
+                    // Taking in a name typed can take a new heading out again.
+                    let same = matches!((this.draft(cx), h.at), (Some(d), at)
+                        if d.items.get(at).is_some_and(|i| i.title == *h.title));
+                    if let Some((to, level)) = over
+                        && same
+                        && h.view == cx.entity_id()
+                    {
+                        this.put_heading(h.at, to, level, cx);
+                    }
+                    cx.notify();
+                }))
+                .hover(|s| s.bg(t.hover))
                 .child(div().flex_1().min_w_0().truncate().child(title))
                 .child(div().flex_none().text_color(t.subtle).child(to))
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))

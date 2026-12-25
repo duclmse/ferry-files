@@ -416,14 +416,99 @@ pub struct PdfFile<R> {
     streamed: bool,
     /// The first object number free.
     pub next: u32,
-    kept: HashMap<u32, Vec<Obj>>,
+    /// With their numbers; None for one that can't be read.
+    kept: HashMap<u32, Vec<(u32, Option<Obj>)>>,
     kept_size: usize,
 }
 
-type Res<T> = Result<T, String>;
+pub(super) type Res<T> = Result<T, String>;
+
+/// What objects are read from: one file, or those being written as one (`pdf_write.rs`).
+pub trait Objects {
+    /// The object `r` names; null when there's none.
+    fn object(&mut self, r: Ref) -> Res<Obj>;
+
+    /// A number no object has yet.
+    fn new_ref(&mut self) -> Ref;
+
+    /// `o`, or what it refers to.
+    fn resolve(&mut self, o: &Obj) -> Res<Obj> {
+        let mut o = o.clone();
+        for _ in 0..16 {
+            match o {
+                Obj::Ref(r) => o = self.object(r)?,
+                _ => return Ok(o),
+            }
+        }
+        Err(DAMAGED.into())
+    }
+
+    /// `key` of `d`, or what it refers to; null when it's missing.
+    fn value(&mut self, d: &Dict, key: &str) -> Res<Obj> {
+        d.get(key).map_or(Ok(Obj::Null), |o| self.resolve(o))
+    }
+
+    /// `value` when it's a dictionary, else an empty one.
+    fn dict(&mut self, d: &Dict, key: &str) -> Res<Dict> {
+        Ok(match self.value(d, key)? {
+            Obj::Dict(d) => d,
+            _ => Dict::default(),
+        })
+    }
+
+    /// `value` when it's an array, else an empty one.
+    fn array(&mut self, d: &Dict, key: &str) -> Res<Vec<Obj>> {
+        Ok(match self.value(d, key)? {
+            Obj::Arr(a) => a,
+            _ => vec![],
+        })
+    }
+}
+
+/// The catalog of the file whose trailer this is.
+pub fn catalog(f: &mut impl Objects, trailer: &Dict) -> Res<(Ref, Dict)> {
+    match trailer.get("Root") {
+        Some(&Obj::Ref(root)) => match f.object(root)? {
+            Obj::Dict(d) => Ok((root, d)),
+            _ => Err(DAMAGED.into()),
+        },
+        _ => Err(DAMAGED.into()),
+    }
+}
+
+pub fn encrypted(trailer: &Dict) -> bool {
+    trailer.get("Encrypt").is_some_and(|e| *e != Obj::Null)
+}
 
 fn damaged<T>(o: Option<T>) -> Res<T> {
     o.ok_or_else(|| DAMAGED.to_string())
+}
+
+impl<R: Read + Seek> Objects for PdfFile<R> {
+    /// The object `r` names; null when there's none, as a PDF means it.
+    fn object(&mut self, r: Ref) -> Res<Obj> {
+        match self.index.get(&r.0).copied() {
+            None | Some(At::Free) => Ok(Obj::Null),
+            Some(At::File(_, g)) if g != r.1 => Ok(Obj::Null),
+            Some(At::File(at, _)) => Ok(self.object_at(at, Some(r))?.0),
+            Some(At::Stream(..)) if r.1 != 0 => Ok(Obj::Null),
+            Some(At::Stream(s, i)) => {
+                if !self.kept.contains_key(&s) {
+                    self.keep_stream(s)?;
+                }
+                // One that can't be read is null: that changes nothing, as what's changed must be a
+                // dictionary.
+                let o = damaged(self.kept.get(&s).and_then(|k| k.get(i)))?;
+                Ok(o.1.clone().unwrap_or(Obj::Null))
+            }
+        }
+    }
+
+    fn new_ref(&mut self) -> Ref {
+        let n = self.next;
+        self.next += 1;
+        (n, 0)
+    }
 }
 
 impl<R: Read + Seek> PdfFile<R> {
@@ -585,20 +670,47 @@ impl<R: Read + Seek> PdfFile<R> {
         Ok(())
     }
 
-    /// The object `r` names; null when there's none, as a PDF means it.
-    pub fn object(&mut self, r: Ref) -> Res<Obj> {
+    /// The object `r` names, to be written in another file: with where its stream's bytes are and
+    /// how many, and an error where `object` would make do with null.
+    pub fn whole(&mut self, r: Ref) -> Res<(Obj, Option<(u64, u64)>)> {
         match self.index.get(&r.0).copied() {
-            None | Some(At::Free) => Ok(Obj::Null),
-            Some(At::File(_, g)) if g != r.1 => Ok(Obj::Null),
-            Some(At::File(at, _)) => Ok(self.object_at(at, Some(r))?.0),
-            Some(At::Stream(..)) if r.1 != 0 => Ok(Obj::Null),
-            Some(At::Stream(s, i)) => {
-                if !self.kept.contains_key(&s) {
-                    self.keep_stream(s)?;
-                }
-                damaged(self.kept.get(&s).and_then(|k| k.get(i)).cloned())
+            Some(At::File(at, g)) if g == r.1 => {
+                let (o, from) = self.object_at(at, Some(r))?;
+                let Some(from) = from else {
+                    return Ok((o, None));
+                };
+                let Obj::Dict(d) = &o else {
+                    return Err(DAMAGED.into());
+                };
+                let Obj::Int(len) = self.value(d, "Length")? else {
+                    return Err(DAMAGED.into());
+                };
+                let len = damaged(u64::try_from(len).ok())?;
+                // A wrong length would cut the stream short, or take in what follows it.
+                let end = self.bytes(from.saturating_add(len), 32)?;
+                damaged(Parser { b: &end, at: 0 }.eat(b"endstream"))?;
+                Ok((o, Some((from, len))))
             }
+            Some(At::Stream(s, i)) if r.1 == 0 => {
+                self.object(r)?;
+                let k = damaged(self.kept.get(&s).and_then(|k| k.get(i)))?;
+                Ok((damaged(k.1.clone().filter(|_| k.0 == r.0))?, None))
+            }
+            _ => Ok((Obj::Null, None)),
         }
+    }
+
+    /// The bytes of a stream `whole` found.
+    pub fn stream_bytes(&mut self, (from, len): (u64, u64)) -> Res<Vec<u8>> {
+        let b = self.bytes(from, len)?;
+        damaged((b.len() as u64 == len).then_some(b))
+    }
+
+    /// The version the file's first line names, as 17 for 1.7.
+    pub fn version(&mut self) -> Res<u32> {
+        let b = self.bytes(5, 3)?;
+        let digit = |i: usize| b.get(i).and_then(|b| (*b as char).to_digit(10));
+        damaged(digit(0).zip(digit(2)).map(|(a, b)| a * 10 + b))
     }
 
     fn keep_stream(&mut self, s: u32) -> Res<()> {
@@ -613,14 +725,13 @@ impl<R: Read + Seek> PdfFile<R> {
         let mut p = Parser { b: &bytes, at: 0 };
         let mut objs = vec![];
         for _ in 0..*n {
-            let at = damaged(p.int().and(p.int()).and_then(|a| usize::try_from(a).ok()))?;
+            let n = damaged(p.int().and_then(|n| u32::try_from(n).ok()))?;
+            let at = damaged(p.int().and_then(|a| usize::try_from(a).ok()))?;
             let mut o = Parser {
                 b: &bytes,
                 at: first.saturating_add(at),
             };
-            // One that can't be read matters only if it's asked for: then its null changes
-            // nothing, as what's changed must be a dictionary.
-            objs.push(o.obj(0).unwrap_or(Obj::Null));
+            objs.push((n, o.obj(0)));
         }
         if self.kept_size > KEPT_MAX {
             self.kept.clear();
@@ -629,23 +740,6 @@ impl<R: Read + Seek> PdfFile<R> {
         self.kept_size += bytes.len();
         self.kept.insert(s, objs);
         Ok(())
-    }
-
-    /// `o`, or what it refers to.
-    pub fn resolve(&mut self, o: &Obj) -> Res<Obj> {
-        let mut o = o.clone();
-        for _ in 0..16 {
-            match o {
-                Obj::Ref(r) => o = self.object(r)?,
-                _ => return Ok(o),
-            }
-        }
-        Err(DAMAGED.into())
-    }
-
-    /// `key` of `d`, or what it refers to; null when it's missing.
-    pub fn value(&mut self, d: &Dict, key: &str) -> Res<Obj> {
-        d.get(key).map_or(Ok(Obj::Null), |o| self.resolve(o))
     }
 
     /// The bytes that, added at the file's end, change or add `objs`. What's there stays as it is:

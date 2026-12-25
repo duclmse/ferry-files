@@ -289,6 +289,173 @@ impl Pane {
         self.counting(doing, meter, cx);
     }
 
+    /// The PDFs picked, when nothing else is.
+    pub(super) fn chosen_pdfs(&self) -> Vec<Entry> {
+        let picked = self.chosen();
+        match picked
+            .iter()
+            .all(|e| !e.dir && crate::preview::is_pdf(&e.name))
+        {
+            true => picked,
+            false => vec![],
+        }
+    }
+
+    /// Reduce file size: makes the PDF picked smaller off the UI thread, its pages looking the
+    /// same, then says what that saves and asks where it goes.
+    pub(super) fn reduce_pdf(&mut self, _: &ReducePdf, _: &mut Window, cx: &mut Context<Self>) {
+        use ferry_core::preview::pdf_shrink;
+        let e = match self.chosen_pdfs().as_slice() {
+            [e] => e.clone(),
+            _ => return,
+        };
+        let (dev, src) = (self.dev.clone(), self.src.clone());
+        let doing = format!("Making {} smaller", e.name);
+        let meter = Meter::percent();
+        let m = meter.clone();
+        let made = Arc::new(std::sync::Mutex::new(None));
+        let (put, from, file) = (made.clone(), dev.clone(), e.clone());
+        self.work_run(
+            doing.clone(),
+            move || {
+                let far = |f| m.far(f);
+                let watch = ferry_core::preview::pdf_write::Watch {
+                    stop: &m.stop,
+                    far: &far,
+                };
+                let got = pdf_shrink::make(&from, &file.path, watch);
+                if m.stopped() && got.is_err() {
+                    return Ok((Some(format!("Stopped: {} is as it was.", file.name)), None));
+                }
+                let small = got?;
+                if !small.worth_it() {
+                    let said = format!(
+                        "{} can't be made smaller without changing how its pages look.",
+                        file.name
+                    );
+                    return Ok((Some(said), None));
+                }
+                *put.lock().unwrap_or_else(|p| p.into_inner()) = Some(small);
+                Ok((None, None))
+            },
+            None,
+            move |this, _, cx| {
+                let small = made.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if let Some(small) = small {
+                    this.ask_reduced(src, dev, e, small, cx);
+                }
+            },
+            false,
+            cx,
+        );
+        self.counting(doing, meter, cx);
+    }
+
+    /// Asks whether the smaller PDF goes beside the one at `e` or in its place.
+    fn ask_reduced(
+        &mut self,
+        src: String,
+        dev: Arc<Device>,
+        e: Entry,
+        small: ferry_core::preview::pdf_shrink::Smaller,
+        cx: &mut Context<Self>,
+    ) {
+        let (was, now) = (small.was, small.now);
+        let saved = 100 - (now * 100).div_ceil(was.max(1)).min(100);
+        let body = format!(
+            "{} becomes {}, {saved}% smaller. Its pages look the same. If you replace it, the original is kept as a backup.",
+            crate::folder::human_size(was),
+            crate::folder::human_size(now)
+        );
+        let small = Arc::new(small);
+        let (copy, copy_dev, copy_of) = (small.clone(), dev.clone(), e.clone());
+        let (me, me_too) = (cx.entity().downgrade(), cx.entity().downgrade());
+        crate::ask::Ask::new(
+            format!("Make {} smaller?", e.name),
+            body,
+            "Save a copy",
+            move |_, cx| {
+                let (small, dev, e) = (copy.clone(), copy_dev.clone(), copy_of.clone());
+                let _ = me.update(cx, |this, cx| {
+                    this.work(
+                        format!("Saving a smaller {}", e.name),
+                        move || {
+                            let made = small.save_beside(&dev, &e.path)?;
+                            Ok(Some(format!(
+                                "Made {}: {} instead of {}.",
+                                ferry_core::device::basename(&made),
+                                crate::folder::human_size(now),
+                                crate::folder::human_size(was)
+                            )))
+                        },
+                        cx,
+                    )
+                });
+            },
+        )
+        .or("Replace it", move |_, cx| {
+            let (small, dev, e) = (small.clone(), dev.clone(), e.clone());
+            let _ = me_too.update(cx, |this, cx| {
+                if this.preview.read(cx).unsaved_at(&src, &e.path, cx) {
+                    this.notice = Some(Notice::Error(format!(
+                        "{} has changes that aren't saved: save or discard them first.",
+                        e.name
+                    )));
+                    return cx.notify();
+                }
+                this.work(
+                    format!("Replacing {}", e.name),
+                    move || {
+                        small.replace(&dev, &e.path)?;
+                        Ok(Some(format!(
+                            "{} is {} now, from {}.",
+                            e.name,
+                            crate::folder::human_size(now),
+                            crate::folder::human_size(was)
+                        )))
+                    },
+                    cx,
+                )
+            });
+        })
+        .icon(Icon::FilePlus)
+        .show(cx);
+    }
+
+    /// Merge PDFs: the PDFs picked made one beside them, in the order they're listed, off the UI
+    /// thread.
+    pub(super) fn merge_pdfs(&mut self, _: &MergePdfs, _: &mut Window, cx: &mut Context<Self>) {
+        let paths: Vec<String> = self.chosen_pdfs().into_iter().map(|e| e.path).collect();
+        if paths.len() < 2 {
+            return;
+        }
+        let dev = self.dev.clone();
+        let doing = format!("Merging {} PDFs", paths.len());
+        let meter = Meter::percent();
+        let m = meter.clone();
+        self.work(
+            doing.clone(),
+            move || {
+                let far = |f| m.far(f);
+                let watch = ferry_core::preview::pdf_write::Watch {
+                    stop: &m.stop,
+                    far: &far,
+                };
+                let got = ferry_core::preview::pdf_pages::merge(&dev, &paths, watch);
+                if m.stopped() && got.is_err() {
+                    return Ok(Some("Stopped: no PDF was made.".into()));
+                }
+                Ok(Some(format!(
+                    "Made {} from {} PDFs, in the order they're listed.",
+                    ferry_core::device::basename(&got?),
+                    paths.len()
+                )))
+            },
+            cx,
+        );
+        self.counting(doing, meter, cx);
+    }
+
     /// Whether Archive is offered: for one folder, or several items of a folder. Not for
     /// several a search found, which can be from anywhere, nor in an archive.
     pub(super) fn can_archive(&self) -> bool {

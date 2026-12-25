@@ -648,7 +648,7 @@ fn what_a_search_found_can_be_saved_from_its_notification(cx: &mut gpui::TestApp
     });
 }
 
-/// A pane with the dialog that asks for a name over it, as the window draws it.
+/// A pane with the dialogs that ask for a name or an answer over it, as the window draws it.
 struct Asked(gpui::Entity<super::Pane>);
 
 impl gpui::Render for Asked {
@@ -659,10 +659,12 @@ impl gpui::Render for Asked {
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement, Styled};
         let naming = crate::name_ask::layer(window, cx);
+        let asking = crate::ask::layer(window, cx);
         gpui::div()
             .size_full()
             .child(self.0.clone())
             .children(naming)
+            .children(asking)
     }
 }
 
@@ -2034,4 +2036,111 @@ fn a_left_columns_scroll_is_kept(cx: &mut gpui::TestAppContext) {
     let i = pane.read_with(cx, |p, _| p.cursor.unwrap());
     let now = bounds_of(format!("row-{i}"), cx);
     assert!((now.center().y - was.center().y).abs() < gpui::px(2.));
+}
+
+#[gpui::test]
+fn pdfs_are_made_smaller_and_merged(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-pdf-menu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = crate::pdf::link_tests::linked_pdf(40, 15);
+    std::fs::write(dir.join("a.pdf"), &pdf).unwrap();
+    std::fs::write(dir.join("b.pdf"), &pdf).unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| {
+            let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+            p.view = super::View::List;
+            p.preview_on = false;
+            p
+        }))
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    cx.executor().allow_parking();
+    pane.update(cx, |p, cx| p.load(cx));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    draw(cx);
+    let pick = |names: &[&str], cx: &mut gpui::VisualTestContext| {
+        pane.update(cx, |p, _| {
+            let at = p.entries.iter().enumerate();
+            p.selected = at
+                .filter(|(_, e)| names.contains(&&*e.name))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(p.chosen().len(), names.len());
+        })
+    };
+    let said = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| match &p.notice {
+            Some(super::Notice::Done(m)) | Some(super::Notice::Error(m)) => m.clone(),
+            _ => String::new(),
+        })
+    };
+    let reduce = |cx: &mut gpui::VisualTestContext| {
+        pick(&["a.pdf"], cx);
+        pane.update_in(cx, |p, window, cx| {
+            p.reduce_pdf(&super::ReducePdf, window, cx)
+        });
+        draw(cx);
+        let asked = cx.update(|_, cx| crate::ask::asked(cx));
+        assert_eq!(asked.as_deref(), Some("Make a.pdf smaller?"));
+    };
+    let size = |n: &str| std::fs::metadata(dir.join(n)).unwrap().len();
+
+    // Tab goes from Save a copy to Cancel, then to Replace it.
+    reduce(cx);
+    cx.simulate_keystrokes("tab enter");
+    draw(cx);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "cancelled");
+    reduce(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(
+        said(cx).starts_with("Made a (smaller).pdf: "),
+        "{}",
+        said(cx)
+    );
+    assert!(size("a (smaller).pdf") < pdf.len() as u64);
+    assert_eq!(std::fs::read(dir.join("a.pdf")).unwrap(), pdf);
+
+    pick(&["a.pdf", "b.pdf"], cx);
+    pane.update_in(cx, |p, window, cx| {
+        p.merge_pdfs(&super::MergePdfs, window, cx)
+    });
+    draw(cx);
+    assert!(
+        said(cx).ends_with("from 2 PDFs, in the order they're listed."),
+        "{}",
+        said(cx)
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+
+    reduce(cx);
+    cx.simulate_keystrokes("shift-tab enter");
+    draw(cx);
+    assert!(said(cx).starts_with("a.pdf is "), "{}", said(cx));
+    assert_eq!(size("a.pdf"), size("a (smaller).pdf"));
+    // Nothing more to take out of it.
+    pick(&["a.pdf"], cx);
+    pane.update_in(cx, |p, window, cx| {
+        p.reduce_pdf(&super::ReducePdf, window, cx)
+    });
+    draw(cx);
+    assert!(said(cx).contains("can't be made smaller"), "{}", said(cx));
+    let _ = std::fs::remove_dir_all(&dir);
 }

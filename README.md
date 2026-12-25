@@ -28,8 +28,10 @@ and finds any file on the computer as you type.
   or tar.bz2 of a folder or of everything picked.
 - **Preview** beside the files: pictures (zoom, turn, flip, full screen), video
   and audio streamed from any device (subtitles, pop-out window), text and code
-  in colour, hex, PDFs (search, selectable text, links, and a contents
-  list you can edit), fonts and EPUBs.
+  in colour, hex, PDFs (search, selectable text, links, a contents list you can
+  edit, and pages you can move, turn, delete and extract), fonts and EPUBs.
+- **PDFs** from the menu: Reduce file size… rewrites one with its pages looking
+  the same, and Merge puts those picked into one.
 
 ## Transfer
 
