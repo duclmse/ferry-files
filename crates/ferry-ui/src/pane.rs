@@ -622,6 +622,8 @@ pub struct Pane {
     sync_bar: Option<Entity<crate::sync::SyncSide>>,
     edit: Option<(Edit, Subscription)>,
     menu: Option<(Point<Pixels>, bool)>,
+    /// The PDF last looked at for the menu's Remove password, and whether it's locked.
+    pdf_locked: Option<((String, Entry), bool)>,
     /// What the menu's Paste says, worked out when it opens.
     paste_label: SharedString,
     /// Whether there's anything to paste, as the menu opened.
@@ -845,6 +847,7 @@ impl Pane {
             sync_bar: None,
             edit: None,
             menu: None,
+            pdf_locked: None,
             paste_label: "Paste".into(),
             can_paste: false,
             col_menu: None,
@@ -1643,6 +1646,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::convert_to_zip))
             .on_action(cx.listener(Self::convert_to_fsid))
             .on_action(cx.listener(Self::reduce_pdf))
+            .on_action(cx.listener(Self::unlock_pdf))
             .on_action(cx.listener(Self::merge_pdfs))
             .on_action(cx.listener(Self::archive_as_zip))
             .on_action(cx.listener(Self::toggle_hidden))

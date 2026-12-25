@@ -5,7 +5,7 @@
 
 use super::pdf_file::{Dict, Obj, Objects, PdfFile, Ref, catalog, encrypted};
 use super::pdf_outline::Temp;
-use super::pdf_write::{Files, Item, Job, Watch, write};
+use super::pdf_write::{Files, Item, Job, Made, Watch, write};
 use crate::Device;
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
@@ -25,11 +25,9 @@ pub struct Shrunk {
     pub merged: usize,
 }
 
-/// A PDF made smaller, in the temporary folder till it's saved or this is dropped.
+/// A PDF made smaller.
 pub struct Smaller {
-    made: Temp,
-    /// The version of the PDF it's made from.
-    version: String,
+    pub made: Made,
     pub was: u64,
     pub now: u64,
 }
@@ -38,20 +36,6 @@ impl Smaller {
     /// Whether it saves enough to be worth it: a hundredth.
     pub fn worth_it(&self) -> bool {
         self.now < self.was - self.was / 100
-    }
-
-    /// Saves it beside the PDF at `path`, never over a file there. Its path.
-    pub fn save_beside(&self, dev: &Device, path: &str) -> Result<String, String> {
-        let name = crate::device::basename(path);
-        let stem = super::pdf_pages::stem(name);
-        crate::files::put_beside(dev, path, &format!("{stem} (smaller).pdf"), &self.made.0)
-    }
-
-    /// Saves it over the PDF at `path`, which the device backs up.
-    pub fn replace(&self, dev: &Device, path: &str) -> Result<(), String> {
-        dev.write_from(path, &self.made.0, Some(&self.version), false)
-            .map(drop)
-            .map_err(|e| e.to_string())
     }
 }
 
@@ -76,8 +60,10 @@ pub fn make(dev: &Device, path: &str, watch: Watch) -> Result<Smaller, String> {
         }
     }
     Ok(Smaller {
-        made,
-        version,
+        made: Made {
+            file: made,
+            version,
+        },
         was: s.before,
         now: s.after,
     })
@@ -101,8 +87,8 @@ fn smaller<R: Read + Seek, W: Write>(r: R, w: W, watch: Watch) -> Result<Shrunk,
     let (from, version) = files.add_file(PdfFile::open(r)?)?;
     if encrypted(&from) {
         return Err(
-            "This PDF is encrypted, so Ferry can't make it smaller. A copy saved without \
-                    encryption can be."
+            "This PDF is encrypted, so Ferry can't make it smaller. Remove its password first, \
+             from its right-click menu."
                 .into(),
         );
     }

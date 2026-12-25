@@ -3,6 +3,18 @@
 use super::strip::ZipShown;
 use super::*;
 
+/// How `ask_remade` asks about a PDF made from another, and says what was done.
+struct Remade {
+    title: String,
+    body: String,
+    /// What the copy is, in its name: "a (smaller).pdf".
+    what: &'static str,
+    /// What's said of the copy, after its name.
+    copied: String,
+    /// What's said once it's in the original's place.
+    replaced: String,
+}
+
 impl Pane {
     /// Shows a database session opened elsewhere (a server's) in place of the files.
     pub fn open_db_session(
@@ -362,39 +374,135 @@ impl Pane {
     ) {
         let (was, now) = (small.was, small.now);
         let saved = 100 - (now * 100).div_ceil(was.max(1)).min(100);
-        let body = format!(
-            "{} becomes {}, {saved}% smaller. Its pages look the same. If you replace it, the original is kept as a backup.",
-            crate::folder::human_size(was),
-            crate::folder::human_size(now)
-        );
-        let small = Arc::new(small);
-        let (copy, copy_dev, copy_of) = (small.clone(), dev.clone(), e.clone());
-        let (me, me_too) = (cx.entity().downgrade(), cx.entity().downgrade());
-        crate::ask::Ask::new(
-            format!("Make {} smaller?", e.name),
-            body,
-            "Save a copy",
-            move |_, cx| {
-                let (small, dev, e) = (copy.clone(), copy_dev.clone(), copy_of.clone());
-                let _ = me.update(cx, |this, cx| {
-                    this.work(
-                        format!("Saving a smaller {}", e.name),
-                        move || {
-                            let made = small.save_beside(&dev, &e.path)?;
-                            Ok(Some(format!(
-                                "Made {}: {} instead of {}.",
-                                ferry_core::device::basename(&made),
-                                crate::folder::human_size(now),
-                                crate::folder::human_size(was)
-                            )))
-                        },
-                        cx,
-                    )
-                });
+        let [was, now] = [was, now].map(crate::folder::human_size);
+        let asked = Remade {
+            title: format!("Make {} smaller?", e.name),
+            body: format!(
+                "{} becomes {}, {saved}% smaller. Its pages look the same. If you replace it, the original is kept as a backup.",
+                was, now
+            ),
+            what: "smaller",
+            copied: format!("{now} instead of {was}"),
+            replaced: format!("{} is {now} now, from {was}.", e.name),
+        };
+        self.ask_remade((src, dev, e), small.made, asked, cx);
+    }
+
+    /// Remove password: makes the PDF picked without it off the UI thread, then asks where that
+    /// goes.
+    pub(super) fn unlock_pdf(&mut self, _: &UnlockPdf, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen_pdfs().as_slice() {
+            self.unlock((self.src.clone(), self.dev.clone(), e.clone()), cx);
+        }
+    }
+
+    /// Remove password for this PDF, asking for its password when it isn't known yet.
+    fn unlock(&mut self, pdf: (String, Arc<Device>, Entry), cx: &mut Context<Self>) {
+        use ferry_core::preview::pdf_unlock;
+        let doing = format!("Removing the password from {}", pdf.2.name);
+        let meter = Meter::percent();
+        let m = meter.clone();
+        let made = Arc::new(std::sync::Mutex::new(None));
+        let (put, from, file) = (made.clone(), pdf.1.clone(), pdf.2.clone());
+        self.work_run(
+            doing.clone(),
+            move || {
+                let far = |f| m.far(f);
+                let watch = ferry_core::preview::pdf_write::Watch {
+                    stop: &m.stop,
+                    far: &far,
+                };
+                let got = pdf_unlock::make(&from, &file.path, watch);
+                if m.stopped() && got.is_err() {
+                    return Ok((Some(format!("Stopped: {} is as it was.", file.name)), None));
+                }
+                // Asked for in a dialog, not said as something that went wrong.
+                let asks = matches!(&got, Err(why) if crate::password_ask::wanted(why));
+                if got.is_err() && !asks {
+                    return got.map(|_| (None, None));
+                }
+                *put.lock().unwrap_or_else(|p| p.into_inner()) = Some(got);
+                Ok((None, None))
             },
-        )
+            None,
+            move |this, _, cx| match made.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                Some(Ok(got)) => this.ask_unlocked(pdf, got, cx),
+                Some(Err(why)) => {
+                    let me = cx.entity().downgrade();
+                    let (dev, path) = (pdf.1.clone(), pdf.2.path.clone());
+                    let again = move |_: &mut Window, cx: &mut App| {
+                        let _ = me.update(cx, |this, cx| this.unlock(pdf.clone(), cx));
+                    };
+                    crate::password_ask::ask_for(dev, &path, &why, again, cx);
+                }
+                None => {}
+            },
+            false,
+            cx,
+        );
+        self.counting(doing, meter, cx);
+    }
+
+    /// Asks whether the PDF without its password goes beside the one with it or in its place.
+    fn ask_unlocked(
+        &mut self,
+        pdf: (String, Arc<Device>, Entry),
+        got: ferry_core::preview::pdf_unlock::Unlocked,
+        cx: &mut Context<Self>,
+    ) {
+        let name = &pdf.2.name;
+        let signed = match got.signed {
+            true => " Its digital signature won't be valid without the password.",
+            false => "",
+        };
+        let asked = Remade {
+            title: format!("Remove the password from {name}?"),
+            body: format!(
+                "Anyone who gets the file will be able to read, print and change it.{signed} If you replace it, the original is kept as a backup, still with its password."
+            ),
+            what: "unlocked",
+            copied: "it has no password".into(),
+            replaced: format!("{name} has no password now."),
+        };
+        self.ask_remade(pdf, got.made, asked, cx);
+    }
+
+    /// Asks whether a PDF made from the one at `pdf` goes beside it or in its place.
+    fn ask_remade(
+        &mut self,
+        (src, dev, e): (String, Arc<Device>, Entry),
+        made: ferry_core::preview::pdf_write::Made,
+        asked: Remade,
+        cx: &mut Context<Self>,
+    ) {
+        let Remade {
+            title,
+            body,
+            what,
+            copied,
+            replaced,
+        } = asked;
+        let made = Arc::new(made);
+        let (copy, copy_dev, copy_of) = (made.clone(), dev.clone(), e.clone());
+        let (me, me_too) = (cx.entity().downgrade(), cx.entity().downgrade());
+        crate::ask::Ask::new(title, body, "Save a copy", move |_, cx| {
+            let (made, dev, e) = (copy.clone(), copy_dev.clone(), copy_of.clone());
+            let copied = copied.clone();
+            let _ = me.update(cx, |this, cx| {
+                this.work(
+                    format!("Saving a copy of {}", e.name),
+                    move || {
+                        let to = made.save_beside(&dev, &e.path, what)?;
+                        let name = ferry_core::device::basename(&to);
+                        Ok(Some(format!("Made {name}: {copied}.")))
+                    },
+                    cx,
+                )
+            });
+        })
         .or("Replace it", move |_, cx| {
-            let (small, dev, e) = (small.clone(), dev.clone(), e.clone());
+            let (made, dev, e) = (made.clone(), dev.clone(), e.clone());
+            let replaced = replaced.clone();
             let _ = me_too.update(cx, |this, cx| {
                 if this.preview.read(cx).unsaved_at(&src, &e.path, cx) {
                     this.notice = Some(Notice::Error(format!(
@@ -406,13 +514,8 @@ impl Pane {
                 this.work(
                     format!("Replacing {}", e.name),
                     move || {
-                        small.replace(&dev, &e.path)?;
-                        Ok(Some(format!(
-                            "{} is {} now, from {}.",
-                            e.name,
-                            crate::folder::human_size(now),
-                            crate::folder::human_size(was)
-                        )))
+                        made.replace(&dev, &e.path)?;
+                        Ok(Some(replaced))
                     },
                     cx,
                 )

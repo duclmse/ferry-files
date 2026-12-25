@@ -133,9 +133,46 @@ impl Pane {
         self.can_paste = can;
         self.menu = Some((at, on_item));
         self.sub = None;
+        if on_item {
+            self.check_pdf(cx);
+        }
         // Found again for this menu's Run script, in case the scripts folder changed.
         crate::scripts::find_again(cx);
         cx.notify();
+    }
+
+    /// Finds out off the UI thread whether the one PDF picked is locked, for Remove password….
+    fn check_pdf(&mut self, cx: &mut Context<Self>) {
+        let pdfs = self.chosen_pdfs();
+        let [e] = pdfs.as_slice() else {
+            return;
+        };
+        let of = (self.src.clone(), e.clone());
+        if self.pdf_locked.as_ref().is_some_and(|(was, _)| *was == of) {
+            return;
+        }
+        let (dev, e) = (self.dev.clone(), e.clone());
+        cx.spawn(async move |this, cx| {
+            let locked =
+                cx.background_executor()
+                    .spawn(async move {
+                        ferry_core::preview::pdf_unlock::is_locked(&dev, &e.path, e.size)
+                    })
+                    .await;
+            let _ = this.update(cx, |this, cx| {
+                this.pdf_locked = Some((of, locked));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the one PDF picked is known to be locked.
+    pub(super) fn pdf_is_locked(&self) -> bool {
+        match (self.chosen_pdfs().as_slice(), &self.pdf_locked) {
+            ([e], Some(((src, was), locked))) => *locked && *src == self.src && was == e,
+            _ => false,
+        }
     }
 
     /// The chevron of the item `which` opens from: with the pointer on it, `which` opens.
@@ -957,6 +994,17 @@ impl Pane {
                     "",
                     true,
                     Box::new(ReducePdf),
+                    cx,
+                )));
+            }
+            if self.pdf_is_locked() && can_change && !self.dev.only_read() {
+                parts.push(Some(item(
+                    "m-pdf-unlock",
+                    Icon::Unlock,
+                    "Remove password…",
+                    "",
+                    true,
+                    Box::new(UnlockPdf),
                     cx,
                 )));
             }

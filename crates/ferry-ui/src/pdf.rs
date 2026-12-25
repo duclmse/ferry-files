@@ -17,7 +17,7 @@ use crate::theme::theme;
 use crate::widgets::{icon_button, toggle_button};
 use ferry_core::books::epub::{Query, Snippet};
 use ferry_core::device::Device;
-use ferry_core::preview::{pdf, pdfium};
+use ferry_core::preview::{password, pdf, pdfium};
 use gpui::{EventEmitter, FocusHandle, Focusable, MouseButton, Point, actions};
 
 actions!(
@@ -182,7 +182,8 @@ impl Source {
     fn doc(&self) -> Result<Arc<pdfium::Doc>, String> {
         let (dev, path, size) = (self.dev.clone(), self.key.path.clone(), self.key.size);
         let inner = self.key.inner.clone();
-        pdfium::doc(self.key.clone(), move || match inner {
+        let password = password::of(&dev, &password::place(&path, inner.as_deref()));
+        pdfium::doc(self.key.clone(), password.as_deref(), move || match inner {
             // A file packed in a ZIP: read in place when stored, else unpacked to a scratch copy.
             Some(name) => pdfium::zipped_reader(&dev, &path, size, &name),
             None => pdfium::reader_of(&dev, &path),

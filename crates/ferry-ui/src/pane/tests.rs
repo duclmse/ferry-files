@@ -660,11 +660,13 @@ impl gpui::Render for Asked {
         use gpui::{ParentElement, Styled};
         let naming = crate::name_ask::layer(window, cx);
         let asking = crate::ask::layer(window, cx);
+        let password = crate::password_ask::layer(window, cx);
         gpui::div()
             .size_full()
             .child(self.0.clone())
             .children(naming)
             .children(asking)
+            .children(password)
     }
 }
 
@@ -2142,5 +2144,111 @@ fn pdfs_are_made_smaller_and_merged(cx: &mut gpui::TestAppContext) {
     });
     draw(cx);
     assert!(said(cx).contains("can't be made smaller"), "{}", said(cx));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_pdf_loses_its_password(cx: &mut gpui::TestAppContext) {
+    if ferry_core::preview::pdfium::pdfium().is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ferry-pdf-unlock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let locked = crate::pdf::link_tests::LOCKED;
+    std::fs::write(dir.join("a.pdf"), locked).unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        crate::text_field::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| {
+            let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+            p.view = super::View::List;
+            p.preview_on = false;
+            p
+        }))
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    cx.executor().allow_parking();
+    pane.update(cx, |p, cx| p.load(cx));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    draw(cx);
+    let unlock = |cx: &mut gpui::VisualTestContext| {
+        pane.update_in(cx, |p, window, cx| {
+            let i = p.entries.iter().position(|e| e.name == "a.pdf").unwrap();
+            p.selected = [i].into();
+            p.unlock_pdf(&super::UnlockPdf, window, cx)
+        });
+        draw(cx);
+    };
+    let wanted = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| crate::password_ask::asked(cx).map(|(_, wrong)| wrong))
+    };
+    let title = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| crate::ask::asked(cx));
+    let said = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| match &p.notice {
+            Some(super::Notice::Done(m)) | Some(super::Notice::Error(m)) => m.clone(),
+            _ => String::new(),
+        })
+    };
+
+    let offered = |cx: &mut gpui::VisualTestContext| {
+        pane.update(cx, |p, cx| {
+            let i = p.entries.iter().position(|e| e.name == "a.pdf").unwrap();
+            p.selected = [i].into();
+            p.open_menu(gpui::point(gpui::px(20.), gpui::px(20.)), true, cx)
+        });
+        draw(cx);
+        pane.update(cx, |p, _| {
+            p.menu = None;
+            p.pdf_is_locked()
+        })
+    };
+
+    assert!(offered(cx));
+    unlock(cx);
+    assert_eq!(wanted(cx), Some(false), "{}", said(cx));
+    cx.simulate_input("simsim");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(wanted(cx), Some(true));
+    cx.simulate_input("sesame");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(wanted(cx), None);
+    let asks = Some("Remove the password from a.pdf?");
+    assert_eq!(title(cx).as_deref(), asks, "{}", said(cx));
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(said(cx), "Made a (unlocked).pdf: it has no password.");
+    assert_eq!(std::fs::read(dir.join("a.pdf")).unwrap(), locked);
+    let copy = std::fs::read(dir.join("a (unlocked).pdf")).unwrap();
+    let input = ferry_core::preview::pdfium::Input::Bytes(copy.clone());
+    assert!(ferry_core::preview::pdfium::open_input(input).is_ok());
+
+    // The password is known now, and Replace it takes it off the file itself.
+    unlock(cx);
+    assert_eq!(title(cx).as_deref(), asks);
+    cx.simulate_keystrokes("shift-tab enter");
+    draw(cx);
+    assert_eq!(said(cx), "a.pdf has no password now.");
+    assert_eq!(std::fs::read(dir.join("a.pdf")).unwrap(), copy);
+    assert!(!offered(cx));
+    unlock(cx);
+    assert!(said(cx).contains("has no password"), "{}", said(cx));
     let _ = std::fs::remove_dir_all(&dir);
 }

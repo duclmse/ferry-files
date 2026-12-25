@@ -13,6 +13,7 @@ pub mod pdf_file;
 pub mod pdf_outline;
 pub mod pdf_pages;
 pub mod pdf_shrink;
+pub mod pdf_unlock;
 pub mod pdf_write;
 pub mod pdfium;
 pub mod peek;

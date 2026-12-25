@@ -29,9 +29,11 @@ and finds any file on the computer as you type.
 - **Preview** beside the files: pictures (zoom, turn, flip, full screen), video
   and audio streamed from any device (subtitles, pop-out window), text and code
   in colour, hex, PDFs (search, selectable text, links, a contents list you can
-  edit, and pages you can move, turn, delete and extract), fonts and EPUBs.
+  edit, and pages you can move, turn, delete and extract), fonts and EPUBs. A
+  locked PDF asks for its password, kept until Ferry quits.
 - **PDFs** from the menu: Reduce file size… rewrites one with its pages looking
-  the same, and Merge puts those picked into one.
+  the same, Remove password… (on a locked one) makes one that opens without it,
+  and Merge puts those picked into one.
 
 ## Transfer
 

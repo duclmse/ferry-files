@@ -696,7 +696,7 @@ mod tests {
             mtime: 0,
             inner: Some("in/a.pdf".into()),
         };
-        let zipped = crate::preview::pdfium::doc(key, || {
+        let zipped = crate::preview::pdfium::doc(key, None, || {
             crate::preview::pdfium::zipped_reader(&dev, &path, size, "in/a.pdf")
         })
         .unwrap();
@@ -796,7 +796,7 @@ mod tests {
             mtime: 0,
             inner: None,
         };
-        doc(key, || Ok(Input::Reader(Box::new(read))))
+        doc(key, None, || Ok(Input::Reader(Box::new(read))))
     }
 
     type Answer = fn() -> std::io::Result<usize>;

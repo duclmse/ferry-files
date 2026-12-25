@@ -193,9 +193,14 @@ fn zipped_reader_now(
     })
 }
 
-/// The PDF opened, from the input `read` gives unless it's kept. Held locked while reading, so
-/// the pages asked for at once open the file once.
-pub fn doc(key: Key, read: impl FnOnce() -> Result<Input, String>) -> Result<Arc<Doc>, String> {
+/// The PDF opened, from the input `read` gives unless it's kept, with the password it was given
+/// (`password::of`), if it was. Held locked while reading, so the pages asked for at once open the
+/// file once.
+pub fn doc(
+    key: Key,
+    password: Option<&str>,
+    read: impl FnOnce() -> Result<Input, String>,
+) -> Result<Arc<Doc>, String> {
     let pdfium = pdfium().ok_or_else(|| NO_PDFIUM.to_string())?;
     let mut docs = DOCS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = docs.iter().position(|(k, _)| *k == key) {
@@ -204,7 +209,7 @@ pub fn doc(key: Key, read: impl FnOnce() -> Result<Input, String>) -> Result<Arc
         docs.push(kept);
         return Ok(doc);
     }
-    let doc = Arc::new(open(pdfium, read()?)?);
+    let doc = Arc::new(open(pdfium, read()?, password)?);
     if docs.len() >= KEPT {
         docs.remove(0);
     }
@@ -218,16 +223,23 @@ pub const NOT_PDF: &str =
 
 /// The PDF in `input`, not kept: to check one just written.
 pub fn open_input(input: Input) -> Result<Doc, String> {
-    open(pdfium().ok_or(NO_PDFIUM)?, input)
+    open_locked(input, None)
 }
 
-fn open(pdfium: &'static Pdfium, input: Input) -> Result<Doc, String> {
+/// As `open_input`, with its password.
+pub fn open_locked(input: Input, password: Option<&str>) -> Result<Doc, String> {
+    open(pdfium().ok_or(NO_PDFIUM)?, input, password)
+}
+
+fn open(pdfium: &'static Pdfium, input: Input, password: Option<&str>) -> Result<Doc, String> {
+    // One with a zero in it can't be told to PDFium, so it can't be right: as if it was empty.
+    let given = password.map(|p| std::ffi::CString::new(p).unwrap_or_default());
     match input {
-        Input::Bytes(b) => pdfium.open_bytes(b),
-        Input::Reader(r) => pdfium.open_reader(r),
+        Input::Bytes(b) => pdfium.open_bytes(b, given.as_deref()),
+        Input::Reader(r) => pdfium.open_reader(r, given.as_deref()),
     }
     .map_err(|e| match e {
-        Unopened::Locked => "This PDF is locked with a password.".to_string(),
+        Unopened::Locked => super::password::locked_pdf(password.is_some()),
         // What PDFium found isn't a PDF's structure: a damaged file, or another kind named .pdf.
         Unopened::NotPdf => NOT_PDF.to_string(),
         Unopened::TooBig => "This PDF is over 4 GB, too big to open here.".to_string(),
@@ -239,7 +251,7 @@ fn open(pdfium: &'static Pdfium, input: Input) -> Result<Doc, String> {
 /// The PDF in `bytes`, for tests.
 #[cfg(test)]
 pub fn open_bytes(bytes: &[u8]) -> Result<Doc, String> {
-    open(pdfium().ok_or(NO_PDFIUM)?, Input::Bytes(bytes.to_vec()))
+    open_input(Input::Bytes(bytes.to_vec()))
 }
 
 const NO_PAGE: &str = "No such page.";

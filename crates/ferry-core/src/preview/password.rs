@@ -1,5 +1,6 @@
-//! Passwords for locked archives (ZIP, RAR, 7z), as typed when one asked for it. They are kept
-//! for this run only, never saved, by the archive (its device and path), and given to what reads
+//! Passwords for locked archives (ZIP, RAR, 7z) and PDFs, as typed when one asked for it. They are
+//! kept for this run only, never saved, by the file (its device and path; for a PDF in an archive,
+//! that of `place`). A PDF's is given as it's opened (`of`), an archive's to what reads
 //! that archive (`with`): the ZIP reader asks `current`, and `ferry-ext-archive` gets it through
 //! its own `with_password`.
 
@@ -19,7 +20,15 @@ fn key(dev: &Device, path: &str) -> String {
     format!("{}\n{path}", dev.key())
 }
 
-/// Keeps `password` for the archive at `path` on `dev`, for this run.
+/// Where the PDF named `inner` in the archive at `path` is, or the file at `path` itself.
+pub fn place(path: &str, inner: Option<&str>) -> String {
+    match inner {
+        Some(name) => format!("{path}!/{name}"),
+        None => path.to_owned(),
+    }
+}
+
+/// Keeps `password` for the archive or PDF at `path` on `dev`, for this run.
 pub fn remember(dev: &Device, path: &str, password: &str) {
     KNOWN
         .lock()
@@ -28,14 +37,15 @@ pub fn remember(dev: &Device, path: &str, password: &str) {
         .insert(key(dev, path), password.to_owned());
 }
 
-/// Forgets the password kept for the archive (a wrong one, say).
+/// Forgets the password kept for the file (a wrong one, say).
 pub fn forget(dev: &Device, path: &str) {
     if let Some(m) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         m.remove(&key(dev, path));
     }
 }
 
-fn known(dev: &Device, path: &str) -> Option<String> {
+/// The password kept for the file at `path` on `dev`.
+pub fn of(dev: &Device, path: &str) -> Option<String> {
     KNOWN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -46,7 +56,7 @@ fn known(dev: &Device, path: &str) -> Option<String> {
 
 /// Runs `f`, reading the archive at `path` on `dev`, with the password kept for it.
 pub fn with<T>(dev: &Device, path: &str, f: impl FnOnce() -> T) -> T {
-    let pw = known(dev, path);
+    let pw = of(dev, path);
     let before = NOW.with(|n| n.replace(pw.clone()));
     #[cfg(feature = "archive")]
     let out = ferry_ext_archive::with_password(pw.as_deref(), f);
@@ -85,6 +95,22 @@ pub(crate) fn locked(name: &str) -> String {
     }
 }
 
+const PDF: &str = "This PDF is";
+
+/// The message for a locked PDF: its password is wanted, or the one given is wrong.
+pub(crate) fn locked_pdf(given: bool) -> String {
+    match given {
+        true => format!("{PDF} locked, and the {WRONG_WORDS}."),
+        false => format!("{PDF} {LOCKED_WORDS}."),
+    }
+}
+
+/// Whether `message`, which `asks` for a password, wants the PDF's own, not that of the archive
+/// it's in.
+pub fn asks_for_pdf(message: &str) -> bool {
+    asks(message) && message.starts_with(PDF)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -92,5 +118,11 @@ mod tests {
         assert!(super::asks(&super::locked("a.zip")));
         assert!(!super::wrong(&super::locked("a.zip")));
         assert!(!super::asks("a.zip: not in the archive."));
+        assert!(!super::asks_for_pdf(&super::locked("a.zip")));
+        for given in [false, true] {
+            let said = super::locked_pdf(given);
+            assert!(super::asks_for_pdf(&said));
+            assert_eq!(super::wrong(&said), given);
+        }
     }
 }

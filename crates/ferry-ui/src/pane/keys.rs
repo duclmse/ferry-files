@@ -70,6 +70,7 @@ actions!(
         ConvertToZip,
         ConvertToFsid,
         ReducePdf,
+        UnlockPdf,
         MergePdfs,
         ArchiveAsZip,
         OpenLocation,

@@ -71,7 +71,7 @@ fn dump(f: &Path, out: &Path, pixels: bool) -> (String, [f64; 6]) {
     };
     let mut timed = |k: usize, at: Instant| took[k] += at.elapsed().as_secs_f64();
     let at = Instant::now();
-    let doc = pdfium::doc(key, || pdfium::reader_of(&dev, &path));
+    let doc = pdfium::doc(key, None, || pdfium::reader_of(&dev, &path));
     timed(0, at);
     let doc = match doc {
         Ok(d) => d,

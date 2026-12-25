@@ -10,6 +10,7 @@
 
 #include "fpdf_doc.h"
 #include "fpdf_formfill.h"
+#include "fpdf_save.h"
 #include "fpdfview.h"
 
 #define SIZE(t) printf("%-52s %zu\n", "sizeof " #t, sizeof(t))
@@ -27,6 +28,9 @@ int main(void) {
   OFF(FPDF_FORMFILLINFO, Release);
   OFF(FPDF_FORMFILLINFO, xfa_disabled);
   OFF(FPDF_FORMFILLINFO, FFI_DoURIActionWithKeyboardModifier);
+  OFF(FPDF_FILEWRITE, version);
+  OFF(FPDF_FILEWRITE, WriteBlock);
+  SIZE(FPDF_FILEWRITE);
   SIZE(FS_RECTF);
   OFF(FS_RECTF, left);
   OFF(FS_RECTF, top);
@@ -43,6 +47,7 @@ int main(void) {
   VALUE(FPDF_ERR_PASSWORD);
   VALUE(FPDF_ERR_SECURITY);
   VALUE(FPDF_ERR_PAGE);
+  VALUE(FPDF_REMOVE_SECURITY);
   VALUE(PDFACTION_GOTO);
   VALUE(PDFACTION_URI);
   VALUE(FORMTYPE_NONE);

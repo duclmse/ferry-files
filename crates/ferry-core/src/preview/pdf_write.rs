@@ -28,6 +28,28 @@ impl Watch<'_> {
     }
 }
 
+/// A PDF made from another, in the temporary folder till it's saved or this is dropped.
+pub struct Made {
+    pub(super) file: super::pdf_outline::Temp,
+    /// The version of the PDF it's made from.
+    pub(super) version: String,
+}
+
+impl Made {
+    /// Saves it beside the PDF at `path`, as "a (`what`).pdf", never over a file there. Its path.
+    pub fn save_beside(&self, dev: &crate::Device, path: &str, what: &str) -> Res<String> {
+        let stem = super::pdf_pages::stem(crate::device::basename(path));
+        crate::files::put_beside(dev, path, &format!("{stem} ({what}).pdf"), &self.file.0)
+    }
+
+    /// Saves it over the PDF at `path`, which the device backs up.
+    pub fn replace(&self, dev: &crate::Device, path: &str) -> Res<()> {
+        dev.write_from(path, &self.file.0, Some(&self.version), false)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// Where a stream's bytes are: the file, and where in it.
 type Place = (usize, (u64, u64));
 

@@ -210,8 +210,8 @@ impl<R: Read + Seek> Parts<R> {
         let mut file = PdfFile::open(r)?;
         if encrypted(&file.trailer) {
             return Err(
-                "This PDF is encrypted, so Ferry can't change its contents list. A copy saved \
-                 without encryption can be changed."
+                "This PDF is encrypted, so Ferry can't change its contents list. Remove its password \
+             first, from its right-click menu."
                     .into(),
             );
         }

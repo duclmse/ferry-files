@@ -239,8 +239,8 @@ fn arrange<R: Read + Seek>(files: Vec<PdfFile<R>>, picks: &[Pick], kind: Kind) -
 fn open_part(f: &mut impl Objects, trailer: &Dict) -> Res<(Ref, Dict)> {
     if encrypted(trailer) {
         return Err(
-            "This PDF is encrypted, so Ferry can't change its pages. A copy saved without \
-             encryption can be changed."
+            "This PDF is encrypted, so Ferry can't change its pages. Remove its password \
+             first, from its right-click menu."
                 .into(),
         );
     }
@@ -1071,4 +1071,4 @@ pub fn merge(dev: &Device, paths: &[String], watch: Watch) -> Res<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

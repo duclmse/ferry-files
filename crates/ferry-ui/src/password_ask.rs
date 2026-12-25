@@ -1,7 +1,7 @@
-//! Asking for an archive's password (a locked ZIP, RAR or 7z), in a dialog over the window, as
+//! Asking for the password of an archive (a locked ZIP, RAR or 7z) or a PDF, in a dialog over the window, as
 //! `ask` asks its questions. What's typed is kept for this run only
 //! (`ferry_core::preview::password`), then what failed is tried again. Two views that fail on the
-//! same archive at once (the columns and the preview) share one dialog, and both try again.
+//! same file at once (the columns and the preview) share one dialog, and both try again.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
@@ -22,7 +22,7 @@ type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
 struct Showing {
     dev: Arc<Device>,
     path: String,
-    /// The archive's name, as the dialog says it.
+    /// The file's name, as the dialog says it.
     name: SharedString,
     /// The password given last time was wrong.
     wrong: bool,
@@ -41,13 +41,13 @@ fn place(dev: &Device) -> String {
     dev.key()
 }
 
-/// Whether `message` (a read's error) wants the password of the archive; then `ask_for` it.
+/// Whether `message` (a read's error) wants the file's password; then `ask_for` it.
 pub fn wanted(message: &str) -> bool {
     password::asks(message)
 }
 
-/// Asks for the password of the archive at `path` on `dev`, as `message` (the error) says it's
-/// wanted or wrong, then runs `retry`. Asked already for this archive: `retry` is run too when
+/// Asks for the password of the archive or PDF at `path` on `dev`, as `message` (the error) says it's
+/// wanted or wrong, then runs `retry`. Asked already for this file: `retry` is run too when
 /// it's given.
 pub fn ask_for(
     dev: Arc<Device>,
@@ -85,6 +85,19 @@ pub fn ask_for(
     cx.refresh_windows();
 }
 
+/// The path of the file whose password is asked for now, and whether the last one was wrong.
+#[cfg(test)]
+pub fn asked(cx: &App) -> Option<(String, bool)> {
+    let s = cx.try_global::<Asking>()?.0.as_ref()?;
+    Some((s.path.clone(), s.wrong))
+}
+
+/// Answers `typed`, as the dialog's button does.
+#[cfg(test)]
+pub fn say(typed: &str, window: &mut Window, cx: &mut App) {
+    keep(typed, window, cx)
+}
+
 /// Takes the dialog away, giving the focus back to what had it.
 fn close(window: &mut Window, cx: &mut App) {
     let back = cx
@@ -99,7 +112,7 @@ fn close(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// Keeps what's typed as the archive's password and tries again. Nothing typed: nothing done.
+/// Keeps what's typed as the file's password and tries again. Nothing typed: nothing done.
 fn answer(window: &mut Window, cx: &mut App) {
     let Some(s) = cx.try_global::<Asking>().and_then(|a| a.0.as_ref()) else {
         return;
@@ -107,10 +120,17 @@ fn answer(window: &mut Window, cx: &mut App) {
     let Some(typed) = s.field.as_ref().map(|f| f.0.read(cx).text().to_string()) else {
         return;
     };
-    if typed.is_empty() {
-        return;
+    if !typed.is_empty() {
+        keep(&typed, window, cx);
     }
-    password::remember(&s.dev, &s.path, &typed);
+}
+
+/// Keeps `typed` for the file asked about, and tries again.
+fn keep(typed: &str, window: &mut Window, cx: &mut App) {
+    let Some(s) = cx.try_global::<Asking>().and_then(|a| a.0.as_ref()) else {
+        return;
+    };
+    password::remember(&s.dev, &s.path, typed);
     let retries = s.retries.clone();
     close(window, cx);
     for r in retries {

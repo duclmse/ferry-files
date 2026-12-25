@@ -3,6 +3,10 @@
 use super::*;
 use gpui::{Modifiers, TestAppContext};
 
+/// Five pages with headings, locked with the password "sesame" (AES-128; made with lopdf from the
+/// `sample` of ferry-core's `pdf_pages` tests).
+pub const LOCKED: &[u8] = include_bytes!("locked.pdf");
+
 /// A PDF of `pages` Letter pages; the first has a link (72, 600)-(300, 700) to page `to`, over
 /// words in it, as a link's words are.
 pub(crate) fn linked_pdf(pages: usize, to: usize) -> Vec<u8> {

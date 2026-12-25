@@ -29,7 +29,7 @@ fn pdf(objs: &[String]) -> Vec<u8> {
 /// Five pages, 100 wide and 201 to 205 high, saying "SAYS-1" to "SAYS-5", their size on the last
 /// two from the list they're in. Page 1 links to 2, 4 (by a name) and the web; the headings are
 /// One (1) > Part (2), Three (3) > Deep (4), Web, Five (5). Each page has a field and a tag.
-fn sample(who: &str) -> Vec<u8> {
+pub(crate) fn sample(who: &str) -> Vec<u8> {
     let page = |n: usize, more: &str| {
         format!(
             "<< /Type /Page /Parent {} 0 R /Contents {} 0 R /StructParents {n} \
@@ -433,9 +433,9 @@ fn saved_extracted_and_merged_on_a_device() {
     assert_eq!(std::fs::read(dir.path().join("a.pdf")).unwrap(), now);
 
     let small = crate::preview::pdf_shrink::make(&dev, &a, WATCH).unwrap();
-    let got = small.save_beside(&dev, &a).unwrap();
+    let got = small.made.save_beside(&dev, &a, "smaller").unwrap();
     assert_eq!(got, file("a (smaller).pdf"));
-    small.replace(&dev, &a).unwrap();
+    small.made.replace(&dev, &a).unwrap();
     assert_eq!(
         std::fs::metadata(dir.path().join("a.pdf")).unwrap().len(),
         small.now

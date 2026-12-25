@@ -3,7 +3,7 @@
 //! pane's columns, a PDF, video or sound is read in place and a picture into memory.
 
 use super::*;
-use ferry_core::preview::zipped;
+use ferry_core::preview::{password, zipped};
 
 impl Preview {
     /// The row `at` of the ZIP's tree was clicked: a folder opens or closes, a file is shown.
@@ -132,8 +132,14 @@ impl Preview {
             .zip_file
             .as_ref()
             .filter(|_| self.zip_showing.is_some());
+        // A locked PDF asks for its own password, an archive for the one of what's in it.
+        let pdf = password::asks_for_pdf(why);
         let (dev, path) = match (inner, &self.last) {
-            (Some((_, dev, f, _)), _) => (dev.clone(), f.zip.path.clone()),
+            (Some((_, dev, f, _)), _) => {
+                let inner = pdf.then_some(&*f.path);
+                (dev.clone(), password::place(&f.zip.path, inner))
+            }
+            (None, Some((_, dev, e))) if pdf => (dev.clone(), e.path.clone()),
             (None, Some((_, dev, e))) => (dev.clone(), locked(&e.path).to_string()),
             (None, None) => return,
         };

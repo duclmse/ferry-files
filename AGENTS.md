@@ -16,6 +16,7 @@ what the app does and how the code is laid out.
 cargo test -p ferry-core                      # the backend
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_outline -- --ignored --nocapture   # the contents editor on your own PDFs (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_unlock -- --ignored --nocapture   # taking passwords off, and that they look the same (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_pages -- --ignored --nocapture   # taking pages out and merging, and that they look and read the same (only read)
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
@@ -270,6 +271,12 @@ isn't the user's own session.
   side is `pdf/pages.rs` in ferry-ui: a draft, which isn't open at the same time
   as the contents'. `preview/pdf_write.rs` writes the file for it and for
   `pdf_shrink`; check a change with both their `real_pdfs` tests.
+- **A locked PDF** opens with the password typed for it (`password::of`, by the
+  path `password::place` gives, for one in an archive too). Remove password…
+  (`preview/pdf_unlock.rs`) makes a file without it: PDFium decrypts it
+  (`Held::write_unlocked`), so don't add cryptography of Ferry's own, and
+  `pdf_write` writes it again, without what's no longer used. The other PDF
+  tools still refuse an encrypted PDF. Check a change with its `real_pdfs` test.
 - **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
   `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a
   C++ compiler is needed); the build scripts put its licence in the bundle.
@@ -281,8 +288,8 @@ isn't the user's own session.
     (`packed::span`). Only a RAR's compressed file needs the archive copied to
     the scratch folder, as UnRAR reads only files on the computer.
   - Convert to ZIP writes through `Device::write_from`, never over a file.
-  - A locked ZIP, RAR or 7z asks for its password in a dialog (`password_ask.rs`
-    in ferry-ui), kept for the run only, never saved (`preview::password`);
+  - A locked ZIP, RAR or 7z (or PDF) asks for its password in a dialog
+    (`password_ask.rs` in ferry-ui), kept for the run only, never saved (`preview::password`);
     `password::with` gives it to the readers, and
     `ferry_ext_archive::with_password` passes it on.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.

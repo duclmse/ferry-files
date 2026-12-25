@@ -51,6 +51,15 @@ struct FormFillInfo {
     rest: [usize; 34],
 }
 
+/// `FPDF_FILEWRITE`, then what `write_block` needs, which PDFium gives back the address of.
+#[repr(C)]
+struct FileWrite<'a> {
+    version: c_int,
+    write_block: unsafe extern "C" fn(*mut FileWrite<'a>, *const c_void, c_ulong) -> c_int,
+    to: &'a mut dyn std::io::Write,
+    failed: Option<String>,
+}
+
 /// `FS_RECTF`: a box in points, from the page's bottom left.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -77,6 +86,8 @@ const _: () = {
     assert!(std::mem::offset_of!(FileAccess, get_block) == 8);
     assert!(std::mem::offset_of!(FileAccess, param) == 16);
     assert!(size_of::<FormFillInfo>() == 280);
+    assert!(std::mem::offset_of!(FileWrite, write_block) == 8);
+    assert!(std::mem::offset_of!(FileWrite, to) >= 16);
     assert!(size_of::<Rect>() == 16);
     assert!(size_of::<Size>() == 8);
 };
@@ -88,6 +99,7 @@ const FPDF_ERR_FILE: c_ulong = 2;
 const FPDF_ERR_FORMAT: c_ulong = 3;
 const FPDF_ERR_PASSWORD: c_ulong = 4;
 const FPDF_ERR_SECURITY: c_ulong = 5;
+const FPDF_REMOVE_SECURITY: c_ulong = 4;
 const PDFACTION_GOTO: c_ulong = 1;
 const PDFACTION_URI: c_ulong = 3;
 const FORMTYPE_NONE: c_int = 0;
@@ -191,6 +203,8 @@ functions! {
     FPDFDoc_GetAttachment(*mut Document, c_int) -> *mut Attachment;
     FPDFAttachment_GetName(*mut Attachment, *mut u16, c_ulong) -> c_ulong;
     FPDFAttachment_GetFile(*mut Attachment, *mut c_void, c_ulong, *mut c_ulong) -> c_int;
+    // Writing it.
+    FPDF_SaveAsCopy(*mut Document, *mut FileWrite<'_>, c_ulong) -> c_int;
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -235,16 +249,27 @@ impl Pdfium {
         }
     }
 
-    pub fn open_bytes(&'static self, bytes: Vec<u8>) -> Result<Doc, Unopened> {
+    /// Opens the PDF in `bytes`, with its password if it has one.
+    pub fn open_bytes(
+        &'static self,
+        bytes: Vec<u8>,
+        password: Option<&CStr>,
+    ) -> Result<Doc, Unopened> {
         let held = self.hold();
         // Safety: `Doc` keeps the bytes, unmoved on the heap, until the document is closed.
-        let at =
-            unsafe { (held.f.FPDF_LoadMemDocument64)(bytes.as_ptr().cast(), bytes.len(), null()) };
+        let at = unsafe {
+            let password = password.map_or(null(), CStr::as_ptr);
+            (held.f.FPDF_LoadMemDocument64)(bytes.as_ptr().cast(), bytes.len(), password)
+        };
         held.opened(at, self, Source::Bytes { _bytes: bytes })
             .map_err(|(why, _)| why)
     }
 
-    pub fn open_reader(&'static self, mut reader: Box<dyn PdfRead>) -> Result<Doc, Unopened> {
+    pub fn open_reader(
+        &'static self,
+        mut reader: Box<dyn PdfRead>,
+        password: Option<&CStr>,
+    ) -> Result<Doc, Unopened> {
         let len = reader
             .seek(std::io::SeekFrom::End(0))
             .map_err(|e| Unopened::Unread(e.to_string()))?;
@@ -262,7 +287,10 @@ impl Pdfium {
         let source = Source::Reader { access, reading };
         let held = self.hold();
         // Safety: `source` keeps both where they are until the document is closed.
-        let at = unsafe { (held.f.FPDF_LoadCustomDocument)(access, null()) };
+        let at = unsafe {
+            let password = password.map_or(null(), CStr::as_ptr);
+            (held.f.FPDF_LoadCustomDocument)(access, password)
+        };
         held.opened(at, self, source).map_err(|(why, source)| {
             // A file that can't be read isn't a damaged one.
             source.failed().map_or(why, Unopened::Unread)
@@ -273,7 +301,7 @@ impl Pdfium {
 /// Why a document didn't open.
 #[derive(Debug, PartialEq)]
 pub enum Unopened {
-    /// Locked with a password.
+    /// Locked with a password, and not the one given.
     Locked,
     /// Not a PDF, or a damaged one.
     NotPdf,
@@ -405,6 +433,34 @@ unsafe extern "C" fn get_block(
     0
 }
 
+/// PDFium's `WriteBlock`: any answer but 0 says that all of it was written.
+unsafe extern "C" fn write_block(
+    this: *mut FileWrite<'_>,
+    from: *const c_void,
+    size: c_ulong,
+) -> c_int {
+    if size == 0 {
+        return 1;
+    }
+    // Safety: `this` is the one `write_unlocked` gave, used only here while PDFium runs, and
+    // `from` has `size` bytes.
+    let (this, from) = unsafe {
+        (
+            &mut *this,
+            std::slice::from_raw_parts(from.cast::<u8>(), size as usize),
+        )
+    };
+    // A panic can't go through PDFium.
+    this.failed = Some(
+        match catch_unwind(AssertUnwindSafe(|| this.to.write_all(from))) {
+            Ok(Ok(())) => return 1,
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => "writing the file stopped with an error in Ferry.".to_string(),
+        },
+    );
+    0
+}
+
 /// PDFium with its lock. It stays on its thread.
 pub struct Held<'a> {
     f: &'a Functions,
@@ -526,6 +582,23 @@ impl Held<'_> {
 
     pub fn encrypted(&self, doc: &Doc) -> bool {
         (unsafe { (self.f.FPDF_GetSecurityHandlerRevision)(doc.at) }) != NOT_ENCRYPTED
+    }
+
+    /// Writes the document to `to` with no password and no encryption, or says why it couldn't.
+    pub fn write_unlocked(&self, doc: &Doc, to: &mut dyn std::io::Write) -> Result<(), String> {
+        let mut out = FileWrite {
+            version: 1,
+            write_block,
+            to,
+            failed: None,
+        };
+        // Safety: `out` outlives the call, and PDFium keeps nothing of it.
+        let done = unsafe { (self.f.FPDF_SaveAsCopy)(doc.at, &mut out, FPDF_REMOVE_SECURITY) };
+        match out.failed {
+            Some(why) => Err(why),
+            None if done == 0 => Err("PDFium didn't say why.".into()),
+            None => Ok(()),
+        }
     }
 
     /// The files attached: their names, and sizes in bytes.

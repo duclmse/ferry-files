@@ -1,7 +1,7 @@
 //! PDFs whose contents are edited in the preview, while other files are picked.
 
 use super::*;
-use crate::pdf::link_tests::linked_pdf;
+use crate::pdf::link_tests::{LOCKED, linked_pdf};
 use crate::pdf::outline_tests::{add, draw, end, said, save};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -88,5 +88,62 @@ fn contents_not_saved_are_kept_while_other_files_are_shown(cx: &mut TestAppConte
     // With nothing changed, another file leaves nothing behind.
     show(Some("b.txt"), cx);
     assert!(p.read_with(cx, |p, _| p.kept_pdfs.is_empty()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_locked_pdf_opens_with_its_own_password(cx: &mut TestAppContext) {
+    if ferry_core::preview::pdfium::pdfium().is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ferry-locked-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pdf"), LOCKED).unwrap();
+    let zip = ferry_zip::write([("in/b.pdf", LOCKED, true)]).unwrap();
+    std::fs::write(dir.join("z.zip"), zip).unwrap();
+    let at = |n: &str| ferry_core::platform::app_path(&dir.join(n));
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (p, cx) = cx.add_window_view(|_, cx| Preview::new(cx));
+    cx.executor().allow_parking();
+    let asks = |path: &str, cx: &mut VisualTestContext| {
+        for (typed, wrong) in [("simsim", false), ("sesame", true)] {
+            draw(cx);
+            let asked = cx.update(|_, cx| crate::password_ask::asked(cx));
+            assert_eq!(asked, Some((path.to_string(), wrong)));
+            cx.update(|window, cx| crate::password_ask::say(typed, window, cx));
+        }
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| crate::password_ask::asked(cx)), None);
+        shown(&p, cx);
+    };
+    let e = |n: &str| dev.stat(&at(n)).unwrap().unwrap();
+    p.update(cx, |p, cx| {
+        p.show("pc".into(), dev.clone(), Some(e("a.pdf")), cx)
+    });
+    asks(&at("a.pdf"), cx);
+
+    // One in a ZIP, read in place, and in the ZIP opened as a folder: one password for both.
+    let inside = format!("{}!/in/b.pdf", at("z.zip"));
+    let f = ZipFile {
+        zip: e("z.zip"),
+        path: "in/b.pdf".into(),
+        size: LOCKED.len() as u64,
+        stored: false,
+    };
+    p.update(cx, |p, cx| {
+        assert!(p.show_zip_file("pc".into(), dev.clone(), f, cx))
+    });
+    asks(&inside, cx);
+    let b = dev.stat(&inside).unwrap().unwrap();
+    p.update(cx, |p, cx| p.show("pc".into(), dev.clone(), Some(b), cx));
+    draw(cx);
+    shown(&p, cx);
     let _ = std::fs::remove_dir_all(&dir);
 }
