@@ -3,9 +3,10 @@
 use super::*;
 
 impl Pane {
-    /// What dragging item `i` takes: the items picked, when it's one of them, else it alone.
+    /// What dragging item `i` takes: the items picked, when it's one of them, else it alone (as
+    /// when a folder joined on its row is what's picked).
     pub(super) fn dragged(&self, i: usize) -> Dragged {
-        let items = if self.selected.contains(&i) {
+        let items = if self.selected.contains(&i) && self.joined_pick().is_none() {
             self.chosen_whole()
         } else {
             self.entries.get(i).cloned().into_iter().collect()

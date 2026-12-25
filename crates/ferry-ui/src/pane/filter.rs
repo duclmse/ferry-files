@@ -593,7 +593,7 @@ impl Pane {
     }
 
     /// What the arrow at row `i` of the tree opens or closes, and whether it's open: the item,
-    /// or once that's open (or is a file), the outermost of the folders joined with it.
+    /// or once that's open, the outermost of the folders joined with it.
     pub(super) fn turns(&self, i: usize) -> Option<(String, bool)> {
         let at = folder::opens_as(self.entries.get(i)?);
         let open = at.as_ref().is_some_and(|a| self.kids.contains_key(a));

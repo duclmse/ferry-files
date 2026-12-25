@@ -43,7 +43,9 @@ impl Pane {
     }
 
     pub(super) fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(i) = self.cursor {
+        if let Some(e) = self.joined_pick().cloned() {
+            self.open_now(e, true, cx);
+        } else if let Some(i) = self.cursor {
             self.open_entry(i, true, cx);
         }
     }
@@ -417,6 +419,7 @@ impl Pane {
 
     pub(super) fn select_only(&mut self, i: usize, cx: &mut Context<Self>) {
         self.selected = BTreeSet::from([i]);
+        self.joined = None;
         (self.cursor, self.anchor) = (Some(i), Some(i));
         self.show_preview(cx);
         cx.notify();
@@ -438,6 +441,7 @@ impl Pane {
         };
         if extend {
             self.selected = self.range_to(i).collect();
+            self.joined = None;
             self.show_preview(cx);
             cx.notify();
         } else {
@@ -497,6 +501,7 @@ impl Pane {
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         self.selected = (0..self.entries.len()).collect();
+        self.joined = None;
         // ⇧↑ then takes the last away.
         (self.anchor, self.cursor) = (
             self.selected.first().copied(),
@@ -515,6 +520,7 @@ impl Pane {
         if self.banding() {
             return;
         }
+        self.joined = None;
         let m = ev.modifiers();
         if ev.click_count() >= 2 && !m.shift && !m.secondary(cx) {
             self.open_entry(i, false, cx);

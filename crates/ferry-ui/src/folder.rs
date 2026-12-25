@@ -69,10 +69,11 @@ pub fn read_with(dev: &Device, path: &str, hidden: bool) -> Result<Vec<Entry>, S
 /// a folder above it would go on for ever.
 const DOWN: usize = 32;
 
-/// The only item of a folder listed as `items`, when it's one.
+/// The folder that's the only item of one listed as `items`: a tree joins the two on one row.
+/// A file alone in its folder keeps a row of its own.
 pub fn only(items: &[Entry]) -> Option<&Entry> {
     match items {
-        [one] => Some(one),
+        [one] if one.dir => Some(one),
         _ => None,
     }
 }
@@ -86,7 +87,7 @@ pub fn read_down(
 ) -> Result<Vec<(String, Vec<Entry>)>, String> {
     let mut out = vec![(path.to_string(), read(path)?)];
     while out.len() < DOWN
-        && let Some(e) = out.last().and_then(|(_, es)| only(es)).filter(|e| e.dir)
+        && let Some(e) = out.last().and_then(|(_, es)| only(es))
         && let Ok(es) = read(&e.path)
     {
         out.push((e.path.clone(), es));
@@ -97,6 +98,17 @@ pub fn read_down(
 /// The names of the folders joined in front of an item's on its row in a tree: "a/b/".
 pub fn over_names(over: &[Entry]) -> String {
     over.iter().map(|e| format!("{}/", e.name)).collect()
+}
+
+/// What's before and after the name of `path` on the row of `e`, joined with the folders `over`,
+/// when it's one of them: "a/" and "/c" for "b" of "a/b/c".
+pub fn around(over: &[Entry], e: &Entry, path: &str) -> Option<(String, String)> {
+    if e.path == path {
+        return Some((over_names(over), String::new()));
+    }
+    let k = over.iter().position(|o| o.path == path)?;
+    let after = format!("/{}{}", over_names(&over[k + 1..]), e.name);
+    Some((over_names(&over[..k]), after))
 }
 
 /// Up to `count` of the folder's items from `offset`, and how many it has in all, sorted as
@@ -514,7 +526,7 @@ pub struct Place {
     pub over: Vec<Entry>,
 }
 
-/// `e`, or while that's an open folder whose only item was read, that item; and the folders
+/// `e`, or while that's an open folder with only a folder in it, that one; and the folders
 /// passed on the way.
 pub fn join_down<'a>(
     mut e: &'a Entry,
@@ -532,8 +544,8 @@ pub fn join_down<'a>(
 }
 
 /// The list as a tree: each item, with an open folder's items (`kids`, by the folder's path)
-/// under it, and where each is. An open folder with a single item is joined with it on one row,
-/// the item's; an archive keeps its own.
+/// under it, and where each is. An open folder with only a folder in it is joined with it on
+/// one row, the inner one's; a file or an archive keeps its own.
 pub fn tree(
     es: &[Entry],
     kids: &std::collections::HashMap<String, Option<Vec<Entry>>>,
@@ -821,7 +833,7 @@ mod tests {
         let joined = [row("a/b", 0), row("w", 1), row("x", 1), row("z", 0)];
         assert_eq!(rows(&kids), joined);
         kids.insert("/a/b".to_string(), Some(vec![file("w", 1, 1)]));
-        assert_eq!(rows(&kids), [row("a/b/w", 0), row("z", 0)]);
+        assert_eq!(rows(&kids), [row("a/b", 0), row("w", 1), row("z", 0)]);
         kids.insert("/a/b".to_string(), None);
         assert_eq!(rows(&kids), [row("a/b", 0), row("z", 0)]);
         close_kids(&mut kids, "/a");

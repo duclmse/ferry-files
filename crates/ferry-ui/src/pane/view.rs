@@ -173,29 +173,40 @@ impl Pane {
         let away = (self.found.is_some() && !e.dir)
             .then(|| crate::offline::disk_of(&e.path, cx))
             .flatten();
-        let chosen = self.selected.contains(&i);
+        // In the tree, the folders joined with it on its row come before its name; one of them
+        // can be what's picked in its place.
+        let over: &[Entry] = self.places.get(i).map_or(&[], |p| &p.over);
+        let joined = self
+            .joined_pick()
+            .and_then(|j| over.iter().position(|o| o.path == j.path));
+        let chosen = self.selected.contains(&i) && joined.is_none();
         let renaming = match &self.edit {
-            Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
+            Some((Edit::Rename(p, f), _)) => {
+                crate::folder::around(over, e, p).map(|around| (around, f.clone()))
+            }
             _ => None,
         };
         // In the list, files are dragged by their icon and name, and a drag from beside them
         // draws a rectangle to select with (`band`); elsewhere by the whole row.
         let hug = self.view == View::List && renaming.is_none();
-        // In the tree, the folders joined with it on its row come before its name.
-        let over = self
-            .places
-            .get(i)
-            .map(|p| crate::folder::over_names(&p.over))
-            .unwrap_or_default();
         let name: gpui::AnyElement = match renaming {
-            Some(f) => crate::text_field::in_row_after(over, f).into_any_element(),
+            Some((around, f)) => crate::text_field::in_row_between(around, f).into_any_element(),
             None if hug => {
                 let tail = super::strip::name_parts(&e.name, e.dir)
                     .1
                     .map_or(0, str::len);
-                crate::fitted::fitted(over + &e.name, tail)
-                    .hug()
+                let whole = crate::folder::over_names(over) + &e.name;
+                let name = crate::fitted::fitted(whole, tail).hug();
+                if over.is_empty() {
+                    name.into_any_element()
+                } else {
+                    let me = cx.entity().downgrade();
+                    let names = over.iter().map(|o| o.name.clone()).collect();
+                    crate::widgets::joined_name(name, names, joined, t, move |k, ev, _, cx| {
+                        let _ = me.update(cx, |this, cx| this.right_click_joined(i, k, ev, cx));
+                    })
                     .into_any_element()
+                }
             }
             None => super::strip::col_name(&e.name, e.dir).into_any_element(),
         };

@@ -111,7 +111,27 @@ impl Ferry {
                     .into_any_element(),
                 None => match badge.take() {
                     Some(b) => badged(div().child(name), b).into_any_element(),
-                    None => div().flex_1().truncate().child(name).into_any_element(),
+                    None if over.is_empty() => {
+                        div().flex_1().truncate().child(name).into_any_element()
+                    }
+                    // Each folder joined on the row has a menu of its own.
+                    None => {
+                        let me = cx.entity().downgrade();
+                        let (row, src, over) = (id.clone(), src.clone(), over.to_vec());
+                        let names = over.iter().map(|p| basename(p).to_string()).collect();
+                        let name = div().flex_1().min_w_0().truncate().child(name);
+                        crate::widgets::joined_name(name, names, None, t, move |k, ev, _, cx| {
+                            let path = over[k].clone();
+                            let _ = me.update(cx, |this, cx| {
+                                this.side_menu = None;
+                                this.place_menu =
+                                    Some((ev.position, row.clone(), src.clone(), path));
+                                cx.notify();
+                            });
+                        })
+                        .flex_1()
+                        .into_any_element()
+                    }
                 },
             })
             // Being renamed, the field fills the row up to it.

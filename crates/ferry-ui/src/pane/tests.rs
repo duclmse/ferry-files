@@ -1691,10 +1691,10 @@ fn a_change_in_an_open_folder_of_the_tree_shows(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A folder with a single item in it is on one row with it, in the list's tree and the Editor's,
-/// opened and closed as one.
+/// A folder with only a folder in it is on one row with it, in the list's tree and the Editor's,
+/// opened and closed as one; a file alone in its folder has its own row.
 #[gpui::test]
-fn a_folder_with_a_single_item_is_on_its_row(cx: &mut gpui::TestAppContext) {
+fn a_folder_with_only_a_folder_is_on_its_row(cx: &mut gpui::TestAppContext) {
     let (dir, pane, cx) = picking("tree-joined", cx);
     std::fs::create_dir_all(dir.0.join("j/k/l")).unwrap();
     std::fs::write(dir.0.join("j/k/l/m"), "").unwrap();
@@ -1735,13 +1735,13 @@ fn a_folder_with_a_single_item_is_on_its_row(cx: &mut gpui::TestAppContext) {
     assert_eq!(rows(cx)[..3], shut[..3]);
     assert_eq!(picked(cx), [format!("{top}/j")]);
 
-    // A folder of one file: the row is the file's, and its arrow closes the folder.
+    // A folder of one file keeps its row, with the file under it.
     pane.update(cx, |p, cx| p.toggle_kids(format!("{top}/one"), cx));
     cx.run_until_parked();
-    assert_eq!(rows(cx)[2], row("one/f.txt", 0));
+    assert_eq!(rows(cx)[2..4], [row("one", 0), row("f.txt", 1)]);
     pane.read_with(cx, |p, _| {
         assert_eq!(p.turns(2), Some((format!("{top}/one"), true)));
-        assert_eq!(p.entries[2].path, format!("{top}/one/f.txt"));
+        assert_eq!(p.turns(3), None);
     });
     // The folder asked for by name (the sidebar's Delete) is picked itself, not the file.
     pane.update(cx, |p, cx| {
@@ -1768,6 +1768,94 @@ fn a_folder_with_a_single_item_is_on_its_row(cx: &mut gpui::TestAppContext) {
         p.toggle_code_dir(turns, cx);
     });
     assert_eq!(code(cx)[..3], shut[..3]);
+}
+
+/// Right-clicked, a folder joined on another's row is what's picked, and its menu opens, in the
+/// list's tree and the Editor's; the rest of the row is the item's own.
+#[gpui::test]
+fn a_joined_folder_has_its_own_menu(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("joined-menu", cx);
+    std::fs::create_dir_all(dir.0.join("jam/kit/lot")).unwrap();
+    std::fs::write(dir.0.join("jam/kit/lot/m"), "").unwrap();
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(500.)));
+    pane.update(cx, |p, cx| {
+        p.set_tree(true, cx);
+        p.load(cx);
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| p.toggle_kids(format!("{top}/jam"), cx));
+    draw(cx);
+    let press = |at, cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    };
+    let (jam, kit) = (format!("{top}/jam"), format!("{top}/jam/kit"));
+    let lot = format!("{top}/jam/kit/lot");
+    let picked = |cx: &mut gpui::VisualTestContext| pane.read_with(cx, |p, _| p.paths());
+    for (id, path) in [("joined-jam", &jam), ("joined-kit", &kit)] {
+        let at = cx.debug_bounds(id).unwrap().center();
+        press(at, cx);
+        assert_eq!(
+            pane.update(cx, |p, _| p.menu.take().map(|m| m.1)),
+            Some(true)
+        );
+        assert_eq!(picked(cx), std::slice::from_ref(path));
+        draw(cx);
+    }
+    // Listed again it's still picked; dragging the row still takes the row's item.
+    pane.update(cx, |p, cx| p.load(cx));
+    draw(cx);
+    assert_eq!(picked(cx), std::slice::from_ref(&kit));
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.dragged(1).paths, std::slice::from_ref(&lot))
+    });
+    // Past the joined names it's the row's item, as it is for a click or an arrow key after.
+    let b = cx.debug_bounds("joined-kit").unwrap();
+    let own = gpui::point(b.right() + gpui::px(5.), b.center().y);
+    press(own, cx);
+    pane.update(cx, |p, _| p.menu = None);
+    assert_eq!(picked(cx), std::slice::from_ref(&lot));
+    draw(cx);
+    press(cx.debug_bounds("joined-jam").unwrap().center(), cx);
+    assert_eq!(picked(cx), std::slice::from_ref(&jam));
+    pane.update(cx, |p, _| p.menu = None);
+    click(&pane, 1, 1, gpui::Modifiers::none(), cx);
+    assert_eq!(picked(cx), std::slice::from_ref(&lot));
+    // Renamed there, the names around it stay.
+    pane.read_with(cx, |p, _| {
+        let around = crate::folder::around(&p.places[1].over, &p.entries[1], &kit);
+        assert_eq!(around, Some(("jam/".into(), "/lot".into())));
+    });
+    // Closed with "jam" picked on its row, it has its own row and is still the one picked.
+    draw(cx);
+    press(cx.debug_bounds("joined-jam").unwrap().center(), cx);
+    pane.update(cx, |p, cx| {
+        p.menu = None;
+        p.toggle_kids(jam.clone(), cx);
+        assert!(p.joined.is_none());
+    });
+    assert_eq!(picked(cx), std::slice::from_ref(&jam));
+
+    pane.update(cx, |p, cx| {
+        p.set_view(super::View::Code, cx);
+        p.toggle_code_dir(jam.clone(), cx);
+    });
+    draw(cx);
+    press(cx.debug_bounds("joined-kit").unwrap().center(), cx);
+    pane.read_with(cx, |p, _| {
+        let on = p.tree_menu.as_ref().and_then(|m| m.1.as_ref());
+        assert_eq!(on.map(|e| e.path.clone()), Some(kit.clone()));
+    });
 }
 
 /// A range over an open folder of the tree takes the folder whole, so deleting it doesn't stop

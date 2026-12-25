@@ -143,7 +143,7 @@ impl Pane {
                     }
                 }
                 let pending = this.pending_select.is_some();
-                // A folder to pick that's joined in the tree with the one item in it is closed,
+                // A folder to pick that's joined in the tree with the one folder in it is closed,
                 // so it's the one picked, and what's to be done is done to it.
                 if let Some(p) = &this.pending_select
                     && let Some(Some(es)) = this.kids.get(p)
@@ -161,6 +161,7 @@ impl Pane {
                         chosen: Default::default(),
                         cursor: Some(p),
                         anchor: None,
+                        joined: None,
                     },
                     Some(p) => {
                         this.act_now = this.pending_act.take();
@@ -169,6 +170,7 @@ impl Pane {
                             cursor: also.last().or(Some(&p)).cloned(),
                             anchor: Some(p.clone()),
                             chosen: std::iter::once(p).chain(also).collect(),
+                            joined: None,
                         }
                     }
                     None => {

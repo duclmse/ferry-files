@@ -13,6 +13,7 @@ mod dialogs;
 mod fields;
 mod groups;
 mod hot;
+mod joined;
 mod menus;
 
 pub use buttons::*;
@@ -20,6 +21,7 @@ pub use dialogs::*;
 pub use fields::*;
 pub use groups::*;
 pub use hot::*;
+pub use joined::*;
 pub use menus::*;
 
 pub fn icon(i: Icon, color: Rgba) -> impl IntoElement {

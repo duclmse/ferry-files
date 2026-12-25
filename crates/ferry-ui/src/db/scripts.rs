@@ -685,7 +685,7 @@ impl DbView {
         cx.notify();
     }
 
-    /// The item whose row shows `e`: while that's an open folder with a single item, that item;
+    /// The item whose row shows `e`: while that's an open folder with only a folder in it, that;
     /// and the folders passed on the way. A folder something new is being named in keeps its row.
     fn join_scripts<'a>(&'a self, mut e: &'a Entry) -> (&'a Entry, Vec<Entry>) {
         let mut over = vec![];
@@ -758,21 +758,37 @@ impl DbView {
             let id = *n;
             let (e, over) = self.join_scripts(e);
             let head = over.first().map(|o| o.path.clone());
-            let over = crate::folder::over_names(&over);
             let path = e.path.clone();
             let renaming = match &self.naming {
-                Some((Naming::Rename(p, _), f, _)) if *p == e.path => Some(f.clone()),
+                Some((Naming::Rename(p, _), f, _)) => {
+                    crate::folder::around(&over, e, p).map(|around| (around, f.clone()))
+                }
                 _ => None,
             };
             let open = e.dir.then(|| self.scripts_open.contains(&e.path));
-            // What closes the folders joined with it: the row once it's open, else the arrow.
-            let closes = head.clone().filter(|_| open == Some(true));
-            let twisty = head.filter(|_| !e.dir);
+            // Once it's open, the row closes the folders joined with it too.
+            let closes = head.filter(|_| open == Some(true));
             let shown = self.script.as_ref().is_some_and(|s| s.path == e.path);
             let group: SharedString = format!("db-script-row-{id}").into();
             let label: gpui::AnyElement = match renaming {
-                Some(f) => crate::text_field::in_row_after(over, f).into_any_element(),
-                None => (over + &e.name).into_any_element(),
+                Some((around, f)) => {
+                    crate::text_field::in_row_between(around, f).into_any_element()
+                }
+                None if over.is_empty() => e.name.clone().into_any_element(),
+                None => {
+                    let whole = crate::folder::over_names(&over) + &e.name;
+                    let me = cx.entity().downgrade();
+                    let names = over.iter().map(|o| o.name.clone()).collect();
+                    let name = div().flex_1().min_w_0().truncate().child(whole);
+                    crate::widgets::joined_name(name, names, None, t, move |k, ev, _, cx| {
+                        let folder = (over[k].path.clone(), true);
+                        let _ = me.update(cx, |this, cx| {
+                            this.script_menu = Some((ev.position, Some(folder)));
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element()
+                }
             };
             let (p1, p2, p3, p4) = (path.clone(), path.clone(), path.clone(), path.clone());
             let p3 = closes.unwrap_or(p3);
@@ -839,7 +855,7 @@ impl DbView {
                 tree_row(
                     ("db-script", id),
                     depth,
-                    open.or(twisty.as_ref().map(|_| true)),
+                    open,
                     if e.dir { Icon::Folder } else { Icon::FileText },
                     if e.dir { t.accent } else { t.muted },
                     label,
@@ -848,14 +864,6 @@ impl DbView {
                 .group(group.clone())
                 .relative()
                 .when(shown, |d| d.bg(t.selected))
-                .when_some(twisty, |d, head| {
-                    d.child(super::tree::over_twisty(id, depth).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.toggle_script_dir(head.clone(), cx)
-                        },
-                    )))
-                })
                 .on_mouse_down(gpui::MouseButton::Right, {
                     let p = path.clone();
                     cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {

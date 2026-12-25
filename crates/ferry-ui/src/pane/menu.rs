@@ -78,7 +78,7 @@ impl Pane {
     ) {
         cx.emit(PaneEvent::Activated);
         if let Some(i) = i {
-            if !self.selected.contains(&i) {
+            if !self.selected.contains(&i) || self.joined_pick().is_some() {
                 self.select_only(i, cx);
             }
         } else {
@@ -86,6 +86,26 @@ impl Pane {
             self.show_preview(cx);
         }
         self.open_menu(ev.position, i.is_some(), cx);
+    }
+
+    /// Right-clicked on the `k`th of the folders joined with item `i` on its row of the tree: that
+    /// folder is what's picked, and its menu opens.
+    pub(super) fn right_click_joined(
+        &mut self,
+        i: usize,
+        k: usize,
+        ev: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(e) = self.places.get(i).and_then(|p| p.over.get(k)).cloned() else {
+            return;
+        };
+        cx.emit(PaneEvent::Activated);
+        self.selected = BTreeSet::from([i]);
+        (self.cursor, self.anchor) = (Some(i), Some(i));
+        self.joined = Some(e);
+        self.show_preview(cx);
+        self.open_menu(ev.position, true, cx);
     }
 
     /// Right-clicked on the item `path` of the column of the folder `dir`, not the one shown:

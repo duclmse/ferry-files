@@ -769,11 +769,11 @@ impl Pane {
     }
 
     /// What a click on the tree's row of `e`, at `at`, opens or closes, and whether it's open: the
-    /// folder, or once that's open (or `e` is a file), the outermost of those joined with it.
+    /// folder, or once that's open, the outermost of those joined with it.
     pub(super) fn code_turns(&self, e: &Entry, at: &folder::Place) -> Option<(String, bool)> {
         let open = self.code_open.contains_key(&e.path);
         match at.over.first() {
-            Some(head) if open || !e.dir => Some((head.path.clone(), true)),
+            Some(head) if open => Some((head.path.clone(), true)),
             _ => e.dir.then(|| (e.path.clone(), open)),
         }
     }
@@ -1265,8 +1265,8 @@ impl Pane {
         )
     }
 
-    /// The tree's rows, top to bottom: each item and where it is. An open folder with a single
-    /// item is joined with it on one row.
+    /// The tree's rows, top to bottom: each item and where it is. An open folder with only a
+    /// folder in it is joined with it on one row.
     pub(super) fn code_rows(&mut self) -> Rc<Vec<(Entry, folder::Place)>> {
         if let Some(rows) = &self.code_rows {
             return rows.clone();
@@ -1339,8 +1339,6 @@ impl Pane {
             // One only its content tells isn't said to be anything else.
             let text = e.dir || Self::opens_as_text(&e.name) != Some(false);
             let turns = self.code_turns(&e, &at);
-            let head = turns.clone().filter(|_| !e.dir).map(|(head, _)| head);
-            let over = folder::over_names(&at.over);
             let active = shown.as_deref() == Some(e.path.as_str());
             let dragged = Dragged {
                 src: self.src.clone(),
@@ -1380,18 +1378,31 @@ impl Pane {
                         .flex_none()
                         .when_some(turns.as_ref(), |d, (_, open)| {
                             d.child(icon(if *open { Icon::Down } else { Icon::Right }, t.muted))
-                        })
-                        // Beside a file, what closes the folders joined with it.
-                        .when_some(head, |d, head| {
-                            d.on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_code_dir(head.clone(), cx)
-                            }))
                         }),
                 )
-                .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
-                    Some((_, f)) => d.child(crate::text_field::in_row_after(over, f.clone())),
-                    None => d.child(div().flex_1().min_w_0().truncate().child(over + &e.name)),
+                .map(|d| {
+                    let field = renaming.as_ref().and_then(|(p, f)| {
+                        folder::around(&at.over, &e, p).map(|around| (around, f.clone()))
+                    });
+                    if let Some((around, f)) = field {
+                        return d.child(crate::text_field::in_row_between(around, f));
+                    }
+                    let whole = folder::over_names(&at.over) + &e.name;
+                    let name = div().flex_1().min_w_0().truncate().child(whole);
+                    if at.over.is_empty() {
+                        return d.child(name);
+                    }
+                    let me = cx.entity().downgrade();
+                    let names = at.over.iter().map(|o| o.name.clone()).collect();
+                    let over = at.over.clone();
+                    let menu =
+                        move |k: usize, ev: &MouseDownEvent, _: &mut Window, cx: &mut gpui::App| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.tree_menu = Some((ev.position, over.get(k).cloned()));
+                                cx.notify();
+                            });
+                        };
+                    d.child(crate::widgets::joined_name(name, names, None, t, menu).flex_1())
                 })
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                 // Dragged as a pane's items are, and a folder takes what's dropped on it.

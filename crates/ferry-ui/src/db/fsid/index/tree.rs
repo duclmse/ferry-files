@@ -296,8 +296,8 @@ impl Tree {
         (one != NONE && self.next[one as usize] == NONE).then_some(one)
     }
 
-    /// The row of `node`, or while that's a folder with one thing in it, of that. An archive has
-    /// a row of its own.
+    /// The row of `node`, or while that's a folder with only a folder in it, of that. A file or
+    /// an archive has a row of its own.
     fn joined(&self, r: &mut Reader, node: u32, whole: bool) -> Result<Row, String> {
         let mut row = self.row(r, node, whole)?;
         for _ in 0..DEEPEST {
@@ -305,6 +305,9 @@ impl Tree {
                 break;
             };
             let within = self.row(r, one, false)?;
+            if !within.dir {
+                break;
+            }
             let mut name = row.name;
             if !name.ends_with(['/', '\\']) {
                 let path = self.path(r, one)?;
@@ -318,15 +321,12 @@ impl Tree {
 
     fn rows(&self, nodes: &[u32], whole: bool) -> Result<Vec<Row>, String> {
         let r = &mut Reader::new();
-        // A file joined with its folder is listed where the folder would be.
         let mut rows = nodes
             .iter()
-            .map(|n| Ok((self.row(r, *n, false)?.dir, self.joined(r, *n, whole)?)))
+            .map(|n| self.joined(r, *n, whole))
             .collect::<Result<Vec<_>, String>>()?;
-        rows.sort_by(|(a_dir, a), (b_dir, b)| {
-            b_dir.cmp(a_dir).then_with(|| name_order(&a.name, &b.name))
-        });
-        Ok(rows.into_iter().map(|(_, row)| row).collect())
+        rows.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| name_order(&a.name, &b.name)));
+        Ok(rows)
     }
 
     /// The rows the tree starts with, named by their paths.
@@ -392,10 +392,12 @@ mod tests {
             rows,
             [
                 "/data/",
-                "  gone/é.txt",
+                "  gone/",
+                "    é.txt",
                 "  a.txt",
                 "  b.zip",
-                "    in/c.txt",
+                "    in/",
+                "      c.txt",
                 "  Shown name",
             ]
         );
@@ -413,7 +415,8 @@ mod tests {
         assert_eq!(
             drawn(&t),
             [
-                "/home/é/.profile",
+                "/home/é/",
+                "  .profile",
                 "C:\\/",
                 "D:\\Photos/",
                 "  beach, 2024.JPG",
@@ -447,14 +450,16 @@ D:\z.txt
                 "    b.mkv",
                 "  c.txt",
                 r"C:\/",
-                r"  Users\Public",
+                "  Users/",
+                "    Public",
                 r"  Windows\System32/",
                 "    x.dll",
                 "    y.dll",
                 "  pagefile.sys",
                 r"D:\/",
                 "  old.zip",
-                "    docs/readme.txt",
+                "    docs/",
+                "      readme.txt",
                 "  z.txt",
             ]
         );
@@ -466,7 +471,14 @@ D:\z.txt
         let t = Tree::of(open(list).unwrap()).unwrap();
         assert_eq!(
             drawn(&t),
-            ["/a/b/c/", "  z.txt", "  z.txt", "/a/b/d/y.zip", "  x.txt"]
+            [
+                "/a/b/c/",
+                "  z.txt",
+                "  z.txt",
+                "/a/b/d/",
+                "  y.zip",
+                "    x.txt"
+            ]
         );
         assert!(drawn(&Tree::of(open(b"Filename\n").unwrap()).unwrap()).is_empty());
     }

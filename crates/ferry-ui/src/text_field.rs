@@ -836,11 +836,21 @@ pub fn in_row(field: Entity<TextField>) -> gpui::Div {
     div().flex_1().min_w_0().h_full().py(px(2.)).child(field)
 }
 
-/// The same after `before`, words that aren't edited: the folders joined on a tree's row.
-pub fn in_row_after(before: String, field: Entity<TextField>) -> gpui::Div {
-    if before.is_empty() {
+/// The same between words that aren't edited: the folders joined on a tree's row
+/// (`folder::around`).
+pub fn in_row_between((before, after): (String, String), field: Entity<TextField>) -> gpui::Div {
+    if before.is_empty() && after.is_empty() {
         return in_row(field);
     }
+    let words = |s: String| {
+        (!s.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .max_w(gpui::relative(0.4))
+                .truncate()
+                .child(s)
+        })
+    };
     div()
         .flex_1()
         .min_w_0()
@@ -848,14 +858,9 @@ pub fn in_row_after(before: String, field: Entity<TextField>) -> gpui::Div {
         .flex()
         .flex_row()
         .items_center()
-        .child(
-            div()
-                .flex_none()
-                .max_w(gpui::relative(0.5))
-                .truncate()
-                .child(before),
-        )
+        .children(words(before))
         .child(in_row(field))
+        .children(words(after))
 }
 
 /// The field's text, caret and selection, drawn by hand so the system's text input knows where

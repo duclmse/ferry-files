@@ -371,6 +371,8 @@ struct Picked {
     chosen: std::collections::HashSet<String>,
     cursor: Option<String>,
     anchor: Option<String>,
+    /// `Pane::joined`'s.
+    joined: Option<String>,
 }
 
 pub struct Pane {
@@ -539,6 +541,10 @@ pub struct Pane {
     /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
     view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
+    /// In the tree, the folder picked in place of the one item selected, on whose row it's
+    /// joined: right-clicked there. Read through `joined_pick`; anything that changes what's
+    /// selected clears it.
+    joined: Option<Entry>,
     /// What's been typed to go to a name, and when the last key was: a pause starts again.
     typed: String,
     typed_at: Option<std::time::Instant>,
@@ -811,6 +817,7 @@ impl Pane {
             next_col_asked: 0,
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
+            joined: None,
             typed: String::new(),
             typed_at: None,
             cursor: None,
@@ -1142,7 +1149,18 @@ impl Pane {
         }
     }
 
+    /// The folder picked in place of the item selected, while it's still joined on its row.
+    fn joined_pick(&self) -> Option<&Entry> {
+        let e = self.joined.as_ref()?;
+        let i = *self.selected.first().filter(|_| self.selected.len() == 1)?;
+        let over = &self.places.get(i)?.over;
+        over.iter().any(|o| o.path == e.path).then_some(e)
+    }
+
     fn chosen(&self) -> Vec<Entry> {
+        if let Some(e) = self.joined_pick() {
+            return vec![e.clone()];
+        }
         self.selected
             .iter()
             .filter_map(|&i| self.entries.get(i).cloned())
@@ -1151,6 +1169,9 @@ impl Pane {
 
     /// The paths of the items picked, as a set to look names up in.
     fn chosen_set(&self) -> std::collections::HashSet<String> {
+        if let Some(e) = self.joined_pick() {
+            return std::iter::once(e.path.clone()).collect();
+        }
         self.selected
             .iter()
             .filter_map(|&i| self.entries.get(i).map(|e| e.path.clone()))
@@ -1167,6 +1188,7 @@ impl Pane {
     /// Nothing picked any more, and nowhere for a shift-click to select from.
     fn pick_none(&mut self) {
         self.selected.clear();
+        self.joined = None;
         self.anchor = None;
     }
 
@@ -1177,6 +1199,7 @@ impl Pane {
             chosen: self.chosen_set(),
             cursor: path(self.cursor),
             anchor: path(self.anchor),
+            joined: self.joined_pick().map(|e| e.path.clone()),
         }
     }
 
@@ -1184,6 +1207,18 @@ impl Pane {
     /// the first of them.
     fn pick_again(&mut self, p: Picked) {
         self.selected = folder::restore_selection(&self.entries, &p.chosen);
+        // A folder picked on the row it's joined on is still there, or has its own row now.
+        self.joined = None;
+        if let Some(path) = p.joined.filter(|_| self.selected.is_empty()) {
+            let on = self.places.iter().enumerate().find_map(|(i, at)| {
+                let e = at.over.iter().find(|o| o.path == path)?;
+                Some((i, e.clone()))
+            });
+            if let Some((i, e)) = on {
+                self.selected = BTreeSet::from([i]);
+                self.joined = Some(e);
+            }
+        }
         let first = self.selected.first().copied();
         let at = |path: Option<String>| {
             path.and_then(|p| self.entries.iter().position(|e| e.path == p))

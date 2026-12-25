@@ -126,6 +126,7 @@ impl Pane {
             None => self.selected.clone(),
         };
         let hit = self.hit(from, to);
+        self.joined = None;
         self.selected = if mods.shift {
             base.iter().copied().chain(hit.iter().copied()).collect()
         } else if mods.secondary(cx) {
