@@ -6,6 +6,7 @@ use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::Theme;
+use crate::widgets::Named as _;
 use crate::widgets::{Tip, icon};
 use ferry_core::device;
 use ferry_core::platform;
@@ -62,6 +63,9 @@ impl Browse {
             let tip: SharedString = platform::shown(&path).into();
             div()
                 .id(("browse-place", n))
+                .named(gpui::Role::Button, label.clone())
+                .reached()
+                .aria_selected(on)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -154,6 +158,8 @@ impl Browse {
             bar = bar.child(
                 div()
                     .id(("browse-crumb", n))
+                    .named(gpui::Role::Button, label.clone())
+                    .reached()
                     .flex_none()
                     .max_w(px(180.))
                     .truncate()

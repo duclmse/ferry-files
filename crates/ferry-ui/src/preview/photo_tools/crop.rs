@@ -1,6 +1,7 @@
 //! Cropping and resizing a copy of the picture, and saving it.
 
 use super::*;
+use crate::widgets::Named as _;
 
 impl Preview {
     /// Whether the picture can be cropped or resized into a copy.
@@ -350,6 +351,7 @@ impl Preview {
                 .child(
                     div()
                         .id("pic-crop-keep")
+                        .check_named("Keep ratio", keep)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -365,6 +367,7 @@ impl Preview {
                 .child(
                     div()
                         .id("pic-crop-sizes")
+                        .button_named("Size as a share of the picture")
                         .flex()
                         .flex_row()
                         .items_center()

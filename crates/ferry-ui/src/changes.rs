@@ -6,6 +6,7 @@ use crate::folder::ago;
 use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
+use crate::widgets::Named as _;
 use crate::widgets::{icon, icon_button};
 use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
 
@@ -143,6 +144,11 @@ impl Render for ChangesView {
                     };
                     div()
                         .id(("change-row", i))
+                        .named(
+                            gpui::Role::Button,
+                            format!("{}, {what}", within(&self.dir, &c.path)),
+                        )
+                        .reached()
                         .flex()
                         .flex_row()
                         .items_center()

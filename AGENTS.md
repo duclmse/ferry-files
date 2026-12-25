@@ -18,6 +18,8 @@ FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::outline -- --ignored --noc
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::unlock -- --ignored --nocapture   # taking passwords off, and that they look the same (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::pages -- --ignored --nocapture   # taking pages out and merging, and that they look and read the same (only read)
+FERRY_TEST_PICTURES=/scratch/folder cargo test -p ferry-core --features libav convert -- --ignored --nocapture   # pictures converted (it writes the new ones into that folder)
+FERRY_TEST_MEDIA=/scratch/folder cargo test -p ferry-core --features libav real_media -- --ignored --nocapture   # videos and sounds converted (it writes the new ones into that folder)
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
 FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc -- --ignored reads_and_changes_a_live_fsd hashes_pictures_on_a_live_fsd settings_tries_a_live_fsd_over_grpc   # against a scratch fsd it may change, its picture hashes, and as Settings' Connect tries it
@@ -29,6 +31,8 @@ cargo test -p ferry-zip --features aes,fast   # and with AES-locked files, on zl
 cargo test -p ferry-request                   # request files: .http, Postman, Bruno, curl and the like
 cargo test -p ferry-ext-archive               # RAR, 7z, tar and ISO
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
+FERRY_TEST_DISKS=/Volumes/A:/Volumes/B cargo test -p ferry-core moves_to_other_disks -- --ignored   # moves to disks of other kinds keep what a file carries (it makes and deletes a folder on each)
+scripts/ferry.sh fuzz [TARGET...] [--secs N]  # damaged files thrown at the readers (fuzz/), a minute each
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p ferry-core --features ai -- --ignored the_ai_model   # Find similar pictures' AI model, small or base (Settings > Media downloads them)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p fs-daemon --features ai -- --ignored the_ai_model   # and fsd making its vectors for gRPC (feature ai, off by default)
@@ -51,8 +55,16 @@ scripts/ferry.sh install fs                   # what build fs made, with a confi
 ```
 
 `with_a_real_fsd` builds fsd itself (`target/ferry-fsd`), so it's left out of
-the usual tests. CI runs the ferry-core, ferry-request and ferry-zip tests, ferry-ui's tests and
-`scripts/ferry.sh build --debug`.
+the usual tests. CI runs the ferry-core, ferry-request, ferry-zip, ferry-ext-archive and
+ferry-logic tests, ferry-ui's tests and `scripts/ferry.sh build --debug`.
+
+`fuzz/` is a workspace of its own, with a libFuzzer target for each kind of file
+Ferry reads. It runs on the stable Rust (macOS and Linux); `fuzz.yml` runs it
+weekly on a nightly one with the address sanitizer. A new reader gets a target
+and an example in `fuzz/seeds`. A crash fixed gets its file, or one like it, as an
+ordinary test. A size or count read from a file is checked before room is made
+for it and added with `checked_add`: running out of memory ends the app, and a
+panic can be caught but that can't.
 
 `scripts/ferry.sh` is every build and run script in one
 (`scripts/ferry.sh COMMAND --help`); `scripts/ferry.ps1` is the same on Windows,
@@ -82,7 +94,8 @@ CUDA toolkit to build and can't be built on a Mac (CI doesn't build it). A
 in the root `Cargo.toml`, `vendor/README.md`), changed to link CUDA's runtime in
 and load its other libraries when the model first runs, and `dino::device` uses the
 CPU where NVIDIA's driver or one of those libraries is missing. Keep that patch
-when moving to another candle.
+when moving to another candle. `vendor/accesskit_windows` is there so that a
+window closed while a screen reader asks about it doesn't end the app.
 
 `scripts/ferry.sh build` bundles the app with `ferry-rules` (ferry-ui's second
 program, `src/bin/ferry-rules.rs`: the script rules as fsd's extension `rules`,
@@ -213,6 +226,11 @@ isn't the user's own session.
   - the original of a move on one device that can't move in one step (another
     disk): `Device::remove_moved`, only after the copy read back the same.
 
+  `Device::write` keeps what the old file carried (`platform/attributes.rs`: its
+  mode, tags, comment and other extended attributes, Windows' streams), and a
+  copy or move on the computer takes the original's along. A file that is wholly
+  another one now goes in with `Device::write_whole`.
+
   A move between devices backs the original up; a failed copy keeps it. Tests
   and experiments work on scratch copies (as `epub_smoke` does), never on the
   user's real files, and clean up afterwards.
@@ -304,6 +322,19 @@ isn't the user's own session.
     (`ask/password.rs` in ferry-ui), kept for the run only, never saved (`preview::password`);
     `password::with` gives it to the readers, and
     `ferry_ext_archive::with_password` passes it on.
+- **Pictures** are converted by `files/convert.rs`: new files beside the old,
+  through `Device`, their colour profile copied and their EXIF kept, or its place
+  or all of it left out (`photo::Carried`). Never drop the profile silently. A
+  HEIC's own details come from `preview/heif.rs`.
+- **Videos and sounds** are converted by `files/convert/media.rs`, with ffmpeg's
+  libraries alone (`ffmpeg/libav/make.rs`, feature `libav`): into the temporary
+  folder, then beside the original with `Device::write_from`. Streams are copied
+  where the new type takes them. H.264 comes from the computer's own encoder
+  (`H264` there, the first that opens), as x264 is GPL. HDR is refused for it, and
+  interlaced video stays interlaced: the libraries have no filters. Codec numbers
+  can differ between ffmpeg's versions (HEVC's does): go by name.
+- **Tags** (`files/tags.rs`) are the file's own attributes, never a list of
+  Ferry's. Setting one goes through `Device::set_tags`.
 - **ffmpeg** (`preview/media/ffmpeg.rs`) plays and decodes what the app can't itself.
   - It's an LGPL build in `libs/ffmpeg` (`scripts/ferry.sh libs` or `ferry.ps1`:
     BtbN's for Linux and Windows, built from source for macOS and carried in

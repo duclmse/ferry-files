@@ -185,6 +185,8 @@ impl Ferry {
             devs = devs.child(
                 div()
                     .id(SharedString::from(format!("away-row-{}", k.key)))
+                    .role(gpui::Role::Group)
+                    .aria_label(tip.clone())
                     .relative()
                     .group(group.clone())
                     .flex()

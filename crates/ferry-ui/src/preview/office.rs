@@ -9,6 +9,7 @@ use crate::books::Picture;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::theme::{Theme, theme};
+use crate::widgets::Named as _;
 use crate::widgets::icon_button;
 use doc::DocView;
 use ferry_core::device::{Device, Entry};
@@ -608,6 +609,9 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
         .children(book.sheets.iter().enumerate().map(|(i, s)| {
             div()
                 .id(("sheet-tab", i))
+                .named(gpui::Role::Tab, s.name.clone())
+                .reached()
+                .aria_selected(i == at)
                 .flex_none()
                 .px_2()
                 .h(px(22.))

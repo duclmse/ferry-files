@@ -15,6 +15,7 @@ use crate::platform;
 pub mod decode;
 #[cfg(feature = "libav")]
 mod libav;
+pub mod make;
 pub mod serve;
 
 /// What ffmpeg's tools are called.

@@ -7,6 +7,7 @@ use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{Theme, theme};
+use crate::widgets::Named as _;
 use crate::widgets::{icon_button, word_button};
 use ferry_core::servers::conns::{Auth, Conn, ConnKind};
 use ferry_core::servers::secrets::{self, Place};
@@ -423,7 +424,7 @@ fn row(words: &'static str, field: Entity<TextField>, t: Theme) -> gpui::Div {
         .flex_col()
         .gap_1()
         .child(label(words, t))
-        .child(field)
+        .child(crate::text_field::named(words, field))
 }
 
 /// Where a new connection's password is kept, unless its form says otherwise: where it was last
@@ -492,6 +493,7 @@ fn ticked(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .check_named(words, on)
         .flex()
         .flex_row()
         .items_center()
@@ -513,6 +515,9 @@ fn choice(
     let id: SharedString = id.into();
     div()
         .id(id.clone())
+        .named(gpui::Role::RadioButton, words)
+        .reached()
+        .aria_toggled(chosen.into())
         .flex_none()
         .px_2()
         // As tall as the form's Cancel and Save.
@@ -611,6 +616,12 @@ impl Render for ServerForm {
         };
         let mut form = crate::widgets::dialog_box(t, 520.)
             .id("server-form")
+            .role(gpui::Role::Dialog)
+            .aria_label(if self.is_new {
+                "New connection"
+            } else {
+                "Edit connection"
+            })
             .max_h(px(620.))
             .overflow_y_scroll()
             .wheel_on_axis()

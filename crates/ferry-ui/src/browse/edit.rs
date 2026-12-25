@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use crate::widgets::{danger_menu_item, icon, menu_box, menu_item, separator};
 use ferry_core::device;
 use ferry_core::platform;
+use gpui::StatefulInteractiveElement as _;
 use gpui::{
     AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Styled,
     Subscription, Window, anchored, deferred, div,
@@ -361,12 +362,13 @@ impl Browse {
         Some(
             deferred(
                 anchored().position(at).snap_to_window().child(
-                    m.id("browse-menu").occlude().on_mouse_down_out(cx.listener(
-                        |this, _, _, cx| {
+                    m.id("browse-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.menu = None;
                             cx.notify();
-                        },
-                    )),
+                        })),
                 ),
             )
             .with_priority(2),

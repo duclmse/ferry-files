@@ -2,14 +2,14 @@
 //! sound decoded here, not by an ffmpeg process each. The same LGPL libraries the app's ffmpeg
 //! uses (`scripts/ferry.sh libs`) are loaded at runtime, as PDFium is, never linked in. A
 //! phone's or server's file is read through `serve`'s pieces (`Input::read_at`), not over HTTP,
-//! and a file is opened once for all its frames.
+//! and a file is opened once for all its frames. `make` writes files too: copied or encoded.
 //!
 //! The bindings are written by hand for ffmpeg 9 (libavformat 63, libavcodec 63, libavutil 61,
 //! libswscale 10, libswresample 7) and ffmpeg 8 (libavformat 62, libavcodec 62, libavutil 60,
 //! libswscale 9, libswresample 6), and only libraries of exactly those versions are used: a
 //! struct's fields can move between them. The fields read are at the offsets in `off`, measured
-//! with `libav_offsets.c` from ffmpeg 8.1's headers on 64-bit Windows and macOS and from 9.1's
-//! on macOS, the same in both (none are `long`, so they are the same on 64-bit Linux), and each
+//! with `libav_offsets.c` from ffmpeg 8.1's headers on 64-bit Windows and macOS (those for
+//! writing files on macOS alone) and from 9.1's on macOS, the same in both (none are `long`, so they are the same on 64-bit Linux), and each
 //! function bound is declared the same in both. Run it again when adding another version.
 //! Without the libraries, `decode` runs the ffmpeg program as before.
 
@@ -30,6 +30,8 @@ mod subtitles;
 pub(super) use subtitles::subtitles;
 mod sound;
 pub(super) use sound::sound;
+mod make;
+pub(super) use make::{has_mp3, make, video_encoder};
 
 type P = *mut c_void;
 
@@ -117,6 +119,37 @@ mod off {
     pub const RECT_TYPE: usize = 76;
     pub const RECT_TEXT: usize = 80;
     pub const RECT_ASS: usize = 88;
+    pub const FMT_OFORMAT: usize = 16;
+    pub const FMT_NB_CHAPTERS: usize = 72;
+    pub const FMT_CHAPTERS: usize = 80;
+    pub const FMT_METADATA: usize = 192;
+    pub const ST_AVG_FRAME_RATE: usize = 88;
+    pub const ST_SAMPLE_ASPECT_RATIO: usize = 72;
+    pub const PAR_CODEC_TAG: usize = 8;
+    pub const PAR_FORMAT: usize = 44;
+    pub const PAR_BITS_PER_CODED_SAMPLE: usize = 56;
+    pub const PAR_BITS_PER_RAW_SAMPLE: usize = 60;
+    pub const PAR_SAMPLE_ASPECT_RATIO: usize = 80;
+    pub const PAR_COLOR_RANGE: usize = 100;
+    pub const PAR_COLOR_PRIMARIES: usize = 104;
+    pub const PAR_COLOR_TRC: usize = 108;
+    pub const PAR_COLOR_SPACE: usize = 112;
+    pub const PAR_CHROMA_LOCATION: usize = 116;
+    pub const PAR_CH_LAYOUT: usize = 128;
+    pub const PAR_SAMPLE_RATE: usize = 152;
+    pub const CTX_TIME_BASE: usize = 84;
+    pub const CTX_PKT_TIMEBASE: usize = 92;
+    pub const CTX_FRAMERATE: usize = 100;
+    pub const CTX_FRAME_SIZE: usize = 376;
+    pub const CHAPTER_ID: usize = 0;
+    pub const CHAPTER_TIME_BASE: usize = 8;
+    pub const CHAPTER_START: usize = 16;
+    pub const CHAPTER_END: usize = 24;
+    pub const CHAPTER_METADATA: usize = 32;
+    pub const CHAPTER_SIZE: usize = 40;
+    pub const PKT_DTS: usize = 16;
+    pub const FRAME_PICT_TYPE: usize = 120;
+    pub const IO_ERROR: usize = 84;
 }
 
 const AV_PIX_FMT_BGRA: c_int = 28;
@@ -149,6 +182,14 @@ struct ChLayout {
     nb_channels: c_int,
     mask: u64,
     opaque: P,
+}
+
+/// AVRational.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ratio {
+    num: c_int,
+    den: c_int,
 }
 
 type ReadFn = unsafe extern "C" fn(P, *mut u8, c_int) -> c_int;
@@ -209,6 +250,18 @@ bindings! {
         av_opt_set_int: fn(P, *const c_char, i64, c_int) -> c_int;
         av_channel_layout_default: fn(*mut ChLayout, c_int);
         av_channel_layout_uninit: fn(*mut ChLayout);
+        av_dict_copy: fn(*mut P, P, c_int) -> c_int;
+        av_dict_set: fn(*mut P, *const c_char, *const c_char, c_int) -> c_int;
+        av_dict_free: fn(*mut P);
+        av_frame_get_buffer: fn(P, c_int) -> c_int;
+        av_frame_copy_props: fn(P, P) -> c_int;
+        av_samples_set_silence: fn(*const *mut u8, c_int, c_int, c_int, c_int) -> c_int;
+        av_audio_fifo_alloc: fn(c_int, c_int, c_int) -> P;
+        av_audio_fifo_free: fn(P);
+        av_audio_fifo_write: fn(P, *const P, c_int) -> c_int;
+        av_audio_fifo_read: fn(P, *const P, c_int) -> c_int;
+        av_audio_fifo_size: fn(P) -> c_int;
+        av_rescale_q: fn(i64, Ratio, Ratio) -> i64;
     }
     swresample {
         swresample_version: fn() -> u32;
@@ -240,6 +293,15 @@ bindings! {
         av_packet_free: fn(*mut P);
         av_packet_unref: fn(P);
         av_packet_move_ref: fn(P, P);
+        av_packet_rescale_ts: fn(P, Ratio, Ratio);
+        av_packet_side_data_new: fn(*mut P, *mut c_int, c_int, usize, c_int) -> P;
+        avcodec_find_encoder_by_name: fn(*const c_char) -> P;
+        avcodec_parameters_alloc: fn() -> P;
+        avcodec_parameters_free: fn(*mut P);
+        avcodec_parameters_copy: fn(P, P) -> c_int;
+        avcodec_parameters_from_context: fn(P, P) -> c_int;
+        avcodec_send_frame: fn(P, P) -> c_int;
+        avcodec_receive_packet: fn(P, P) -> c_int;
     }
     avformat {
         avformat_version: fn() -> u32;
@@ -251,6 +313,15 @@ bindings! {
         av_read_frame: fn(P, P) -> c_int;
         avio_alloc_context: fn(*mut u8, c_int, c_int, P, Option<ReadFn>, P, Option<SeekFn>) -> P;
         avio_context_free: fn(*mut P);
+        avio_open: fn(*mut P, *const c_char, c_int) -> c_int;
+        avio_closep: fn(*mut P) -> c_int;
+        avformat_alloc_output_context2: fn(*mut P, P, *const c_char, *const c_char) -> c_int;
+        avformat_new_stream: fn(P, P) -> P;
+        avformat_query_codec: fn(P, c_int, c_int) -> c_int;
+        avformat_write_header: fn(P, *mut P) -> c_int;
+        av_interleaved_write_frame: fn(P, P) -> c_int;
+        av_write_trailer: fn(P) -> c_int;
+        avformat_free_context: fn(P);
     }
 }
 

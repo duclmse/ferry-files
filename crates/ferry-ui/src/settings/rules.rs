@@ -205,6 +205,7 @@ impl SettingsView {
         let all_off = l.all_off;
         let off_row = div()
             .id("computer-rules-off")
+            .check_named("All of the computer's rules off", all_off)
             .flex()
             .flex_row()
             .items_center()
@@ -252,6 +253,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id(("computer-rule-on", i))
+                        .check_named(format!("{}, {}", r.on, r.script), on)
                         .when(!asking && (can_turn_on || on), |d| d.cursor_pointer())
                         .child(crate::widgets::check_box(on, t))
                         .tooltip(move |_, cx| {
@@ -367,6 +369,7 @@ impl SettingsView {
         };
         let off_row = div()
             .id("rules-all-off")
+            .check_named("All rules off", all_off)
             .flex()
             .flex_row()
             .items_center()
@@ -454,6 +457,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .id(("rule-on", i))
+                                .check_named(format!("{}, {}", r.on, r.script.name), on)
                                 .when(can_turn_on || on, |d| d.cursor_pointer())
                                 .child(crate::widgets::check_box(on, t))
                                 .tooltip(move |_, cx| {

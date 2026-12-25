@@ -1,6 +1,7 @@
 //! The filter line, searching the subfolders, kind, size and time, and fsd's results shown in a tab.
 
 use super::*;
+use crate::widgets::Named as _;
 
 /// A folder with up to this many items is filtered at each key; a bigger one once typing pauses
 /// for `FILTER_DELAY` ms.
@@ -118,6 +119,7 @@ impl Pane {
                             Ok(found) => {
                                 this.found_all = found;
                                 this.rearrange();
+                                this.read_tags(cx);
                             }
                             Err(e) => {
                                 this.notice = Some(Notice::Error(format!(
@@ -329,6 +331,7 @@ impl Pane {
         });
         self.found_all = list.entries;
         self.place_found();
+        self.read_tags(cx);
         self.pick_none();
         self.cursor = None;
         cx.emit(PaneEvent::Moved);
@@ -423,6 +426,7 @@ impl Pane {
     fn place(&mut self, mut v: Vec<Entry>) {
         // The Editor's tree lists what's shown too.
         self.code_rows = None;
+        self.sort_by_tags(&mut v);
         if self.tree_on() {
             let (es, places) = folder::tree(&v, &self.kids);
             self.rows = (0..es.len()).map(Row::Item).collect();
@@ -430,7 +434,10 @@ impl Pane {
             self.places = places;
             self.folded_out = 0;
         } else {
-            let rows = folder::group_rows(&mut v, self.group, chrono::Local::now());
+            let rows = match self.group {
+                Group::Tags => folder::group_by(&mut v, |e| self.tagged.group(&e.path)),
+                g => folder::group_rows(&mut v, g, chrono::Local::now()),
+            };
             if self.folded.1 != self.path {
                 self.folded = (Default::default(), self.path.clone());
             }
@@ -562,6 +569,7 @@ impl Pane {
                         for (path, es) in read {
                             this.kids.insert(path, Some(es));
                         }
+                        this.read_tags(cx);
                     }
                     Err(e) => {
                         this.kids.remove(&path);
@@ -881,6 +889,7 @@ impl Pane {
                         this.found = Some((text, complete));
                         this.found_all = entries;
                         this.place_found();
+                        this.read_tags(cx);
                         this.pick_none();
                         this.cursor = None;
                         this.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -979,6 +988,8 @@ impl Pane {
         // clears them.
         let main = div()
             .id("narrow-all")
+            .named(gpui::Role::Button, label.clone())
+            .reached()
             .px_2()
             .h_full()
             .flex()
@@ -999,6 +1010,8 @@ impl Pane {
         let clear = (n > 0).then(|| {
             div()
                 .id("narrow-clear")
+                .named(gpui::Role::Button, "Clear the filters")
+                .reached()
                 .px_1()
                 .h_full()
                 .flex()
@@ -1170,6 +1183,7 @@ impl Pane {
                         .gap_1()
                         .children((0..3).map(column))
                         .id("narrow-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(move |_, window, cx| close(window, cx)),
                 ),

@@ -57,6 +57,7 @@ usage: scripts\ferry.ps1 COMMAND [OPTIONS]
   build web             fsd's web page and its WebAssembly
   libs [NAME...]        pdfium, ffmpeg into libs\
   install fs            the fs that build fs made, with a config and maybe a service
+  fuzz                  only in ferry.sh, on macOS and Linux
   clean                 deletes this repo's build output, to free disk space
 
 COMMAND -Help for options; write them -Name or --name.
@@ -1282,7 +1283,7 @@ function Invoke-Clean([string[]]$list) {
 
     $inUse = Get-ProgramsInUse
     $failed = $false
-    foreach ($name in 'target', 'crates\ferry-ui\target', 'web\node_modules', 'libs') {
+    foreach ($name in 'target', 'fuzz\target', 'crates\ferry-ui\target', 'web\node_modules', 'libs') {
         $dir = Join-Path $root $name
         $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
         if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -1335,6 +1336,7 @@ try {
         'libs' { Invoke-Libs $rest }
         'run' { Invoke-Run $rest }
         'install' { Invoke-Install $rest }
+        'fuzz' { throw 'fuzz: runs on macOS and Linux only (scripts/ferry.sh fuzz)' }
         'clean' { Invoke-Clean $rest }
         { $_ -in @('', '-h', '-help', '--help', 'help') } { Write-Host $Usage['']; break }
         default { Write-Host $Usage['']; throw "ferry.ps1: no command called $command" }

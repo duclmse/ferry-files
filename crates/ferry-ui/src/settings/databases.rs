@@ -121,6 +121,7 @@ impl SettingsView {
                     let (name, on) = (d.name.clone(), d.on);
                     row()
                         .id(("driver", i))
+                        .check_named(d.title.clone().unwrap_or_else(|| d.name.clone()), d.on)
                         .cursor_pointer()
                         .child(check_box(d.on, t))
                         .child(

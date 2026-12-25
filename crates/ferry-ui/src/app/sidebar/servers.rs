@@ -157,6 +157,8 @@ impl Ferry {
             let conn = c.clone();
             let row = div()
                 .id(SharedString::from(format!("srv-{id}")))
+                .button_named(name.clone())
+                .aria_description(status.clone())
                 .flex()
                 .flex_row()
                 .items_center()

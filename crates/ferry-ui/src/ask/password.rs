@@ -9,6 +9,7 @@ use crate::theme::theme;
 use crate::widgets::{dialog_box, dialog_title, field_box, word_button};
 use ferry_core::device::Device;
 use ferry_core::preview::password;
+use gpui::StatefulInteractiveElement as _;
 use gpui::{
     App, AppContext, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Subscription, Window, div,
@@ -98,6 +99,11 @@ pub fn say(typed: &str, window: &mut Window, cx: &mut App) {
     keep(typed, window, cx)
 }
 
+/// Whether its dialog is up.
+pub fn asking(cx: &App) -> bool {
+    cx.try_global::<Asking>().is_some_and(|a| a.0.is_some())
+}
+
 /// Takes the dialog away, giving the focus back to what had it.
 fn close(window: &mut Window, cx: &mut App) {
     let back = cx
@@ -175,6 +181,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
     Some(
         div()
             .id("password-layer")
+            .key_context("OverPassword")
             .absolute()
             .inset_0()
             .occlude()
@@ -187,6 +194,8 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
             .child(
                 dialog_box(t, 420.)
                     .id("password")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(format!("Password for {name}"))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(dialog_title(format!("Password for {name}")))
                     .child(

@@ -120,6 +120,7 @@ impl EpubPeek {
         };
         let menu = crate::widgets::menu_box(t)
             .id("epub-chapter-menu")
+            .role(gpui::Role::Menu)
             .max_w(px(420.))
             .max_h(px(420.))
             .overflow_y_scroll()

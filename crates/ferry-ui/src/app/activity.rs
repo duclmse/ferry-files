@@ -1,6 +1,7 @@
 //! The activity bar down the left edge.
 
 use super::*;
+use crate::widgets::Named as _;
 
 impl Ferry {
     /// Marks the panel just opened as the activity bar's `tool`.
@@ -49,6 +50,7 @@ impl Ferry {
             div()
                 .id(id)
                 .size(px(28.))
+                .toggle_named(tip.clone(), pressed)
                 .flex()
                 .items_center()
                 .justify_center()

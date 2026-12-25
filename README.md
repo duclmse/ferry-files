@@ -16,8 +16,11 @@ and finds any file on the computer as you type.
   Folders on the computer list again as soon as they change.
 - **Everywhere in one sidebar**: favourites, workspaces, disks (with eject),
   cloud folders (those in `~/Library/CloudStorage` on a Mac, OneDrive on
-  Windows), phones, servers, sync pairs, backups and history. Sections move and
-  hide.
+  Windows), phones, servers, sync pairs, tags, backups and history. Sections
+  move and hide.
+- **Tags**: Finder's own on a Mac, and the ones KDE's file manager keeps on
+  Linux. Set them from the menu, see and sort by them in the list, and on a Mac
+  click one in the sidebar to find everything that has it.
 - **Phones**: Android over adb (USB or Wi-Fi) or MTP, iPhones and iPads over
   USB. They connect when plugged in.
 - **Servers**: SFTP, SMB, NFS, WebDAV, FTP and FTPS, S3 (AWS, R2, B2, MinIO),
@@ -38,6 +41,13 @@ and finds any file on the computer as you type.
   in colour, hex, PDFs (search, selectable text, links, a contents list you can
   edit, and pages you can move, turn, delete and extract), fonts and EPUBs. A
   locked PDF asks for its password, kept until Ferry quits.
+- **Convert pictures** from the menu, one or many: to JPEG, PNG or lossless
+  WebP, smaller if you like, with their colours kept and their details (when and
+  where they were taken) kept or left out. The originals stay.
+- **Convert videos and sounds** from the menu too: a video to MP4 without
+  converting its picture (quick, nothing lost) or to H.264 where the computer has
+  an encoder for it, smaller if you like; its sound alone, or a sound file, to M4A,
+  Apple Lossless, FLAC or WAV, and MP3 where ffmpeg can make it (not on the Mac).
 - **PDFs** from the menu: Reduce file size… rewrites one with its pages looking
   the same, Remove password… (on a locked one) makes one that opens without it,
   and Merge puts those picked into one.
@@ -47,7 +57,10 @@ and finds any file on the computer as you type.
 - **Copy and move** by menu, F5/F6, ⌘C/⌘X/⌘V (shared with Finder and File
   Explorer) or drag and drop, between any two places: computer, disk, phone or
   server. Copies merge folders, never replace a file, show progress and can be
-  cancelled. A file over 4 GB isn't copied to a FAT32 disk.
+  cancelled. Permissions, tags and dates go along. A file over 4 GB isn't copied
+  to a FAT32 disk.
+- **Paste a picture or text** (⌘V), such as a screenshot, as a new file in any
+  folder.
 - **Drag out** the computer's own files to another app (a browser's upload, File
   Explorer, Finder) on Windows, macOS and Wayland: they're offered to copy,
   never to move. A phone's or server's files stay in the window.
@@ -114,7 +127,9 @@ large files 1.16 s (`cp -R`: 1.75 s).
   ([docs/scripting.md](docs/scripting.md); every function in
   [docs/scripting-api.md](docs/scripting-api.md)).
 
-Press ? for every keyboard shortcut.
+Press ? for every keyboard shortcut. The main window works with a screen reader,
+and ⌘F6 (Ctrl+F6) goes to its buttons: Tab goes on, Space presses, Esc returns to
+the files.
 
 ## Your files are safe
 

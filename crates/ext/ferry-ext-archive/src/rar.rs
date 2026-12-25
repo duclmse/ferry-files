@@ -74,6 +74,12 @@ fn u32_at(b: &[u8], at: usize) -> u64 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as u64
 }
 
+/// Where the block after `size` bytes from `from` starts. Sizes in a damaged file can add up past
+/// the biggest number, which would lead back to blocks read already.
+fn next_at(from: u64, size: u64) -> Result<u64, String> {
+    from.checked_add(size).ok_or_else(|| bad("a file's size"))
+}
+
 /// RAR 1.5-4.x: blocks of a 7-byte head (CRC, type, flags, size), then their own fields.
 fn walk4(
     r: &mut dyn ReadSeek,
@@ -81,7 +87,7 @@ fn walk4(
     each: &mut dyn FnMut(Header) -> bool,
 ) -> Result<(), String> {
     let mut at = 7u64;
-    while at + 7 <= size {
+    while size.checked_sub(7).is_some_and(|last| at <= last) {
         r.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
         let head = read_exact(r, 7)?;
         let (kind, flags, head_size) = (head[2], u16_at(&head, 3), u16_at(&head, 5));
@@ -102,7 +108,7 @@ fn walk4(
                 if flags & 0x0080 != 0 {
                     return Err(LOCKED.into());
                 }
-                at += head_size + add(0);
+                at = next_at(at, head_size + add(0))?;
             }
             0x74 => {
                 if rest.len() < 25 {
@@ -150,10 +156,10 @@ fn walk4(
                         return Ok(());
                     }
                 }
-                at = data + packed;
+                at = next_at(data, packed)?;
             }
             0x7B => return Ok(()),
-            _ => at += head_size + add(0),
+            _ => at = next_at(at, head_size + add(0))?,
         }
     }
     Ok(())
@@ -239,7 +245,7 @@ fn walk5(
     each: &mut dyn FnMut(Header) -> bool,
 ) -> Result<(), String> {
     let mut at = 8u64;
-    while at + 5 < size {
+    while at < size.saturating_sub(5) {
         r.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
         // The CRC, then the header's size: a number of up to 3 bytes for any header there is.
         let start = read_exact(r, 7.min((size - at) as usize))?;
@@ -291,7 +297,8 @@ fn walk5(
                 let compression = next(&mut p)?;
                 let _host = next(&mut p)?;
                 let name_len = next(&mut p)? as usize;
-                let name = h.get(p..p + name_len).ok_or_else(|| bad("a file's name"))?;
+                let name = (h.get(p..).and_then(|h| h.get(..name_len)))
+                    .ok_or_else(|| bad("a file's name"))?;
                 let name = String::from_utf8_lossy(name).into_owned();
                 p += name_len;
                 let more = if extra > 0 {
@@ -323,7 +330,7 @@ fn walk5(
             }
             _ => {}
         }
-        at = data + data_size;
+        at = next_at(data, data_size)?;
     }
     Ok(())
 }
@@ -370,6 +377,32 @@ mod tests {
         assert_eq!(vint(&[0x05], 0), Some((5, 1)));
         assert_eq!(vint(&[0x80 | 0x01, 0x02], 0), Some((1 + (2 << 7), 2)));
         assert_eq!(vint(&[0x80], 0), None);
+    }
+
+    /// Found by fuzzing: adding such sizes up overflowed, which led back to an earlier block, for
+    /// ever.
+    #[test]
+    fn sizes_past_the_biggest_number_are_refused() {
+        let walked = |rest: &[u8]| {
+            let b = [&RAR5[..], &[0; 4], &[rest.len() as u8], rest].concat();
+            let size = b.len() as u64;
+            walk(&mut std::io::Cursor::new(b), size, &mut |_| true)
+        };
+        // A number of 10 bytes, seven bits in each: 2^64 less `n`.
+        let near = |n: u64| {
+            let v = 0u64.wrapping_sub(n);
+            let mut b: Vec<u8> = (0..10).map(|i| (v >> (7 * i)) as u8 | 0x80).collect();
+            b[9] &= 0x7F;
+            b
+        };
+        // Blocks of kind 9 that say how much data follows them.
+        let block = |n| [&[9, 0x2][..], &near(n)].concat();
+        assert_eq!(walked(&block(1)), Err(bad("a file's size")));
+        // One that ends just before the biggest number (8 + 5 + 12 bytes in), and is the last.
+        assert_eq!(walked(&block(8 + 5 + 12 + 1)), Ok(()));
+        // A file whose name is said to be that long.
+        let name = [&[2, 0, 0, 1, 0, 0, 0][..], &near(1)].concat();
+        assert_eq!(walked(&name), Err(bad("a file's name")));
     }
 
     #[test]

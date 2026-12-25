@@ -336,6 +336,11 @@ fn ext(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Whether a file of this name is a HEIC, HEIF or AVIF photo, which ffmpeg decodes.
+pub(crate) fn is_heif(name: &str) -> bool {
+    HEIF.contains(&ext(name).as_str())
+}
+
 /// Whether a file of this name is looked at.
 pub fn is_picture(name: &str) -> bool {
     let e = ext(name);

@@ -22,3 +22,18 @@ tokenizer. To move to
 a new candle, copy its two crates here from `~/.cargo/registry/src` (and the
 `.crate` of candle-kernels, which only a `cuda` build downloads) and make the
 changes again.
+
+## accesskit_windows
+
+`accesskit_windows` 0.34.0 from crates.io (MIT or Apache-2.0, The AccessKit
+contributors), which GPUI tells Windows' screen readers with. It panicked, which
+ended the app, when a screen reader asked about a window being closed; 0.35.3,
+the newest in December 2026, still does. Changed, as RustyFiles did for its own copy:
+
+- `src/util.rs`, `client_top_left`: a window that's gone is at 0, 0.
+- `src/adapter.rs`, `QueuedEvents::raise`: an event that can't be told is
+  dropped.
+
+Its example and dev-dependencies are left out. Only builds for Windows use it.
+When GPUI moves to another AccessKit, copy that version here and make the
+changes again, or drop the patch if it no longer unwraps in those two places.

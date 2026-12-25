@@ -5,6 +5,7 @@
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{dialog_box, dialog_title, field_box, word_button};
+use gpui::StatefulInteractiveElement as _;
 use gpui::{
     App, AppContext, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Subscription, Window, div,
@@ -60,6 +61,11 @@ pub fn ask_for(
         field: None,
     })));
     cx.refresh_windows();
+}
+
+/// Whether its dialog is up.
+pub fn asking(cx: &App) -> bool {
+    cx.try_global::<Asking>().is_some_and(|a| a.0.is_some())
 }
 
 /// Takes the dialog away, giving the focus back to what had it.
@@ -140,6 +146,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
     Some(
         div()
             .id("name-layer")
+            .key_context("OverName")
             .absolute()
             .inset_0()
             .occlude()
@@ -152,6 +159,8 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
             .child(
                 dialog_box(t, 420.)
                     .id("name")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(title.clone())
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(dialog_title(title))
                     .child(

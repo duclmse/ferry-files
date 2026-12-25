@@ -55,5 +55,24 @@ int main(void) {
   V(SWS_BILINEAR) V(SWS_FAST_BILINEAR) V(AVDISCARD_ALL) V(AVDISCARD_DEFAULT) V(AVDISCARD_NONKEY) V(AV_TIME_BASE)
   V(AV_PKT_FLAG_KEY) V(AV_FRAME_FLAG_KEY) V(AVSEEK_FLAG_BACKWARD) V(AV_CODEC_ID_NONE)
   V(AV_STREAM_GROUP_PARAMS_TILE_GRID) V(AV_PKT_DATA_DISPLAYMATRIX) V(SUBTITLE_TEXT) V(SUBTITLE_ASS)
+  /* Writing files (libav/make.rs). */
+  O(AVFormatContext, oformat) O(AVFormatContext, nb_chapters) O(AVFormatContext, chapters)
+  O(AVFormatContext, metadata) O(AVFormatContext, bit_rate)
+  O(AVStream, avg_frame_rate) O(AVStream, sample_aspect_ratio)
+  O(AVCodecParameters, codec_tag) O(AVCodecParameters, bit_rate)
+  O(AVCodecParameters, bits_per_coded_sample) O(AVCodecParameters, bits_per_raw_sample)
+  O(AVCodecParameters, sample_aspect_ratio) O(AVCodecParameters, framerate)
+  O(AVCodecParameters, color_range) O(AVCodecParameters, color_primaries)
+  O(AVCodecParameters, color_trc) O(AVCodecParameters, color_space)
+  O(AVCodecParameters, chroma_location) O(AVCodecParameters, frame_size)
+  O(AVCodecContext, time_base) O(AVCodecContext, pkt_timebase) O(AVCodecContext, framerate)
+  O(AVCodecContext, frame_size)
+  O(AVChapter, id) O(AVChapter, time_base) O(AVChapter, start) O(AVChapter, end) O(AVChapter, metadata)
+  printf("sizeof.AVChapter %zu\n", sizeof(AVChapter));
+  O(AVFrame, pict_type) O(AVIOContext, error)
+  V(AV_PIX_FMT_NV12) V(AV_SAMPLE_FMT_S32) V(AV_SAMPLE_FMT_FLTP) V(AV_SAMPLE_FMT_S16P) V(AV_SAMPLE_FMT_S32P)
+  V(AV_CODEC_ID_MJPEG) V(AV_CODEC_ID_PNG) V(AV_CODEC_ID_AAC) V(AV_CODEC_ID_MP3) V(AV_CODEC_ID_HEVC)
+  V(AV_CODEC_ID_ALAC) V(AV_CODEC_ID_FLAC) V(AVCOL_TRC_SMPTE2084) V(AVCOL_TRC_ARIB_STD_B67)
+  V(AVIO_FLAG_WRITE) V(AV_DICT_DONT_OVERWRITE) V(AVERROR(ENOSPC)) V(AV_PICTURE_TYPE_NONE) V(FF_COMPLIANCE_NORMAL)
   return 0;
 }

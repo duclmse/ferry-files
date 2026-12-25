@@ -12,6 +12,8 @@ pub enum SortKey {
     Kind,
     Date,
     Size,
+    /// By name here; the pane puts them by their tags, which an item doesn't hold.
+    Tags,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +125,7 @@ pub fn read_page(
     sort: Sort,
 ) -> Result<Page, String> {
     let key = match sort.key {
-        SortKey::Name => "name",
+        SortKey::Name | SortKey::Tags => "name",
         SortKey::Kind => "kind",
         SortKey::Date => "date",
         SortKey::Size => "size",
@@ -205,7 +207,7 @@ impl SortKeyed {
 fn compare_keyed(a: (&SortKeyed, &Entry), b: (&SortKeyed, &Entry), sort: Sort) -> Ordering {
     b.0.dir.cmp(&a.0.dir).then_with(|| {
         let by = match sort.key {
-            SortKey::Name => Ordering::Equal,
+            SortKey::Name | SortKey::Tags => Ordering::Equal,
             SortKey::Kind => a.0.kind.cmp(&b.0.kind),
             SortKey::Date => a.1.mtime.cmp(&b.1.mtime),
             SortKey::Size => a.1.size.cmp(&b.1.size),
@@ -328,15 +330,18 @@ pub enum Group {
     Kind,
     Date,
     Size,
+    /// By the pane (`folder::group_by`), as an item doesn't hold its tags.
+    Tags,
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [
+    pub const ALL: [Group; 6] = [
         Group::None,
         Group::Name,
         Group::Kind,
         Group::Date,
         Group::Size,
+        Group::Tags,
     ];
 
     pub fn label(self) -> &'static str {
@@ -346,13 +351,14 @@ impl Group {
             Group::Kind => "Kind",
             Group::Date => "Modified",
             Group::Size => "Size",
+            Group::Tags => "Tags",
         }
     }
 
     /// The group `e` is in, `now` being the time: its place among the groups, and its heading.
     pub fn of(self, e: &Entry, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
         match self {
-            Group::None => (0, String::new()),
+            Group::None | Group::Tags => (0, String::new()),
             Group::Name => match e
                 .name
                 .chars()
@@ -433,13 +439,18 @@ pub enum Row {
 /// Puts each group's items together, in the groups' order and sorted as they were within, and
 /// gives the list's rows: each group's heading, then its items. Not grouped, the items alone.
 pub fn group_rows(es: &mut [Entry], g: Group, now: chrono::DateTime<chrono::Local>) -> Vec<Row> {
-    if g == Group::None {
+    if matches!(g, Group::None | Group::Tags) {
         return (0..es.len()).map(Row::Item).collect();
     }
+    group_by(es, |e| g.of(e, now))
+}
+
+/// As `group_rows`, by each item's group as `of` gives it: its place, and its heading.
+pub fn group_by(es: &mut [Entry], of: impl Fn(&Entry) -> (u32, String)) -> Vec<Row> {
     // A stable sort: the order within a group stays. Kinds share a place, so their headings
     // tell them apart.
-    es.sort_by_cached_key(|e| g.of(e, now));
-    let groups: Vec<(u32, String)> = es.iter().map(|e| g.of(e, now)).collect();
+    es.sort_by_cached_key(&of);
+    let groups: Vec<(u32, String)> = es.iter().map(of).collect();
     let mut rows = Vec::with_capacity(es.len() + 8);
     for i in 0..es.len() {
         if i == 0 || groups[i - 1] != groups[i] {
@@ -454,7 +465,7 @@ pub fn group_rows(es: &mut [Entry], g: Group, now: chrono::DateTime<chrono::Loca
 /// `es` grouped by `g` without moving them: the headings and, under each, its items' places
 /// in `es`, in their order there. Ungrouped, every item in order.
 pub fn group_order(es: &[Entry], g: Group, now: chrono::DateTime<chrono::Local>) -> Vec<Row> {
-    if g == Group::None {
+    if matches!(g, Group::None | Group::Tags) {
         return (0..es.len()).map(Row::Item).collect();
     }
     let keys: Vec<(u32, String)> = es.iter().map(|e| g.of(e, now)).collect();

@@ -1,6 +1,7 @@
 //! The bar above the files, the column headers, and the notice and status lines.
 
 use super::super::git::GIT_COL;
+use super::super::tags::TAGS_COL;
 use super::*;
 
 /// Whether the status bar, `w` wide (0 before it's drawn), has room for the storage's free space
@@ -138,6 +139,7 @@ impl Pane {
             .chain(list_order(&p.list_cols))
             .filter(|k| !p.hide_cols.contains(*k))
             .chain(self.script_col.is_some().then_some(SCRIPT_COL))
+            .chain((self.has_tags() && !p.hide_cols.contains(TAGS_COL)).then_some(TAGS_COL))
             .chain((self.in_git() && !p.hide_cols.contains(GIT_COL)).then_some(GIT_COL))
             .filter(|_| self.view != View::Columns)
             .map(|k| (k, col_w(&self.list_w, list_widths(cx), k)))
@@ -156,6 +158,14 @@ impl Pane {
             div()
                 .id(id.clone())
                 .px_2()
+                .when(key.is_some(), |d| {
+                    let way = match (mark.is_some(), self.sort.down) {
+                        (false, _) => "",
+                        (true, true) => ", sorted from the last",
+                        (true, false) => ", sorted from the first",
+                    };
+                    d.button_named(format!("Sort by {label}{way}"))
+                })
                 .flex()
                 .flex_row()
                 .items_center()
@@ -202,6 +212,7 @@ impl Pane {
                 "folder" => (None, "Folder"),
                 SCRIPT_COL => (None, "Script"),
                 GIT_COL => (None, "Git"),
+                TAGS_COL => (Some(SortKey::Tags), "Tags"),
                 "kind" => (Some(SortKey::Kind), "Kind"),
                 "date" => (Some(SortKey::Date), "Modified"),
                 _ => (Some(SortKey::Size), "Size"),
@@ -308,8 +319,8 @@ impl Pane {
 
     /// Puts column `key` where `to` is (it moves aside), or first when `to` is the name.
     fn move_col(&mut self, key: &'static str, to: Option<&'static str>, cx: &mut Context<Self>) {
-        // A search's Folder column stays first, and a script's and Git's last.
-        let fixed = [FOLDER_COL, SCRIPT_COL, GIT_COL];
+        // A search's Folder column stays first, and a script's, Tags and Git's last.
+        let fixed = [FOLDER_COL, SCRIPT_COL, TAGS_COL, GIT_COL];
         if fixed.contains(&key) || to.is_some_and(|to| fixed.contains(&to)) {
             return;
         }
@@ -356,7 +367,9 @@ impl Pane {
             ));
         let folder = self.found.is_some().then_some((FOLDER_COL, "Folder"));
         let git = self.in_git().then_some((GIT_COL, "Git"));
-        for (key, label) in folder.into_iter().chain(LIST_COLS).chain(git) {
+        let tags = self.has_tags().then_some((TAGS_COL, "Tags"));
+        let last = tags.into_iter().chain(git);
+        for (key, label) in folder.into_iter().chain(LIST_COLS).chain(last) {
             let on = !hidden.contains(key);
             m = m.child(menu_item(
                 key,
@@ -424,6 +437,7 @@ impl Pane {
             deferred(
                 anchored().position(at).snap_to_window().child(
                     m.id("col-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.col_menu = None;
@@ -514,6 +528,8 @@ impl Pane {
         let t = theme(cx);
         div()
             .id("device-label")
+            .named(gpui::Role::Button, format!("{}: notifications", self.label))
+            .reached()
             .flex_none()
             .whitespace_nowrap()
             .mr_2()
@@ -630,6 +646,7 @@ impl Pane {
         let words: SharedString = words.into();
         div()
             .id(id)
+            .toggle_named(words.clone(), on)
             .flex()
             .flex_none()
             .items_center()
@@ -672,10 +689,16 @@ impl Pane {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(if stopping {
+                            .child(if stopping && m.began.is_some() {
+                                format!("{w}: stopping…")
+                            } else if stopping {
                                 format!("{w}: stopping after the one it's on…")
                             } else if m.percent {
-                                format!("{w}: {done}%…")
+                                let percent = done * 100 / total;
+                                match m.left() {
+                                    Some(left) => format!("{w}: {percent}%, {left}…"),
+                                    None => format!("{w}: {percent}%…"),
+                                }
                             } else {
                                 format!("{w}: {done} of {total}…")
                             })
@@ -697,7 +720,10 @@ impl Pane {
                     .child(icon_button(
                         "stop-counting",
                         Icon::Stop,
-                        "Stop after the item it's on now",
+                        match m.began {
+                            Some(_) => "Stop",
+                            None => "Stop after the item it's on now",
+                        },
                         !stopping,
                         t,
                         move |_, _, _| stop.stop.store(true, std::sync::atomic::Ordering::Relaxed),

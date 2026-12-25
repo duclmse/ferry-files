@@ -40,6 +40,7 @@ pub(super) fn within(top: &str, dir: &str) -> String {
 /// The background menu's Sort by part: what by, then which way, with a tick by the ones now.
 pub(super) fn sort_items(
     now: Sort,
+    tags: bool,
     item: &impl Fn(
         &'static str,
         Icon,
@@ -52,7 +53,7 @@ pub(super) fn sort_items(
     cx: &mut Context<Pane>,
 ) -> Vec<gpui::AnyElement> {
     let tick = |on: bool| if on { Icon::Check } else { Icon::Blank };
-    let keys: [(&'static str, SortKey, &'static str, Box<dyn gpui::Action>); 4] = [
+    let keys: [(&'static str, SortKey, &'static str, Box<dyn gpui::Action>); 5] = [
         ("m-sort-name", SortKey::Name, "Name", Box::new(SortByName)),
         ("m-sort-kind", SortKey::Kind, "Kind", Box::new(SortByKind)),
         (
@@ -62,9 +63,11 @@ pub(super) fn sort_items(
             Box::new(SortByDate),
         ),
         ("m-sort-size", SortKey::Size, "Size", Box::new(SortBySize)),
+        ("m-sort-tags", SortKey::Tags, "Tags", Box::new(SortByTags)),
     ];
     let mut v: Vec<gpui::AnyElement> = keys
         .into_iter()
+        .filter(|(_, k, ..)| tags || *k != SortKey::Tags)
         .map(|(id, k, label, act)| item(id, tick(now.key == k), label, "", true, act, cx))
         .collect();
     v.push(crate::widgets::separator(crate::theme::theme(cx)).into_any_element());

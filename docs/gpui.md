@@ -104,8 +104,12 @@ Things to know:
 - **A script's shortcut** opens Run script and runs it there, rather than in the
   pane's notice, and needs ⌘, ⌃ or ⌥ (or is a function key), so typing in a
   field is never taken. It does nothing while Settings is open.
-- **No screen reader names.** GPUI has no `aria-label` yet; buttons have
-  tooltips only.
+- **Screen readers** (VoiceOver, Narrator, Orca) are told the main window: the
+  file list, sidebar, tabs, path bar, menus, dialogs and settings. The code
+  editor, the readers (PDF, EPUB), books and databases aren't yet.
+- **Buttons from the keyboard**: ⌘F6 (Ctrl+F6) goes to the first one, Tab and
+  ⇧Tab go on, Space or Enter presses it and Esc goes back to the files
+  (`reach.rs`). A press of the mouse ends it.
 
 ### Not done yet
 
@@ -420,6 +424,21 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   pointer keeps a `widgets::Hot` in its view: drawn in the hover colour while
   `hot.is(&id)`, followed with `hot.follow(id, on)` (and `cx.notify()` when it
   says so) in its `on_hover`.
+- **Names for screen readers**: GPUI tells them only of an element with an
+  `.id()` and a `.role()`, and builds what it tells only while one runs. What
+  can be clicked gets both, by the helpers of `widgets::Named` (`button_named`,
+  `toggle_named`, `check_named`, `fold_named`, or `named(role, words)`); the
+  pieces in `widgets/` have them already. An id twice under the same parent
+  panics in a debug build once a reader runs. A row of a list also says whether
+  it's picked, its place and how many there are, as only the rows in view exist.
+  A disabled button has no `on_click`. macOS shows some roles as others: an
+  option of a list as text, a tab as a radio button.
+- **Reaching a button**: an element that can always have the keyboard takes it
+  from the files when it's clicked, so buttons can only while
+  `reach::ring()` is set. `button_named` and its kin do that; after a plain
+  `named` add `.reached()`, except on the rows of a list, which the arrow keys go
+  through. A layer over the window has a key context of its own (`OverSettings`,
+  `OverAsk`...), listed in `Ferry::covered`, so Tab stays in it.
 - **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's
   text colour. To add one, add its drawing and name to `icons.rs`.
 
@@ -450,6 +469,9 @@ in use when an image was drawn again after its free, which 0.3 fixed.
   folder's files and their lines in `index.tsv`).
 - **Buttons show icons**, and say what they do in a tooltip (`icon_button`).
   Words only where no picture is clear or the label is a value.
+- **Whatever can be clicked has a name** a screen reader says (above).
+  `app/window_tests.rs` fails for one without, in what it shows: add a new
+  layer to it. Its window reads and writes none of the user's settings.
 - **What can't be taken back is red**: deleting, forgetting, discarding changes
   (`danger_icon_button`, `danger_word_button`, `danger_menu_item`).
 - **UI text** is plain, short and specific: what happened, what to do next. A

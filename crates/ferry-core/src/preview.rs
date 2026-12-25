@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod colour;
+pub mod heif;
 pub mod highlight;
 pub mod media;
 pub mod password;

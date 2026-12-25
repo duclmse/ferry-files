@@ -334,6 +334,20 @@ pub const COMMANDS: &[Command] = &[
         "tab",
     ),
     c(
+        "next_control",
+        "Go to the next button (then Tab goes on, Space presses it, Esc goes back)",
+        "reach::NextControl",
+        "Ferry",
+        "secondary-f6",
+    ),
+    c(
+        "prev_control",
+        "Go to the button before",
+        "reach::PrevControl",
+        "Ferry",
+        "secondary-shift-f6",
+    ),
+    c(
         "split",
         "One pane or two",
         "ferry::Split",
@@ -548,6 +562,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     crate::pane::bind_keys(cx);
     crate::palette::bind_keys(cx);
     crate::app::bind_keys(cx);
+    crate::reach::bind_keys(cx);
     crate::text_field::bind_keys(cx);
     crate::editor::bind_keys(cx);
     crate::pdf::bind_keys(cx);

@@ -87,7 +87,11 @@ image = { version = "0.25", default-features = false, features = [
     "gif",
     "webp",
     "bmp",
+    # Screenshots on macOS's clipboard.
+    "tiff",
 ] }
+# Display P3's colour profile, for a HEIC that only names its colours (the image crate has it).
+moxcms = "0.8"
 # Find similar pictures decodes a JPEG at 1/8 of its size (`Decoder::scale`), which the image
 # crate's decoder (zune-jpeg) can't: a 12-megapixel photo in a fifth of the time. Its own threads
 # are off, as each picture is read on a thread of its own.
@@ -205,6 +209,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # The user's id, for checking who owns a database driver before running it, and macOS's id for
 # the computer (`platform::machine_id`).
 libc = "0.2"
+# Finder tags, and what a copied or saved file keeps on Linux (`platform::attributes`).
+xattr = "1.6"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

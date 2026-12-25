@@ -6,6 +6,7 @@ use crate::folder::human_size;
 use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
+use crate::widgets::Named as _;
 use crate::widgets::{icon, icon_button, icon_button_in};
 use ferry_core::space::{Space, share};
 use ferry_core::treemap::{Rect, biggest, squarify};
@@ -147,6 +148,8 @@ impl SpaceView {
             let r = r.inset(1.);
             div()
                 .id(("space-tile", i))
+                .named(gpui::Role::Button, format!("{name}, {size}"))
+                .reached()
                 .absolute()
                 .left(px(r.x))
                 .top(px(r.y))
@@ -256,6 +259,11 @@ impl Render for SpaceView {
             let pct = (share(p.bytes, total) * 100.).round();
             div()
                 .id(("space-row", i))
+                .named(
+                    gpui::Role::Button,
+                    format!("{}, {}, {pct}%", p.name, human_size(p.bytes)),
+                )
+                .reached()
                 .flex()
                 .flex_row()
                 .items_center()

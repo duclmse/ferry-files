@@ -14,6 +14,7 @@ impl Ferry {
             let (q, gone, menu_of) = (s.query.clone(), s.clone(), i);
             let row = div()
                 .id(("saved-search", i))
+                .button_named(name.clone())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -139,6 +140,7 @@ impl Ferry {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("saved-search-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
                 ),

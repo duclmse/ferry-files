@@ -6,6 +6,7 @@ use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
+use crate::widgets::Named as _;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::settings::{self, Folder};
 use gpui::{App, Context, EventEmitter, Global, SharedString, Window, div, prelude::*, px};
@@ -156,6 +157,9 @@ pub struct Prefs {
     pub side_hidden: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub side_folded: std::collections::BTreeSet<String>,
+    /// The tags made in Ferry, offered with Finder's own.
+    #[serde(default)]
+    pub tags: Vec<ferry_core::files::tags::Tag>,
     /// The rows of sidebar sections put in order by dragging, by section (`SideList::rows_key`):
     /// keys of the rows, first to last.
     #[serde(default)]
@@ -322,6 +326,7 @@ impl Default for Prefs {
             side_order: vec![],
             side_hidden: Default::default(),
             side_folded: Default::default(),
+            tags: vec![],
             side_rows: Default::default(),
             follow_folder: false,
             usual_favs: false,
@@ -589,6 +594,9 @@ impl SettingsView {
             let on = p.look == l;
             div()
                 .id(words)
+                .named(gpui::Role::RadioButton, words)
+                .reached()
+                .aria_toggled(on.into())
                 .px_2()
                 .h(px(24.))
                 .flex()
@@ -633,6 +641,9 @@ impl SettingsView {
                         let on = p.accent == a;
                         div()
                             .id(a.name())
+                            .named(gpui::Role::RadioButton, a.name())
+                            .reached()
+                            .aria_toggled(on.into())
                             .size(px(24.))
                             .flex()
                             .items_center()
@@ -728,6 +739,8 @@ impl SettingsView {
             list = list.child(
                 div()
                     .id(SharedString::from(format!("folder-{which}")))
+                    .named(gpui::Role::Button, format!("Show in Ferry: {name}, {size}"))
+                    .reached()
                     .group(group.clone())
                     .flex()
                     .flex_row()
@@ -852,6 +865,11 @@ fn path_link_drawn(
         .child(
             div()
                 .id(id.clone())
+                .named(
+                    gpui::Role::Button,
+                    format!("Show {} in Ferry", ferry_core::platform::shown(path)),
+                )
+                .reached()
                 .min_w_0()
                 .truncate()
                 .cursor_pointer()
@@ -886,8 +904,10 @@ fn check(
 ) -> gpui::Stateful<gpui::Div> {
     let t = theme(cx);
     let flip = std::rc::Rc::new(flip);
+    let words: SharedString = words.into();
     div()
         .id(id)
+        .check_named(words.clone(), on)
         .flex()
         .flex_row()
         .items_center()
@@ -895,7 +915,7 @@ fn check(
         .py_1()
         .cursor_pointer()
         .child(crate::widgets::check_box(on, t))
-        .child(words.into())
+        .child(words)
         .on_click(cx.listener(move |this, _, _, cx| {
             let flip = flip.clone();
             this.set(move |p| flip(p), cx)
@@ -912,6 +932,9 @@ impl Render for SettingsView {
             let on = shown == id;
             div()
                 .id(words)
+                .named(gpui::Role::Tab, words)
+                .reached()
+                .aria_selected(on)
                 .px_3()
                 .h(px(30.))
                 .flex()

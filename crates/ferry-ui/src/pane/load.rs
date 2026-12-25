@@ -263,6 +263,7 @@ impl Pane {
                     this.scroll_as_column(at);
                 }
                 this.listed_of = listed_of;
+                this.read_tags(cx);
                 this.show_preview(cx);
                 cx.notify();
             });

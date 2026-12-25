@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::Scrollbars;
+use crate::widgets::Named as _;
 
 /// A tab closed this run: where it was, and what it showed, as a workspace keeps a tab (its
 /// view, search or database), with its device and folder.
@@ -370,12 +371,49 @@ impl Ferry {
         self.step_tab(-1, window, cx);
     }
 
+    /// The key context of the topmost layer over the window, if any.
+    pub(super) fn covered(&self, cx: &gpui::App) -> Option<&'static str> {
+        use crate::ask::{clash, merge, name, options, password};
+        [
+            (crate::ask::asking(cx), "OverAsk"),
+            (options::asking(cx), "OverOptions"),
+            (merge::asking(cx), "OverMerge"),
+            (clash::asking(cx), "OverClash"),
+            (name::asking(cx), "OverName"),
+            (password::asking(cx), "OverPassword"),
+            (self.db_form.is_some(), "OverDbForm"),
+            (self.form.is_some(), "OverForm"),
+            (crate::browse::showing(cx).is_some(), "OverBrowse"),
+            (self.palette.is_some(), "OverPalette"),
+            (self.settings.is_some(), "OverSettings"),
+        ]
+        .into_iter()
+        .find_map(|(on, name)| on.then_some(name))
+    }
+
+    pub(super) fn go_to_control(
+        &mut self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.covered(cx) {
+            // A question goes between its buttons itself.
+            Some("OverAsk") => cx.propagate(),
+            over => crate::reach::step(back, over, window, cx),
+        }
+    }
+
     pub(super) fn other_pane(
         &mut self,
         _: &OtherPane,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What covers the window has its own use for Tab, if any.
+        if self.covered(cx).is_some() {
+            return cx.propagate();
+        }
         if self.panes.len() > 1 {
             let next = (self.active + 1) % self.panes.len();
             self.activate(next, window, cx);
@@ -435,6 +473,8 @@ impl Ferry {
         let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
         let strip = div()
             .id(("tabs", side))
+            .role(gpui::Role::TabList)
+            .aria_label("Tabs")
             .flex_1()
             .min_w_0()
             .flex()
@@ -468,6 +508,12 @@ impl Ferry {
                 let playing = p.playing(cx);
                 div()
                     .id(("tab", side * 1000 + i))
+                    .named(gpui::Role::Tab, name.clone())
+                    .reached()
+                    .aria_description(tip.clone())
+                    .aria_selected(shown)
+                    .aria_position_in_set(i + 1)
+                    .aria_size_of_set(tabs.len())
                     .relative()
                     .flex()
                     .flex_row()
@@ -728,6 +774,7 @@ impl Ferry {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("tab-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.tab_menu = None;

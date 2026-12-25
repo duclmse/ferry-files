@@ -104,6 +104,8 @@ impl Ferry {
                 ));
                 let row = div()
                     .id(SharedString::from(format!("fav-{i}")))
+                    .role(gpui::Role::Group)
+                    .aria_label(tip.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -691,12 +693,13 @@ impl Ferry {
         Some(
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
-                    m.id("place-menu").occlude().on_mouse_down_out(cx.listener(
-                        |this, _, _, cx| {
+                    m.id("place-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.place_menu = None;
                             cx.notify();
-                        },
-                    )),
+                        })),
                 ),
             )
             .with_priority(1),

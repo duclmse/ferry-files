@@ -11,6 +11,7 @@
 #   build web             fsd's web page and its WebAssembly
 #   libs [NAME...]        pdfium, ffmpeg, libmtp into libs/
 #   install fs            the fs that build fs made, with a config and a service
+#   fuzz [TARGET...]      throws damaged files at Ferry's readers, looking for crashes
 #   clean                 deletes this repo's build output, to free disk space
 #
 # scripts/ferry.sh COMMAND --help for options.
@@ -33,7 +34,7 @@ if [ -z "${CUDARC_CUDA_VERSION:-}" ] && command -v nvcc > /dev/null 2>&1; then
   fi
 fi
 
-usage() { sed -n '2,16p' "$here/ferry.sh" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$here/ferry.sh" | sed 's/^# \{0,1\}//'; }
 
 usage_build() {
   cat <<'EOF'
@@ -148,6 +149,20 @@ Puts the libraries the app loads into libs/ (default: pdfium ffmpeg); up-to-date
            ninja add AV1)
   libmtp   macOS: Homebrew's libmtp and libusb, for phones
 Versions are also in ferry.ps1. On Git Bash this runs ferry.ps1 libs.
+EOF
+}
+
+usage_fuzz() {
+  cat <<'EOF'
+usage: scripts/ferry.sh fuzz [TARGET...] [--secs N]
+
+Throws damaged files at what reads them (fuzz/), looking for crashes, hangs and wrong results, on
+the installed Rust. Targets, all of them unless named: zip packed rar pdf books office heif request.
+Several run at the same time, one core each. A file that crashes one is kept in
+fuzz/artifacts/TARGET; what a run learns is in fuzz/corpus/TARGET, which the next starts from.
+  --secs N   how long each runs (default: 60)
+Memory errors in UnRAR's C++ are only found by the weekly run on GitHub (fuzz.yml), which has the
+address sanitizer. Not on Windows.
 EOF
 }
 
@@ -1693,7 +1708,7 @@ real="$(cd "$root" && pwd -P)"
 in_use="$(programs_in_use)"
 keep=(! -name ferry-run ! -name ferry-dev)
 failed=0
-for name in target crates/ferry-ui/target web/node_modules libs; do
+for name in target fuzz/target crates/ferry-ui/target web/node_modules libs; do
   dir="$real/$name"
   if [ -L "$dir" ]; then
     echo "$name: a link to another folder, left alone"
@@ -1722,11 +1737,75 @@ for name in target crates/ferry-ui/target web/node_modules libs; do
 done
 exit "$failed")
 
+cmd_fuzz() (
+if [ -n "$ext" ]; then
+  echo "fuzz: runs on macOS and Linux only" >&2
+  exit 2
+fi
+all="zip packed rar pdf books office heif request"
+secs=60
+targets=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage_fuzz; exit ;;
+    --secs) secs="${2:-}"; shift 2 || { echo "fuzz: --secs needs a number" >&2; exit 2; } ;;
+    *)
+      case " $all " in
+        *" $1 "*) targets+=("$1") ;;
+        *) echo "fuzz: no target called $1 (there are: $all)" >&2; exit 2 ;;
+      esac
+      shift
+      ;;
+  esac
+done
+case "$secs" in ''|*[!0-9]*) echo "fuzz: --secs needs a number" >&2; exit 2 ;; esac
+[ ${#targets[@]} -gt 0 ] || read -r -a targets <<<"$all"
+
+fuzz="$root/fuzz"
+host="$(rustc -vV | sed -n 's/^host: //p')"
+# What cargo-fuzz passes, without the address sanitizer, which needs a nightly Rust.
+flags="-Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4"
+flags="$flags -Cllvm-args=-sanitizer-coverage-inline-8bit-counters"
+flags="$flags -Cllvm-args=-sanitizer-coverage-pc-table"
+flags="$flags -Cllvm-args=-sanitizer-coverage-trace-compares -Ccodegen-units=1"
+# On a Mac, a library built as a dynamic one finds libFuzzer's functions only later.
+[ "$os" != Darwin ] || flags="$flags -Clink-arg=-Wl,-undefined,dynamic_lookup"
+
+cargo run --quiet --locked --manifest-path "$fuzz/Cargo.toml" -p ferry-fuzz-seeds
+bins=()
+for t in "${targets[@]}"; do bins+=(--bin "$t"); done
+# --target keeps the flags away from build scripts and macros.
+RUSTFLAGS="$flags" cargo build --release --locked --manifest-path "$fuzz/Cargo.toml" \
+  --target "$host" "${bins[@]}"
+
+pids=()
+trap 'kill ${pids[@]+"${pids[@]}"} 2>/dev/null || true' EXIT
+for t in "${targets[@]}"; do
+  mkdir -p "$fuzz/corpus/$t" "$fuzz/artifacts/$t"
+  "$fuzz/target/$host/release/$t" "$fuzz/corpus/$t" -max_total_time="$secs" -timeout=30 \
+    -rss_limit_mb=2048 -max_len=65536 -print_final_stats=1 \
+    -artifact_prefix="$fuzz/artifacts/$t/" > "$fuzz/artifacts/$t.log" 2>&1 &
+  pids+=($!)
+done
+echo "Running ${targets[*]} for $secs s each. Logs: fuzz/artifacts/TARGET.log"
+failed=0
+for i in "${!targets[@]}"; do
+  t="${targets[$i]}"
+  if wait "${pids[$i]}"; then
+    echo "$t: no crash in $(sed -n 's/^stat::number_of_executed_units: *//p' "$fuzz/artifacts/$t.log") runs"
+  else
+    failed=1
+    echo "$t: stopped by a file" >&2
+    grep -aE 'panicked|^ERROR|^SUMMARY|Test unit written' -A1 "$fuzz/artifacts/$t.log" | head -20 >&2 || true
+  fi
+done
+exit "$failed")
+
 # Whether this is the copy in build fs's folder, beside the programs it installs.
 bundled() { [ -f "$here/fsd$ext" ]; }
 
 case "${1:-}" in
-  build|libs|run|clean)
+  build|libs|run|fuzz|clean)
     if bundled; then
       echo "This copy of ferry.sh came with fs and only installs it: ./ferry.sh install fs" >&2
       exit 2
@@ -1738,6 +1817,7 @@ case "${1:-}" in
   libs) shift; cmd_libs "$@" ;;
   run) shift; cmd_run "$@" ;;
   install) shift; cmd_install "$@" ;;
+  fuzz) shift; cmd_fuzz "$@" ;;
   clean) shift; cmd_clean "$@" ;;
   ""|-h|--help|help) usage ;;
   *) echo "ferry.sh: no command called $1" >&2; usage >&2; exit 2 ;;

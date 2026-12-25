@@ -129,11 +129,13 @@ pub const BACK_S: f64 = 5.0;
 pub const FORWARD_S: f64 = 10.0;
 
 pub fn plays(name: &str) -> bool {
-    let x = name
-        .rsplit_once('.')
-        .map(|(_, x)| x.to_lowercase())
-        .unwrap_or_default();
-    VIDEO.contains(&x.as_str()) || AUDIO.contains(&x.as_str())
+    is_one(name, VIDEO) || is_one(name, AUDIO)
+}
+
+/// Whether a file of this name has one of these extensions.
+pub fn is_one(name: &str, of: &[&str]) -> bool {
+    let x = name.rsplit_once('.').map(|(_, x)| x.to_lowercase());
+    x.is_some_and(|x| of.contains(&x.as_str()))
 }
 
 pub enum PlayerEvent {

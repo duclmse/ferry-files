@@ -82,7 +82,8 @@ pub fn shrink(from: &Path, to: &Path, watch: Watch) -> Result<Shrunk, String> {
     Ok(done)
 }
 
-fn smaller<R: Read + Seek, W: Write>(r: R, w: W, watch: Watch) -> Result<Shrunk, String> {
+/// The same from `r` to `w`; how big either is isn't known here.
+pub fn smaller<R: Read + Seek, W: Write>(r: R, w: W, watch: Watch) -> Result<Shrunk, String> {
     let mut files = Files::default();
     let (from, version) = files.add_file(PdfFile::open(r)?)?;
     if encrypted(&from) {

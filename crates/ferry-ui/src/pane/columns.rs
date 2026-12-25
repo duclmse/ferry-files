@@ -1,6 +1,7 @@
 //! The list's columns: the header, their order, widths and cells.
 
 use super::*;
+use crate::widgets::Named as _;
 
 /// The list's columns besides Name, as the header's menu lists them.
 pub(super) const LIST_COLS: [(&str, &str); 3] =
@@ -28,6 +29,13 @@ pub(super) fn head_row(
         .child(
             div()
                 .id(("group", ix))
+                .fold_named(
+                    format!(
+                        "{name}, {count} {}",
+                        if count == 1 { "item" } else { "items" }
+                    ),
+                    open,
+                )
                 .size_full()
                 // Its arrow 4 in from the highlight's edge, left of the items' icons.
                 .pl_1()
@@ -123,6 +131,7 @@ impl ListWidths {
             "folder" => self.folder,
             // The widest is "Untracked", as wide as a size.
             super::git::GIT_COL => self.size.max(90.),
+            super::tags::TAGS_COL => self.kind.max(110.),
             _ => self.kind,
         }
     }
@@ -318,6 +327,8 @@ pub(super) fn link_cell(
         .child(
             div()
                 .id(id.clone())
+                .named(gpui::Role::Button, format!("Open {text}"))
+                .reached()
                 .min_w_0()
                 .flex()
                 .cursor_pointer()

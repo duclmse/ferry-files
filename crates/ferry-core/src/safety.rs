@@ -121,7 +121,7 @@ pub fn restore(
         }
     }
     let now = dev.version(path).map_err(msg)?;
-    dev.write_from(path, &f, now.as_deref(), now.is_none())
+    dev.write_whole(path, &f, now.as_deref(), now.is_none(), true)
         .map_err(msg)
 }
 
@@ -157,7 +157,7 @@ pub fn restore_to(dev: &Device, file: &str, dir: &str, name: &str) -> Result<Str
             continue;
         }
         // Made new: if a file got there meanwhile, it's refused rather than replaced.
-        dev.write_from(&path, &f, None, true).map_err(msg)?;
+        dev.write_whole(&path, &f, None, true, true).map_err(msg)?;
         return Ok(path);
     }
     Err(format!("Every name like {name} is taken in {dir}."))

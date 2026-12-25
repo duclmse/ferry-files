@@ -6,6 +6,7 @@ use super::{Prefs, SettingsView, prefs};
 use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{size, theme};
+use crate::widgets::Named as _;
 use gpui::{Context, Entity, Pixels, Point, SharedString, Subscription, div, prelude::*, px};
 
 /// Which font a menu picks.
@@ -129,6 +130,8 @@ impl SettingsView {
             let can = if up { pt < most } else { pt > least };
             div()
                 .id(("font-size-step", i * 2 + up as usize))
+                .button_named(if up { "Larger" } else { "Smaller" })
+                .when(!can, |d| d.tab_stop(false))
                 .flex_1()
                 .w(px(18.))
                 .flex()
@@ -245,6 +248,9 @@ impl SettingsView {
                             Which::Ui => "p-font-ui",
                             Which::Code => "p-font-code",
                         })
+                        .named(gpui::Role::ComboBox, words)
+                        .reached()
+                        .aria_value(shown.clone())
                         .w(px(240.))
                         .h(px(26.))
                         .px_2()
@@ -315,6 +321,12 @@ impl SettingsView {
             let on = value == now;
             div()
                 .id(("font-item", i))
+                .named(
+                    gpui::Role::MenuItemRadio,
+                    name.clone().unwrap_or(usual.clone()),
+                )
+                .reached()
+                .aria_toggled(on.into())
                 .h(px(28.))
                 .px_2()
                 .flex()
@@ -349,6 +361,7 @@ impl SettingsView {
                     crate::widgets::menu_box(t)
                         .w(px(280.))
                         .id("font-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .max_h(px(360.))
                         .overflow_y_scroll()

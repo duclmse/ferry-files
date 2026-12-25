@@ -6,6 +6,7 @@ use crate::folder::human_size;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::theme::{Theme, size, theme};
+use crate::widgets::Named as _;
 use crate::widgets::{
     check_box, check_box_partly, dialog_box, dialog_title, icon, word_button, word_toggle,
 };
@@ -85,7 +86,6 @@ pub fn ask(
 }
 
 /// Whether the dialog is up.
-#[cfg(test)]
 pub fn asking(cx: &App) -> bool {
     cx.try_global::<Asking>().is_some_and(|a| a.0.is_some())
 }
@@ -180,7 +180,8 @@ fn row(i: usize, s: &Showing, t: Theme) -> AnyElement {
         .items_center()
         .justify_center()
         .when(p.dir && p.end > i + 1, |d| {
-            d.child(icon(if shut { Icon::Right } else { Icon::Down }, t.muted))
+            d.fold_named(format!("What's in {}", p.name), !shut)
+                .child(icon(if shut { Icon::Right } else { Icon::Down }, t.muted))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     change(window, cx, |s| {
@@ -197,6 +198,8 @@ fn row(i: usize, s: &Showing, t: Theme) -> AnyElement {
     };
     div()
         .id(("merge-row", i))
+        .check_partly_named(p.name.clone(), (!s.picks.partly(i)).then_some(p.on))
+        .when_some(note(p), |d, n| d.aria_description(n))
         .debug_selector({
             let path = p.path.clone();
             move || format!("merge-{path}")
@@ -260,6 +263,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         }
     };
     let s = cx.try_global::<Asking>()?.0.as_ref()?;
+    let own = focus.clone();
     let t = theme(cx);
     let rows = s.rows();
     let n = rows.len();
@@ -285,6 +289,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
     Some(
         div()
             .id("merge-layer")
+            .key_context("OverMerge")
             .absolute()
             .inset_0()
             .occlude()
@@ -297,12 +302,15 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
             .child(
                 dialog_box(t, 600.)
                     .id("merge")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(s.title.clone())
                     .track_focus(&focus)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_key_down(|e: &KeyDownEvent, window, cx| {
+                    .on_key_down(move |e: &KeyDownEvent, window, cx| {
                         match e.keystroke.key.as_str() {
                             "escape" => close(window, cx),
-                            "enter" => answer(window, cx),
+                            // A button gone to is pressed by its own click.
+                            "enter" if own.is_focused(window) => answer(window, cx),
                             _ => return,
                         }
                         cx.stop_propagation();

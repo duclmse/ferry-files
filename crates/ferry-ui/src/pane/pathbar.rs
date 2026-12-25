@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::scrollbar::{Scrollbars, WheelOnAxis};
+use crate::widgets::Named as _;
 use gpui::{ElementId, Rgba};
 
 /// How many matching folders the list under the field shows.
@@ -504,6 +505,8 @@ impl Pane {
             .collect();
         div()
             .id("crumbs")
+            .role(gpui::Role::Group)
+            .aria_label("Path")
             .relative()
             .flex_1()
             .min_w_0()
@@ -560,6 +563,7 @@ impl Pane {
                     .child(
                         div()
                             .id(("crumb", i))
+                            .button_named(name.clone())
                             .debug_selector({
                                 let name = name.clone();
                                 move || format!("crumb-{name}")
@@ -653,6 +657,10 @@ impl Pane {
         let dir = dir.to_string();
         div()
             .id(("crumb-arrow", i))
+            .fold_named(
+                format!("Folders in {}", ferry_core::device::basename(&dir)),
+                open.is_some(),
+            )
             .debug_selector(move || format!("crumb-arrow-{i}"))
             .relative()
             .h(px(crate::theme::size::CTL_XS))
@@ -770,6 +778,8 @@ impl Pane {
                     let to = join(&l.dir, name);
                     let src = self.src.clone();
                     row(("sub-list", k).into(), Icon::Folder, t.text, name.clone())
+                        .named(gpui::Role::MenuItem, name.clone())
+                        .reached()
                         .debug_selector(move || format!("sub-list-{k}"))
                         .when(on, |d| d.bg(t.selected))
                         .hover(|s| s.bg(t.hover_strong))
@@ -791,6 +801,7 @@ impl Pane {
                 gpui::anchored().snap_to_window().child(
                     div()
                         .id("sub-list")
+                        .role(gpui::Role::Menu)
                         .debug_selector(|| "sub-list".into())
                         .mt_1()
                         .p_1()
@@ -827,6 +838,7 @@ impl Pane {
         let t = theme(cx);
         div()
             .id("search-crumb")
+            .button_named("Change the search")
             .flex_1()
             .min_w_0()
             .h_full()
@@ -870,6 +882,7 @@ impl Pane {
             deferred(
                 div()
                     .id("path-list")
+                    .named(gpui::Role::ListBox, "Folders that match")
                     .absolute()
                     .top(px(38.))
                     .left_0()
@@ -885,6 +898,8 @@ impl Pane {
                         let on = self.path_ui.picked == Some(i);
                         div()
                             .id(("path-match", i))
+                            .named(gpui::Role::ListBoxOption, name.clone())
+                            .aria_selected(on)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -909,6 +924,11 @@ impl Pane {
                     .children(search.map(|q| {
                         div()
                             .id("path-search")
+                            .named(
+                                gpui::Role::ListBoxOption,
+                                format!("Search for “{q}” here and in the subfolders"),
+                            )
+                            .aria_selected(search_on)
                             .when(search_on, |d| d.bg(t.selected))
                             .flex()
                             .flex_row()

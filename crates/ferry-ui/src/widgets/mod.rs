@@ -15,6 +15,7 @@ mod groups;
 mod hot;
 mod joined;
 mod menus;
+mod named;
 
 pub use buttons::*;
 pub use dialogs::*;
@@ -23,6 +24,7 @@ pub use groups::*;
 pub use hot::*;
 pub use joined::*;
 pub use menus::*;
+pub use named::*;
 
 pub fn icon(i: Icon, color: Rgba) -> impl IntoElement {
     sized_icon(i, 16., color)

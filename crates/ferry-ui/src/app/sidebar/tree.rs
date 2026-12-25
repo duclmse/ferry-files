@@ -86,6 +86,8 @@ impl Ferry {
         });
         div()
             .id(id.clone())
+            .button_named(name.clone())
+            .aria_selected(here)
             .flex()
             .flex_row()
             .items_center()
@@ -197,6 +199,7 @@ impl Ferry {
         let tip = if open { "Hide folders" } else { "Show folders" };
         div()
             .id(id)
+            .fold_named(tip, open)
             .size(px(SIDE_TWISTY))
             .flex()
             .flex_none()

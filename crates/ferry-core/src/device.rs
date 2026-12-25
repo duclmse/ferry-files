@@ -228,6 +228,19 @@ pub trait Transport: Send + Sync {
             .map_err(|e| DevError::Msg(format!("Can't read {}: {e}", from.display())))?;
         self.replace(path, &data, exists)
     }
+    /// As `replace_from`, with file `from` itself rather than new contents for the one there: its
+    /// permissions, tags and dates come along where the transport can (this computer's files).
+    /// A link at `path` is written `through`, or replaced. By default it's `replace_from`.
+    fn replace_whole(
+        &self,
+        path: &str,
+        from: &Path,
+        exists: bool,
+        through: bool,
+    ) -> Result<String> {
+        let _ = through;
+        self.replace_from(path, from, exists)
+    }
     /// As `replace`, with the `size` bytes `from` gives, whose read fails (rather than ends) when
     /// they can't all come: a file cut short is never taken for the whole one. By default they're
     /// put in a file on this computer first, for `replace_from`.
@@ -874,6 +887,24 @@ impl Device {
         })
     }
 
+    /// As `write_from`, with file `from` itself, which another takes the place of
+    /// (`Transport::replace_whole`): a copy, or a backup put back.
+    pub fn write_whole(
+        &self,
+        path: &str,
+        from: &Path,
+        base_version: Option<&str>,
+        create: bool,
+        through: bool,
+    ) -> Result<WriteResult> {
+        if crate::inside::is_inside(&norm(path)?) {
+            return self.write_from(path, from, base_version, create);
+        }
+        self.write_with(path, base_version, create, |t, p, exists| {
+            t.replace_whole(p, from, exists, through)
+        })
+    }
+
     /// As `write`, with the `size` bytes `from` gives (see `Transport::replace_reader`).
     pub fn write_reader(
         &self,
@@ -996,6 +1027,15 @@ impl Device {
             return err(format!("{} is its own copy.", self.shown(&path)));
         }
         let _g = self.lock();
+        // One file by two paths, through a link to it or to a folder above.
+        if self.t.kind() == "pc" {
+            let real = |p: &str| std::fs::canonicalize(crate::platform::native(p));
+            if let (Ok(a), Ok(b)) = (real(&path), real(&copy))
+                && a == b
+            {
+                return err(format!("{} is its own copy.", self.shown(&path)));
+            }
+        }
         let Some(st) = self.t.stat(&path)? else {
             return err(format!("No such file: {}", self.shown(&path)));
         };
@@ -1055,6 +1095,26 @@ impl Device {
             return err(format!("No such file or folder: {}", self.shown(&path)));
         }
         self.t.to_trash(&path)
+    }
+
+    /// Gives one of the computer's files or folders these tags and no others (`files::tags`). What's
+    /// in it isn't touched, so there's no backup: undo knows the tags it had.
+    pub fn set_tags(&self, path: &str, tags: &[crate::files::tags::Tag]) -> Result<()> {
+        let path = norm(path)?;
+        if self.t.kind() != "pc" || crate::inside::is_inside(&path) {
+            return err("Only this computer's own files have tags.");
+        }
+        let _g = self.lock();
+        if self.t.stat(&path)?.is_none() {
+            return err(format!("No such file or folder: {}", self.shown(&path)));
+        }
+        let name = basename(&path);
+        crate::files::tags::write(&path, tags).or_else(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                err(format!("{name} can't be changed, so it can't be tagged."))
+            }
+            _ => err(format!("{name} couldn't be tagged: {e}")),
+        })
     }
 
     /// Deletes a file or a folder with everything in it, with no backup: on the computer, or on a
@@ -1191,7 +1251,11 @@ impl Device {
         }
         let path = norm(path)?;
         let _g = self.lock();
-        self.backup_by(&path, "replaced", copy)
+        self.backup_by(&path, "replaced", |dest| {
+            copy(dest)?;
+            crate::platform::keep_attributes(&crate::platform::native(&path), dest)
+                .map_err(|e| DevError::Msg(format!("{}: {e}", dest.display())))
+        })
     }
 
     /// Backs up a file in an archive before it's changed there.

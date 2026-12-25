@@ -1031,6 +1031,26 @@ fn numbered(pages: impl Iterator<Item = usize>) -> String {
     }
 }
 
+/// The PDF `r` with its pages the other way round, written to `w`: what `save` does without a device,
+/// for the fuzzing in `fuzz/`.
+#[doc(hidden)]
+pub fn reversed<R: Read + Seek, W: std::io::Write>(r: R, w: W, watch: Watch) -> Res<()> {
+    let mut f = PdfFile::open(r)?;
+    let trailer = f.trailer.clone();
+    let (_, catalog) = open_part(&mut f, &trailer)?;
+    let n = outline::pages(&mut f, &catalog)?.len();
+    let picks: Vec<Pick> = (0..n)
+        .rev()
+        .map(|page| Pick {
+            file: 0,
+            page,
+            turn: (page % 4) as u8,
+        })
+        .collect();
+    let (mut files, job, _) = arrange(vec![f], &picks, Kind::Save)?;
+    write(&mut files, job, w, watch).map(drop)
+}
+
 /// Joins the PDFs at `paths`, in that order, in a new one beside the first. Its path.
 pub fn merge(dev: &Device, paths: &[String], watch: Watch) -> Res<String> {
     let first = paths.first().ok_or("Pick the PDFs to merge.")?;

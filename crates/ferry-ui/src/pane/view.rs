@@ -1,6 +1,7 @@
 //! Drawing the files: the list, thumbnails, columns, the bar above them, the notice and status lines.
 
 use super::*;
+use crate::widgets::Named as _;
 
 mod bars;
 pub(in crate::pane) mod thumbs;
@@ -93,6 +94,7 @@ impl Pane {
         };
         div()
             .id("list")
+            .named(gpui::Role::ListBox, self.tab_name(cx))
             .flex_1()
             .min_h_0()
             .flex()
@@ -160,6 +162,38 @@ impl Pane {
             )
     }
 
+    /// The item `i` as a screen reader is told of it: its name, kind, size, date and tags, where
+    /// it is in the list, and whether it's selected. The one the arrow keys are at has the
+    /// reader's attention while the pane has the keyboard.
+    pub(super) fn said_as(
+        &self,
+        i: usize,
+        chosen: bool,
+        d: gpui::Stateful<gpui::Div>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let e = &self.entries[i];
+        let mut said = vec![e.name.clone(), crate::folder::kind(e)];
+        if !e.dir {
+            said.push(crate::folder::human_size(e.size));
+        }
+        if e.mtime > 0 {
+            said.push(crate::folder::date(e.mtime));
+        }
+        let tags = self.tagged.words(&e.path);
+        if !tags.is_empty() {
+            said.push(format!("tagged {tags}"));
+        }
+        d.named(gpui::Role::ListBoxOption, said.join(", "))
+            .aria_selected(chosen)
+            .aria_position_in_set(i + 1)
+            .aria_size_of_set(self.entries.len())
+            .when(self.tree_on(), |d| d.aria_level(self.depth(i) + 1))
+            .when_some(self.turns(i).filter(|_| self.tree_on()), |d, (_, open)| {
+                d.aria_expanded(open)
+            })
+            .when(self.cursor == Some(i), |d| d.aria_active_descendant())
+    }
+
     pub(super) fn row(
         &self,
         i: usize,
@@ -223,6 +257,7 @@ impl Pane {
                 if e.dir { t.accent } else { t.muted },
             ))
             .child(name)
+            .children(super::tags::dots(self.tagged.of(&e.path), t))
             .children(away.map(|disk| {
                 div()
                     .flex_none()
@@ -292,19 +327,22 @@ impl Pane {
                             .rounded(crate::theme::size::r4())
                             .when_some(at, |d, (path, open)| {
                                 let label = if open { "Close" } else { "Open here" };
-                                d.child(crate::widgets::sized_icon(
-                                    if open { Icon::Down } else { Icon::Right },
-                                    12.,
-                                    t.muted,
-                                ))
-                                .hover(|s| s.bg(t.hover_strong))
-                                .tooltip(move |_, cx| crate::widgets::Tip::view(label.into(), cx))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                d.role(gpui::Role::Button)
+                                    .aria_label(label)
+                                    .aria_expanded(open)
+                                    .child(crate::widgets::sized_icon(
+                                        if open { Icon::Down } else { Icon::Right },
+                                        12.,
+                                        t.muted,
+                                    ))
+                                    .hover(|s| s.bg(t.hover_strong))
+                                    .tooltip(move |_, cx| {
+                                        crate::widgets::Tip::view(label.into(), cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.toggle_kids(path.clone(), cx)
-                                    },
-                                ))
+                                    }))
                             }),
                     )
             })
@@ -327,6 +365,7 @@ impl Pane {
         };
         let inner = div()
             .id(i)
+            .map(|d| self.said_as(i, chosen, d))
             .debug_selector(|| format!("row-{i}"))
             .size_full()
             .min_w(px(room))
@@ -380,6 +419,9 @@ impl Pane {
                     let hot = self.hot.is(&("found-folder", i).into());
                     return super::columns::link_cell(i, text, e_path.clone(), w, hot, t, cx)
                         .into_any_element();
+                }
+                if key == super::tags::TAGS_COL {
+                    return cell(self.tagged.words(&e.path), w, t).into_any_element();
                 }
                 if key == super::git::GIT_COL {
                     let s = self.git_state(&e.path);

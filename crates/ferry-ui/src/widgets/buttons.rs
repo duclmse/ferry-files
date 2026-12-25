@@ -18,7 +18,8 @@ pub fn hover_over(
         .top_0()
         .bottom_0()
         .right_0()
-        .opacity(0.)
+        // Seen while the keyboard can go to them.
+        .opacity(if crate::reach::on() { 1. } else { 0. })
         .group_hover(group, |s| s.opacity(1.))
         .bg(base)
         .rounded_r(size::r8())
@@ -61,6 +62,7 @@ pub fn step_stack(
     let step = |k: &'static str, glyph: Icon, tip: &'static str| {
         div()
             .id((id, if k == "prev" { 0usize } else { 1 }))
+            .button_named(tip)
             .flex_1()
             .w(px(size::CTL_SM))
             .flex()
@@ -69,7 +71,7 @@ pub fn step_stack(
             .rounded(size::r4())
             .child(sized_icon(glyph, 10., t.muted))
             .tooltip(move |_, cx| Tip::view(tip.into(), cx))
-            .when(!enabled, |d| d.opacity(0.4))
+            .when(!enabled, |d| d.opacity(0.4).tab_stop(false))
             .when(enabled, |d| d.hover(|s| s.bg(t.hover_strong)))
     };
     let (prev, next) = (
@@ -104,7 +106,7 @@ pub fn icon_toggle(
                 ..t.accent
             })
         })
-        .child(icon_button_in(id, i, label, true, fg, t, on_click))
+        .child(icon_button_in(id, i, label, true, fg, t, on_click).aria_toggled(on.into()))
 }
 
 /// [`icon_button`] for what a bar is there to do: filled in the accent colour while it can be
@@ -121,6 +123,7 @@ pub fn strong_icon_button(
     let fg = if enabled { t.on_accent } else { t.disabled };
     div()
         .id(id)
+        .button_named(label.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -129,6 +132,7 @@ pub fn strong_icon_button(
         .rounded(size::r8())
         .child(icon(i, fg))
         .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+        .when(!enabled, |d| d.tab_stop(false))
         .when(enabled, |d| {
             d.bg(t.accent)
                 .hover(|s| s.bg(t.accent_hover))
@@ -157,10 +161,11 @@ pub(crate) fn icon_button_in(
     fg: gpui::Rgba,
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let label: SharedString = label.into();
     div()
         .id(id)
+        .button_named(label.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -169,6 +174,7 @@ pub(crate) fn icon_button_in(
         .rounded(size::r8())
         .child(icon(i, if enabled { fg } else { t.disabled }))
         .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+        .when(!enabled, |d| d.tab_stop(false))
         .when(enabled, |d| {
             d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
                 .active(|s| s.bg(t.line_strong))
@@ -219,7 +225,35 @@ pub fn word_toggle(
                 ..t.accent
             })
         })
-        .child(word_button_in(id, None, label, false, fg, t, on_click))
+        .child(word_button_in(id, None, label, false, fg, t, on_click).aria_toggled(on.into()))
+}
+
+/// [`word_toggle`] as one of the choices of the row `of`, which a screen reader says before it.
+pub fn word_choice(
+    id: impl Into<ElementId>,
+    of: &str,
+    label: impl Into<SharedString>,
+    on: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label: SharedString = label.into();
+    let said = format!("{of}: {label}");
+    let fg = if on { t.accent } else { t.text };
+    div()
+        .flex_none()
+        .rounded(size::r8())
+        .when(on, |d| {
+            d.bg(gpui::Rgba {
+                a: 0.14,
+                ..t.accent
+            })
+        })
+        .child(
+            word_button_in(id, None, label, false, fg, t, on_click)
+                .aria_label(said)
+                .aria_toggled(on.into()),
+        )
 }
 
 /// An outlined icon button beside a text box (Browse…), `label` its tooltip: in a row whose items
@@ -234,6 +268,7 @@ pub fn field_button(
     let label: SharedString = label.into();
     div()
         .id(id)
+        .button_named(label.clone())
         .debug_selector({
             let label = label.clone();
             move || format!("icon-{label}")
@@ -278,6 +313,7 @@ pub(super) fn word_button_in(
     let label: SharedString = label.into();
     div()
         .id(id)
+        .button_named(label.clone())
         // Tests find a button by its words ("word-Cancel").
         .debug_selector({
             let label = label.clone();
@@ -321,6 +357,7 @@ pub fn toggle_button(
     let label: SharedString = label.into();
     div()
         .id(id)
+        .toggle_named(label.clone(), on)
         .flex()
         .flex_none()
         .items_center()

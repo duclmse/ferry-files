@@ -1,6 +1,7 @@
 //! The marks while comparing with the other pane, and the bar above the files.
 
 use super::*;
+use crate::widgets::Named as _;
 
 impl Pane {
     /// Marks for this folder's items against the other pane's (`transfer::Marks`), or None to
@@ -107,6 +108,7 @@ impl Pane {
         let toggle = |id: &'static str, on: bool, words: &'static str, tip: &'static str| {
             div()
                 .id(id)
+                .check_named(words, on)
                 .flex()
                 .flex_row()
                 .items_center()

@@ -276,6 +276,7 @@ impl PlayerView {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("subs-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.subs_menu = None;

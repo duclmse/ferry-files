@@ -32,6 +32,7 @@ mod pdf;
 mod places;
 mod player;
 mod preview;
+mod reach;
 mod rules;
 mod scripts;
 mod scrollbar;

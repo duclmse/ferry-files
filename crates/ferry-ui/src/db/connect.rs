@@ -1027,6 +1027,7 @@ impl Render for ConnectView {
                     d.child(
                         div()
                             .id("dbc-allow")
+                            .check_named("Allow changes", self.allow)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1053,6 +1054,7 @@ impl Render for ConnectView {
                         let (name, on) = (e.name.clone(), e.on);
                         div()
                             .id(("dbc-ext", i))
+                            .check_named(e.title.clone().unwrap_or(e.name.clone()), e.on)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1136,6 +1138,8 @@ impl Render for ConnectView {
             ));
         let dialog = crate::text_field::tab_between(crate::widgets::dialog_box(t, 600.), order)
             .id("dbc-dialog")
+            .role(gpui::Role::Dialog)
+            .aria_label("Connect to a database")
             .max_h(px(640.))
             .child(
                 div()

@@ -81,6 +81,16 @@ fn a_spreadsheet_reads_strings_numbers_dates_and_merges() {
     assert_eq!(wb.sheets[1].rows[0][0].text, "inline");
 }
 
+/// Found by fuzzing: it panicked.
+#[test]
+fn a_cell_outside_any_row_goes_in_the_first() {
+    let b = read_sheet(workbook(
+        "<worksheet><sheetData><c><v>7</v></c></sheetData></worksheet>",
+    ))
+    .unwrap();
+    assert_eq!(b.sheets[0].rows[0][0].text, "7");
+}
+
 #[test]
 fn rows_past_the_cap_are_counted_not_read() {
     let mut rows = String::new();

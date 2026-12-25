@@ -19,13 +19,18 @@ use crate::widgets::{icon, icon_button, word_button};
 use crate::wifi::{WifiEvent, WifiView};
 use ferry_core::device::{basename, dirname};
 use ferry_core::devices::connect::{self, Devices, Info};
+use ferry_core::files::pasted::{Held, Pasted, Taken, taken};
 use ferry_core::servers::conns::{self, Conn, Connected};
 use ferry_core::servers::secrets;
 use ferry_core::servers::smb::{self, SmbMount};
 use ferry_core::state::AppState;
 use ferry_core::transfer::{self, Opts, Progress, TransferReport};
 use ferry_core::undo::{self, Undo};
-use gpui::{Context, Entity, SharedString, Subscription, Window, actions, div, prelude::*, px};
+use gpui::Focusable as _;
+use gpui::{
+    App, ClipboardEntry, Context, Entity, SharedString, Subscription, Window, actions, div,
+    prelude::*, px,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,12 +50,15 @@ mod panels;
 mod servers;
 mod sidebar;
 mod tabs;
+#[cfg(test)]
+mod window_tests;
 
 /// The narrowest a tab is (a pane's or the Editor's), so a short name is still easy to hit,
 /// and the widest, past which a long name is cut short.
 pub const TAB_MIN: f32 = 100.;
 pub const TAB_MAX: f32 = 200.;
 mod transfers;
+pub(crate) use transfers::left_words;
 mod workspaces;
 
 /// Shows sync pair `.0`'s preview (from the palette).
@@ -238,14 +246,38 @@ impl Panel {
 pub struct MenuFacts {
     /// The app's own copied or cut files: the first one's name, how many, and whether a cut.
     pub clip: Option<(String, usize, bool)>,
-    /// The files the app last put on the system clipboard, told apart from Finder's.
-    pub wrote: Vec<String>,
+    /// What the system clipboard held after the app's last Copy, told apart from what was copied
+    /// since.
+    pub wrote: Held,
     pub split: bool,
 }
 
 impl gpui::Global for MenuFacts {}
 
-/// The files on the system clipboard (copied in Finder or File Explorer), as app paths.
+#[cfg(test)]
+use arboard as _;
+
+#[cfg(test)]
+thread_local! {
+    /// The files on the system clipboard as a test sees it, as app paths: tests run on several
+    /// threads, on which macOS's clipboard crashes, and mustn't change the user's.
+    static TEST_FILES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+#[cfg(test)]
+pub(crate) fn system_files() -> Vec<String> {
+    TEST_FILES.with_borrow(Clone::clone)
+}
+
+#[cfg(test)]
+fn system_set(paths: &[String], _names: String) -> Result<(), String> {
+    TEST_FILES.set(paths.to_vec());
+    Ok(())
+}
+
+/// The files on the system clipboard (copied in Finder or File Explorer), as app paths. Only for
+/// the UI's thread: macOS's clipboard can't be read on two at once.
+#[cfg(not(test))]
 pub(crate) fn system_files() -> Vec<String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.get().file_list())
@@ -257,9 +289,39 @@ pub(crate) fn system_files() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The picture or text on the system clipboard, when it has no files.
+pub(crate) fn system_item(cx: &App) -> Option<ClipboardEntry> {
+    let entries = cx.read_from_clipboard()?.entries;
+    let usable = |e: &ClipboardEntry| !matches!(e, ClipboardEntry::ExternalPaths(_));
+    entries.into_iter().find(usable)
+}
+
+/// What the system clipboard holds.
+pub(crate) fn system_held(cx: &App) -> Held {
+    let files = system_files();
+    if !files.is_empty() {
+        return Held {
+            files,
+            ..Held::default()
+        };
+    }
+    match system_item(cx) {
+        Some(ClipboardEntry::Image(i)) => Held {
+            picture: Some(i.id),
+            ..Held::default()
+        },
+        Some(ClipboardEntry::String(s)) => Held {
+            text: Some(s.text),
+            ..Held::default()
+        },
+        _ => Held::default(),
+    }
+}
+
 /// Puts files on the system clipboard, for Finder to paste: `paths` (app paths on the computer),
 /// or when there are none (they're on a phone), `names`, so what Finder copied before isn't
 /// pasted in their place.
+#[cfg(not(test))]
 fn system_set(paths: &[String], names: String) -> Result<(), String> {
     let mut c =
         arboard::Clipboard::new().map_err(|e| format!("Couldn't use the clipboard: {e}"))?;
@@ -452,9 +514,9 @@ pub struct Ferry {
     /// Quitting: what was remembered for it stays, whatever finishes after.
     quitting: bool,
     clip: Option<Clip>,
-    /// The files the last Copy put on the system clipboard: when it holds others, they were
-    /// copied in Finder since, and Paste pastes them instead.
-    wrote: Vec<String>,
+    /// What the system clipboard held after the last Copy: when it holds something else, that was
+    /// copied since, and Paste takes it instead.
+    wrote: Held,
     /// The server connections kept (`conns::file()`), and how those not connected are doing.
     servers: Vec<Conn>,
     server_state: HashMap<String, Server>,
@@ -553,10 +615,13 @@ pub struct Ferry {
 }
 
 /// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
-pub const SECTIONS: [(&str, &str); 7] = [
+pub const SECTIONS: &[(&str, &str)] = &[
     ("workspaces", "Workspaces"),
     ("favs", "Favourites"),
     ("searches", "Searches"),
+    // Found with Spotlight.
+    #[cfg(target_os = "macos")]
+    ("tags", "Tags"),
     ("pc", ferry_core::platform::COMPUTER),
     ("pairs", "Sync pairs"),
     ("devices", "Devices"),
@@ -762,6 +827,15 @@ impl Ferry {
             }
         });
         let theme_sub = cx.observe_global::<Theme>(|_, cx| cx.refresh_windows());
+        // A tag given in Finder changes no date: the tags shown are read again on coming back.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                for p in this.panes.clone() {
+                    p.update(cx, |p, cx| p.read_tags(cx));
+                }
+            }
+        })
+        .detach();
         cx.set_global(crate::told::Told::default());
         let notes = cx.new(notes::Notes::new);
         let retry_sub = cx.subscribe(&notes, |this, _, ev: &notes::RetryCopy, cx| {
@@ -841,6 +915,8 @@ impl Ferry {
                 .unwrap_or(true)
         });
         let (servers, note) = match conns::load(&conns::file()) {
+            // A test's window has none of the user's, and connects to nothing (below).
+            _ if cfg!(test) => (vec![], None),
             Ok(list) => (list, None),
             Err(e) => (vec![], Some((e, true))),
         };
@@ -871,7 +947,7 @@ impl Ferry {
             paused: saved.unfinished.clone(),
             quitting: false,
             clip: None,
-            wrote: vec![],
+            wrote: Held::default(),
             servers,
             server_state: HashMap::new(),
             mounts: vec![],
@@ -968,6 +1044,9 @@ impl Ferry {
             });
         })
         .detach();
+        if cfg!(test) {
+            return this;
+        }
         crate::rules::start(this.st.pc.clone(), cx);
         this.keep_looking(cx);
         this.reconnect_wifi(cx);
@@ -1061,6 +1140,13 @@ impl Render for Ferry {
         let naming = crate::ask::name::layer(window, cx);
         let clashing = crate::ask::clash::layer(window, cx);
         let merging = crate::ask::merge::layer(window, cx);
+        let choosing = crate::ask::options::layer(window, cx);
+        if crate::reach::on() {
+            let files = self.active_pane().read(cx).focus_handle(cx);
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| crate::reach::mend(&files, window, cx))
+            });
+        }
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.
@@ -1112,6 +1198,24 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
             .on_action(cx.listener(Self::other_pane))
+            .on_action(cx.listener(|this, _: &crate::reach::NextControl, window, cx| {
+                this.go_to_control(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::reach::PrevControl, window, cx| {
+                this.go_to_control(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::reach::Leave, window, cx| {
+                // Over a layer, Esc is the layer's: it closes it.
+                if this.covered(cx).is_some() {
+                    return cx.propagate();
+                }
+                let files = this.active_pane().read(cx).focus_handle(cx);
+                crate::reach::end(&files, window, cx)
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                let files = this.active_pane().read(cx).focus_handle(cx);
+                crate::reach::end_by_mouse(files, window)
+            }))
             .on_action(cx.listener(Self::split))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
@@ -1383,7 +1487,7 @@ impl Render for Ferry {
                     // Settings over a dimmed window; a click on the dimmed part closes it.
                     d.child(
                         div()
-                            .id("settings-layer")
+                            .id("settings-layer").key_context("OverSettings")
                             .absolute()
                             .inset_0()
                             .occlude()
@@ -1411,7 +1515,7 @@ impl Render for Ferry {
             .when_some(self.palette.as_ref().map(|p| p.0.clone()), |d, pal| {
                 d.child(
                     div()
-                        .id("palette-layer")
+                        .id("palette-layer").key_context("OverPalette")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1442,7 +1546,7 @@ impl Render for Ferry {
                 // The browse dialog over everything, as the form is.
                 d.child(
                     div()
-                        .id("browse-layer")
+                        .id("browse-layer").key_context("OverBrowse")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1457,7 +1561,7 @@ impl Render for Ferry {
                 // The form over a dimmed window; nothing behind it takes clicks meanwhile.
                 d.child(
                     div()
-                        .id("form-layer")
+                        .id("form-layer").key_context("OverForm")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1471,7 +1575,7 @@ impl Render for Ferry {
             .when_some(self.db_form.as_ref().map(|f| f.0.clone()), |d, form| {
                 d.child(
                     div()
-                        .id("db-form-layer")
+                        .id("db-form-layer").key_context("OverDbForm")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1488,6 +1592,7 @@ impl Render for Ferry {
             .children(naming)
             .children(clashing)
             .children(merging)
+            .children(choosing)
             .children(asked)
     }
 }
@@ -1581,7 +1686,10 @@ mod tests {
             "favs".into(),
             "servers".into(),
         ];
-        let o = super::section_order(&stored);
+        let mut o = super::section_order(&stored);
+        // Only on macOS.
+        assert_eq!(o.contains(&"tags"), cfg!(target_os = "macos"));
+        o.retain(|k| *k != "tags");
         assert_eq!(
             o,
             [

@@ -805,6 +805,72 @@ impl Pane {
         }
     }
 
+    /// Makes the picture or text copied a file in the folder shown, its name ready to be typed
+    /// over, or in the folder `into`.
+    pub(crate) fn paste_new(&mut self, what: Pasted, into: Option<String>, cx: &mut Context<Self>) {
+        if self.is_fixed(cx) {
+            return;
+        }
+        let shown = into.is_none();
+        let dir = into.unwrap_or_else(|| self.path.clone());
+        let (dev, me, at) = (self.dev.clone(), cx.entity().downgrade(), dir.clone());
+        let what = std::rc::Rc::new(std::cell::Cell::new(Some(what)));
+        let w2 = what.clone();
+        let go = move |cx: &mut App| {
+            let _ = me.update(cx, |this, cx| {
+                if let Some(what) = w2.take() {
+                    this.paste_now(what, at, shown, cx);
+                }
+            });
+        };
+        if crate::ask::signed::first(&[(dev, join(&dir, "pasted"))], cx, go) {
+            cx.notify();
+            return;
+        }
+        if let Some(what) = what.take() {
+            self.paste_now(what, dir, shown, cx);
+        }
+    }
+
+    fn paste_now(&mut self, what: Pasted, dir: String, shown: bool, cx: &mut Context<Self>) {
+        let (dev, src) = (self.dev.clone(), self.src.clone());
+        let started = (src.clone(), self.path.clone());
+        self.notice = Some(Notice::Working("Pasting".into()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let into = dir.clone();
+            let job = async move { pasted::save(&dev, &into, what, chrono::Local::now()) };
+            let done = cx.background_executor().spawn(job).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(path) => {
+                        let name = basename(&path).to_string();
+                        let u = Undo::Copy {
+                            to: src,
+                            made: vec![path.clone()],
+                        };
+                        cx.emit(PaneEvent::Did(format!("Paste {name}"), u));
+                        if !shown {
+                            let folder = basename(&dir);
+                            this.notice = Some(Notice::Done(format!("Made {name} in {folder}.")));
+                        } else {
+                            this.notice = None;
+                            // Not when the pane has gone on to another folder meanwhile.
+                            if (&this.src, &this.path) == (&started.0, &started.1) {
+                                this.pick_none();
+                                this.pending_select = Some(path);
+                                this.pending_act = Some(FolderAct::Rename);
+                            }
+                        }
+                    }
+                    Err(e) => this.notice = Some(Notice::Error(e)),
+                }
+                this.changed_in((started.0, dir), cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn copy_to_other(
         &mut self,
         _: &CopyToOther,

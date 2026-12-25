@@ -1,0 +1,53 @@
+name: fuzz
+
+# Damaged files thrown at Ferry's readers (fuzz/), as `scripts/ferry.sh fuzz` does, here with the
+# address sanitizer too, which watches UnRAR's C++. A file that stops one is kept as an artifact:
+# fix what it finds, and add the file or a smaller one like it to that crate's own tests.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      secs:
+        description: Seconds for each target
+        default: "600"
+
+jobs:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [zip, packed, rar, pdf, books, office, heif, request]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Files to start from
+        run: cargo run --locked --manifest-path fuzz/Cargo.toml -p ferry-fuzz-seeds
+
+      - name: Fuzz
+        env:
+          SECS: ${{ inputs.secs || '600' }}
+          CC: clang
+          CXX: clang++
+          CXXFLAGS: -fsanitize=address -fno-omit-frame-pointer
+        run: |
+          cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time="$SECS" -timeout=30 \
+            -rss_limit_mb=2048 -max_len=65536
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore

@@ -44,6 +44,8 @@ exclude = ["vendor"]
 [patch.crates-io]
 candle-core    = { path = "vendor/candle-core" }
 candle-kernels = { path = "vendor/candle-kernels" }
+# On Windows, a window closed while a screen reader asks about it doesn't end the app.
+accesskit_windows = { path = "vendor/accesskit_windows" }
 
 # Used by the fs crates (`{ workspace = true }`).
 [workspace.dependencies]

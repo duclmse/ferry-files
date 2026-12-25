@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::WheelOnAxis;
+use crate::widgets::Named as _;
 
 impl Ferry {
     /// ⌘2, as the activity bar's Developer: shown, or the sidebar hidden when it's what's shown
@@ -40,6 +41,8 @@ impl Ferry {
 
         let mut v = div()
             .id("developer")
+            .role(gpui::Role::Group)
+            .aria_label("Developer")
             .size_full()
             .flex()
             .flex_col()
@@ -340,6 +343,7 @@ impl Ferry {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("dev-script-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.script_menu = None;
@@ -463,12 +467,13 @@ impl Ferry {
         Some(
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
-                    m.id("dev-db-menu").occlude().on_mouse_down_out(cx.listener(
-                        |this, _, _, cx| {
+                    m.id("dev-db-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.db_menu = None;
                             cx.notify();
-                        },
-                    )),
+                        })),
                 ),
             )
             .with_priority(1),
@@ -788,6 +793,7 @@ fn row(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .button_named(name.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -833,6 +839,7 @@ fn db_row(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .button_named(name.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -855,6 +862,7 @@ fn db_row(
             d.child(
                 div()
                     .id("twisty")
+                    .fold_named(tip, open)
                     .size(px(16.))
                     .flex_none()
                     .flex()

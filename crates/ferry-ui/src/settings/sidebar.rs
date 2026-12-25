@@ -203,6 +203,8 @@ fn nudge(
     let tip: SharedString = tip.into();
     div()
         .id(id)
+        .button_named(tip.clone())
+        .when(!enabled, |d| d.tab_stop(false))
         .w(px(22.))
         .h(px(13.))
         .flex()

@@ -604,6 +604,7 @@ impl Pane {
                             folder::sort(&mut this.all, this.sort);
                         }
                         this.refilter();
+                        this.read_tags(cx);
                         this.pick_again(picked);
                     }
                     Err(e) => this.notice = Some(Notice::Error(e)),

@@ -3,6 +3,7 @@
 //! their ids in `AppState`.
 
 use crate::device::{Device, basename, dirname, join};
+use crate::files::tags::{self, Tag};
 use crate::state::AppState;
 use crate::transfer::{Opts, run_transfer};
 use std::sync::atomic::AtomicBool;
@@ -34,6 +35,10 @@ pub enum Undo {
         from: String,
         to: String,
         back: Vec<(String, String)>,
+    },
+    /// Tags set: (path, the tags before, the tags since).
+    Tags {
+        items: Vec<(String, Vec<Tag>, Vec<Tag>)>,
     },
     /// Files deleted from a ZIP, or added to it, in one go.
     Archive(Zipped),
@@ -121,6 +126,10 @@ impl Undo {
                 .iter()
                 .map(|p| ("pc".to_string(), dirname(p)))
                 .collect(),
+            Undo::Tags { items } => items
+                .iter()
+                .map(|(p, _, _)| ("pc".to_string(), dirname(p)))
+                .collect(),
             Undo::Copy { to, made } => made.iter().map(|p| (to.clone(), dirname(p))).collect(),
             Undo::Move { from, to, back } => back
                 .iter()
@@ -185,6 +194,10 @@ enum Act {
         to: String,
         back: Vec<(String, String)>,
     },
+    /// As in `Undo::Tags`, the other way round.
+    Tags {
+        items: Vec<(String, Vec<Tag>, Vec<Tag>)>,
+    },
     Archive(Zipped),
     /// In the order undo took them back: done again from the last.
     Several(Vec<Act>),
@@ -244,6 +257,7 @@ impl Act {
                 .iter()
                 .flat_map(|(was, dir)| [on(from, &join(dir, basename(was))), on(to, was)])
                 .collect(),
+            Act::Tags { items } => items.iter().map(|x| on(&"pc".into(), &x.0)).collect(),
             Act::Archive(z) => vec![on(&z.src, &z.changed.archive)],
             Act::Several(parts) => parts.iter().flat_map(Act::paths).collect(),
         }
@@ -391,6 +405,13 @@ fn do_again(st: &AppState, act: &Act, undo: &mut Option<Undo>) -> Result<String,
                 )),
             }
         }
+        Act::Tags { items } => {
+            *undo = Some(Undo::Tags {
+                items: retag(st, items)?,
+            });
+            let what = named(items.iter().map(|x| &x.0));
+            Ok(format!("Changed the tags of {what} again."))
+        }
         Act::Archive(z) => {
             *undo = Some(Undo::Archive(swap(st, z)?));
             Ok(format!("Changed {} again.", basename(&z.changed.archive)))
@@ -445,6 +466,26 @@ fn do_again(st: &AppState, act: &Act, undo: &mut Option<Undo>) -> Result<String,
             }
         }
     }
+}
+
+/// Gives each file the tags it had before; how to take that back. All are looked at first, and one
+/// tagged since is refused.
+#[allow(clippy::type_complexity)]
+fn retag(
+    st: &AppState,
+    items: &[(String, Vec<Tag>, Vec<Tag>)],
+) -> Result<Vec<(String, Vec<Tag>, Vec<Tag>)>, String> {
+    for (path, _, now) in items {
+        if tags::read(path) != *now {
+            return Err(format!("{}'s tags have changed since.", basename(path)));
+        }
+    }
+    let mut out = vec![];
+    for (path, before, now) in items {
+        st.pc.set_tags(path, before).map_err(|e| e.to_string())?;
+        out.push((path.clone(), now.clone(), before.clone()));
+    }
+    Ok(out)
 }
 
 /// Refuses if the ZIP isn't as the change `z` left it.
@@ -573,6 +614,18 @@ fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
                 acts.push(take_back(st, part)?.1);
             }
             Ok(("Moved them back.".into(), Act::Several(acts)))
+        }
+        Undo::Tags { items } => {
+            let now = retag(st, items)?;
+            let what = named(items.iter().map(|x| &x.0));
+            let said = format!(
+                "{what} {} the tags from before.",
+                match items.len() {
+                    1 => "has",
+                    _ => "have",
+                }
+            );
+            Ok((said, Act::Tags { items: now }))
         }
         Undo::Archive(z) => {
             let now = swap(st, z)?;
@@ -917,5 +970,32 @@ mod tests {
         }
         assert!(!dir.join("b").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tags_are_undone_unless_changed_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        if xattr::set(&file, "user.ferry.test", b"1").is_err() {
+            return;
+        }
+        let path = crate::platform::app_path(&file);
+        let st = AppState::default();
+        let red = vec![tags::named("Red")];
+        st.pc.set_tags(&path, &red).unwrap();
+        let u = Undo::Tags {
+            items: vec![(path.clone(), vec![], red.clone())],
+        };
+        let look = || {
+            let names = tags::read(&path).into_iter().map(|t| t.name);
+            names.collect::<Vec<_>>()
+        };
+        there_and_back(&st, u.clone(), &look, &[]);
+        st.pc.set_tags(&path, &[tags::named("Work")]).unwrap();
+        let said = run(&st, &u).unwrap_err();
+        assert_eq!(said, "a.txt's tags have changed since.");
+        assert_eq!(look(), ["Work"]);
     }
 }

@@ -7,11 +7,13 @@
 pub mod clash;
 pub mod merge;
 pub mod name;
+pub mod options;
 pub mod password;
 pub mod signed;
 
 use crate::icons::Icon;
 use crate::theme::{size, theme};
+use crate::widgets::Named as _;
 use crate::widgets::{dialog_box, dialog_title, icon, word_button};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -102,6 +104,11 @@ struct Focus {
 
 #[derive(Default)]
 struct Asking(Option<Showing>);
+
+/// Whether a question is up.
+pub fn asking(cx: &App) -> bool {
+    cx.try_global::<Asking>().is_some_and(|a| a.0.is_some())
+}
 
 impl gpui::Global for Asking {}
 
@@ -195,6 +202,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
     let yes_bg = if danger { t.danger } else { t.accent };
     let yes = div()
         .id("ask-yes")
+        .named(gpui::Role::Button, ask.yes.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -213,23 +221,31 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         .child(ask.yes.clone())
         .track_focus(&focus.yes)
         .on_click(|_, window, cx| answer(window, cx, false));
-    let no = div().track_focus(&focus.no).child(word_button(
-        "ask-no",
-        None,
-        "Cancel",
-        false,
-        t,
-        |_, window, cx| close(window, cx),
-    ));
-    let other = ask.other.as_ref().map(|(label, _)| {
-        div().track_focus(&focus.other).child(word_button(
-            "ask-other",
+    let no = div()
+        .id("ask-no-focus")
+        .named(gpui::Role::Group, "Cancel")
+        .track_focus(&focus.no)
+        .child(word_button(
+            "ask-no",
             None,
-            label.clone(),
+            "Cancel",
             false,
             t,
-            |_, window, cx| answer(window, cx, true),
-        ))
+            |_, window, cx| close(window, cx),
+        ));
+    let other = ask.other.as_ref().map(|(label, _)| {
+        div()
+            .id("ask-other-focus")
+            .named(gpui::Role::Group, label.clone())
+            .track_focus(&focus.other)
+            .child(word_button(
+                "ask-other",
+                None,
+                label.clone(),
+                false,
+                t,
+                |_, window, cx| answer(window, cx, true),
+            ))
     });
     let (other_f, no_f) = (focus.other.clone(), focus.no.clone());
     // As they are from left to right.
@@ -240,6 +256,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
     Some(
         div()
             .id("ask-layer")
+            .key_context("OverAsk")
             .absolute()
             .inset_0()
             .occlude()
@@ -252,6 +269,8 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
             .child(
                 dialog_box(t, 420.)
                     .id("ask")
+                    .role(gpui::Role::AlertDialog)
+                    .aria_label(ask.title.clone())
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_key_down(move |e: &KeyDownEvent, window, cx| {
                         match e.keystroke.key.as_str() {

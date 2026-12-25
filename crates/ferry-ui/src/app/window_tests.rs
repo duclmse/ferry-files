@@ -1,0 +1,334 @@
+//! Tests of the whole window: what a screen reader is told of it, and its buttons reached from
+//! the keyboard. It reads a scratch folder, no device and none of the user's settings.
+
+use super::Ferry;
+use crate::store::{Saved, SavedPane};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use serde_json::Value;
+
+/// The window on a scratch folder with `b`, a folder, and `a.txt`.
+fn window<'a>(
+    name: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Ferry>, std::path::PathBuf, &'a mut VisualTestContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-window-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("b")).unwrap();
+    std::fs::write(dir.join("a.txt"), "x").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        crate::keys::bind_all(&Default::default(), cx);
+    });
+    let saved = Saved {
+        panes: vec![SavedPane {
+            path,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let (app, cx) =
+        cx.add_window_view(|window, cx| Ferry::new(Default::default(), None, saved, window, cx));
+    cx.executor().allow_parking();
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    draw(cx);
+    (app, dir, cx)
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.refresh();
+            window.draw(cx).clear(cx)
+        });
+    }
+}
+
+fn tree(cx: &mut VisualTestContext) -> Value {
+    let json = cx.update(|window, _| window.debug_a11y_tree_json());
+    serde_json::from_str(&json.expect("a tree")).unwrap()
+}
+
+/// What each node is called: "Role label".
+fn nodes(tree: &Value) -> Vec<String> {
+    let nodes = tree["nodes"].as_object().unwrap().values();
+    nodes
+        .map(|n| {
+            let said = |k: &str| n["aria"][k].as_str().unwrap_or_default().to_string();
+            format!("{} {}", said("role"), said("label"))
+        })
+        .collect()
+}
+
+/// Every node that can be pressed says what it is.
+fn all_named(tree: &Value) {
+    for n in tree["nodes"].as_object().unwrap().values() {
+        let a = &n["aria"];
+        let presses = a["on_action"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|x| x == "Click"));
+        let named = ["label", "value", "placeholder"]
+            .iter()
+            .any(|k| a[*k].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(!presses || named, "no name: {n:#}");
+    }
+}
+
+/// The name of what has the keyboard.
+fn focused(cx: &mut VisualTestContext) -> String {
+    let t = tree(cx);
+    let id = t["gpui_focus"].as_str().unwrap_or_default().to_string();
+    let a = &t["nodes"][&id]["aria"];
+    a["label"].as_str().unwrap_or_default().to_string()
+}
+
+#[gpui::test]
+fn a_screen_reader_is_told_the_files_and_every_button(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("said", cx);
+    let t = tree(cx);
+    all_named(&t);
+    let all = nodes(&t);
+    for start in [
+        "ListBoxOption a.txt, ",
+        "ListBoxOption b, ",
+        "TabList Tabs",
+        "Tab ",
+        "Group Sidebar",
+        "Group Path",
+        "Button Sort by Name",
+    ] {
+        assert!(
+            all.iter().any(|n| n.starts_with(start)),
+            "{start}: {all:#?}"
+        );
+    }
+    // Settings, over the window: each of its tabs.
+    app.update_in(cx, |a, window, cx| a.open_settings(window, cx));
+    draw(cx);
+    let more = tree(cx);
+    all_named(&more);
+    assert!(nodes(&more).len() > all.len());
+    // Only the pages that look at nothing of the user's as they open.
+    use crate::settings::Tab;
+    for tab in [Tab::Files, Tab::Keys] {
+        app.update_in(cx, |a, window, cx| {
+            let view = a.settings.as_ref().unwrap().0.clone();
+            view.update(cx, |v, cx| v.show_tab(tab, window, cx));
+        });
+        draw(cx);
+        all_named(&tree(cx));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn buttons_are_reached_from_the_keyboard_and_left_again(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("reach", cx);
+    let files = focused(cx);
+    assert!(!files.is_empty());
+    // Until it's asked for, no button can take the keyboard from the files.
+    assert!(!crate::reach::on());
+    cx.simulate_keystrokes("secondary-f6");
+    draw(cx);
+    let first = focused(cx);
+    assert!(!first.is_empty() && first != files, "{first}");
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    let second = focused(cx);
+    assert!(!second.is_empty() && second != first, "{second}");
+    cx.simulate_keystrokes("shift-tab");
+    draw(cx);
+    assert_eq!(focused(cx), first);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(focused(cx), files);
+    assert!(!crate::reach::on());
+
+    // Settings open: only what's in it is gone to, however often.
+    app.update_in(cx, |a, window, cx| a.open_settings(window, cx));
+    draw(cx);
+    cx.simulate_keystrokes("secondary-f6");
+    draw(cx);
+    for _ in 0..80 {
+        let inside = cx.update(|window, _| {
+            let stack = window.context_stack();
+            stack.iter().any(|c| c.contains("OverSettings"))
+        });
+        assert!(inside, "{}", focused(cx));
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A key down and up again: a button is pressed as it comes up.
+fn press(key: &'static str, cx: &mut VisualTestContext) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    draw(cx);
+}
+
+/// Goes on with Tab until what's called `name` has the keyboard.
+fn tab_to(name: &str, cx: &mut VisualTestContext) {
+    let mut seen = vec![];
+    for _ in 0..150 {
+        let now = focused(cx);
+        if now.starts_with(name) {
+            return;
+        }
+        seen.push(now);
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+    }
+    panic!("no {name}: {seen:#?}");
+}
+
+#[gpui::test]
+fn space_presses_a_button_gone_to_and_the_mouse_ends_it(cx: &mut TestAppContext) {
+    let (_, dir, cx) = window("press", cx);
+    let files = focused(cx);
+    let order = |cx: &mut VisualTestContext| {
+        let all = nodes(&tree(cx));
+        all.into_iter()
+            .find(|n| n.starts_with("Button Sort by Name"))
+    };
+    let was = order(cx).unwrap();
+    cx.simulate_keystrokes("secondary-f6");
+    draw(cx);
+    tab_to("Sort by Name", cx);
+    press("space", cx);
+    assert_ne!(order(cx).unwrap(), was);
+    // Pressing the mouse, wherever: no button keeps the keyboard.
+    let at = gpui::point(gpui::px(700.), gpui::px(600.));
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+    draw(cx);
+    assert!(!crate::reach::on());
+    assert_eq!(focused(cx), files);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn a_dialogs_choices_are_gone_through_with_tab(cx: &mut TestAppContext) {
+    use crate::ask::options::{Row, ask, asking};
+    let (_, dir, cx) = window("dialog", cx);
+    let files = focused(cx);
+    let done = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let show = |cx: &mut VisualTestContext| {
+        let done = done.clone();
+        cx.update(|_, cx| {
+            let rows = vec![Row::new("Size", &["Small", "Large"], 0)];
+            let end = move |lit: Vec<usize>, _: &mut _, _: &mut _| *done.borrow_mut() = Some(lit);
+            ask(("Convert", "About it", "Convert it"), rows, end, cx)
+        });
+        draw(cx);
+    };
+    show(cx);
+    all_named(&tree(cx));
+    // The first Tab makes the buttons ones that can be gone to, and goes to one.
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    tab_to("Size: Large", cx);
+    // Enter on a choice picks it, and doesn't answer the dialog.
+    press("enter", cx);
+    assert!(cx.update(|_, cx| asking(cx)));
+    tab_to("Convert it", cx);
+    press("space", cx);
+    assert_eq!(done.borrow_mut().take(), Some(vec![1]));
+    assert!(!cx.update(|_, cx| asking(cx)));
+    assert_eq!(focused(cx), files);
+
+    // Cancel, from the keyboard too.
+    show(cx);
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    tab_to("Cancel", cx);
+    press("space", cx);
+    assert!(!cx.update(|_, cx| asking(cx)));
+    assert_eq!(*done.borrow(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn the_palette_and_a_question_say_what_they_are(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("layers", cx);
+    app.update_in(cx, |a, window, cx| a.open_palette(window, cx));
+    draw(cx);
+    let t = tree(cx);
+    all_named(&t);
+    let options = nodes(&t)
+        .into_iter()
+        .filter(|n| n.starts_with("ListBoxOption"));
+    assert!(options.count() > 5);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|_, cx| {
+        crate::ask::Ask::new("Delete a.txt?", "It's gone.", "Delete", |_, _| {}).show(cx)
+    });
+    draw(cx);
+    let t = tree(cx);
+    all_named(&t);
+    let all = nodes(&t);
+    for n in [
+        "AlertDialog Delete a.txt?",
+        "Button Delete",
+        "Button Cancel",
+    ] {
+        assert!(all.iter().any(|a| a == n), "{n}: {all:#?}");
+    }
+    assert_eq!(focused(cx), "Delete");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The row a screen reader is told the arrows are on: what it says, its place and how many.
+fn at_cursor(cx: &mut VisualTestContext) -> (String, u64, u64) {
+    let t = tree(cx);
+    let id = t["active_descendant_focus"].as_str().expect("a row");
+    let a = &t["nodes"][id]["aria"];
+    assert_eq!(a["selected"], true, "{a}");
+    let said = a["label"].as_str().unwrap().split(',').next().unwrap();
+    let number = |k: &str| a[k].as_u64().unwrap();
+    (
+        said.into(),
+        number("position_in_set"),
+        number("size_of_set"),
+    )
+}
+
+#[gpui::test]
+fn arrows_past_the_rows_shown_are_followed(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("long", cx);
+    for i in 0..300 {
+        std::fs::write(dir.join(format!("c{i:03}.txt")), "x").unwrap();
+    }
+    let pane = app.read_with(cx, |a, _| a.active_pane());
+    pane.update_in(cx, |p, _, cx| p.reload(true, cx));
+    draw(cx);
+    // `b`, `a.txt`, then the 300: far more than fit in the window.
+    for i in 0..200 {
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        if i >= 2 {
+            let name = format!("c{:03}.txt", i - 2);
+            assert_eq!(at_cursor(cx), (name, i + 1, 302));
+        }
+    }
+    // And back up, past the top of what's shown.
+    for i in (150..199).rev() {
+        cx.simulate_keystrokes("up");
+        draw(cx);
+        assert_eq!(at_cursor(cx), (format!("c{:03}.txt", i - 2), i + 1, 302));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

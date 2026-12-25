@@ -13,6 +13,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{Theme, theme};
 use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
 use ferry_core::device::{Device, basename, dirname, join};
+use ferry_core::files::pasted::{self, Held, Pasted, Taken, taken};
 use ferry_core::platform;
 use ferry_core::state::AppState;
 use ferry_core::undo::Undo;
@@ -32,6 +33,7 @@ mod code;
 mod columns;
 mod commands;
 mod compare;
+mod convert;
 mod drag;
 mod filter;
 mod git;
@@ -44,6 +46,8 @@ mod nav;
 mod pathbar;
 mod shown;
 mod strip;
+mod tags;
+pub(crate) use tags::{offered, tag_dot};
 mod terminal;
 mod thumbcache;
 mod timeline;
@@ -173,6 +177,8 @@ enum Arrive {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FolderAct {
     Delete,
+    /// Its name can be typed over: a file just pasted.
+    Rename,
     /// The item's menu, at this point of the window.
     Menu(Point<Pixels>),
     /// The folder's own menu (what a right-click on its empty space gives), with nothing
@@ -321,6 +327,8 @@ struct Meter {
     done: std::sync::atomic::AtomicUsize,
     total: usize,
     percent: bool,
+    /// When it began, for work long enough to say the time left; it stops at once.
+    began: Option<std::time::Instant>,
     stop: std::sync::atomic::AtomicBool,
 }
 
@@ -338,6 +346,24 @@ impl Meter {
             percent: true,
             ..Default::default()
         })
+    }
+
+    /// As `percent`, of work that can take long.
+    fn timed() -> Arc<Self> {
+        Arc::new(Meter {
+            total: 1000,
+            percent: true,
+            began: Some(std::time::Instant::now()),
+            ..Default::default()
+        })
+    }
+
+    /// What's said of the time left, once it can be told.
+    fn left(&self) -> Option<String> {
+        let gone = self.began?.elapsed().as_secs_f64();
+        let far = self.done() as f64 / self.total.max(1) as f64;
+        (gone > 3.0 && far > 0.01 && far < 1.0)
+            .then(|| crate::app::left_words((gone * (1.0 - far) / far).ceil() as u64))
     }
 
     /// How far it is, from 0 to 1.
@@ -642,6 +668,7 @@ pub struct Pane {
     /// A script's column (`--@column`), shown after the others, and its values so far.
     script_col: Option<ScriptCol>,
     repos: git::Repos,
+    tagged: tags::Tagged,
     /// The filter's menu of kind, size and time choices, where it was opened.
     narrow_menu: Option<Point<Pixels>>,
     /// A column being made wider or narrower: its key, and where the pointer and its width were
@@ -865,6 +892,7 @@ impl Pane {
             col_menu: None,
             script_col: None,
             repos: Default::default(),
+            tagged: Default::default(),
             narrow_menu: None,
             resizing: None,
             active: false,
@@ -1520,6 +1548,7 @@ impl Render for Pane {
                 }
                 _ if self.selected.len() != 1 => {}
                 FolderAct::Delete => self.delete(&Delete, window, cx),
+                FolderAct::Rename => self.rename(&Rename, window, cx),
                 FolderAct::Menu(at) => self.open_menu(at, true, cx),
             }
         }
@@ -1539,7 +1568,10 @@ impl Render for Pane {
             .or_else(|| self.dupes.as_ref().map(|d| d.0.clone().into()));
         if let Some(pl) = shown {
             return div()
-                .track_focus(&self.focus)
+                .id("pane")
+                .role(gpui::Role::Group)
+                .aria_label(self.tab_name(cx))
+                .track_focus(&crate::reach::stop(&self.focus))
                 .size_full()
                 .min_w_0()
                 .flex()
@@ -1556,7 +1588,10 @@ impl Render for Pane {
         // the editor leaves don't reach a list that isn't shown.
         if self.view == View::Code {
             return div()
-                .track_focus(&self.focus)
+                .id("pane")
+                .role(gpui::Role::Group)
+                .aria_label(self.tab_name(cx))
+                .track_focus(&crate::reach::stop(&self.focus))
                 .key_context(CONTEXT)
                 .on_action(cx.listener(Self::back))
                 .on_action(cx.listener(Self::forward))
@@ -1641,7 +1676,10 @@ impl Render for Pane {
         };
 
         div()
-            .track_focus(&self.focus)
+            .id("pane")
+            .role(gpui::Role::Group)
+            .aria_label(self.tab_name(cx))
+            .track_focus(&crate::reach::stop(&self.focus))
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::back))
             .on_action(cx.listener(Self::forward))
@@ -1688,6 +1726,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::merge_archive))
             .on_action(cx.listener(Self::convert_to_fsid))
             .on_action(cx.listener(Self::reduce_pdf))
+            .on_action(cx.listener(Self::convert_pictures))
             .on_action(cx.listener(Self::unlock_pdf))
             .on_action(cx.listener(Self::merge_pdfs))
             .on_action(cx.listener(Self::archive_as_zip))
@@ -1714,6 +1753,9 @@ impl Render for Pane {
             }))
             .on_action(cx.listener(|this, _: &SortBySize, _, cx| {
                 this.set_sort(this.sort.by(SortKey::Size), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SortByTags, _, cx| {
+                this.set_sort(this.sort.by(SortKey::Tags), cx)
             }))
             .on_action(cx.listener(|this, _: &SortAscending, _, cx| {
                 let key = this.sort.key;

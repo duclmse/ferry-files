@@ -2,6 +2,7 @@
 //! folders and syncing them, with progress and cancel.
 
 use super::*;
+use crate::platform::native;
 use std::collections::HashSet;
 
 /// Copies a file between the phone and the Mac (or within one) into folder `to_dir`, keeping its
@@ -642,6 +643,7 @@ fn run_items_on(
             .then(|| a.reach())
             .flatten()
             .filter(|r| b.fetches(r)),
+        here: a.kind() == "pc" && b.kind() == "pc",
         limit: Default::default(),
         stop,
     };
@@ -662,6 +664,8 @@ fn run_items_on(
     };
     // Folders that couldn't be made, so what's inside them is skipped too.
     let mut failed: Vec<String> = vec![];
+    // Folders made here for those on this computer's disks.
+    let mut new_folders: Vec<usize> = vec![];
     // With several at once, the folders are made first, and the files wait for them.
     let (mut small, mut rest) = (vec![], vec![]);
     for (i, it) in items.iter().enumerate() {
@@ -700,6 +704,15 @@ fn run_items_on(
                     failed.push(it.from.clone());
                     continue;
                 }
+                if run.keeps(it) {
+                    let (from, to) = (native(&it.from), native(&it.to));
+                    if let Err(e) = crate::platform::begin_folder(&from, &to) {
+                        t.skipped.push((i, name, format!("{}: {e}", it.to)));
+                        failed.push(it.from.clone());
+                        continue;
+                    }
+                    new_folders.push(i);
+                }
             }
         }
         if moving {
@@ -716,6 +729,17 @@ fn run_items_on(
             break;
         }
         run.one_by_one(i, &items[i], &mut t, &mut report, &emit);
+    }
+    // What the folders made have besides, once their files are in (deepest first): permissions
+    // may forbid writing there, and each file changed the date.
+    for &i in new_folders.iter().rev() {
+        let it = &items[i];
+        if let Err(e) = crate::platform::finish_folder(&native(&it.from), &native(&it.to)) {
+            let name = device::basename(&it.from).to_string();
+            t.emptied.retain(|d| *d != it.from);
+            t.skipped
+                .push((i, name, format!("Its permissions weren't kept: {e}")));
+        }
     }
     // In the items' order, whichever was done first.
     t.skipped.sort_by_key(|(i, _, _)| *i);
@@ -863,12 +887,19 @@ struct Run<'a> {
     opts: Opts,
     streams: bool,
     reach: Option<device::Reach>,
+    /// Whether both ends are this computer's own disks.
+    here: bool,
     /// The biggest file the disk copied to takes (FAT's 4 GB), asked once, for the first file.
     limit: std::sync::OnceLock<Option<u64>>,
     stop: &'a std::sync::atomic::AtomicBool,
 }
 
 impl Run<'_> {
+    /// Whether folder `it` is copied between this computer's own disks, from no archive.
+    fn keeps(&self, it: &Item) -> bool {
+        self.here && !crate::inside::is_inside(&it.from) && !crate::inside::is_inside(&it.to)
+    }
+
     fn one_by_one(
         &self,
         i: usize,
@@ -993,6 +1024,16 @@ impl Run<'_> {
         let (w, copied) = if let Some(w) = fetched {
             moved(it.size);
             (w, Copied::Fetched(it.from.clone()))
+        } else if self.here && !crate::inside::is_inside(&it.from) {
+            // The system's own copy, which takes along what a file has besides its contents. A
+            // link in its place is replaced: writing through one that leads to the original
+            // would leave a move with neither.
+            let from = Spooled::of(a, &it.from, stop, &mut moved)?;
+            let w = b
+                .write_whole(&it.to, &from.path, None, !replace, false)
+                .map_err(conflict)?;
+            moved(it.size);
+            (w, Copied::File(from))
         } else if it.size < PIECE {
             let (data, _) = a.read(&it.from).map_err(msg)?;
             moved(data.len() as u64);

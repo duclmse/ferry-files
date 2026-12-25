@@ -10,6 +10,7 @@ mod places;
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{Theme, theme};
+use crate::widgets::Named as _;
 use crate::widgets::{icon_button, word_button};
 use ferry_core::device::{self, Device, Entry};
 use ferry_core::platform;
@@ -992,6 +993,7 @@ impl Render for Browse {
                         d.child(
                             div()
                                 .id("browse-any-kind")
+                                .check_named("Show all files", self.any_kind)
                                 .flex_none()
                                 .flex()
                                 .flex_row()

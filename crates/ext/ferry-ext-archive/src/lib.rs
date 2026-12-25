@@ -31,6 +31,7 @@ pub mod rar;
 pub use convert::{rar_to_zip, to_zip, to_zip_in, zip_name};
 pub use rar::ReadSeek;
 
+use sevenz_rust2::EntryDecision;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Read, SeekFrom, Write};
@@ -215,10 +216,10 @@ fn rar_open<T>(
 }
 
 /// The password given for the call, for sevenz.
-fn seven_password() -> sevenz_rust::Password {
+fn seven_password() -> sevenz_rust2::Password {
     match password() {
-        Some(p) => sevenz_rust::Password::from(p.as_str()),
-        None => sevenz_rust::Password::empty(),
+        Some(p) => sevenz_rust2::Password::from(p.as_str()),
+        None => sevenz_rust2::Password::empty(),
     }
 }
 
@@ -236,14 +237,22 @@ fn rar_error(name: &str, e: unrar::error::UnrarError) -> String {
     }
 }
 
-fn seven_error(name: &str, e: sevenz_rust::Error) -> String {
+fn seven_error(name: &str, e: sevenz_rust2::Error) -> String {
     match e {
-        sevenz_rust::Error::PasswordRequired | sevenz_rust::Error::MaybeBadPassword(_) => {
+        sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
             locked(name)
         }
-        sevenz_rust::Error::BadSignature(_) => format!("{name} isn't a 7z archive."),
+        sevenz_rust2::Error::BadSignature(_) => format!("{name} isn't a 7z archive."),
         e => format!("Couldn't read {name}: {e}."),
     }
+}
+
+/// What `f` gives, or that the archive is damaged where a crate reading it panics, as one for 7z
+/// did.
+fn unless_panics<T>(name: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    // What `f` left half done isn't used after: the reader is sought again for the next read.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(format!("{name} is damaged and can't be read.")))
 }
 
 fn tar_error(name: &str, e: std::io::Error) -> String {
@@ -346,6 +355,10 @@ pub fn list_in(
     format: Format,
     max: usize,
 ) -> Result<Listing, String> {
+    unless_panics(name, || listed(r, name, format, max))
+}
+
+fn listed(r: &mut dyn ReadSeek, name: &str, format: Format, max: usize) -> Result<Listing, String> {
     let mut l = Listing {
         items: Vec::new(),
         total: 0,
@@ -377,8 +390,7 @@ pub fn list_in(
             .map_err(|e| format!("{name}: {e}"))?;
         }
         Format::SevenZ => {
-            let len = length(r).map_err(|e| format!("Couldn't read {name}: {e}"))?;
-            let z = sevenz_rust::SevenZReader::new(r, len, seven_password())
+            let z = sevenz_rust2::ArchiveReader::new(r, seven_password())
                 .map_err(|e| seven_error(name, e))?;
             for (i, f) in z.archive().files.iter().enumerate() {
                 let dir = f.is_directory();
@@ -388,7 +400,7 @@ pub fn list_in(
                     packed: packed_7z(z.archive(), i),
                     dir,
                     changed: if f.has_last_modified_date {
-                        When::of_windows(f.last_modified_date().to_raw())
+                        When::of_windows(f.last_modified_date().into())
                     } else {
                         When::Unknown
                     },
@@ -436,19 +448,26 @@ pub fn list_in(
 }
 
 /// The size in the 7z of its file `i`, when it's alone in its block.
-fn packed_7z(z: &sevenz_rust::Archive, i: usize) -> Option<u64> {
+fn packed_7z(z: &sevenz_rust2::Archive, i: usize) -> Option<u64> {
     if !z.files[i].has_stream {
         return Some(0);
     }
-    let block = (*z.stream_map.file_folder_index.get(i)?)?;
-    let folder = z.folders.get(block)?;
-    if folder.num_unpack_sub_streams != 1 {
+    let of = &z.stream_map.file_block_index;
+    let block = (*of.get(i)?)?;
+    // A block's files follow each other, but for those with nothing in them.
+    let with_data = |i: &usize| z.files[*i].has_stream;
+    let before = (0..i).rev().find(with_data);
+    let after = (i + 1..z.files.len()).find(with_data);
+    let same = |j: Option<usize>| j.is_some_and(|j| of.get(j) == Some(&Some(block)));
+    if same(before) || same(after) {
         return None;
     }
-    let first = *z.stream_map.folder_first_pack_stream_index.get(block)?;
+    let firsts = z.stream_map.block_first_pack_stream_index();
+    let first = *firsts.get(block)?;
+    let end = firsts.get(block + 1).copied();
     let sizes = z
-        .pack_sizes
-        .get(first..first + folder.packed_streams.len())?;
+        .pack_sizes()
+        .get(first..end.unwrap_or(z.pack_sizes().len()))?;
     Some(sizes.iter().sum())
 }
 
@@ -614,6 +633,17 @@ fn with_entry_in<T>(
     check: Check,
     with: With<T>,
 ) -> Result<T, String> {
+    unless_panics(archive, || entry_in(r, archive, format, name, check, with))
+}
+
+fn entry_in<T>(
+    r: &mut dyn ReadSeek,
+    archive: &str,
+    format: Format,
+    name: &str,
+    check: Check,
+    with: With<T>,
+) -> Result<T, String> {
     let want = clean(name, false);
     match format {
         Format::Rar => {
@@ -642,22 +672,19 @@ fn with_entry_in<T>(
             with(h.size, &mut r.take(h.size))
         }
         Format::SevenZ => {
-            let len = length(r).map_err(|e| format!("Couldn't read {archive}: {e}"))?;
-            let mut z = sevenz_rust::SevenZReader::new(r, len, seven_password())
+            let mut z = sevenz_rust2::ArchiveReader::new(r, seven_password())
                 .map_err(|e| seven_error(archive, e))?;
             let mut out = None;
-            z.for_each_entries(|e, rd| {
+            z.for_each_entries_with_decision(|e, rd| {
                 if clean(e.name(), false) != want {
-                    // The next file is read on from where this one is left.
-                    std::io::copy(rd, &mut std::io::sink())?;
-                    return Ok(true);
+                    return Ok(EntryDecision::Continue);
                 }
                 out = Some(if e.is_directory() {
                     Err(a_folder(&want))
                 } else {
                     check(e.size()).and_then(|_| with(e.size(), rd))
                 });
-                Ok(false)
+                Ok(EntryDecision::Stop)
             })
             .map_err(|e| seven_error(archive, e))?;
             out.unwrap_or_else(|| Err(not_in(&want, format)))

@@ -468,6 +468,7 @@ impl BookView {
         let (at, block) = self.page_menu?;
         let m = menu_box(t)
             .id("book-page-menu")
+            .role(gpui::Role::Menu)
             .occlude()
             .child(menu_item(
                 "page-bookmark",

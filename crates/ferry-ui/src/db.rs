@@ -7,6 +7,7 @@ use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{MONO, theme};
+use crate::widgets::Named as _;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::db::{self, Cell, Opts, Query, Session, TableRef, guard};
 use ferry_core::device::Device;
@@ -1067,6 +1068,11 @@ impl DbView {
                         .map(|(words, f)| {
                             div()
                                 .id(words)
+                                .named(
+                                    gpui::Role::Button,
+                                    format!("Export to Downloads as {words}"),
+                                )
+                                .reached()
                                 .px_1p5()
                                 .h(px(20.))
                                 .flex()
@@ -1088,6 +1094,9 @@ impl DbView {
             let on = self.tab == which;
             div()
                 .id(id)
+                .named(gpui::Role::Tab, words)
+                .reached()
+                .aria_selected(on)
                 .px_2()
                 .h(px(24.))
                 .flex()

@@ -1,9 +1,12 @@
 //! Files on any device, as the UIs work on them: copies of phone files for the computer's apps,
 //! removing a whole folder (each file backed up), finding files by name and packing them in a ZIP.
 
+pub mod convert;
 pub mod find;
 pub mod pack;
+pub mod pasted;
 pub mod picture;
+pub mod tags;
 
 use crate::device::{self, Device};
 
@@ -79,7 +82,7 @@ pub fn upload(dev: &Device, dir: &str, files: &[std::path::PathBuf]) -> Vec<Stri
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let target = device::join(dir, &name);
-            match dev.write_from(&target, local, None, false) {
+            match dev.write_whole(&target, local, None, false, false) {
                 Ok(r) if r.backup.is_some() => format!("{name}: replaced (old version backed up)"),
                 Ok(_) => format!("{name}: uploaded"),
                 Err(e) => format!("{name}: {e}"),

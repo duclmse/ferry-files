@@ -243,6 +243,9 @@ impl Notes {
             .map(|(i, (from, words))| {
                 let from = *from;
                 row(t)
+                    .id(("working", i))
+                    .role(gpui::Role::Status)
+                    .aria_label(words.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -334,6 +337,12 @@ impl Notes {
                 let group = SharedString::from(format!("logged-{at}"));
                 row(t)
                     .id(("logged", at))
+                    .role(if l.said.error {
+                        gpui::Role::Alert
+                    } else {
+                        gpui::Role::Status
+                    })
+                    .aria_label(l.said.words.clone())
                     .group(group.clone())
                     .flex()
                     .flex_row()
@@ -452,6 +461,8 @@ impl Render for Notes {
         let none = none_said && live.is_empty() && working.is_empty();
         div()
             .id("notifications")
+            .role(gpui::Role::Group)
+            .aria_label("Notifications")
             .debug_selector(|| "notifications".into())
             .absolute()
             .right(px(OFF.0))

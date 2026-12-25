@@ -460,6 +460,8 @@ impl Ferry {
                 );
                 row(t)
                     .id(("paused", i))
+                    .role(gpui::Role::Status)
+                    .aria_label(words.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -621,6 +623,12 @@ impl Ferry {
                 let stop = job.stop.clone();
                 row(t)
                     .id(("job", job.id as usize))
+                    .role(gpui::Role::ProgressIndicator)
+                    .aria_label(job.doing.clone())
+                    .aria_value(words.clone())
+                    .aria_numeric_value(f64::from(frac * 100.))
+                    .aria_min_numeric_value(0.)
+                    .aria_max_numeric_value(100.)
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -852,12 +860,16 @@ pub(super) fn pace_words(speed: f64, left: u64) -> String {
         return per;
     }
     let secs = (left as f64 / speed).ceil() as u64;
-    let when = match secs {
+    format!("{per}, {}", left_words(secs))
+}
+
+/// The time left: "about 3 min left".
+pub(crate) fn left_words(secs: u64) -> String {
+    match secs {
         0..=59 => format!("{secs} s left"),
         60..=3599 => format!("about {} min left", secs.div_ceil(60)),
         _ => format!("about {} h {} min left", secs / 3600, (secs % 3600) / 60),
-    };
-    format!("{per}, {when}")
+    }
 }
 
 /// A copy or move to start: what goes where, how, and what was chosen for the names taken

@@ -1,0 +1,16 @@
+# The small files the fuzzing starts from, made here rather than downloaded.
+[package]
+name = "ferry-fuzz-seeds"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bzip2 = "0.6"
+ferry-logic = { path = "../../crates/ferry-logic", features = ["test-support"] }
+ferry-zip = { path = "../../crates/ferry-zip" }
+flate2 = "1"
+lopdf = { version = "0.47.0", default-features = false }
+sevenz-rust = "0.6"
+tar = "0.4"
+zstd = "0.14"

@@ -86,6 +86,9 @@ pub(super) fn group_part(
         (true, false) => t.muted,
     };
     segment(id, first, last, t)
+        .button_named(tip.clone())
+        // Said only of one that's on: most of these aren't switches.
+        .when(b.on, |d| d.aria_toggled(true.into()))
         .w(px(size::CTL_SM - 4.))
         .child(icon(b.icon, color))
         .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
@@ -144,6 +147,7 @@ pub fn split_button(
         .child(
             fill(segment((id, 0usize).into(), true, false, t))
                 .w(px(size::CTL_SM - 2.))
+                .button_named(label.clone())
                 .child(icon(i, ink))
                 .tooltip(move |_, cx| Tip::view(label.clone(), cx))
                 .on_click(on_click),
@@ -153,6 +157,7 @@ pub fn split_button(
                 .w(px(16.))
                 .when(urgent, |d| d.border_color(divider))
                 .child(sized_icon(Icon::Down, 10., ink))
+                .button_named(menu_label.clone())
                 .tooltip(move |_, cx| Tip::view(menu_label.clone(), cx))
                 .on_click(on_menu),
         )
@@ -183,6 +188,8 @@ pub fn word_split_button(
                 .px_2()
                 .gap_1()
                 .text_color(t.text)
+                .button_named(label.clone())
+                .aria_description(tip.clone())
                 .child(icon(i, t.muted))
                 .child(label)
                 .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
@@ -192,6 +199,7 @@ pub fn word_split_button(
             fill(segment((id, 1usize).into(), false, true, t))
                 .w(px(18.))
                 .child(sized_icon(Icon::Down, 10., t.muted))
+                .button_named(menu_label.clone())
                 .tooltip(move |_, cx| Tip::view(menu_label.clone(), cx))
                 .on_click(on_menu),
         )
@@ -261,6 +269,7 @@ pub fn zoom_control(
             t,
         ))
         .child(mid(segment((id, 1usize).into(), false, false, t)
+            .button_named(SharedString::from(format!("Zoom, {label}")))
             .min_w(px(46.))
             .px_1()
             .text_xs()
@@ -291,6 +300,7 @@ pub fn prev_next_stacked(
         let color = if on { t.muted } else { t.disabled };
         div()
             .id((id, k))
+            .button_named(tip.clone())
             .flex()
             .flex_none()
             .items_center()

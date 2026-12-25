@@ -1,6 +1,7 @@
 //! An archive made a ZIP: every file and folder in it, in the same order, each file deflated
 //! unless the archive held it as it is.
 
+use sevenz_rust2::EntryDecision;
 use std::fs::File;
 use std::io::{Read, SeekFrom, Write};
 use std::path::Path;
@@ -8,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferry_zip::How;
 
-use crate::{Format, IN_MEMORY, ReadSeek, length, open};
+use crate::{Format, IN_MEMORY, ReadSeek, open};
 use crate::{
     clean, file_name, gz_name, gz_reader, rar_error, scratch, seven_error, tar_error, tar_reader,
 };
@@ -211,20 +212,19 @@ fn from_7z(
     zip: &mut Zip,
     stop: &AtomicBool,
 ) -> Result<u64, String> {
-    let len = length(r).map_err(|e| format!("Couldn't read {archive}: {e}"))?;
-    let mut r = sevenz_rust::SevenZReader::new(r, len, crate::seven_password())
+    let mut r = sevenz_rust2::ArchiveReader::new(r, crate::seven_password())
         .map_err(|e| seven_error(archive, e))?;
     let mut n = 0;
     let mut failed = None;
-    r.for_each_entries(|e, rd| {
+    r.for_each_entries_with_decision(|e, rd| {
         if stop.load(Ordering::Relaxed) {
             failed = Some(STOPPED.to_string());
-            return Ok(false);
+            return Ok(EntryDecision::Stop);
         }
         let dir = e.is_directory();
         let name = clean(e.name(), dir);
         if name.is_empty() {
-            return Ok(true);
+            return Ok(EntryDecision::Continue);
         }
         let done = start(zip, &name, dir, false).and_then(|_| {
             if dir {
@@ -235,9 +235,9 @@ fn from_7z(
         });
         if let Err(e) = done {
             failed = Some(e);
-            return Ok(false);
+            return Ok(EntryDecision::Stop);
         }
-        Ok(true)
+        Ok(EntryDecision::Continue)
     })
     .map_err(|e| seven_error(archive, e))?;
     match failed {

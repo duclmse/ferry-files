@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::WheelOnAxis;
+use crate::widgets::Named as _;
 
 impl Pane {
     /// Upload: files picked on the computer are copied into this folder on the device.
@@ -223,7 +224,7 @@ impl Pane {
     }
 
     /// A menu item that only opens `which` beside it: with the pointer on its chevron, or a click.
-    fn sub_trigger(
+    pub(super) fn sub_trigger(
         &self,
         id: &'static str,
         which: &'static str,
@@ -263,7 +264,7 @@ impl Pane {
     /// `trigger`, with its open submenu `sub` set aside (`sub_drawn`) to be drawn to its side
     /// (`placed_beside`). It goes beside the menu's `deferred`, not in it: GPUI panics on a
     /// `deferred` drawn inside another.
-    fn beside(
+    pub(super) fn beside(
         &self,
         trigger: gpui::Stateful<gpui::Div>,
         sub: gpui::Stateful<gpui::Div>,
@@ -290,9 +291,10 @@ impl Pane {
         let item = |id, i, label, keys, enabled, act, cx: &mut Context<Self>| {
             act_item(id, i, label, keys, enabled, act, t, cx).into_any_element()
         };
-        let sub = menu_box(t)
-            .id("sort-sub")
-            .children(sort_items(self.sort, &item, cx));
+        let sub =
+            menu_box(t)
+                .id("sort-sub")
+                .children(sort_items(self.sort, self.can_tag(), &item, cx));
         self.beside(trigger, sub)
     }
 
@@ -451,20 +453,25 @@ impl Pane {
         }
         let t = theme(cx);
         let now = self.group;
-        let sub = menu_box(t).id("group-sub").children(Group::ALL.map(|g| {
-            menu_item(
-                ("m-group", g as usize),
-                if g == now { Icon::Check } else { Icon::Blank },
-                g.label(),
-                "",
-                true,
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    this.menu = None;
-                    this.set_group(g, cx)
+        let sub = menu_box(t).id("group-sub").children(
+            Group::ALL
+                .into_iter()
+                .filter(|g| self.can_tag() || *g != Group::Tags)
+                .map(|g| {
+                    menu_item(
+                        ("m-group", g as usize),
+                        if g == now { Icon::Check } else { Icon::Blank },
+                        g.label(),
+                        "",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.set_group(g, cx)
+                        }),
+                    )
                 }),
-            )
-        }));
+        );
         self.beside(trigger, sub)
     }
 
@@ -653,6 +660,8 @@ impl Pane {
             sub = sub.child(
                 div()
                     .id(("m-run", n))
+                    .named(gpui::Role::MenuItem, s.name.clone())
+                    .reached()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1019,6 +1028,18 @@ impl Pane {
                     cx,
                 )));
             }
+            let converts = !self.chosen_pictures().is_empty() || !self.chosen_media().is_empty();
+            if converts && can_change && !self.dev.only_read() {
+                parts.push(Some(item(
+                    "m-convert",
+                    Icon::FilePlus,
+                    "Convert…",
+                    "",
+                    true,
+                    Box::new(ConvertPictures),
+                    cx,
+                )));
+            }
             if pdfs == 1 && can_change && !self.dev.only_read() {
                 parts.push(Some(item(
                     "m-pdf-smaller",
@@ -1084,6 +1105,9 @@ impl Pane {
                     Box::new(AddFav),
                     cx,
                 )));
+            }
+            if self.can_tag() {
+                parts.push(Some(self.tags_menu(cx)));
             }
             if self.on_disk() && one {
                 parts.push(Some(item(
@@ -1339,26 +1363,29 @@ impl Pane {
             )));
             m = m.children(tidy(parts, || separator(t).into_any_element()));
         }
-        let menu = deferred(anchored().position(at).snap_to_window().child(
-            m.id("menu").occlude().on_mouse_down_out(cx.listener(
-                |this, ev: &MouseDownEvent, _, cx| {
-                    let open = this.script_open.borrow().len();
-                    let in_sub = this.sub.is_some()
-                        && this.sub_at.get().is_some_and(|b| b.contains(&ev.position));
-                    let in_folder = this.sub == Some("script")
-                        && this
-                            .folder_at
-                            .borrow()
-                            .iter()
-                            .any(|(l, b)| *l <= open && b.contains(&ev.position));
-                    let in_sub = in_sub || in_folder;
-                    if !in_sub {
-                        this.menu = None;
-                        cx.notify();
-                    }
-                },
-            )),
-        ))
+        let menu = deferred(
+            anchored().position(at).snap_to_window().child(
+                m.id("menu")
+                    .role(gpui::Role::Menu)
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        let open = this.script_open.borrow().len();
+                        let in_sub = this.sub.is_some()
+                            && this.sub_at.get().is_some_and(|b| b.contains(&ev.position));
+                        let in_folder = this.sub == Some("script")
+                            && this
+                                .folder_at
+                                .borrow()
+                                .iter()
+                                .any(|(l, b)| *l <= open && b.contains(&ev.position));
+                        let in_sub = in_sub || in_folder;
+                        if !in_sub {
+                            this.menu = None;
+                            cx.notify();
+                        }
+                    })),
+            ),
+        )
         .with_priority(1)
         .into_any_element();
         Some(
@@ -1482,21 +1509,25 @@ fn act_item_in(
     }
 }
 
-/// What Paste pastes, for its label: files copied in Finder since the app's last Copy, else the
+/// What Paste pastes, for its label: what was copied elsewhere since the app's last Copy, else the
 /// app's own copied or cut files; and whether there's anything.
 fn paste_label(cx: &App) -> (String, bool) {
     let facts = cx.try_global::<crate::app::MenuFacts>();
-    let finder = crate::app::system_files();
-    if !finder.is_empty() && facts.is_none_or(|f| f.wrote != finder) {
-        let first = finder
-            .first()
-            .map(|p| ferry_core::device::basename(p).to_string());
-        return (paste_words(first.as_deref(), finder.len(), false), true);
-    }
-    match facts.and_then(|f| f.clip.as_ref()) {
-        Some((first, n, moving)) => (paste_words(Some(first), *n, *moving), true),
-        None => (paste_words(None, 0, false), false),
-    }
+    let held = crate::app::system_held(cx);
+    let clip = facts.and_then(|f| f.clip.as_ref());
+    let nothing = Held::default();
+    let wrote = facts.map_or(&nothing, |f| &f.wrote);
+    let label = match (taken(&held, wrote, clip.is_some()), clip) {
+        (Some(Taken::Files), _) => {
+            let first = held.files.first().map(|p| ferry_core::device::basename(p));
+            paste_words(first, held.files.len(), false)
+        }
+        (Some(Taken::Picture), _) => "Paste picture as a file".into(),
+        (Some(Taken::Text), _) => "Paste text as a file".into(),
+        (Some(Taken::Own), Some((first, n, moving))) => paste_words(Some(first), *n, *moving),
+        _ => return (paste_words(None, 0, false), false),
+    };
+    (label, true)
 }
 
 /// Paste's words for pasting into the folder `name`: "Paste into “name”", or "Move into …"

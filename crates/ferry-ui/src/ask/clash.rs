@@ -69,7 +69,6 @@ pub fn ask(
 }
 
 /// Whether the dialog is up.
-#[cfg(test)]
 pub fn asking(cx: &App) -> bool {
     cx.try_global::<Asking>().is_some_and(|a| a.0.is_some())
 }
@@ -162,6 +161,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
         }
     };
     let s = cx.try_global::<Asking>()?.0.as_ref()?;
+    let own = focus.clone();
     let t = theme(cx);
     let n = s.clashes.len();
     let all = s
@@ -248,6 +248,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
     Some(
         div()
             .id("clash-layer")
+            .key_context("OverClash")
             .absolute()
             .inset_0()
             .occlude()
@@ -260,12 +261,15 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use
             .child(
                 dialog_box(t, 560.)
                     .id("clash")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(s.title.clone())
                     .track_focus(&focus)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_key_down(|e: &KeyDownEvent, window, cx| {
+                    .on_key_down(move |e: &KeyDownEvent, window, cx| {
                         match e.keystroke.key.as_str() {
                             "escape" => close(window, cx),
-                            "enter" => answer(window, cx),
+                            // A button gone to is pressed by its own click.
+                            "enter" if own.is_focused(window) => answer(window, cx),
                             _ => return,
                         }
                         cx.stop_propagation();

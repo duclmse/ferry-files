@@ -455,6 +455,7 @@ impl Pane {
         let tip: SharedString = e.name.clone().into();
         div()
             .id(("tile", i))
+            .map(|d| self.said_as(i, chosen, d))
             // Its whole name, which the tile cuts short.
             .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
             .w(px(TILE_W))

@@ -662,12 +662,14 @@ impl gpui::Render for Asked {
         let naming = crate::ask::name::layer(window, cx);
         let asking = crate::ask::layer(window, cx);
         let password = crate::ask::password::layer(window, cx);
+        let choosing = crate::ask::options::layer(window, cx);
         gpui::div()
             .size_full()
             .child(self.0.clone())
             .children(naming)
             .children(asking)
             .children(password)
+            .children(choosing)
     }
 }
 
@@ -2603,5 +2605,154 @@ fn a_signed_zip_is_asked_about_once_before_its_changed(cx: &mut gpui::TestAppCon
         *sent.borrow(),
         ["drop false", "drop false", "drop true", "drop false"]
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Text copied elsewhere is pasted as a file whose name can be typed over at once.
+#[gpui::test]
+fn pasted_text_is_a_file_ready_to_be_named(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-paste-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        crate::text_field::bind_keys(cx);
+    });
+    let (pane, cx) =
+        cx.add_window_view(|_, cx| super::Pane::new(Default::default(), path.clone(), cx));
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    let until = |cx: &mut gpui::VisualTestContext, done: &dyn Fn(&super::Pane) -> bool| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if pane.read_with(cx, |p, _| done(p)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("it never came");
+    };
+    pane.update(cx, |p, cx| {
+        p.paste_new(super::Pasted::Text("hello".into()), None, cx)
+    });
+    until(cx, &|p| p.edit.is_some());
+    cx.simulate_input("greeting");
+    cx.simulate_keystrokes("enter");
+    until(cx, &|p| p.entries.iter().any(|e| e.name == "greeting.txt"));
+    assert_eq!(std::fs::read(dir.join("greeting.txt")).unwrap(), b"hello");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn pictures_picked_are_converted_as_chosen_and_undone(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-convert-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // One red pixel.
+    let mut bmp =
+        b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+    bmp.resize(56, 0);
+    bmp.extend([255, 0]);
+    for n in ["a.bmp", "b.bmp"] {
+        std::fs::write(dir.join(n), &bmp).unwrap();
+    }
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| super::Pane::new(Default::default(), path.clone(), cx)))
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    let did = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let seen = did.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| {
+            if let super::PaneEvent::Did(what, u) = ev {
+                seen.borrow_mut().push((what.clone(), u.clone()));
+            }
+        })
+    });
+    cx.run_until_parked();
+    pane.update_in(cx, |p, window, cx| {
+        p.selected = (0..p.entries.len()).collect();
+        p.convert_pictures(&super::ConvertPictures, window, cx);
+    });
+    cx.run_until_parked();
+    let at = cx.debug_bounds("word-WebP").expect("the types are shown");
+    cx.simulate_click(at.center(), Default::default());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let there = || dir.join("a.webp").is_file() && dir.join("b.webp").is_file();
+    assert!(there());
+    let (what, undo) = did.borrow_mut().pop().unwrap();
+    assert_eq!(what, "Convert 2 pictures to WebP");
+    ferry_core::undo::run(&Default::default(), &undo).unwrap();
+    assert!(!dir.join("a.webp").exists() && dir.join("a.bmp").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn sounds_picked_are_converted_as_chosen_and_undone(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-convert-sound-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    if !ferry_core::files::convert::media::available() {
+        return;
+    }
+    // A tenth of a second of silence.
+    let mut wav = b"RIFF\x64\x06\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend(b"\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x40\x06\0\0");
+    wav.resize(44 + 1600, 0);
+    for n in ["a.wav", "b.wav"] {
+        std::fs::write(dir.join(n), &wav).unwrap();
+    }
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| super::Pane::new(Default::default(), path.clone(), cx)))
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    let did = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let seen = did.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, ev: &super::PaneEvent, _| {
+            if let super::PaneEvent::Did(what, u) = ev {
+                seen.borrow_mut().push((what.clone(), u.clone()));
+            }
+        })
+    });
+    cx.run_until_parked();
+    pane.update_in(cx, |p, window, cx| {
+        p.selected = (0..p.entries.len()).collect();
+        p.convert_pictures(&super::ConvertPictures, window, cx);
+    });
+    cx.run_until_parked();
+    let at = cx.debug_bounds("word-FLAC").expect("the types are shown");
+    cx.simulate_click(at.center(), Default::default());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let there = || dir.join("a.flac").is_file() && dir.join("b.flac").is_file();
+    assert!(there());
+    let (what, undo) = did.borrow_mut().pop().unwrap();
+    assert_eq!(what, "Convert 2 sounds to FLAC");
+    ferry_core::undo::run(&Default::default(), &undo).unwrap();
+    assert!(!dir.join("a.flac").exists() && dir.join("a.wav").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }

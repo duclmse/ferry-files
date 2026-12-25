@@ -564,6 +564,11 @@ impl SettingsView {
     }
 
     /// Opens a page as its tab does: what it shows is read again.
+    #[cfg(test)]
+    pub(crate) fn show_tab(&mut self, id: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to(id, window, cx)
+    }
+
     pub(super) fn go_to(&mut self, id: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = id;
         self.note = None;

@@ -2,12 +2,14 @@
 
 use super::*;
 use crate::scrollbar::WheelOnAxis;
+use crate::widgets::Named as _;
 
 mod devices;
 mod places;
 mod saved;
 mod searches;
 mod servers;
+mod tagged;
 mod tree;
 
 // Sidebar rows go in by level: a section's heading is level 0, its rows level 1, the folders
@@ -84,6 +86,8 @@ impl Ferry {
         let t = theme(cx);
         let mut side = div()
             .id("sidebar")
+            .role(gpui::Role::Group)
+            .aria_label("Sidebar")
             .flex()
             .flex_col()
             .w_full()
@@ -192,6 +196,7 @@ impl Ferry {
             ("workspaces", self.workspaces_section(cx)),
             ("pairs", self.pairs_section(cx)),
             ("searches", self.searches_section(cx)),
+            ("tags", self.tags_section(cx)),
             ("pc", self.mac_section(cx)),
             ("devices", self.devices_section(cx)),
             ("servers", self.servers_section(cx)),
@@ -403,6 +408,7 @@ impl Ferry {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("side-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.side_menu = None;
@@ -429,6 +435,7 @@ pub(in crate::app) fn fold_title(
     };
     div()
         .id(id)
+        .fold_named(title.clone(), !folded)
         .flex_1()
         .min_w_0()
         .flex()

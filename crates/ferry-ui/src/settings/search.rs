@@ -258,6 +258,7 @@ impl SettingsView {
         let f = super::commands::fsd_flag(id);
         div()
             .id(f.id)
+            .check_named(f.words, (f.on)(s))
             .flex()
             .flex_row()
             .items_center()
@@ -1238,6 +1239,8 @@ impl SettingsView {
                     .child(
                         div()
                             .id("fsd-http-address")
+                            .named(gpui::Role::Link, address.clone())
+                            .reached()
                             .cursor_pointer()
                             .text_color(t.accent)
                             .hover(|d| d.underline())
@@ -1351,6 +1354,7 @@ impl SettingsView {
             .child(
                 div()
                     .id("fsd-account")
+                    .check_named("A user name and password of its own", has || adding)
                     .flex_1()
                     .flex()
                     .flex_row()
@@ -1449,6 +1453,7 @@ impl SettingsView {
             .child(
                 div()
                     .id("fsd-token")
+                    .check_named("A token, for scripts and other devices", set)
                     .flex_1()
                     .flex()
                     .flex_row()

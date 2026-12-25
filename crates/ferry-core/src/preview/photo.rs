@@ -6,18 +6,54 @@ use super::thumbs::{orientation, resized, shrunk, upright};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
 use std::io::Cursor;
 
+/// The quality of the JPEGs saved from the preview.
+const QUALITY: u8 = 92;
+
 /// How much of a file is read for its details: a JPEG's EXIF block is in its first 64 KB, and a
 /// PNG's or WebP's comes before the pixels.
 pub const DETAILS_HEAD: u64 = 512 * 1024;
 
 /// The EXIF block (a TIFF structure) of a JPEG, PNG or WebP starting `head`.
 fn raw_exif(head: &[u8]) -> Option<Vec<u8>> {
-    let mut dec = ImageReader::new(Cursor::new(head))
-        .with_guessed_format()
-        .ok()?
-        .into_decoder()
-        .ok()?;
-    dec.exif_metadata().ok().flatten()
+    decoder(head)?.exif_metadata().ok().flatten()
+}
+
+fn decoder(data: &[u8]) -> Option<impl ImageDecoder> {
+    let r = ImageReader::new(Cursor::new(data)).with_guessed_format();
+    r.ok()?.into_decoder().ok()
+}
+
+/// What a picture written anew carries over from the one it's made from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Carried {
+    /// Its EXIF block, a TIFF structure.
+    pub exif: Option<Vec<u8>>,
+    /// Its colour profile: without it, a photo in Display P3 looks dull.
+    pub icc: Option<Vec<u8>>,
+}
+
+impl Carried {
+    pub(crate) fn of(data: &[u8]) -> Carried {
+        let icc = |mut d: _| ImageDecoder::icc_profile(&mut d).ok().flatten();
+        Carried {
+            exif: raw_exif(data),
+            icc: decoder(data).and_then(icc),
+        }
+    }
+
+    pub(crate) fn of_heif(data: &[u8]) -> Carried {
+        Carried {
+            exif: super::heif::exif(data),
+            icc: super::heif::icc(data),
+        }
+    }
+
+    /// The picture was turned upright: its EXIF block says so too. One that can't is left out,
+    /// or the picture would be turned again.
+    pub(crate) fn turned_upright(&mut self) {
+        let exif = self.exif.take();
+        self.exif = exif.and_then(|x| with_tiff_orientation(&x, 1));
+    }
 }
 
 /// A TIFF structure's numbers, in its byte order.
@@ -26,6 +62,9 @@ struct Tiff<'a> {
     le: bool,
 }
 
+/// The tag that leads to where the photo was taken.
+const GPS: u16 = 0x8825;
+
 /// One entry of an IFD: its tag, type, count and where its value is.
 #[derive(Clone, Copy)]
 struct Field {
@@ -33,6 +72,23 @@ struct Field {
     kind: u16,
     count: u32,
     at: usize,
+}
+
+/// How many bytes `count` values of this kind take.
+fn size_of(kind: u16, count: u32) -> usize {
+    let one: usize = match kind {
+        1 | 2 | 6 | 7 => 1,
+        3 | 8 => 2,
+        4 | 9 | 11 => 4,
+        _ => 8,
+    };
+    one.saturating_mul(count as usize)
+}
+
+impl Field {
+    fn size(self) -> usize {
+        size_of(self.kind, self.count)
+    }
 }
 
 impl<'a> Tiff<'a> {
@@ -76,12 +132,7 @@ impl<'a> Tiff<'a> {
             .map_while(|i| {
                 let e = at + 2 + i * 12;
                 let (tag, kind, count) = (self.u16(e)?, self.u16(e + 2)?, self.u32(e + 4)?);
-                let size = match kind {
-                    1 | 2 | 6 | 7 => 1,
-                    3 | 8 => 2,
-                    4 | 9 | 11 => 4,
-                    _ => 8,
-                } * count as usize;
+                let size = size_of(kind, count);
                 let at = if size <= 4 {
                     e + 8
                 } else {
@@ -349,39 +400,121 @@ pub fn turned(data: &[u8], turns: u8) -> Result<Vec<u8>, String> {
         image::ImageFormat::Png | image::ImageFormat::WebP | image::ImageFormat::Bmp => {
             let img =
                 image::load_from_memory_with_format(data, format).map_err(|e| e.to_string())?;
-            encode(&oriented(img, turns), format, None)
+            // One with an orientation too is turned from how it looks.
+            let img = upright(img, orientation(data));
+            let mut carried = Carried::of(data);
+            carried.turned_upright();
+            encode(&oriented(img, turns), format, QUALITY, carried)
         }
         _ => Err("Only JPEG, PNG, WebP and BMP pictures can be turned and saved.".into()),
     }
 }
 
-/// `img` in `format` (JPEG at quality 92, with `exif` when given).
-fn encode(
+/// `img` in `format` (a JPEG at `quality`, on white where it can be seen through), with what it
+/// `carried`: a BMP can't.
+pub(crate) fn encode(
     img: &DynamicImage,
     format: image::ImageFormat,
-    exif: Option<Vec<u8>>,
+    quality: u8,
+    carried: Carried,
 ) -> Result<Vec<u8>, String> {
+    use image::codecs::{jpeg::JpegEncoder, png::PngEncoder, webp::WebPEncoder};
+    let grey = !img.color().has_color();
+    // One for other colours than the picture's would garble them (a CMYK JPEG's, decoded to RGB).
+    let space: &[u8] = if grey { b"GRAY" } else { b"RGB " };
+    let icc = carried.icc.filter(|p| p.get(16..20) == Some(space));
     let mut out = Vec::new();
+    fn put(
+        img: &DynamicImage,
+        mut enc: impl ImageEncoder,
+        exif: Option<Vec<u8>>,
+        icc: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        if let Some(x) = exif {
+            let _ = enc.set_exif_metadata(x);
+        }
+        if let Some(x) = icc {
+            let _ = enc.set_icc_profile(x);
+        }
+        img.write_with_encoder(enc).map_err(|e| e.to_string())
+    }
     match format {
         image::ImageFormat::Jpeg => {
-            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
-            if let Some(x) = exif {
-                let _ = enc.set_exif_metadata(x);
+            // A JPEG's segment holds no more.
+            if carried.exif.as_ref().is_some_and(|x| x.len() > 65_000) {
+                return Err("Its details (EXIF) are too big for a JPEG.".into());
             }
-            let rgb = img.to_rgb8();
-            enc.write_image(
-                &rgb,
-                rgb.width(),
-                rgb.height(),
-                image::ExtendedColorType::Rgb8,
-            )
-            .map_err(|e| e.to_string())?;
+            let rgb = match img.color().has_alpha() {
+                true => crate::files::picture::on_white(img.clone()),
+                false => img.to_rgb8(),
+            };
+            let flat = DynamicImage::ImageRgb8(rgb);
+            let flat = match grey {
+                true => DynamicImage::ImageLuma8(flat.into_luma8()),
+                false => flat,
+            };
+            let enc = JpegEncoder::new_with_quality(&mut out, quality);
+            put(&flat, enc, carried.exif, icc)?;
+        }
+        image::ImageFormat::Png => put(img, PngEncoder::new(&mut out), carried.exif, icc)?,
+        image::ImageFormat::WebP => {
+            // It has 8 bits a colour, and no grey.
+            let img = match img.color().has_alpha() {
+                true => DynamicImage::ImageRgba8(img.to_rgba8()),
+                false => DynamicImage::ImageRgb8(img.to_rgb8()),
+            };
+            let icc = icc.filter(|_| !grey);
+            put(&img, WebPEncoder::new_lossless(&mut out), carried.exif, icc)?
         }
         f => img
             .write_to(&mut Cursor::new(&mut out), f)
             .map_err(|e| e.to_string())?,
     }
     Ok(out)
+}
+
+/// An EXIF block without where the photo was taken: what's in its GPS block is cleared, and the
+/// entry that leads there taken out. None when the block can't be read.
+pub fn without_place(tiff: &[u8]) -> Option<Vec<u8>> {
+    let t = Tiff::new(tiff)?;
+    let first = t.first_ifd()?;
+    let ifd = t.ifd(first);
+    let mut out = tiff.to_vec();
+    let Some(k) = ifd.iter().position(|f| f.tag == GPS) else {
+        // One past a damaged entry would be missed.
+        return (ifd.len() == t.u16(first)? as usize).then_some(out);
+    };
+    let gps = t.u32(ifd[k].at)? as usize;
+    let place = t.ifd(gps);
+    let count = t.u16(gps)? as usize;
+    if place.len() != count {
+        return None;
+    }
+    for f in place {
+        let end = f.at.checked_add(f.size())?;
+        out.get_mut(f.at..end)?.fill(0);
+    }
+    let entries = count * 12;
+    out.get_mut(gps..gps + 2 + entries)?.fill(0);
+    // The entries after it, and where the next IFD is, move up.
+    let n = t.u16(first)? as usize;
+    let (at, end) = (first + 2 + k * 12, first + 2 + n * 12 + 4);
+    let after = tiff.get(at + 12..end)?.to_vec();
+    out[at..end - 12].copy_from_slice(&after);
+    out[end - 12..end].fill(0);
+    let n = (n - 1) as u16;
+    let n = if t.le {
+        n.to_le_bytes()
+    } else {
+        n.to_be_bytes()
+    };
+    out[first..first + 2].copy_from_slice(&n);
+    // Read again: a damaged block can name the place twice, or keep it over its own header. It
+    // ends, as each time there's an entry less.
+    match Tiff::new(&out).and_then(|t| t.first_ifd()) {
+        Some(at) if at == first => without_place(&out),
+        _ => None,
+    }
 }
 
 /// A JPEG with EXIF orientation `o`: the value changed where it is; else, with an EXIF block
@@ -530,7 +663,8 @@ pub enum Resize {
 pub const COPY_SIDE_MAX: u32 = super::thumbs::SIDE_MAX;
 
 /// The picture `data` changed as `edit` says, upright, in its own type (JPEG, PNG, WebP or BMP;
-/// others as PNG), with its extension. A JPEG keeps its EXIF block, its orientation set upright.
+/// others as PNG), with its extension. It keeps its colours' profile and its EXIF block, the
+/// orientation there set upright.
 pub fn edited(data: &[u8], edit: Edit) -> Result<(Vec<u8>, &'static str), String> {
     let format = image::guess_format(data).map_err(|_| "Not a picture this can change.")?;
     let img = image::load_from_memory(data).map_err(|e| e.to_string())?;
@@ -568,11 +702,9 @@ pub fn edited(data: &[u8], edit: Edit) -> Result<(Vec<u8>, &'static str), String
         image::ImageFormat::Bmp => (format, "bmp"),
         _ => (image::ImageFormat::Png, "png"),
     };
-    let exif = (format == image::ImageFormat::Jpeg)
-        .then(|| raw_exif(data))
-        .flatten()
-        .and_then(|x| with_tiff_orientation(&x, 1));
-    Ok((encode(&img, format, exif)?, ext))
+    let mut carried = Carried::of(data);
+    carried.turned_upright();
+    Ok((encode(&img, format, QUALITY, carried)?, ext))
 }
 
 /// The side of the tiles a picture too big for one texture is drawn in.
@@ -630,7 +762,7 @@ mod tests {
 
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = DynamicImage::new_rgb8(w, h);
-        encode(&img, image::ImageFormat::Jpeg, None).unwrap()
+        encode(&img, image::ImageFormat::Jpeg, QUALITY, Carried::default()).unwrap()
     }
 
     #[test]
@@ -801,5 +933,25 @@ mod tests {
                 "{q}"
             );
         }
+    }
+
+    #[test]
+    fn a_place_named_twice_is_gone_and_a_wrecked_block_is_dropped() {
+        // Two entries lead to a place, each with a latitude of its own.
+        let mut t = b"II\x2a\0\x08\0\0\0\x02\0".to_vec();
+        t.extend(b"\x25\x88\x04\0\x01\0\0\0\x26\0\0\0");
+        t.extend(b"\x25\x88\x04\0\x01\0\0\0\x38\0\0\0");
+        t.extend(b"\0\0\0\0");
+        for at in [0x4a_u8, 0x62] {
+            t.extend(b"\x01\0\x02\0\x05\0\x03\0\0\0");
+            t.extend([at, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        t.extend(b"LATITUDELATITUDELATITUDELONGITUDLONGITUDLONGITUD");
+        let out = super::without_place(&t).unwrap();
+        assert!(!out.windows(4).any(|w| w == b"LATI" || w == b"LONG"));
+        // The place's own bytes are said to be the block's header.
+        let mut t = b"II\x2a\0\x08\0\0\0\x01\0\x25\x88\x04\0\x01\0\0\0\x1a\0\0\0".to_vec();
+        t.extend(b"\0\0\0\0\x01\0\x02\0\x05\0\x03\0\0\0\0\0\0\0\0\0\0\0");
+        assert_eq!(super::without_place(&t), None);
     }
 }

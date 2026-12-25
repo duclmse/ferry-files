@@ -77,7 +77,7 @@ fn make(dir: &Path, format: Format) -> PathBuf {
             std::fs::write(src.join("docs/hello.txt"), HELLO).unwrap();
             std::fs::write(src.join("big.bin"), big()).unwrap();
             let p = dir.join("a.7z");
-            sevenz_rust::compress_to_path(&src, &p).unwrap();
+            sevenz_rust2::compress_to_path(&src, &p).unwrap();
             p
         }
         Format::Rar | Format::Gz => unreachable!(),
@@ -382,7 +382,7 @@ fn sizes_in_the_archive_are_given_when_known() {
     let hello = packed(&seven, Format::SevenZ, "docs/hello.txt").unwrap();
     assert!(hello > 0 && big > hello && big + hello < whole);
     let solid = dir.path().join("solid.7z");
-    let mut w = sevenz_rust::SevenZWriter::create(&solid).unwrap();
+    let mut w = sevenz_rust2::ArchiveWriter::create(&solid).unwrap();
     w.push_source_path(dir.path().join("src"), |_| true)
         .unwrap();
     w.finish().unwrap();
@@ -461,4 +461,18 @@ fn a_disc_cut_short_says_so() {
     assert_eq!(big.at, None);
     let e = read(&a, Format::Iso, "big.bin", 1 << 20).unwrap_err();
     assert!(e.contains("ends before"), "{e}");
+}
+
+/// Found by fuzzing an earlier 7z reader: unpacking a.7z panicked, and listing many.7z, 75 bytes
+/// that say they hold more files than there's memory for, took over 30 s.
+#[test]
+fn a_damaged_7z_says_so() {
+    let damaged = |name: &str| data("").join("../damaged").join(name);
+    let p = damaged("a.7z");
+    let l = list(&p, Format::SevenZ, 10).unwrap();
+    let name = &l.items.iter().find(|i| !i.dir).unwrap().name;
+    let e = read(&p, Format::SevenZ, name, 1 << 20).unwrap_err();
+    assert!(e.starts_with("Couldn't unpack big.bin"), "{e}");
+    let e = list(&damaged("many.7z"), Format::SevenZ, 10).unwrap_err();
+    assert!(e.starts_with("Couldn't read many.7z"), "{e}");
 }

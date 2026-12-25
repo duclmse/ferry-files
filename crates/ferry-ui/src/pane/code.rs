@@ -7,6 +7,7 @@
 use super::*;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
+use crate::widgets::Named as _;
 
 /// The tree's right edge, dragged to make it wider or narrower.
 struct TreeEdge;
@@ -618,6 +619,7 @@ impl Pane {
             deferred(
                 anchored().position(at).snap_to_window().child(
                     m.id("doc-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.doc_menu = None;
@@ -1256,6 +1258,7 @@ impl Pane {
             deferred(
                 anchored().position(at).snap_to_window().child(
                     m.id("tree-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.tree_menu = None;
@@ -1360,6 +1363,10 @@ impl Pane {
             };
             div()
                 .id(("code-row", i))
+                .named(gpui::Role::TreeItem, e.name.clone())
+                .aria_selected(active)
+                .aria_level(at.depth + 1)
+                .when_some(turns.as_ref(), |d, (_, open)| d.aria_expanded(*open))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1466,6 +1473,7 @@ impl Pane {
                 // while the pointer is on it.
                 div()
                     .id("tree-head")
+                    .fold_named(root.clone(), !self.tree_folded)
                     .group("tree-head")
                     .relative()
                     .flex()

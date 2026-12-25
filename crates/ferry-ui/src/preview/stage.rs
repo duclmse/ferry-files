@@ -2,6 +2,7 @@
 //! its backdrop with the bar floating over it.
 
 use super::*;
+use crate::widgets::Named as _;
 
 impl Preview {
     /// The picture, in the preview or full screen.
@@ -68,6 +69,11 @@ impl Preview {
         let edge = |id: &'static str, left: bool, enabled: bool| {
             div()
                 .id(id)
+                .button_named(if left {
+                    "Previous picture"
+                } else {
+                    "Next picture"
+                })
                 .group(id)
                 .absolute()
                 .top_0()

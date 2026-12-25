@@ -298,6 +298,8 @@ impl TextField {
         };
         div()
             .id("reveal")
+            .role(gpui::Role::Button)
+            .aria_label(tip)
             .flex_none()
             .ml_1()
             .size(px(18.))
@@ -777,8 +779,20 @@ impl Render for TextField {
         let t = theme(cx);
         let focused = self.focus.is_focused(window);
         div()
+            .id("text-field")
+            .role(if self.masked {
+                gpui::Role::PasswordInput
+            } else {
+                gpui::Role::TextInput
+            })
+            // What's typed is said, but never a password.
+            .when(!self.masked, |d| d.aria_value(self.content.clone()))
+            .when_some(
+                (!self.placeholder.is_empty()).then(|| self.placeholder.clone()),
+                |d, l| d.aria_label(l),
+            )
             .key_context(CONTEXT)
-            .track_focus(&self.focus)
+            .track_focus(&crate::reach::stop(&self.focus))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -828,6 +842,16 @@ impl Render for TextField {
             .child(Line { field: cx.entity() })
             .when(self.masked, |d| d.items_center().child(self.eye(cx)))
     }
+}
+
+/// `field` in a group called `words`, for a label drawn beside it that a screen reader would
+/// otherwise not join to it.
+pub fn named(words: &'static str, field: Entity<TextField>) -> impl IntoElement {
+    div()
+        .id(words)
+        .role(gpui::Role::Group)
+        .aria_label(words)
+        .child(field)
 }
 
 /// A field made with `set_in_row` in a row of a fixed height: it takes the room the row's

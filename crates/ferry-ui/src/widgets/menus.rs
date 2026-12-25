@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::WheelOnAxis;
+use gpui::Role;
 
 /// A small menu of values under a button, for choosing one of several: the one now chosen is
 /// ticked. It floats at `at` over what's drawn with a lower `priority`; `on_pick` gets the
@@ -18,30 +19,38 @@ pub fn dropdown(
     on_pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
     on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
+    let n = options.len();
     let mut m = menu_box(t).min_w(px(160.));
     for (i, label) in options.into_iter().enumerate() {
         let (pick, close) = (on_pick.clone(), on_close.clone());
-        m = m.child(menu_item(
-            ("dropdown-item", i),
-            if i == current {
-                Icon::Check
-            } else {
-                Icon::Blank
-            },
-            label,
-            "",
-            true,
-            t,
-            move |_, window, cx| {
-                pick(i, window, cx);
-                close(window, cx);
-            },
-        ));
+        m = m.child(
+            menu_item(
+                ("dropdown-item", i),
+                if i == current {
+                    Icon::Check
+                } else {
+                    Icon::Blank
+                },
+                label,
+                "",
+                true,
+                t,
+                move |_, window, cx| {
+                    pick(i, window, cx);
+                    close(window, cx);
+                },
+            )
+            .role(Role::MenuItemRadio)
+            .aria_toggled((i == current).into())
+            .aria_position_in_set(i + 1)
+            .aria_size_of_set(n),
+        );
     }
     gpui::deferred(
         gpui::anchored().position(at).snap_to_window().child(
             // A long list (the languages) scrolls rather than running off the window.
             m.id(id)
+                .role(Role::Menu)
                 .max_h(px(420.))
                 .overflow_y_scroll()
                 .wheel_on_axis()
@@ -60,8 +69,12 @@ pub fn dropdown_box(
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
+    let value: SharedString = value.into();
     div()
         .id(id)
+        .role(Role::ComboBox)
+        .reached()
+        .aria_value(value.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -72,7 +85,7 @@ pub fn dropdown_box(
         .border_1()
         .border_color(t.line_strong)
         .hover(|s| s.bg(t.hover))
-        .child(div().flex_1().min_w_0().truncate().child(value.into()))
+        .child(div().flex_1().min_w_0().truncate().child(value))
         .child(sized_icon(Icon::Down, 12., t.muted))
         .on_click(on_click)
 }
@@ -127,8 +140,13 @@ pub(super) fn menu_item_in(
         Some(k) => (k.trim_end(), true),
         None => (keys, false),
     };
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .named(Role::MenuItem, label.clone())
+        .reached()
+        .when(!keys.is_empty(), |d| d.aria_keyshortcuts(keys))
+        .when(matches!(i, Icon::Check), |d| d.aria_toggled(true.into()))
         .flex()
         .flex_row()
         .items_center()
@@ -138,7 +156,7 @@ pub(super) fn menu_item_in(
         .rounded(size::r8())
         .text_color(color)
         .child(icon(i, ic))
-        .child(div().flex_1().child(label.into()))
+        .child(div().flex_1().child(label))
         .child(div().text_xs().text_color(t.subtle).child(keys))
         // A short line, then the chevron close after it.
         .when(opens, |d| {
@@ -172,6 +190,7 @@ pub fn submenu_button(
     let on_hover = on_open.clone();
     div()
         .id(id)
+        .fold_named("More", open)
         // To the item's edge, over its padding: the submenu is right beside it.
         .mr(px(-8.))
         .w(px(30.))
@@ -238,6 +257,7 @@ pub fn copy_menu(
     gpui::deferred(
         gpui::anchored().position(at).snap_to_window().child(
             m.id(id)
+                .role(Role::Menu)
                 .occlude()
                 .on_mouse_down_out(move |_, window, cx| on_close(window, cx)),
         ),

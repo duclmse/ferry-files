@@ -6,6 +6,7 @@
 use crate::icons::Icon;
 use crate::scrollbar::{Scrollbars, WheelOnAxis};
 use crate::theme::theme;
+use crate::widgets::Named as _;
 use crate::widgets::{check_box, icon, icon_button, word_button};
 use ferry_core::device::{basename, dirname};
 use ferry_core::dupes::{self, Dupe, Dupes};
@@ -1721,6 +1722,7 @@ impl DupesView {
                 "dupe-check-{}-{}",
                 key.0, key.1
             )))
+            .check_named(ferry_core::device::basename(&key.1).to_string(), on)
             .flex_none()
             .child(check_box(on, theme(cx)))
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
@@ -2282,6 +2284,7 @@ impl DupesView {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("dupe-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
                 ),
@@ -2380,6 +2383,7 @@ impl DupesView {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("dupe-group-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
                 ),
@@ -2629,6 +2633,11 @@ impl DupesView {
                         };
                         div()
                             .id(SharedString::from(format!("dupe-tile-{}-{}", f.at, f.path)))
+                            .named(
+                                gpui::Role::ListBoxOption,
+                                ferry_core::device::basename(&f.path).to_string(),
+                            )
+                            .aria_selected(on)
                             .w(px(TILE_W))
                             .flex_none()
                             .flex()
@@ -2735,6 +2744,10 @@ impl DupesView {
                         let on = self.use_folder[i];
                         div()
                             .id(("dupe-folder", i))
+                            .check_named(
+                                format!("{} on {label}", ferry_core::platform::shown_on(src, dir)),
+                                on,
+                            )
                             .flex()
                             .flex_row()
                             .items_center()
@@ -2872,6 +2885,8 @@ impl DupesView {
             .to_string();
         div()
             .id(("dupes-drop", c as usize))
+            .named(gpui::Role::Button, format!("{before}{name}"))
+            .reached()
             .flex_none()
             .px_2()
             .h(px(24.))
@@ -3246,6 +3261,7 @@ impl Render for DupesView {
                                     let shown = ferry_core::platform::shown_on(src, shown);
                                     div()
                                         .id(("dupe-row", i))
+.named(gpui::Role::ListBoxOption, shown.clone()).aria_selected(on)
                                         .w_full()
                                         .h(px(28.))
                                         .px_3()

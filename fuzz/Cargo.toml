@@ -1,0 +1,75 @@
+# Damaged files thrown at Ferry's readers (libFuzzer): `scripts/ferry.sh fuzz`. A workspace of its
+# own, so a build at the root never takes it in.
+[package]
+name = "ferry-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ferry-core = { path = "../crates/ferry-core" }
+ferry-ext-archive = { path = "../crates/ext/ferry-ext-archive" }
+ferry-logic = { path = "../crates/ferry-logic" }
+ferry-request = { path = "../crates/ferry-request" }
+ferry-zip = { path = "../crates/ferry-zip", features = ["aes", "fast"] }
+
+[[bin]]
+name = "zip"
+path = "targets/zip.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "packed"
+path = "targets/packed.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "rar"
+path = "targets/rar.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pdf"
+path = "targets/pdf.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "books"
+path = "targets/books.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "office"
+path = "targets/office.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "heif"
+path = "targets/heif.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "request"
+path = "targets/request.rs"
+test = false
+doc = false
+
+# Optimised, with the checks a release build leaves out.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+
+[workspace]
+members = ["seeds"]

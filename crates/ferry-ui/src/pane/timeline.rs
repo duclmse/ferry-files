@@ -8,6 +8,7 @@ use super::*;
 use crate::diff_view::{DiffDoc, DiffEvent, DiffView};
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
+use crate::widgets::Named as _;
 use ferry_core::diff;
 use ferry_core::local_history::{self, Resource};
 
@@ -280,6 +281,7 @@ impl Pane {
             .map(|c| c.entry.id.clone());
         let head = div()
             .id("timeline-head")
+            .fold_named("Timeline", !folded)
             .flex()
             .flex_row()
             .items_center()
@@ -312,6 +314,8 @@ impl Pane {
             let (back, gone) = (e.clone(), e.clone());
             div()
                 .id(("timeline-row", i))
+                .named(gpui::Role::Button, tip.clone())
+                .reached()
                 .group(group.clone())
                 .flex()
                 .flex_row()

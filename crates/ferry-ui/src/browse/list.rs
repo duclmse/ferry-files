@@ -5,6 +5,7 @@ use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::split::{self, From, Part};
 use crate::theme::{Theme, theme};
+use crate::widgets::Named as _;
 use crate::widgets::icon;
 use ferry_core::device::Entry;
 use gpui::prelude::FluentBuilder;
@@ -126,6 +127,11 @@ impl Browse {
             let on = v.sort == s;
             div()
                 .id(id)
+                .button_named(if on {
+                    format!("Sort by {label}, sorted")
+                } else {
+                    format!("Sort by {label}")
+                })
                 .flex()
                 .flex_row()
                 .gap_1()
@@ -214,6 +220,13 @@ impl Browse {
                         let quiet = if dim { t.disabled } else { t.subtle };
                         div()
                             .id(("browse-row", i))
+                            .named(
+                                gpui::Role::ListBoxOption,
+                                format!("{}, {}", e.name, crate::folder::kind(&e)),
+                            )
+                            .aria_selected(on)
+                            .aria_position_in_set(i + 1)
+                            .aria_size_of_set(this.entries.len())
                             // A list's rows are as wide as what's in them unless told.
                             .w_full()
                             .flex()

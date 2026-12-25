@@ -153,7 +153,7 @@ pub fn shrink(
 
 /// `img` without transparency, for a JPEG: what shows through is white, as a viewer shows it,
 /// not the colour the transparent pixels happen to hold.
-fn on_white(img: DynamicImage) -> image::RgbImage {
+pub(crate) fn on_white(img: DynamicImage) -> image::RgbImage {
     if !img.color().has_alpha() {
         return img.into_rgb8();
     }

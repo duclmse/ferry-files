@@ -91,6 +91,7 @@ impl Ferry {
             act("Sort by", "Kind", "", Box::new(p::SortByKind)),
             act("Sort by", "Date modified", "", Box::new(p::SortByDate)),
             act("Sort by", "Size", "", Box::new(p::SortBySize)),
+            act("Sort by", "Tags", "", Box::new(p::SortByTags)),
             act("Sort by", "Ascending", "", Box::new(p::SortAscending)),
             act("Sort by", "Descending", "", Box::new(p::SortDescending)),
             act("Here", "Copy path", "", Box::new(p::CopyPath)),

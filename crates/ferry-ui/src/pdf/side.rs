@@ -536,6 +536,7 @@ impl PdfView {
         let current = self.heading_at(now);
         let menu = crate::widgets::menu_box(t)
             .id("pdf-chapter-menu")
+            .role(gpui::Role::Menu)
             .max_w(px(420.))
             .max_h(px(420.))
             .overflow_y_scroll()

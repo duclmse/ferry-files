@@ -4,6 +4,7 @@
 
 use crate::icons::Icon;
 use crate::theme::theme;
+use crate::widgets::Named as _;
 use crate::widgets::{check_box, icon, icon_button, word_button};
 use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
 
@@ -66,6 +67,9 @@ impl Render for ImportView {
         let choice = |id: (&'static str, usize), on: bool, words: String| {
             div()
                 .id(id)
+                .named(gpui::Role::RadioButton, words.clone())
+                .reached()
+                .aria_toggled(on.into())
                 .px_2()
                 .h(px(24.))
                 .flex()
@@ -138,6 +142,14 @@ impl Render for ImportView {
                     .child(
                         div()
                             .id("import-move")
+                            .check_named(
+                                if phone {
+                                    "Remove them from the phone once imported"
+                                } else {
+                                    "Remove them once imported"
+                                },
+                                self.moving,
+                            )
                             .pt_2()
                             .flex()
                             .flex_row()

@@ -1296,6 +1296,7 @@ impl BookView {
         };
         let menu = menu_box(t)
             .id("toc-menu")
+            .role(gpui::Role::Menu)
             .occlude()
             // Rename ▸ and what names a row, in a group of their own.
             .child(self.rename_menu(&rows, cx))

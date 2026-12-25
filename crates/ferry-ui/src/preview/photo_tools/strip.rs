@@ -1,6 +1,7 @@
 //! The slideshow, the strip of pictures under one shown full screen, and a GIF's frames.
 
 use super::*;
+use crate::widgets::Named as _;
 
 /// How many pictures the full screen strip shows at a time, and how many its arrows move it.
 const STRIP_SHOWN: usize = 10;
@@ -203,6 +204,9 @@ impl Preview {
             let tip = SharedString::from(e.name.clone());
             div()
                 .id(("pic-strip", k))
+                .named(gpui::Role::Button, tip.clone())
+                .reached()
+                .aria_selected(place == current)
                 .flex_none()
                 .w(px(64.))
                 .h(px(48.))

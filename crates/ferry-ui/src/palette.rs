@@ -12,6 +12,7 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
+use crate::widgets::Named as _;
 use crate::widgets::{icon_button, toggle_button};
 use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
@@ -910,6 +911,8 @@ impl Render for PaletteView {
                     let about: SharedString = h.about.into();
                     div()
                         .id(("pal-hint", i))
+                        .named(gpui::Role::Button, h.word.to_string())
+                        .reached()
                         .px_1p5()
                         .py_0p5()
                         .rounded(crate::theme::size::r6())
@@ -966,6 +969,10 @@ impl Render for PaletteView {
                                 let (group, label, keys) = rows[i].clone();
                                 div()
                                     .id(("pal", i))
+                                    .named(gpui::Role::ListBoxOption, format!("{label}, {group}"))
+                                    .aria_selected(i == at)
+                                    .aria_position_in_set(i + 1)
+                                    .aria_size_of_set(n)
                                     .w_full()
                                     .h(px(crate::theme::size::CTL_MD))
                                     .px_2()

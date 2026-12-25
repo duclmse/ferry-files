@@ -534,6 +534,10 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
                     out.more.get_or_insert_default().formula = Some(clip(f.to_string()));
                 }
                 *budget -= 1;
+                // A cell outside any row is only in a damaged sheet: it goes in the first.
+                if s.rows.len() <= row {
+                    s.rows.resize(row + 1, vec![]);
+                }
                 let r = &mut s.rows[row];
                 if r.len() <= c.col {
                     r.resize(c.col + 1, Cell::default());
@@ -706,7 +710,9 @@ fn date(n: f64, date1904: bool, pattern: &str, time: bool) -> String {
     };
     let days = n.floor();
     let secs = ((n - days) * 86400.0).round() as i64;
-    let Some(d) = base.and_then(|b| b.checked_add_signed(Duration::days(days as i64))) else {
+    // `Duration::days` panics on what a damaged file can say.
+    let on = Duration::try_days(days as i64);
+    let Some(d) = base.zip(on).and_then(|(b, on)| b.checked_add_signed(on)) else {
         return general(n);
     };
     let (h, m, s) = (secs / 3600 % 24, secs / 60 % 60, secs % 60);
@@ -764,6 +770,10 @@ mod tests {
 
     #[test]
     fn dates_from_serials() {
+        // Found by fuzzing: no date is that far off.
+        for n in [1e300, -1e300, f64::NAN, 1e15] {
+            date(n, false, "%Y-%m-%d", true);
+        }
         // 2024-01-15 is 45306; and half a day more is noon.
         assert_eq!(date(45306.0, false, "%Y-%m-%d", false), "2024-01-15");
         assert_eq!(date(45306.5, false, "%Y-%m-%d", true), "2024-01-15 12:00");

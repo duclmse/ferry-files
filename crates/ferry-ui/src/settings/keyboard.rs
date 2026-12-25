@@ -680,6 +680,7 @@ impl SettingsView {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("key-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.keyboard.menu = None;

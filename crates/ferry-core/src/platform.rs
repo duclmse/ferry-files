@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 mod links;
 pub use links::*;
+mod attributes;
+pub use attributes::*;
 mod listing;
 pub use listing::*;
 mod shares;

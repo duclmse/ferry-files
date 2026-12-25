@@ -152,6 +152,12 @@ impl SavedPane {
 
 /// The settings file, `ferry.settings.json` in the app's data.
 pub fn file() -> PathBuf {
+    // A test's window has a file of its own, never the user's.
+    if cfg!(test) {
+        return std::env::temp_dir()
+            .join(format!("ferry-ui-test-{}", std::process::id()))
+            .join("ferry.settings.json");
+    }
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")

@@ -48,6 +48,7 @@ impl Ferry {
             let name: SharedString = w.name.clone().into();
             let row = div()
                 .id(("ws", i))
+                .button_named(name.clone())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -176,6 +177,7 @@ impl Ferry {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("ws-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
                 ),
@@ -208,6 +210,7 @@ impl Ferry {
             .into();
             let row = div()
                 .id(("pair", i))
+                .button_named(name.clone())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -320,6 +323,7 @@ impl Ferry {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("pair-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
                 ),

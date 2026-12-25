@@ -241,6 +241,7 @@ impl BookView {
         let dirty = self.dirty(cx);
         let menu = crate::widgets::menu_box(t)
             .id("book-save-menu")
+            .role(gpui::Role::Menu)
             .occlude()
             .child(crate::widgets::menu_item(
                 "book-save-item",
@@ -318,6 +319,7 @@ impl BookView {
         });
         let menu = crate::widgets::menu_box(t)
             .id("book-chapter-menu")
+            .role(gpui::Role::Menu)
             .occlude()
             .w(px(320.))
             .max_h(px(420.))

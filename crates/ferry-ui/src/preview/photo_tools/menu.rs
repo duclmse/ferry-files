@@ -333,6 +333,7 @@ impl Preview {
             gpui::deferred(
                 gpui::anchored().position(at).snap_to_window().child(
                     m.id("pic-more-menu")
+                        .role(gpui::Role::Menu)
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.tools.menu = None;

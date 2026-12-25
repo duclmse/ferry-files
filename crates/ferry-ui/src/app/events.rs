@@ -229,7 +229,7 @@ impl Ferry {
                     .collect::<Vec<_>>()
                     .join("\n");
                 let failed = system_set(&mac, names).err();
-                self.wrote = mac;
+                self.wrote = system_held(cx);
                 self.clip = Some(Clip {
                     src,
                     paths: paths.clone(),
@@ -250,17 +250,33 @@ impl Ferry {
             PaneEvent::Paste { into } => {
                 // Into a folder in the pane's: on the pane's device.
                 let into = into.clone().map(|d| (pane.read(cx).src.clone(), d));
-                // Files copied in Finder since the app's last Copy come first.
-                let finder = system_files();
-                if !finder.is_empty() && finder != self.wrote {
-                    self.transfer_with("pc".into(), finder, pane, into, false, false, false, cx);
-                    return;
+                // What was copied elsewhere since the app's last Copy comes first.
+                let held = system_held(cx);
+                match taken(&held, &self.wrote, self.clip.is_some()) {
+                    Some(Taken::Files) => {
+                        let files = held.files;
+                        self.transfer_with("pc".into(), files, pane, into, false, false, false, cx);
+                        return;
+                    }
+                    Some(Taken::Picture | Taken::Text) => {
+                        let what = match system_item(cx) {
+                            Some(ClipboardEntry::Image(i)) => {
+                                Pasted::Picture(i.bytes, i.format.extension())
+                            }
+                            Some(ClipboardEntry::String(s)) => Pasted::Text(s.text),
+                            _ => return,
+                        };
+                        let into = into.map(|(_, d)| d);
+                        pane.update(cx, |p, cx| p.paste_new(what, into, cx));
+                        return;
+                    }
+                    Some(Taken::Own) | None => {}
                 }
                 let Some(clip) = self.clip.as_ref() else {
                     pane.update(cx, |p, cx| {
                         p.tell(
                             format!(
-                                "Nothing is copied: select files and press {} first.",
+                                "Nothing is copied: select files and press {} first, or copy a picture or text.",
                                 crate::pane::keys("⌘C", "Ctrl+C")
                             ),
                             true,

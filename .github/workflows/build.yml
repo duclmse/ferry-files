@@ -64,6 +64,10 @@ jobs:
       - name: Zip tests
         run: cargo test -p ferry-zip
 
+      # The files that stopped the fuzzer once are among these.
+      - name: Archive and document tests
+        run: cargo test -p ferry-ext-archive -p ferry-logic
+
       # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
       - name: Database driver tests
         run: cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis

@@ -32,46 +32,68 @@ fn version_of(m: &fs::Metadata) -> String {
     format!("{}-{ns}", m.len())
 }
 
+/// What a file being written takes besides its contents, and what happens to a link in its place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// New contents of the file at the path: what that one had stays (permissions, tags...).
+    There,
+    /// Another file in its place: what came with its contents.
+    Came,
+}
+
 /// Writes the file next to `path` with `write`, under a name of its own, then moves it to `path`,
 /// so a failed write leaves the old file intact. Over the old file only when it `exists`: one
-/// that came since the caller looked has no backup, so it stays and the write is refused. Checks
-/// the new file has `size` bytes; returns its version.
+/// that came since the caller looked has no backup, so it stays and the write is refused. A link
+/// there is written `through`, to the file it leads to, or replaced. Checks the new file has
+/// `size` bytes; returns its version.
 fn swap_in(
     path: &str,
     size: u64,
     exists: bool,
+    kept: Kept,
+    through: bool,
     write: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<String> {
-    let tmp = crate::device::join(&dirname(path), &crate::device::temp_name());
-    if let Err(e) = write(&native(&tmp)) {
-        let _ = fs::remove_file(native(&tmp));
-        // The file's own name, not the temporary one, which nobody knows.
-        return Err(io(path, e));
+    let mut to = native(path);
+    if exists && through && fs::symlink_metadata(&to).is_ok_and(|m| m.is_symlink()) {
+        to = fs::canonicalize(&to).map_err(|e| io(path, e))?;
     }
-    let moved = if exists {
-        fs::rename(native(&tmp), native(path))
-    } else {
-        crate::platform::move_no_replace(&native(&tmp), &native(path))
+    let tmp = to.with_file_name(crate::device::temp_name());
+    let same = exists && kept == Kept::There;
+    let put = || {
+        write(&tmp)?;
+        let len = fs::metadata(&tmp)?.len();
+        if len != size {
+            let why = format!("wrote {size} bytes but the file has {len}.");
+            return Err(std::io::Error::other(why));
+        }
+        if same {
+            crate::platform::keep_attributes(&to, &tmp)?;
+            crate::platform::swap_file(&tmp, &to)
+        } else if exists {
+            fs::rename(&tmp, &to)
+        } else {
+            crate::platform::move_no_replace(&tmp, &to)
+        }
     };
-    if let Err(e) = moved {
-        let _ = fs::remove_file(native(&tmp));
+    if let Err(e) = put() {
+        let _ = fs::remove_file(&tmp);
         if !exists && e.kind() == std::io::ErrorKind::AlreadyExists {
             return Err(DevError::Conflict(format!(
                 "{} already exists on the device.",
                 shown(path)
             )));
         }
+        // The file's own name, not the temporary one, which nobody knows.
         return Err(io(path, e));
     }
-    let m = fs::metadata(native(path)).map_err(|e| io(path, e))?;
-    if m.len() != size {
-        return err(format!(
-            "{}: wrote {size} bytes but the file has {}.",
-            shown(path),
-            m.len()
-        ));
-    }
+    let m = fs::metadata(&to).map_err(|e| io(path, e))?;
     Ok(version_of(&m))
+}
+
+fn size_of(from: &Path) -> Result<u64> {
+    let m = fs::metadata(from).map_err(|e| DevError::Msg(format!("{}: {e}", from.display())))?;
+    Ok(m.len())
 }
 
 /// Whether the system marks it hidden: UF_HIDDEN on macOS (`~/Library`, `/usr`), the hidden
@@ -242,7 +264,16 @@ impl Transport for Local {
     }
 
     fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String> {
-        swap_in(path, data.len() as u64, exists, |tmp| fs::write(tmp, data))
+        let size = data.len() as u64;
+        swap_in(path, size, exists, Kept::There, true, |tmp| {
+            if exists {
+                // Closed to others until it has the old file's permissions.
+                let mut f = crate::platform::create_private(tmp)?;
+                std::io::Write::write_all(&mut f, data)
+            } else {
+                fs::write(tmp, data)
+            }
+        })
     }
 
     /// Copied by the system (a clone on APFS, which takes no time or space).
@@ -263,10 +294,28 @@ impl Transport for Local {
     }
 
     fn replace_from(&self, path: &str, from: &Path, exists: bool) -> Result<String> {
-        let size = fs::metadata(from)
-            .map_err(|e| DevError::Msg(format!("{}: {e}", from.display())))?
-            .len();
-        swap_in(path, size, exists, |tmp| fs::copy(from, tmp).map(|_| ()))
+        let old = native(path);
+        swap_in(path, size_of(from)?, exists, Kept::There, true, |tmp| {
+            if exists && crate::platform::more_open(from, &old) {
+                // Not the system's copy, which others could read until it's closed to them.
+                let mut f = crate::platform::create_private(tmp)?;
+                std::io::copy(&mut fs::File::open(from)?, &mut f).map(|_| ())
+            } else {
+                fs::copy(from, tmp).map(|_| ())
+            }
+        })
+    }
+
+    fn replace_whole(
+        &self,
+        path: &str,
+        from: &Path,
+        exists: bool,
+        through: bool,
+    ) -> Result<String> {
+        swap_in(path, size_of(from)?, exists, Kept::Came, through, |tmp| {
+            crate::platform::copy_whole(from, tmp)
+        })
     }
 
     fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
@@ -400,6 +449,8 @@ fn top(name: &str) -> Entry {
     }
 }
 
+#[cfg(test)]
+mod kept;
 #[cfg(test)]
 mod tests {
     use crate::device::Device;

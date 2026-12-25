@@ -530,7 +530,10 @@ impl DbView {
             Some((p, true)) => (Some(p.clone()), p.clone()),
             Some((p, false)) => (None, p.clone()),
         };
-        let mut m = menu_box(t).id("db-script-menu").occlude();
+        let mut m = menu_box(t)
+            .id("db-script-menu")
+            .role(gpui::Role::Menu)
+            .occlude();
         if let Some((p, false)) = &on {
             let p = p.clone();
             m = m.child(item(
