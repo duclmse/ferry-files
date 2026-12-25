@@ -188,6 +188,7 @@ enum Shown {
     Text {
         name: String,
         lines: Vec<Line>,
+        encoding: ferry_core::encoding::Encoding,
         /// Where the next piece starts, while the file goes on.
         next: Option<u64>,
         /// The last line goes on in the next piece.

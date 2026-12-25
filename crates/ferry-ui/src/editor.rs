@@ -221,6 +221,8 @@ pub enum EditorEvent {
     /// Save was asked for: the owner keeps the text (`saved_text`), then says so with
     /// `mark_saved`.
     Save,
+    /// The encoding picked in the status bar (`encodings`): the owner reads the text again in it.
+    ReadAs(ferry_core::encoding::Encoding),
     /// Done with: the owner shows something else.
     Closed,
 }
@@ -241,6 +243,8 @@ pub struct Editor {
     mixed: bool,
     /// The text as saved starts with a byte order mark: it's kept out of the lines and put back on save.
     bom: bool,
+    /// What the file is saved in, for the status bar: its owner encodes the text.
+    pub encoding: ferry_core::encoding::Encoding,
     lines: Vec<String>,
     cursor: Pos,
     /// Where the selection started; the cursor is its other end.
@@ -343,6 +347,10 @@ pub struct Editor {
     laying_out: bool,
     /// The status bar's list of languages, open where it was clicked.
     lang_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Another encoding can be picked in the status bar (`EditorEvent::ReadAs`).
+    pub encodings: bool,
+    /// The list of them, open where it was clicked.
+    encoding_menu: Option<gpui::Point<gpui::Pixels>>,
 }
 
 /// Something the editor's owner puts in its status bar.
@@ -379,6 +387,7 @@ impl Editor {
             eol,
             mixed,
             bom,
+            encoding: Default::default(),
             lines,
             cursor: (0, 0),
             anchor: None,
@@ -432,6 +441,8 @@ impl Editor {
             folder: None,
             laying_out: false,
             lang_menu: None,
+            encodings: false,
+            encoding_menu: None,
         };
         this.recolour(cx);
         this

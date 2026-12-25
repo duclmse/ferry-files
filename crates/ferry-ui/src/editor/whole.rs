@@ -67,6 +67,20 @@ impl Editor {
         (self.bom, self.eol, self.mixed) = (bom, eol, mixed);
     }
 
+    /// `load_text`, for the same bytes read in another encoding: with nothing to undo, as the
+    /// text before would be saved as other bytes in this one.
+    pub fn load_as(
+        &mut self,
+        text: String,
+        encoding: ferry_core::encoding::Encoding,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_text(text, cx);
+        self.encoding = encoding;
+        self.history = Default::default();
+        self.saved_at = self.history.state();
+    }
+
     fn put_lines(&mut self, text: String, cx: &mut Context<Self>) {
         self.anchor = None;
         self.before_edit(0, self.lines.len() - 1, history::Kind::Other);

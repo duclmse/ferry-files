@@ -1,6 +1,7 @@
 //! Text: the first piece read and coloured, more pieces after it, and each line drawn.
 
 use super::*;
+use ferry_core::encoding::Encoding;
 
 /// A file as text: its first piece, plain, with its text kept to colour as code after it's
 /// shown (`colour`). `anyway`: even when it looks binary.
@@ -9,22 +10,18 @@ pub(super) fn text(dev: &Device, e: Entry, colour: bool, anyway: bool) -> Shown 
         Ok(b) => b,
         Err(why) => return Shown::Failed(why.to_string()),
     };
-    if !anyway && bytes.iter().take(8192).any(|&b| b == 0) {
-        return Shown::About(e);
-    }
     let more = bytes.len() as u64 > PIECE;
     bytes.truncate(PIECE as usize);
-    // Not text (only a character cut at the end of the piece is let through).
-    if let Err(err) = std::str::from_utf8(&bytes)
-        && !anyway
-        && (err.error_len().is_some() || !more)
-    {
-        return Shown::About(e);
-    }
-    let (text, next) = piece(bytes, 0, more);
+    let encoding = match Encoding::guess(&bytes, more) {
+        Some(e) => e,
+        None if anyway => Encoding::Utf8,
+        None => return Shown::About(e),
+    };
+    let (text, next) = piece(bytes, 0, more, encoding);
     Shown::Text {
         name: e.name,
         lines: lines(&text, None),
+        encoding,
         next,
         open: next.is_some() && !text.ends_with('\n'),
         stopped: false,
@@ -201,6 +198,7 @@ impl Preview {
             next: Some(at),
             loading,
             error: None,
+            encoding,
             ..
         } = &mut self.shown
         else {
@@ -210,7 +208,7 @@ impl Preview {
             return;
         }
         *loading = true;
-        let at = *at;
+        let (at, encoding) = (*at, *encoding);
         let Some((_, dev, e)) = self.last.clone() else {
             return;
         };
@@ -225,7 +223,7 @@ impl Preview {
                         .map_err(|e| e.to_string())?;
                     let more = b.len() as u64 > PIECE;
                     b.truncate(PIECE as usize);
-                    let (text, next) = piece(b, at, more);
+                    let (text, next) = piece(b, at, more, encoding);
                     let open = next.is_some() && !text.ends_with('\n');
                     Ok::<_, String>((lines(&text, None), next, open, text))
                 })

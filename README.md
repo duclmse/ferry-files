@@ -86,12 +86,13 @@ large files 1.16 s (`cp -R`: 1.75 s).
 
 ## More
 
-- **Editor**: any UTF-8 text file, whatever its name, on any device in tabs,
-  with a folder tree, find and
-  replace, and a timeline of earlier saves. Format (⌥⌘L) lays out JSON, XML, CSS
-  and SQL, and other languages with their own formatter when it's installed
-  (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of yours
-  (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML, CSS, JavaScript and SQL
+- **Editor**: any text file, whatever its name, on any device in tabs, with a
+  folder tree, find and replace, and a timeline of earlier saves. Files in
+  UTF-16 or an older encoding (Latin-1, Cyrillic, Shift_JIS, GBK…) are saved in
+  their own, which the status bar can change. Format (⌥⌘L) lays out JSON,
+  XML, CSS and SQL, and other languages with their own formatter when it's
+  installed (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of
+  yours (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML, CSS, JavaScript and SQL
   small.
 - **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
   PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,

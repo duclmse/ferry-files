@@ -28,6 +28,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = { version = "2", optional = true }
 # The editor's Timeline compares a save with the text now, line by line.
 similar = { version = "2", default-features = false, features = ["text"] }
+# Text files that aren't UTF-8 or UTF-16 (`encoding`): their tables, and Firefox's guess at which.
+encoding_rs = "0.8"
+chardetng = { version = "1", default-features = false }
 # Zip files (`zip`), without AES, which the web page has no use for.
 ferry-zip = { path = "../ferry-zip", optional = true }
 

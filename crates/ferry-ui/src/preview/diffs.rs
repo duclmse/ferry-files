@@ -4,6 +4,7 @@
 use super::*;
 use crate::diff_view::{DiffDoc, DiffEvent, DiffView};
 use ferry_core::diff::patch::{self, Patch};
+use ferry_core::encoding::Encoding;
 
 /// Patches bigger than this are shown as text.
 const PATCH_MAX: u64 = 32 << 20;
@@ -49,10 +50,12 @@ fn read_text(dev: &Device, e: &Entry) -> Result<String, String> {
     let b = dev
         .read_range(&e.path, 0, e.size)
         .map_err(|e| e.to_string())?;
-    if b[..b.len().min(8192)].contains(&0) {
-        return Err(format!("{} isn't text.", e.name));
-    }
-    let s = String::from_utf8_lossy(&b);
+    let zero = b[..b.len().min(8192)].contains(&0);
+    let s = match Encoding::guess(&b, false) {
+        Some(encoding) => encoding.lossy(&b),
+        None if zero => return Err(format!("{} isn't text.", e.name)),
+        None => String::from_utf8_lossy(&b).into_owned(),
+    };
     Ok(s.strip_prefix('\u{feff}')
         .unwrap_or(&s)
         .replace("\r\n", "\n"))

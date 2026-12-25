@@ -76,6 +76,34 @@ impl Editor {
         ))
     }
 
+    /// The status bar's list of encodings to read the file in.
+    fn encoding_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        use ferry_core::encoding::Encoding;
+        let at = self.encoding_menu?;
+        let options = Encoding::all().map(|e| e.label().into()).collect();
+        let current = Encoding::all().position(|e| e == self.encoding);
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "ed-encoding-menu",
+            at,
+            options,
+            current.unwrap_or(usize::MAX),
+            theme(cx),
+            3,
+            move |i, _, cx| {
+                if let Some(e) = Encoding::all().nth(i) {
+                    let _ = me.update(cx, |_, cx| cx.emit(EditorEvent::ReadAs(e)));
+                }
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.encoding_menu = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
     pub(super) fn recolour(&mut self, cx: &mut Context<Self>) {
         if self.size > COLOUR_MAX || !crate::settings::prefs(cx).colour {
             // All of it is coloured when colours are on again.
@@ -594,11 +622,31 @@ impl Editor {
                 }),
                 "ed-endings",
             ))
-            .child(seg(
-                if bom { "UTF-8 with BOM" } else { "UTF-8" }.into(),
-                None,
-                "ed-encoding",
-            ))
+            // The encoding it's in: in a file's editor, a click picks another to read it in.
+            .child(
+                seg(
+                    self.encoding.label().to_string() + if bom { " with BOM" } else { "" },
+                    Some(if self.encodings {
+                        "The encoding it's read and saved in. Wrong letters? Pick another."
+                    } else {
+                        "The encoding it's read and saved in"
+                    }),
+                    "ed-encoding",
+                )
+                .when(self.encodings, |d| {
+                    d.cursor_pointer()
+                        .on_hover(Self::hovering("ed-encoding", cx))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.encoding_menu = Some(ev.position);
+                                cx.notify();
+                            }),
+                        )
+                }),
+            )
+            .children(self.encoding_menu(cx))
             // The language it's coloured as: a click picks another.
             .child(
                 seg(

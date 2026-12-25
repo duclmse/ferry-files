@@ -142,49 +142,21 @@ pub fn at(cues: &[Cue], t: f64) -> String {
 }
 
 /// The text of a subtitle file: UTF-8 (with or without a BOM), UTF-16 with a BOM, or else
-/// Windows-1252, which older files often are.
+/// the older encoding its letters say.
 pub fn decode(data: &[u8]) -> String {
-    if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(rest).into_owned();
-    }
-    let utf16 = |rest: &[u8], le: bool| {
-        let units: Vec<u16> = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| {
-                if le {
-                    u16::from_le_bytes([c[0], c[1]])
-                } else {
-                    u16::from_be_bytes([c[0], c[1]])
-                }
-            })
-            .collect();
-        String::from_utf16_lossy(&units)
+    use crate::encoding::Encoding::{self, *};
+    let (data, encoding) = if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        (rest, Utf8)
+    } else if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
+        (rest, Utf16Le)
+    } else if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
+        (rest, Utf16Be)
+    } else if std::str::from_utf8(data).is_ok() {
+        (data, Utf8)
+    } else {
+        (data, Encoding::guess(data, false).unwrap_or(Latin1))
     };
-    if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
-        return utf16(rest, true);
-    }
-    if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
-        return utf16(rest, false);
-    }
-    match std::str::from_utf8(data) {
-        Ok(s) => s.to_string(),
-        Err(_) => data.iter().map(|&b| cp1252(b)).collect(),
-    }
-}
-
-/// A Windows-1252 byte as a character.
-fn cp1252(b: u8) -> char {
-    const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
-        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
-        'ž', 'Ÿ',
-    ];
-    match b {
-        0x80..=0x9F => HIGH[(b - 0x80) as usize],
-        _ => b as char,
-    }
+    encoding.lossy(data)
 }
 
 /// The subtitle file `name` (its bytes `data`) as WebVTT.

@@ -25,7 +25,7 @@ fn view<'a>(
         .add_window_view(|_, cx| DbView::blank(mac.clone(), mac.clone(), "/t.db".into(), None, cx));
     cx.simulate_resize(size(px(800.), px(600.)));
     let ed = cx.update(|_, cx| {
-        cx.new(|cx| FileEditor::new(mac, "/t.sql".into(), sql.into(), String::new(), cx))
+        cx.new(|cx| FileEditor::new(mac, "/t.sql".into(), sql.to_string(), String::new(), cx))
     });
     let text = ed.read_with(cx, |e, _| e.text.clone());
     view.update(cx, |v, cx| {

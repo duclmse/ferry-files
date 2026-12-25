@@ -8,6 +8,7 @@ use crate::icons::Icon;
 use crate::theme::theme;
 use crate::widgets::{icon_button, word_button};
 use ferry_core::device::{DevError, Device, basename};
+use ferry_core::encoding::Encoding;
 use ferry_core::local_history;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
@@ -28,6 +29,21 @@ pub enum FileEvent {
     Saved,
 }
 
+/// A file's text, and the encoding it's saved back in.
+pub struct Decoded {
+    pub text: String,
+    pub encoding: Encoding,
+}
+
+impl From<String> for Decoded {
+    fn from(text: String) -> Self {
+        Decoded {
+            text,
+            encoding: Encoding::Utf8,
+        }
+    }
+}
+
 pub struct FileEditor {
     /// The text, in an editor that knows nothing of the file.
     pub text: Entity<Editor>,
@@ -37,6 +53,8 @@ pub struct FileEditor {
     version: String,
     /// Writing it, or reading it again.
     busy: bool,
+    /// The encoding picked for it, kept when it's read again.
+    read_as: Option<Encoding>,
     /// A request file's answers, under the text, once its requests were run.
     answers: Option<requests::Answers>,
     _sub: Subscription,
@@ -59,7 +77,16 @@ impl Focusable for FileEditor {
 
 impl FileEditor {
     /// Opens `path` on `dev` (slow: on a background thread): its text and version.
-    pub fn read(dev: &Device, path: &str) -> Result<(String, String), String> {
+    pub fn read(dev: &Device, path: &str) -> Result<(Decoded, String), String> {
+        Self::read_as(dev, path, None)
+    }
+
+    /// `read`, in the encoding `picked` rather than the one its bytes say.
+    fn read_as(
+        dev: &Device,
+        path: &str,
+        picked: Option<Encoding>,
+    ) -> Result<(Decoded, String), String> {
         let st = dev
             .stat(path)
             .map_err(|e| e.to_string())?
@@ -75,28 +102,41 @@ impl FileEditor {
             ));
         }
         let (data, version) = dev.read(path).map_err(|e| e.to_string())?;
-        let text = String::from_utf8(data)
-            .map_err(|_| format!("{} isn't UTF-8 text, so it can't be edited here.", st.name))?;
-        Ok((text, version))
+        let (text, encoding) = match picked {
+            Some(e) => (e.decode_as(&data).map(|text| (text, e))).ok_or_else(|| {
+                format!(
+                    "{} can't be read as {}: some of its bytes aren't in it.",
+                    st.name,
+                    e.label()
+                )
+            })?,
+            None => Encoding::decode(data)
+                .ok_or_else(|| format!("{} isn't text, so it can't be edited here.", st.name))?,
+        };
+        Ok((Decoded { text, encoding }, version))
     }
 
     /// The file at `path` on `dev`, with the text and version `read` gave.
     pub fn new(
         dev: Arc<Device>,
         path: String,
-        text: String,
+        text: impl Into<Decoded>,
         version: String,
         cx: &mut Context<Self>,
     ) -> Self {
         let name = basename(&path).to_string();
         let folder = folder_of(&dev, &path);
+        let Decoded { text, encoding } = text.into();
         let text = cx.new(|cx| {
             let mut e = Editor::new(name, text, cx);
             e.folder = folder;
+            e.encoding = encoding;
+            e.encodings = true;
             e
         });
         let sub = cx.subscribe(&text, |this, _, ev: &EditorEvent, cx| match ev {
             EditorEvent::Save => this.write(true, cx),
+            EditorEvent::ReadAs(e) => this.pick_encoding(*e, cx),
             EditorEvent::Closed => cx.emit(FileEvent::Closed),
         });
         FileEditor {
@@ -105,6 +145,7 @@ impl FileEditor {
             path,
             version,
             busy: false,
+            read_as: None,
             answers: None,
             _sub: sub,
         }
@@ -151,15 +192,36 @@ impl FileEditor {
         if self.busy {
             return;
         }
+        let e = self.text.read(cx);
+        let (encoding, text) = (e.encoding, e.saved_text());
+        let data = match encoding.encode(&text) {
+            Ok(data) => data,
+            Err(at) => {
+                let c = text[at..].chars().next().unwrap_or_default();
+                // Whatever the file's line endings are, the editor's are `\n`.
+                let all = e.all_text();
+                let line = 1 + all[..all.find(c).unwrap_or(0)].matches('\n').count();
+                self.offer_utf8(cx);
+                self.tell(
+                    format!(
+                        "Not saved: {} has no “{c}” (line {line}). Take it out, or save the file as UTF-8.",
+                        encoding.label()
+                    ),
+                    true,
+                    cx,
+                );
+                return;
+            }
+        };
         self.busy = true;
         // Typing during the save is a step of its own, so the state saved is known.
-        let (text, state) = self.text.update(cx, |e, cx| {
+        let state = self.text.update(cx, |e, cx| {
             e.actions = None;
             e.tell("Saving…", false, cx);
-            (e.saved_text(), e.seal())
+            e.seal()
         });
         let (dev, path, version) = (self.dev.clone(), self.path.clone(), self.version.clone());
-        // Kept in the file's local history too, once written.
+        // Kept in the file's local history too, once written: as UTF-8, whatever the file is in.
         let history = crate::settings::prefs(cx)
             .local_history
             .then(|| self.history_of());
@@ -168,7 +230,7 @@ impl FileEditor {
                 .background_executor()
                 .spawn(async move {
                     let base = check.then_some(version.as_str());
-                    let done = dev.write(&path, text.as_bytes(), base, false);
+                    let done = dev.write(&path, &data, base, false);
                     if let (Ok(_), Some(r)) = (&done, history) {
                         let limits = local_history::Limits::default();
                         if let Err(e) = local_history::record(&r, text.as_bytes(), "Saved", limits)
@@ -209,6 +271,34 @@ impl FileEditor {
             });
         })
         .detach();
+    }
+
+    /// Save was refused because the file's encoding lacks a character typed: Save as UTF-8, in
+    /// the status bar.
+    fn offer_utf8(&self, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        self.text.update(cx, |e, _| {
+            e.actions = Some(Rc::new(move |cx: &mut App| {
+                let me = me.clone();
+                word_button(
+                    "ed-as-utf8",
+                    None,
+                    "Save as UTF-8",
+                    false,
+                    theme(cx),
+                    move |_, _, cx| {
+                        let _ = me.update(cx, |this, cx| this.write_as_utf8(cx));
+                    },
+                )
+                .into_any_element()
+            }));
+        });
+    }
+
+    fn write_as_utf8(&mut self, cx: &mut Context<Self>) {
+        self.text.update(cx, |e, _| e.encoding = Encoding::Utf8);
+        self.read_as = None;
+        self.write(true, cx);
     }
 
     /// Save was refused because the file changed on the device: Overwrite and Reload, in the
@@ -257,26 +347,74 @@ impl FileEditor {
         }
         self.busy = true;
         self.tell("Reloading…", false, cx);
-        let (dev, path) = (self.dev.clone(), self.path.clone());
+        let (dev, path, picked) = (self.dev.clone(), self.path.clone(), self.read_as);
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { Self::read(&dev, &path) })
+                .spawn(async move { Self::read_as(&dev, &path, picked) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match read {
-                    Ok((text, version)) => {
+                    Ok((Decoded { text, encoding }, version)) => {
                         this.version = version;
                         this.text.update(cx, |e, cx| {
                             e.actions = None;
                             e.load_text(text, cx);
+                            e.encoding = encoding;
                         });
                         this.tell(
                             "Reloaded. Undo brings back the changes made here.",
                             false,
                             cx,
                         );
+                    }
+                    Err(e) => this.tell(e, true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the file again in the encoding picked in the status bar. Not with changes made here,
+    /// which were typed into the text as it was read before.
+    fn pick_encoding(&mut self, encoding: Encoding, cx: &mut Context<Self>) {
+        if self.busy || encoding == self.text.read(cx).encoding {
+            return;
+        }
+        if self.is_dirty(cx) {
+            self.tell(
+                "Save or undo your changes first, then pick the encoding.",
+                true,
+                cx,
+            );
+            return;
+        }
+        self.busy = true;
+        let (dev, path) = (self.dev.clone(), self.path.clone());
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { Self::read_as(&dev, &path, Some(encoding)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match read {
+                    // Typed while it was read: that text stays, in the encoding it's in.
+                    Ok(_) if this.is_dirty(cx) => this.tell(
+                        "Save or undo your changes first, then pick the encoding.",
+                        true,
+                        cx,
+                    ),
+                    Ok((Decoded { text, encoding }, version)) => {
+                        this.version = version;
+                        this.read_as = Some(encoding);
+                        this.text.update(cx, |e, cx| {
+                            e.actions = None;
+                            e.load_as(text, encoding, cx);
+                        });
+                        this.tell(format!("Read as {}.", encoding.label()), false, cx);
                     }
                     Err(e) => this.tell(e, true, cx),
                 }
@@ -393,6 +531,90 @@ mod tests {
         assert_eq!(state(cx), (false, false));
         let text = ed.read_with(cx, |e, _| e.text.clone());
         assert_eq!(text.read_with(cx, |t, _| t.all_text()), "theirs, longer");
+    }
+
+    /// A file in another encoding than UTF-8 is saved in its own; one that lacks a character
+    /// typed isn't saved until the file is made UTF-8.
+    #[gpui::test]
+    fn a_file_is_saved_in_its_encoding(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                local_history: false,
+                ..Default::default()
+            });
+        });
+        let file = std::env::temp_dir().join(format!("ferry-encoded-{}.txt", std::process::id()));
+        let path = ferry_core::platform::app_path(&file);
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let opened = |data: &[u8], cx: &mut gpui::TestAppContext| {
+            std::fs::write(&file, data).unwrap();
+            let (text, version) = FileEditor::read(&dev, &path).unwrap();
+            let (dev, path) = (dev.clone(), path.clone());
+            cx.update(|cx| cx.new(|cx| FileEditor::new(dev, path, text, version, cx)))
+        };
+        let save = |ed: &Entity<FileEditor>, text: &str, cx: &mut gpui::TestAppContext| {
+            ed.update(cx, |e, cx| {
+                e.text.update(cx, |t, cx| t.put_text(text.into(), cx));
+                e.write(true, cx)
+            });
+            cx.run_until_parked();
+        };
+
+        let le = |s: &str| Encoding::Utf16Le.encode(s).unwrap();
+        let ed = opened(&le("\u{feff}é\r\nb"), cx);
+        save(&ed, "漢\nb", cx);
+        assert_eq!(std::fs::read(&file).unwrap(), le("\u{feff}漢\r\nb"));
+
+        let ed = opened(b"caf\xE9\nb", cx);
+        save(&ed, "caf\u{e9} 5 €\nb", cx);
+        assert_eq!(std::fs::read(&file).unwrap(), b"caf\xE9 5 \x80\nb");
+        save(&ed, "café\n漢", cx);
+        assert_eq!(std::fs::read(&file).unwrap(), b"caf\xE9 5 \x80\nb");
+        ed.read_with(cx, |e, cx| {
+            assert!(e.is_dirty(cx) && e.text.read(cx).actions.is_some())
+        });
+        ed.update(cx, |e, cx| e.write_as_utf8(cx));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&file).unwrap(), "café\n漢".as_bytes());
+        assert!(!ed.read_with(cx, |e, cx| e.is_dirty(cx)));
+
+        // Guessed wrong, as so short a text can be: read again in the encoding picked, with
+        // nothing to undo, and saved in it. Not with changes, nor in one it can't be in.
+        let cyrillic = Encoding::all()
+            .find(|e| e.label().contains("1251"))
+            .unwrap();
+        let ed = opened(b"\xE4\xE0\n", cx);
+        let pick = |e: Encoding, cx: &mut gpui::TestAppContext| {
+            ed.update(cx, |ed, cx| ed.pick_encoding(e, cx));
+            cx.run_until_parked();
+            ed.read_with(cx, |ed, cx| {
+                let t = ed.text.read(cx);
+                (t.encoding, t.all_text(), t.is_dirty())
+            })
+        };
+        pick(Encoding::Latin1, cx);
+        assert_eq!(
+            pick(Encoding::Utf8, cx),
+            (Encoding::Latin1, "äà\n".into(), false)
+        );
+        assert_eq!(pick(cyrillic, cx), (cyrillic, "да\n".into(), false));
+        ed.update(cx, |ed, cx| {
+            ed.text
+                .update(cx, |t, cx| t.put_text("да, да\n".into(), cx))
+        });
+        assert_eq!(
+            pick(Encoding::Latin1, cx),
+            (cyrillic, "да, да\n".into(), true)
+        );
+        ed.update(cx, |ed, cx| ed.write(true, cx));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&file).unwrap(), b"\xE4\xE0, \xE4\xE0\n");
+        let _ = std::fs::remove_file(&file);
     }
 
     /// ⌘↵ in a `.http` file sends the request the cursor is in, its variable filled in, and
