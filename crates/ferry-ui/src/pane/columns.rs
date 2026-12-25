@@ -121,6 +121,8 @@ impl ListWidths {
             "date" => self.date,
             "size" => self.size,
             "folder" => self.folder,
+            // The widest is "Untracked", as wide as a size.
+            super::git::GIT_COL => self.size.max(90.),
             _ => self.kind,
         }
     }

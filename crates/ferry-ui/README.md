@@ -16,7 +16,7 @@ cargo build --no-default-features   # without fsd, archive and libav
 ```
 
 Features (all on by default) pass through to ferry-core: `fsd` (searching the
-computer), `archive` (RAR, 7z, tar) and `libav` (ffmpeg's libraries in the
+computer), `archive` (RAR, 7z, tar, ISO) and `libav` (ffmpeg's libraries in the
 app).
 
 | Where                                                               | What                                                                  |

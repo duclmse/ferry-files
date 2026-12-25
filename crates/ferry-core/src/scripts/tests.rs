@@ -922,7 +922,7 @@ fn a_trial_makes_no_zip() {
     assert!(dev.stat(&device::join(&dir, "out.zip")).unwrap().is_none());
 }
 
-/// `ferry.pack` makes a tar, gzipped or not, or bzip2ed, when the name says so, and Ferry reads
+/// `ferry.pack` makes a tar, gzipped or not, or bzip2ed or packed with zstd, when the name says so, and Ferry reads
 /// each back as it reads a ZIP.
 #[cfg(feature = "archive")]
 #[test]
@@ -933,7 +933,7 @@ fn scripts_pack_folders_into_tars() {
     dev.write(&device::join(&dir, "Trip/a.txt"), b"aaa", None, true)
         .unwrap();
     let code = r#"
-        for _, name in ipairs({"t.tar", "t.tar.gz", "t.tar.bz2"}) do
+        for _, name in ipairs({"t.tar", "t.tar.gz", "t.tar.bz2", "t.tar.zst"}) do
           local to = ferry.join(ferry.dir, name)
           local n = ferry.pack(ferry.join(ferry.dir, "Trip"), to)
           local names = {}
@@ -951,6 +951,7 @@ fn scripts_pack_folders_into_tars() {
             "t.tar\t1\tTrip/ Trip/a.txt\taaa",
             "t.tar.gz\t1\tTrip/ Trip/a.txt\taaa",
             "t.tar.bz2\t1\tTrip/ Trip/a.txt\taaa",
+            "t.tar.zst\t1\tTrip/ Trip/a.txt\taaa",
             "false\tferry.new_zip makes ZIPs, not a tar.gz: name it .zip, or ferry.pack a folder into a tar.gz.",
         ]
     );

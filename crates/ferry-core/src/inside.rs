@@ -1,4 +1,4 @@
-//! Archives opened as folders. A ZIP (or APK, JAR…, RAR, 7z, tar, gz) at `/a/b.zip` is the folder
+//! Archives opened as folders. A ZIP (or APK, JAR…, RAR, 7z, tar, gz, ISO) at `/a/b.zip` is the folder
 //! `/a/b.zip!`, and a file in it `/a/b.zip!/docs/c.txt`, as fsd names files in a ZIP. `Device`
 //! lists, stats and reads such paths through here, so every view, the preview and copies work
 //! in an archive as in a folder; changing one is refused.
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Packed files' names that open as folders (with `packed::is_packed`'s RAR, 7z, tar and gz).
+/// Packed files' names that open as folders (with `packed::is_packed`'s RAR, 7z, tar, gz and ISO).
 const ZIP_EXTS: &[&str] = &[
     "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg",
 ];
@@ -421,6 +421,41 @@ mod tests {
         assert_eq!(split("/a/b.zip"), None);
         assert_eq!(shown_name("b.zip!"), "b.zip");
         assert_eq!(shown_name("wow!"), "wow!");
+    }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn a_disc_image_is_a_folder_of_its_files() {
+        let dir = std::env::temp_dir().join(format!("ferry-inside-iso-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gz = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ext/ferry-ext-archive/tests/discs/rockridge.iso.gz");
+        let mut iso = Vec::new();
+        let gz = std::fs::File::open(gz).unwrap();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(gz), &mut iso).unwrap();
+        let path = dir.join("disc.ISO");
+        std::fs::write(&path, iso).unwrap();
+        let d = Device::new(Box::new(crate::local::Local));
+        let top = folder_of(&crate::platform::app_path(&path));
+        let got: Vec<_> = d
+            .listdir(&top)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.name, e.dir, e.size))
+            .collect();
+        let want = [
+            ("docs", true, 0),
+            ("A long name, with ảnh.txt", false, 4),
+            ("big.bin", false, 300_000),
+            ("empty.txt", false, 0),
+        ];
+        assert_eq!(got, want.map(|(n, dir, size)| (n.to_string(), dir, size)));
+        let hello = format!("{top}/docs/hello.txt");
+        assert_eq!(d.read(&hello).unwrap().0, b"hello from inside the archive");
+        assert_eq!(d.read(&format!("{top}/empty.txt")).unwrap().0, b"");
+        // Listed and read where it is: nothing about it can be changed.
+        assert!(d.write(&hello, b"x", None, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

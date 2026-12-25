@@ -1,5 +1,5 @@
 //! Files and folders packed into a new archive: Archive in the pane's menu (`archive`), and
-//! scripts' `ferry.pack`. A ZIP, or a tar (plain, gzip or bzip2) when the name asks for one.
+//! scripts' `ferry.pack`. A ZIP, or a tar (plain, gzip, bzip2 or zstd) when the name asks for one.
 
 use crate::device::{self, Device, Entry};
 use crate::preview::archive::packed::untaken;
@@ -13,11 +13,12 @@ pub enum Kind {
     Tar,
     TarGz,
     TarBz2,
+    TarZst,
 }
 
 impl Kind {
     /// The kind a file's name asks for: `.tar` (`.cbt`), `.tar.gz` (`.tgz`), `.tar.bz2`
-    /// (`.tbz2`, `.tbz`); a ZIP for any other.
+    /// (`.tbz2`, `.tbz`), `.tar.zst` (`.tzst`); a ZIP for any other.
     pub fn of(name: &str) -> Kind {
         let n = name.to_ascii_lowercase();
         let ends = |xs: &[&str]| xs.iter().any(|x| n.ends_with(x));
@@ -25,6 +26,8 @@ impl Kind {
             Kind::TarGz
         } else if ends(&[".tar.bz2", ".tbz2", ".tbz"]) {
             Kind::TarBz2
+        } else if ends(&[".tar.zst", ".tzst"]) {
+            Kind::TarZst
         } else if ends(&[".tar", ".cbt"]) {
             Kind::Tar
         } else {
@@ -32,13 +35,14 @@ impl Kind {
         }
     }
 
-    /// Its name in a message: "ZIP", "tar", "tar.gz" or "tar.bz2".
+    /// Its name in a message: "ZIP", "tar", "tar.gz", "tar.bz2" or "tar.zst".
     pub fn label(self) -> &'static str {
         match self {
             Kind::Zip => "ZIP",
             Kind::Tar => "tar",
             Kind::TarGz => "tar.gz",
             Kind::TarBz2 => "tar.bz2",
+            Kind::TarZst => "tar.zst",
         }
     }
 
@@ -50,6 +54,7 @@ impl Kind {
             Kind::Tar => &[".tar", ".cbt"],
             Kind::TarGz => &[".tar.gz", ".tgz"],
             Kind::TarBz2 => &[".tar.bz2", ".tbz2", ".tbz"],
+            Kind::TarZst => &[".tar.zst", ".tzst"],
         };
         exts.iter().find(|x| n.ends_with(*x)).map_or(0, |x| x.len())
     }
@@ -235,6 +240,15 @@ pub(crate) fn made<T>(
                 let bz = bzip2::write::BzEncoder::new(file, bzip2::Compression::default());
                 let (bz, n) = tar_of(bz, &all, d, stop, &mut count)?;
                 bz.finish().map_err(finish)?.flush().map_err(finish)?;
+                n
+            }
+            Kind::TarZst => {
+                // 0 is zstd's own usual level. The checksum, as its program writes one, lets a
+                // damaged archive be told.
+                let mut zst = zstd::stream::write::Encoder::new(file, 0).map_err(finish)?;
+                zst.include_checksum(true).map_err(finish)?;
+                let (zst, n) = tar_of(zst, &all, d, stop, &mut count)?;
+                zst.finish().map_err(finish)?.flush().map_err(finish)?;
                 n
             }
         };
@@ -571,6 +585,8 @@ mod tests {
             ("ảnh.TAR.GZ", "ảnh.TAR.GZ"),
             ("Trip.tgz", "Trip.tgz"),
             ("Trip.tar.bz2", "Trip.tar.bz2"),
+            ("Trip.tar.zst", "Trip.tar.zst"),
+            ("Trip.tzst.zip", "Trip.tzst"),
             ("Trip.gz", "Trip.gz.zip"),
             ("Trip.tar.gz.zip", "Trip.tar.gz"),
         ] {
@@ -600,6 +616,7 @@ mod tests {
             Kind::Tar => Box::new(bytes),
             Kind::TarGz => Box::new(flate2::read::GzDecoder::new(bytes)),
             Kind::TarBz2 => Box::new(bzip2::read::BzDecoder::new(bytes)),
+            Kind::TarZst => Box::new(zstd::stream::read::Decoder::new(bytes).unwrap()),
             Kind::Zip => unreachable!(),
         };
         let mut a = tar::Archive::new(r);
@@ -635,6 +652,7 @@ mod tests {
             ("v.tar", Kind::Tar),
             ("v.tar.gz", Kind::TarGz),
             ("v.tbz2", Kind::TarBz2),
+            ("v.tar.zst", Kind::TarZst),
         ] {
             let (made, n) = archive(
                 &dev,

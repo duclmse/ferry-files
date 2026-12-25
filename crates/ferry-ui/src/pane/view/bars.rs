@@ -1,5 +1,6 @@
 //! The bar above the files, the column headers, and the notice and status lines.
 
+use super::super::git::GIT_COL;
 use super::*;
 
 /// Whether the status bar, `w` wide (0 before it's drawn), has room for the storage's free space
@@ -137,6 +138,7 @@ impl Pane {
             .chain(list_order(&p.list_cols))
             .filter(|k| !p.hide_cols.contains(*k))
             .chain(self.script_col.is_some().then_some(SCRIPT_COL))
+            .chain((self.in_git() && !p.hide_cols.contains(GIT_COL)).then_some(GIT_COL))
             .filter(|_| self.view != View::Columns)
             .map(|k| (k, col_w(&self.list_w, list_widths(cx), k)))
             .collect()
@@ -199,6 +201,7 @@ impl Pane {
             let (sort, label) = match key {
                 "folder" => (None, "Folder"),
                 SCRIPT_COL => (None, "Script"),
+                GIT_COL => (None, "Git"),
                 "kind" => (Some(SortKey::Kind), "Kind"),
                 "date" => (Some(SortKey::Date), "Modified"),
                 _ => (Some(SortKey::Size), "Size"),
@@ -305,12 +308,9 @@ impl Pane {
 
     /// Puts column `key` where `to` is (it moves aside), or first when `to` is the name.
     fn move_col(&mut self, key: &'static str, to: Option<&'static str>, cx: &mut Context<Self>) {
-        // A search's Folder column stays first, and a script's last.
-        if key == FOLDER_COL
-            || to == Some(FOLDER_COL)
-            || key == SCRIPT_COL
-            || to == Some(SCRIPT_COL)
-        {
+        // A search's Folder column stays first, and a script's and Git's last.
+        let fixed = [FOLDER_COL, SCRIPT_COL, GIT_COL];
+        if fixed.contains(&key) || to.is_some_and(|to| fixed.contains(&to)) {
             return;
         }
         let mut p = crate::settings::prefs(cx);
@@ -355,7 +355,8 @@ impl Pane {
                 |_, _, _| {},
             ));
         let folder = self.found.is_some().then_some((FOLDER_COL, "Folder"));
-        for (key, label) in folder.into_iter().chain(LIST_COLS) {
+        let git = self.in_git().then_some((GIT_COL, "Git"));
+        for (key, label) in folder.into_iter().chain(LIST_COLS).chain(git) {
             let on = !hidden.contains(key);
             m = m.child(menu_item(
                 key,

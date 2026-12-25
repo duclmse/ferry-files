@@ -1,4 +1,4 @@
-//! Archives other than ZIP (RAR, 7z and tar, plain or compressed, and a file in a `.gz`), read with `ferry-ext-archive`
+//! Archives other than ZIP (RAR, 7z and tar, plain or compressed, disc images, and a file in a `.gz`), read with `ferry-ext-archive`
 //! (feature `archive`) so that the preview, the column view and scripts show and read them as
 //! they do a ZIP (`zipped`), and made ZIPs (`to_zip`). Which is which goes by the archive's name
 //! (`is_packed`).
@@ -27,10 +27,10 @@ use {
 const KEPT: usize = 3;
 
 #[cfg(not(feature = "archive"))]
-const NOT_BUILT: &str = "This copy of Ferry was built without RAR, 7z, tar and gzip archives.";
+const NOT_BUILT: &str = "This copy of Ferry was built without RAR, 7z, tar, ISO and gzip archives.";
 
 /// Whether a file of this name is an archive read here: `.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`,
-/// `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.gz`… False for all when built without them.
+/// `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.iso`, `.gz`… False for all when built without them.
 pub fn is_packed(name: &str) -> bool {
     #[cfg(feature = "archive")]
     {
@@ -47,7 +47,7 @@ pub fn is_packed(name: &str) -> bool {
 fn format_of(path: &str) -> Result<ferry_ext_archive::Format, String> {
     let name = device::basename(path);
     ferry_ext_archive::Format::of(name)
-        .ok_or_else(|| format!("{name} isn't a RAR, 7z, tar or gzip archive."))
+        .ok_or_else(|| format!("{name} isn't a RAR, 7z, tar, ISO or gzip archive."))
 }
 
 /// The scratch folder for other devices' archives: this run's own.
@@ -118,7 +118,7 @@ fn ranges<'a>(
 ) -> crate::device::reader::DeviceReader<'a> {
     use ferry_ext_archive::Format;
     let chunk = match format {
-        Format::Rar | Format::Tar => 64 * 1024,
+        Format::Rar | Format::Tar | Format::Iso => 64 * 1024,
         _ => crate::device::reader::CHUNK,
     };
     crate::device::reader::RangeReader::with_chunk(

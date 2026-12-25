@@ -50,6 +50,7 @@ fn make(dir: &Path, format: Format) -> PathBuf {
             e.finish().unwrap();
             p
         }
+        Format::Iso => unreachable!("nothing here makes one: see `disc`"),
         Format::TarBz2 => {
             let p = dir.join("a.tbz2");
             let mut e = bzip2::write::BzEncoder::new(
@@ -58,6 +59,16 @@ fn make(dir: &Path, format: Format) -> PathBuf {
             );
             e.write_all(&tar_bytes()).unwrap();
             e.finish().unwrap();
+            p
+        }
+        Format::TarZst => {
+            let p = dir.join("a.tar.zst");
+            // Two frames, one after the other, as zstd's own tools may write them.
+            let tar = tar_bytes();
+            let (a, b) = tar.split_at(tar.len() / 2);
+            let mut out = zstd::encode_all(a, 0).unwrap();
+            out.extend(zstd::encode_all(b, 0).unwrap());
+            std::fs::write(&p, out).unwrap();
             p
         }
         Format::SevenZ => {
@@ -81,7 +92,13 @@ fn names(items: &[Item]) -> Vec<String> {
 
 #[test]
 fn tar_7z_are_listed_read_and_made_zips() {
-    for format in [Format::Tar, Format::TarGz, Format::TarBz2, Format::SevenZ] {
+    for format in [
+        Format::Tar,
+        Format::TarGz,
+        Format::TarBz2,
+        Format::TarZst,
+        Format::SevenZ,
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let a = make(dir.path(), format);
         assert_eq!(Format::of(&a.to_string_lossy()), Some(format));
@@ -179,6 +196,7 @@ fn locked_and_broken_archives_say_so() {
         ("x.rar", Format::Rar),
         ("x.7z", Format::SevenZ),
         ("x.tgz", Format::TarGz),
+        ("x.tzst", Format::TarZst),
     ] {
         let p = dir.path().join(name);
         std::fs::write(&p, b"not an archive at all, just some words").unwrap();
@@ -264,7 +282,13 @@ fn a_compressed_rar_file_needs_the_archive_on_the_computer() {
 
 #[test]
 fn tar_and_7z_are_read_through_a_reader() {
-    for format in [Format::Tar, Format::TarGz, Format::TarBz2, Format::SevenZ] {
+    for format in [
+        Format::Tar,
+        Format::TarGz,
+        Format::TarBz2,
+        Format::TarZst,
+        Format::SevenZ,
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let a = make(dir.path(), format);
         let bytes = std::fs::read(&a).unwrap();
@@ -372,4 +396,69 @@ fn sizes_in_the_archive_are_given_when_known() {
     let part = data("archive.part1.rar");
     assert_eq!(packed(&part, Format::Rar, "build.rs"), Some(546));
     assert_eq!(packed(&part, Format::Rar, "vendor/unrar/archive.cpp"), None);
+}
+
+/// The disc image `name` of tests/discs, unpacked into `dir`. Each holds docs/hello.txt,
+/// big.bin, a file with a long name and an empty one. macOS's hdiutil made udf.iso, whose big.bin
+/// is in its UDF folders and not its ISO 9660 ones, and joliet.iso; bsdtar made rockridge.iso.
+/// Those two have a link.
+fn disc(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    let gz = format!("{name}.gz");
+    let gz = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/discs")
+        .join(gz);
+    extract(&gz, Format::Gz, name, &p).unwrap();
+    p
+}
+
+#[test]
+fn discs_are_listed_read_and_made_zips() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["udf.iso", "joliet.iso", "rockridge.iso"] {
+        let a = disc(dir.path(), name);
+        let l = list(&a, Format::Iso, 100).unwrap();
+        let mut want = vec![
+            "A long name, with ảnh.txt",
+            "big.bin",
+            "docs/",
+            "docs/hello.txt",
+            "empty.txt",
+        ];
+        if name == "joliet.iso" {
+            // Joliet has no links: hdiutil keeps one as a file of where it leads, as macOS shows it.
+            want.push("link");
+        }
+        assert_eq!(names(&l.items), want, "{name}");
+        let hello = l.items.iter().find(|i| i.name == "docs/hello.txt").unwrap();
+        // 2026-01-02 03:04:05 at UTC+7.
+        assert_eq!(hello.changed, ferry_ext_archive::When::Utc(1_767_297_845));
+        // Its bytes lie as they are.
+        let at = hello.at.unwrap() as usize;
+        assert_eq!(&std::fs::read(&a).unwrap()[at..at + HELLO.len()], HELLO);
+        let get = |n: &str| read(&a, Format::Iso, n, 1 << 20);
+        assert_eq!(get("docs/hello.txt").unwrap(), HELLO);
+        assert_eq!(get("big.bin").unwrap(), big());
+        assert_eq!(get("empty.txt").unwrap(), b"");
+        assert!(get("docs").unwrap_err().contains("is a folder"));
+        assert!(get("nope").unwrap_err().contains("isn't in the ISO"));
+        let (part, size) = read_part(&a, Format::Iso, "big.bin", 2000, 5000, 1 << 20).unwrap();
+        assert_eq!((part.as_slice(), size), (&big()[2000..7000], 300_000));
+        let zip = dir.path().join("out.zip");
+        let n = to_zip(&a, Format::Iso, &zip, &AtomicBool::new(false)).unwrap();
+        assert_eq!(n as usize, want.len() - 1);
+    }
+}
+
+#[test]
+fn a_disc_cut_short_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = disc(dir.path(), "rockridge.iso");
+    let whole = std::fs::read(&a).unwrap();
+    std::fs::write(&a, &whole[..200_000]).unwrap();
+    let l = list(&a, Format::Iso, 100).unwrap();
+    let big = l.items.iter().find(|i| i.name == "big.bin").unwrap();
+    assert_eq!(big.at, None);
+    let e = read(&a, Format::Iso, "big.bin", 1 << 20).unwrap_err();
+    assert!(e.contains("ends before"), "{e}");
 }

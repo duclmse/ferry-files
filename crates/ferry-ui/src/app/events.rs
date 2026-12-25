@@ -67,7 +67,7 @@ impl Ferry {
             }
             PaneEvent::Did(what, u) => {
                 self.favs_follow(u, false, cx);
-                self.undos.push((what.clone(), u.clone()))
+                self.did(what.clone(), u.clone())
             }
             PaneEvent::Compare(content) => {
                 if let Some(c) = content {

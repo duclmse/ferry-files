@@ -55,6 +55,7 @@ impl Pane {
         }
         let open: Vec<String> = self.kids.keys().cloned().collect();
         self.relist_tree(cx);
+        self.read_git(cx);
         self.want_space(cx);
         self.loading = true;
         self.loading_more = false;

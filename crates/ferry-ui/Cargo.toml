@@ -108,6 +108,8 @@ fs-protocol = { path = "../fs-protocol" }
 # SQL over the index: `vtab` shows it as a table without importing it, `hooks` has the authorizer
 # that refuses everything but reading. The version is ferry-core's: only one can link SQLite.
 rusqlite = { version = "0.42", features = ["bundled", "vtab", "hooks"] }
+# A big folder sorted by name on every core (folder.rs).
+rayon = "1"
 # As fsd writes the index's body.
 zstd = "0.14"
 # Where the index is unpacked.

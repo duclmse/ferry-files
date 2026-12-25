@@ -963,3 +963,303 @@ fn taken_names_are_listed_and_done_as_chosen() {
     assert!(r.made.contains(&s(&dst.join("b (2).txt"))));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The computer's files, on a disk that goes wrong: writes named in `refuses` fail, and a file
+/// written to a path holding `garbles` reads back changed.
+#[derive(Default)]
+struct Faulty {
+    refuses: &'static str,
+    garbles: &'static str,
+}
+
+impl Transport for Faulty {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+    fn label(&self) -> String {
+        "test".into()
+    }
+    fn default_dir(&self) -> String {
+        "/".into()
+    }
+    fn quick_dirs(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn reads_alone(&self) -> bool {
+        true
+    }
+    fn writes_together(&self) -> bool {
+        true
+    }
+    fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
+        crate::local::Local.listdir(path)
+    }
+    fn stat(&self, path: &str) -> Result<Option<Entry>> {
+        crate::local::Local.stat(path)
+    }
+    fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
+        let (mut data, v) = crate::local::Local.read(path)?;
+        if !self.garbles.is_empty() && path.contains(self.garbles) {
+            data.push(b'?');
+        }
+        Ok((data, v))
+    }
+    fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {
+        crate::local::Local.read_range(path, start, len)
+    }
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        crate::local::Local.version(path)
+    }
+    fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String> {
+        if !self.refuses.is_empty() && path.contains(self.refuses) {
+            return Err(crate::device::DevError::Msg("The disk is full.".into()));
+        }
+        crate::local::Local.replace(path, data, exists)
+    }
+    fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
+        crate::local::Local.delete(path, is_dir)
+    }
+    fn make_dir(&self, path: &str) -> Result<()> {
+        crate::local::Local.make_dir(path)
+    }
+    fn rename(&self, path: &str, new_name: &str) -> Result<()> {
+        crate::local::Local.rename(path, new_name)
+    }
+}
+
+/// A folder of 6 folders of 20 small files (`src/d0/f00.txt`), and one bigger than `PIECE`.
+fn many(name: &str) -> (std::path::PathBuf, String, String) {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("ferry-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("dst")).unwrap();
+    for d in 0..6 {
+        let dir = root.join(format!("src/d{d}"));
+        fs::create_dir_all(&dir).unwrap();
+        for f in 0..20 {
+            fs::write(dir.join(format!("f{f:02}.txt")), format!("{d}-{f}")).unwrap();
+        }
+    }
+    fs::write(root.join("src/big.bin"), vec![7; super::PIECE as usize + 5]).unwrap();
+    let s = |p: std::path::PathBuf| crate::platform::app_path(&p);
+    let (src, dst) = (s(root.join("src")), s(root.join("dst")));
+    (root, src, dst)
+}
+
+/// Every file under `dir`, by relative path, with its contents.
+fn contents(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else {
+                let rel = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                out.insert(rel, std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// Copies `src` into `dst` on `dev`, which is told of each `Progress` with `stop`.
+fn go(
+    dev: &crate::Device,
+    src: &str,
+    dst: &str,
+    opts: super::Opts,
+    emit: impl Fn(super::Progress, &std::sync::atomic::AtomicBool),
+) -> super::TransferReport {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let paths = [src.to_string()];
+    let emit = |p| emit(p, &stop);
+    super::run_transfer(dev, dev, true, 1, &paths, dst, opts, &stop, emit).unwrap()
+}
+
+fn at_once(n: usize) -> super::Opts {
+    super::Opts {
+        at_once: Some(n),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn several_at_once_do_as_one_at_a_time_does() {
+    use std::fs;
+    for n in [1, 4] {
+        let (root, src, dst) = many(&format!("at-once-{n}"));
+        let dev = crate::Device::new(Box::new(crate::local::Local));
+        let want = contents(&root.join("src"));
+        let made = root.join("dst/src");
+
+        // Some are there already, and a file is where a folder should go.
+        fs::create_dir_all(made.join("d1")).unwrap();
+        fs::write(made.join("d1/f03.txt"), "another").unwrap();
+        fs::write(made.join("d1/f11.txt"), "another").unwrap();
+        fs::write(made.join("d4"), "a file").unwrap();
+        let last = std::cell::RefCell::new(None);
+        let r = go(&dev, &src, &dst, at_once(n), |p, _| {
+            *last.borrow_mut() = Some(p)
+        });
+        let names: Vec<_> = r.skipped.iter().map(|(n, _)| n.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(sorted, ["d4", "f03.txt", "f11.txt"], "{n}");
+        let place = |x| names.iter().position(|n| *n == x).unwrap();
+        assert!(place("f03.txt") < place("f11.txt"), "in the items' order");
+        assert_eq!(r.copied, 6 * 20 + 1 - 20 - 2);
+        assert_eq!(fs::read(made.join("d1/f03.txt")).unwrap(), b"another");
+        let p = last.into_inner().unwrap();
+        assert_eq!(p.files_done, 101, "all but what's in d4");
+        fs::remove_file(made.join("d4")).unwrap();
+
+        // Resuming copies what's missing, and leaves the different ones.
+        let resume = super::Opts {
+            resume: true,
+            ..at_once(n)
+        };
+        let r = go(&dev, &src, &dst, resume, |_, _| {});
+        assert_eq!((r.copied, r.already, r.skipped.len()), (20, 99, 2), "{n}");
+
+        // Replacing backs up each one, and everything is then as in the original.
+        let replace = super::Opts {
+            replace: true,
+            verify: true,
+            ..at_once(n)
+        };
+        let r = go(&dev, &src, &dst, replace, |_, _| {});
+        assert_eq!((r.copied, r.skipped.len()), (121, 0), "{n}");
+        assert_eq!(r.backups.len(), 121);
+        for b in &r.backups {
+            let b = std::path::Path::new(b);
+            assert!(b.is_file(), "{}", b.display());
+            let _ = fs::remove_file(b);
+        }
+        assert_eq!(contents(&made), want, "{n}: and nothing left over");
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn stop_ends_several_at_once() {
+    let (root, src, dst) = many("at-once-stop");
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let opts = super::Opts {
+        moving: true,
+        ..at_once(4)
+    };
+    // `Faulty` can't move in one step, so each file is copied and its original removed.
+    let faulty = crate::Device::new(Box::new(Faulty::default()));
+    let r = go(&faulty, &src, &dst, opts, |p, stop| {
+        if p.files_done >= 10 {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    assert!(r.cancelled);
+    let (left, there) = (contents(&root.join("src")), contents(&root.join("dst/src")));
+    assert_eq!(r.copied as usize, there.len(), "none half done");
+    assert!(there.len() >= 10 && there.len() < 121, "{}", there.len());
+    assert_eq!(left.len() + there.len(), 121, "each in one place");
+    assert!(left.keys().all(|k| !there.contains_key(k)));
+    // Copying again finishes it.
+    let resume = super::Opts {
+        resume: true,
+        ..at_once(4)
+    };
+    go(&dev, &src, &dst, resume, |_, _| {});
+    assert_eq!(contents(&root.join("dst/src")).len(), 121);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn what_fails_among_several_keeps_its_original() {
+    for (faulty, why) in [
+        (
+            Faulty {
+                refuses: "/dst/src/d2/f1",
+                ..Default::default()
+            },
+            "The disk is full.",
+        ),
+        (
+            Faulty {
+                garbles: "/dst/src/d2/f1",
+                ..Default::default()
+            },
+            "The copy didn't match the original",
+        ),
+    ] {
+        let (root, src, dst) = many("at-once-fails");
+        let want = contents(&root.join("src"));
+        let dev = crate::Device::new(Box::new(faulty));
+        let opts = super::Opts {
+            moving: true,
+            ..at_once(4)
+        };
+        let r = go(&dev, &src, &dst, opts, |_, _| {});
+        assert_eq!((r.copied, r.skipped.len()), (111, 10), "{why}");
+        assert!(r.skipped.iter().all(|(_, w)| w.starts_with(why)));
+        let left = contents(&root.join("src"));
+        assert_eq!(left.len(), 10);
+        assert!(left.iter().all(|(k, v)| want[k] == *v), "{why}");
+        // Nothing that failed looks like a finished copy, and only its folder stays.
+        let there = contents(&root.join("dst/src"));
+        assert!(there.keys().all(|k| !left.contains_key(k)));
+        assert_eq!(there.len(), 111);
+        assert!(!root.join("src/d3").exists() && root.join("src/d2").exists());
+        for b in r.backups {
+            let _ = std::fs::remove_file(b);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// `FERRY_TEST_SMALL_DISK`: a folder on a scratch disk of a few MB, which this fills up.
+#[test]
+#[ignore]
+fn a_disk_that_fills_up_leaves_no_half_files() {
+    use std::fs;
+    let disk = std::path::PathBuf::from(std::env::var("FERRY_TEST_SMALL_DISK").unwrap());
+    let (root, src, _) = many("at-once-full");
+    let want = contents(&root.join("src"));
+    let dst = disk.join("dst");
+    fs::create_dir_all(&dst).unwrap();
+    // Folders and a few dozen files still fit.
+    let fill = disk.join("fill");
+    let mut size = 64 << 20;
+    let mut n = 0;
+    let _ = fs::create_dir(&fill);
+    while size >= 4096 {
+        if fs::write(fill.join(n.to_string()), vec![1u8; size]).is_err() {
+            let _ = fs::remove_file(fill.join(n.to_string()));
+            size /= 2;
+        }
+        n += 1;
+    }
+    let mut left: Vec<_> = fs::read_dir(&fill)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    left.sort_by_key(|p| fs::metadata(p).unwrap().len());
+    let mut freed = 0;
+    for p in left {
+        if freed >= 200 << 10 {
+            break;
+        }
+        freed += fs::metadata(&p).unwrap().len();
+        fs::remove_file(p).unwrap();
+    }
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let to = crate::platform::app_path(&dst);
+    let r = go(&dev, &src, &to, at_once(4), |_, _| {});
+    let mut there = contents(&dst.join("src"));
+    there.retain(|k, _| !k.contains("._"));
+    println!("freed {freed}, copied {}, {:?}", r.copied, r.skipped.last());
+    assert!(!r.skipped.is_empty(), "it filled up");
+    assert_eq!(there.len(), r.copied as usize);
+    assert!(there.iter().all(|(k, v)| want[k] == *v), "each is whole");
+    assert_eq!(contents(&root.join("src")), want);
+    fs::remove_dir_all(root).unwrap();
+}

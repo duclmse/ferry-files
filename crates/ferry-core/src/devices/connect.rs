@@ -30,6 +30,8 @@ pub struct Devices {
     pub adb_waiting: bool,
     /// Disks mounted on the computer (USB drives, SD cards, disk images), as (name, path).
     pub drives: Vec<(String, String)>,
+    /// The cloud folders on the computer (OneDrive, Google Drive…), as (name, path).
+    pub clouds: Vec<(String, String)>,
     /// The paths of those that can be ejected (not the disks inside the computer).
     pub ejectable: Vec<String>,
     /// Connected devices that went from USB (unplugged, or the Mac slept), now disconnected, as
@@ -241,6 +243,7 @@ fn look_with(st: &AppState, scan_usb: bool) -> Devices {
             iphone_error,
             adb_waiting,
             drives,
+            clouds: crate::platform::cloud_folders(),
             ejectable,
             gone,
         }

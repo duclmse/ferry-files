@@ -552,6 +552,7 @@ impl Ferry {
                     .iter()
                     .filter(|p| p.path == home)
                     .map(|p| p.path.clone())
+                    .chain(self.devices.clouds.iter().map(|(_, p)| p.clone()))
                     .chain(self.devices.drives.iter().map(|(_, p)| p.clone()))
                     .chain(self.offline.iter().map(|d| d.path.clone()))
                     .collect()

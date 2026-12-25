@@ -4,6 +4,10 @@
 //!   --small N   small files to copy (default 5000, 4 KiB each, 100 to a folder)
 //!   --big N     big files to copy (default 4, 64 MiB each)
 //!   --photos N  photos to make thumbnails of (default 24, 4032×3024 JPEGs with no EXIF picture)
+//!   --copies N  only the copies, N times over, with the median of each: 10,000 small files, a
+//!               mixed tree (--small, --big), and replacing the mixed tree's small files, each
+//!               of which is backed up under HOME
+//!   --at-once N  with --copies: small files copied at once (default: as the disk takes them)
 //!
 //! Everything is made in a scratch folder in the system's temp folder and deleted afterwards.
 //! Thumbnails and previews go in the caches under HOME: run it with HOME set to a scratch folder
@@ -23,6 +27,8 @@ struct Args {
     small: usize,
     big: usize,
     photos: usize,
+    copies: usize,
+    at_once: Option<usize>,
 }
 
 fn args() -> Args {
@@ -30,6 +36,8 @@ fn args() -> Args {
         small: 5000,
         big: 4,
         photos: 24,
+        copies: 0,
+        at_once: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -41,6 +49,8 @@ fn args() -> Args {
             "--small" => a.small = v,
             "--big" => a.big = v,
             "--photos" => a.photos = v,
+            "--copies" => a.copies = v,
+            "--at-once" => a.at_once = Some(v),
             _ => panic!("unknown option {k}; see the top of examples/ops_bench.rs"),
         }
     }
@@ -92,12 +102,20 @@ fn line(what: &str, s: f64, bytes: u64, files: usize) {
 }
 
 fn copy_with_ferry(dev: &Device, from: &Path, to: &Path, verify: bool) -> f64 {
+    copy_as(
+        dev,
+        from,
+        to,
+        Opts {
+            verify,
+            ..Opts::default()
+        },
+    )
+}
+
+fn copy_as(dev: &Device, from: &Path, to: &Path, opts: Opts) -> f64 {
     std::fs::create_dir_all(to).unwrap();
     let stop = AtomicBool::new(false);
-    let opts = Opts {
-        verify,
-        ..Opts::default()
-    };
     let t = Instant::now();
     let r = run_transfer(
         dev,
@@ -140,6 +158,62 @@ fn system_copy(from: &Path, to: &Path) -> Option<f64> {
     ok.then(|| secs(t))
 }
 
+/// The copies alone, `a.copies` times over: every case in each round, so whatever else the
+/// computer is doing slows them alike.
+fn copies(dev: &Device, root: &Path, a: &Args) {
+    const MANY: usize = 10_000;
+    let (many, mixed) = (root.join("many"), root.join("mixed"));
+    let many_bytes = make_tree(&many, MANY, 0);
+    let mixed_bytes = make_tree(&mixed, a.small, a.big);
+    let small_bytes = a.small as u64 * 4096;
+    let mut took: Vec<Vec<f64>> = vec![vec![]; 5];
+    let out = root.join("out");
+    let opts = Opts {
+        at_once: a.at_once,
+        ..Opts::default()
+    };
+    for _ in 0..a.copies {
+        took[0].push(copy_as(dev, &many, &out, opts));
+        std::fs::remove_dir_all(&out).unwrap();
+        took[1].extend(system_copy(&many, &out));
+        std::fs::remove_dir_all(&out).unwrap();
+        took[2].push(copy_as(dev, &mixed, &out, opts));
+        std::fs::remove_dir_all(out.join("mixed/big")).unwrap();
+        // Only the small files are replaced, so the backups stay small.
+        let small = root.join("small/mixed");
+        std::fs::create_dir_all(small.parent().unwrap()).unwrap();
+        std::fs::rename(&mixed, &small).unwrap();
+        let big = root.join("big");
+        std::fs::rename(small.join("big"), &big).unwrap();
+        let replace = Opts {
+            replace: true,
+            ..opts
+        };
+        took[3].push(copy_as(dev, &small, &out, replace));
+        std::fs::rename(&big, small.join("big")).unwrap();
+        std::fs::rename(&small, &mixed).unwrap();
+        std::fs::remove_dir_all(&out).unwrap();
+        took[4].extend(system_copy(&mixed, &out));
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+    let all = a.small + a.big;
+    for (i, what, bytes, files) in [
+        (0, "10,000 small files, Ferry", many_bytes, MANY),
+        (1, "10,000 small files, the system", many_bytes, MANY),
+        (2, "mixed tree, Ferry", mixed_bytes, all),
+        (4, "mixed tree, the system", mixed_bytes, all),
+        (3, "replacing small files, Ferry", small_bytes, a.small),
+    ] {
+        let t = &mut took[i];
+        if t.is_empty() {
+            println!("{what}: couldn't run");
+            continue;
+        }
+        t.sort_by(f64::total_cmp);
+        line(what, t[t.len() / 2], bytes, files);
+    }
+}
+
 fn make_photos(dir: &Path, n: usize) -> Vec<std::path::PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     (0..n)
@@ -172,6 +246,10 @@ fn main() {
         .expect("make the scratch folder");
     let root = scratch.path();
     let dev = Arc::new(Device::new(Box::new(Local)));
+    if a.copies > 0 {
+        copies(&dev, root, &a);
+        return;
+    }
 
     // Copies: Ferry's, then the system's, each into a folder of its own.
     let src = root.join("source");

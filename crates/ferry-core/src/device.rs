@@ -151,6 +151,11 @@ pub trait Transport: Send + Sync {
     fn reads_alone(&self) -> bool {
         false
     }
+    /// Whether new files may be written side by side: true only where many calls may run at once
+    /// and a write told its file is new (`exists` false) never replaces one that came meanwhile.
+    fn writes_together(&self) -> bool {
+        false
+    }
     /// Whether nothing on it can be changed: it says so to every write.
     fn only_read(&self) -> bool {
         false
@@ -540,11 +545,14 @@ pub struct WriteResult {
     pub backup: Option<String>,
 }
 
-/// A connected device. All operations are serialised: libmtp isn't thread-safe, and the
-/// check-then-write sequence must not interleave with another write.
+/// A connected device. Operations are serialised: libmtp isn't thread-safe, and the
+/// check-then-write sequence must not interleave with another write. New files on the computer
+/// are the exception (`Transport::writes_together`).
 pub struct Device {
     t: Box<dyn Transport>,
-    op: Mutex<()>,
+    /// Taken alone by all but the writes of new files that may go side by side
+    /// (`Transport::writes_together`), which share it.
+    op: std::sync::RwLock<()>,
     /// The archives opened as folders lately (`inside`).
     pub(crate) inside: crate::inside::Kept,
     /// Which device this is, beyond its kind and name: a phone's USB serial number, a server's
@@ -562,7 +570,7 @@ impl Device {
     pub fn new(t: Box<dyn Transport>) -> Self {
         Device {
             t,
-            op: Mutex::new(()),
+            op: Default::default(),
             inside: Default::default(),
             ident: None,
         }
@@ -580,19 +588,23 @@ impl Device {
         self.ident.as_deref()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.op.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
+        self.op.write().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The lock, for a read, unless the transport reads alongside its other work
     /// (`Transport::reads_alone`): a big file read on a slow disk or a share held up listing the
     /// next folder. A read can't break a write's check-then-write.
-    fn read_lock(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+    fn read_lock(&self) -> Option<std::sync::RwLockWriteGuard<'_, ()>> {
         (!self.t.reads_alone()).then(|| self.lock())
     }
 
     pub fn kind(&self) -> &'static str {
         self.t.kind()
+    }
+    /// See `Transport::writes_together`.
+    pub fn writes_together(&self) -> bool {
+        self.t.writes_together()
     }
     pub fn only_read(&self) -> bool {
         self.t.only_read()
@@ -872,8 +884,22 @@ impl Device {
         if crate::inside::is_inside(&path) {
             return err(crate::inside::READ_ONLY);
         }
-        let _g = self.lock();
-        let st = self.t.stat(&path)?;
+        // A new file shares the lock: the transport refuses if another gets there first. One that
+        // replaces a file takes it alone, so nothing changes between its check, backup and write.
+        let mut shared = None;
+        let mut alone = None;
+        if self.t.writes_together() {
+            shared = Some(self.op.read().unwrap_or_else(|e| e.into_inner()));
+        } else {
+            alone = Some(self.lock());
+        }
+        let mut st = self.t.stat(&path)?;
+        if shared.is_some() && st.is_some() {
+            drop(shared.take());
+            alone = Some(self.lock());
+            st = self.t.stat(&path)?;
+        }
+        let _held = (shared, alone);
         if st.as_ref().is_some_and(|e| e.dir) {
             return err(format!("{} is a folder.", self.shown(&path)));
         }
@@ -1175,15 +1201,26 @@ impl Device {
             .map_err(|e| DevError::Msg(format!("Can't create {}: {e}", dir.display())))?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let name = basename(path);
+        // Copied under a name of its own, then moved to one that's free without replacing: other
+        // devices, and other Ferrys, make backups in this folder too. Claiming the name with an
+        // empty file first would keep APFS from cloning onto it.
+        let part = dir.join(temp_name());
+        if let Err(e) = copy(&part) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
         let mut dest = dir.join(format!("{stamp}-{name}"));
         let mut n = 1;
-        while dest.exists() {
+        while let Err(e) = crate::platform::move_no_replace(&part, &dest) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                let _ = std::fs::remove_file(&part);
+                return Err(DevError::Msg(format!(
+                    "Can't write {}: {e}",
+                    dest.display()
+                )));
+            }
             dest = dir.join(format!("{stamp}-{n}-{name}"));
             n += 1;
-        }
-        if let Err(e) = copy(&dest) {
-            let _ = std::fs::remove_file(&dest);
-            return Err(e);
         }
         // Where it came from, so it can be put back. The backup itself is what matters, so a
         // failure to note it isn't an error.
@@ -1207,13 +1244,37 @@ pub fn lasting(kind: &str, ident: &str) -> bool {
     !matches!(kind, "adb" | "mtp" | "iphone") || !ident.contains(':')
 }
 
+/// A name nothing else uses, for a file being written before it's moved to its own: this
+/// program's id, when it first asked, and a count. A file left by a crash is never in the way.
+/// Hidden, and short, so a file whose name is as long as names can be is written too.
+pub(crate) fn temp_name() -> String {
+    static STARTED: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let started = STARTED.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    });
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(".{:x}-{started:x}-{n:x}.ferry-tmp", std::process::id())
+}
+
 /// Which file a backup was of: where it is (`Device::place`), which device (`ident`), its path.
 type BackupKey = (String, Option<String>, String);
 
 /// The last "replaced" backup of each file, and when it was made: a file saved again within
 /// local history's merge window keeps that one (what was there before the saves began) rather
 /// than gaining a copy of every save in between, as saving a book every few seconds would.
-static RECENT: Mutex<Vec<(BackupKey, std::time::Instant, PathBuf)>> = Mutex::new(Vec::new());
+static RECENT: Mutex<Recent> = Mutex::new(Recent {
+    files: std::collections::BTreeMap::new(),
+    cleared: None,
+});
+
+struct Recent {
+    files: std::collections::BTreeMap<BackupKey, (std::time::Instant, PathBuf)>,
+    /// When those past the window were last taken out.
+    cleared: Option<std::time::Instant>,
+}
 
 fn merge_window() -> std::time::Duration {
     let secs = crate::local_history::Limits::default().merge;
@@ -1222,21 +1283,30 @@ fn merge_window() -> std::time::Duration {
 
 fn recent_backup(key: &BackupKey) -> Option<PathBuf> {
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
-    let window = merge_window();
-    recent.retain(|(_, at, file)| at.elapsed() < window && file.is_file());
-    recent
-        .iter()
-        .find(|(k, _, _)| k == key)
-        .map(|(_, _, file)| file.clone())
+    let (at, file) = recent.files.get(key)?;
+    // Only this one is looked for on the disk: a copy that replaces thousands asks for each.
+    if at.elapsed() < merge_window() && file.is_file() {
+        return Some(file.clone());
+    }
+    recent.files.remove(key);
+    None
 }
 
 /// Remembers `file` as `key`'s backup when it was replaced; any other backup (a delete) ends
 /// the window, so a new file by that name is backed up when it's first replaced.
 fn note_backup(key: BackupKey, replaced: bool, file: &Path) {
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
-    recent.retain(|(k, _, _)| *k != key);
+    // Once a window, not each time, so it costs little however many there are.
+    let window = merge_window();
+    if recent.cleared.is_none_or(|t| t.elapsed() >= window) {
+        recent.files.retain(|_, (at, _)| at.elapsed() < window);
+        recent.cleared = Some(std::time::Instant::now());
+    }
     if replaced {
-        recent.push((key, std::time::Instant::now(), file.to_path_buf()));
+        let made = (std::time::Instant::now(), file.to_path_buf());
+        recent.files.insert(key, made);
+    } else {
+        recent.files.remove(&key);
     }
 }
 

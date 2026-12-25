@@ -474,6 +474,7 @@ impl Ferry {
             verify: prefs(cx).verify,
             stream: prefs(cx).stream_copies,
             direct: prefs(cx).direct_copies,
+            at_once: None,
             ..Opts::default()
         };
         let _ = bar.update(cx, |b, cx| b.set_busy(true, cx));

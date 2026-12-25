@@ -29,7 +29,7 @@ Its async libraries run on its own runtime (`runtime`).
 | Feature        | Adds                                                                                                |
 | -------------- | --------------------------------------------------------------------------------------------------- |
 | `fsd`          | Searching the computer through fsd, and folders that list again when fsd sees them change           |
-| `archive`      | RAR, 7z and tar, through [ferry-ext-archive](../ext/ferry-ext-archive/README.md) (needs a C++ compiler) |
+| `archive`      | RAR, 7z, tar and ISO, through [ferry-ext-archive](../ext/ferry-ext-archive/README.md) (needs a C++ compiler) |
 | `libav`        | ffmpeg's libraries loaded in the app, in place of running the ffmpeg program                        |
 | `test-support` | `db::testdb`, a sample SQLite database for other crates' tests                                      |
 

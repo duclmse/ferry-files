@@ -650,8 +650,16 @@ fn system(src: &str, path: &str) -> Option<DynamicImage> {
 }
 
 /// Reads the file (from `dev`, the phone or the Mac), makes the thumbnail and caches it.
-/// `size` and `mtime` are what the listing showed; they're only used for the cache key.
+/// `size` and `mtime` are what the listing showed; they're only used for the cache key. A file
+/// still in the cloud gets none, and that isn't cached: making one would download it, and it can
+/// have one once it's here.
 pub fn make(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Result<Thumb, String> {
+    if dev.kind() == "pc"
+        && !crate::inside::is_inside(path)
+        && crate::platform::only_in_cloud(&crate::platform::native(path))
+    {
+        return Ok(Thumb::None);
+    }
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let base = dir.join(key(src, path, size, mtime, SIZE));

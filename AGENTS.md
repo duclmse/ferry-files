@@ -27,7 +27,7 @@ cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-
 cargo test -p ferry-zip                       # zip files, read and written
 cargo test -p ferry-zip --features aes,fast   # and with AES-locked files, on zlib-rs, as Ferry and fsd have it
 cargo test -p ferry-request                   # request files: .http, Postman, Bruno, curl and the like
-cargo test -p ferry-ext-archive               # RAR, 7z and tar
+cargo test -p ferry-ext-archive               # RAR, 7z, tar and ISO
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors cargo test -p ferry-core --features ai -- --ignored the_ai_model   # Find similar pictures' AI model, small or base (Settings > Media downloads them)
@@ -67,8 +67,8 @@ their own.
 
 fsd searches are the `fsd` cargo feature of ferry-core. It's on by default in
 `crates/ferry-ui` (`cargo build -p ferry-ui --no-default-features` leaves it
-off); in ferry-core it's off, so add `--features fsd` to build and test it. RAR, 7z and
-tar archives are ferry-core's `archive` feature the same way (on in ferry-ui,
+off); in ferry-core it's off, so add `--features fsd` to build and test it. RAR, 7z,
+tar and ISO archives are ferry-core's `archive` feature the same way (on in ferry-ui,
 off in ferry-core), and so is `libav`, ffmpeg's libraries in the app, and
 `grpc`, a Ferry server reached through fsd's gRPC API (`servers/fsd_grpc.rs`,
 its client built from `crates/fs-protocol/proto/fs.proto` with a bundled
@@ -277,7 +277,7 @@ isn't the user's own session.
   (`Held::write_unlocked`), so don't add cryptography of Ferry's own, and
   `write` writes it again, without what's no longer used. The other PDF
   tools still refuse an encrypted PDF. Check a change with its `real_pdfs` test.
-- **RAR, 7z and tar** (`preview/archive/packed.rs`, feature `archive`) are read with
+- **RAR, 7z, tar and ISO** (`preview/archive/packed.rs`, feature `archive`) are read with
   `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a
   C++ compiler is needed); the build scripts put its licence in the bundle.
   UnRAR's licence allows reading RAR, never making it.
@@ -287,6 +287,9 @@ isn't the user's own session.
     (`DeviceReader`); a plain tar's or stored RAR file is read in place
     (`packed::span`). Only a RAR's compressed file needs the archive copied to
     the scratch folder, as UnRAR reads only files on the computer.
+  - A disc image's UDF is read with `libmkiso`, pinned as it's young; its ISO 9660
+    with `iso/iso9660.rs`, as `libmkiso` refuses a whole disc for one odd record
+    (libarchive's for an empty file, macOS's own).
   - Convert to ZIP writes through `Device::write_from`, never over a file.
   - A locked ZIP, RAR or 7z (or PDF) asks for its password in a dialog
     (`ask/password.rs` in ferry-ui), kept for the run only, never saved (`preview::password`);

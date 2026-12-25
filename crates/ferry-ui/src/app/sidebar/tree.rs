@@ -382,6 +382,7 @@ impl Ferry {
         if src == "pc" {
             shown.extend(self.favs.iter().cloned());
             shown.extend(self.places.iter().map(|p| p.path.clone()));
+            shown.extend(self.devices.clouds.iter().map(|d| d.1.clone()));
             shown.extend(self.devices.drives.iter().map(|d| d.1.clone()));
         } else {
             for i in self.conns.iter().filter(|c| c.id == src) {

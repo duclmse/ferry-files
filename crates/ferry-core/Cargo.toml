@@ -72,10 +72,11 @@ percent-encoding = "2"
 # Opening files and addresses in their default apps.
 open = { version = "5", features = ["shellexecute-on-windows"] }
 ferry-zip = { path = "../ferry-zip", features = ["aes", "fast"] }
-# Archives made as tar, tar.gz and tar.bz2 (`files::pack`), all pure Rust.
+# Archives made as tar, tar.gz, tar.bz2 and tar.zst (`files::pack`); zstd is C, compiled in.
 tar = "0.4"
 flate2 = "1"
 bzip2 = "0.6"
+zstd = "0.14"
 # Photos shrunk for previews and thumbnails: SIMD on every core, 10–25× `image`'s resize.
 fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
 # A folder's size, its entries looked at on every core.

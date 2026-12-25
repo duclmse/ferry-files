@@ -37,6 +37,7 @@ icons! {
     File => "file", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>"#;
     FilePlus => "file-plus", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M8 7.5v5M5.5 10h5"/>"#;
     FileText => "file-text", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M5.5 7.5h5M5.5 9.5h5M5.5 11.5h3"/>"#;
+    Cloud => "cloud", r#"<path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6.9 2.6 2.6 0 0 1-.3 5.1z"/>"#;
     Drive => "drive", r#"<rect x="1.5" y="5" width="13" height="6" rx="1.5"/><path d="M11 8h.5"/>"#;
     Phone => "phone", r#"<rect x="4" y="1.5" width="8" height="13" rx="1.5"/><path d="M7 12.5h2"/>"#;
     Trash => "trash", r#"<path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 9h6.6l.7-9"/>"#;
@@ -79,6 +80,7 @@ icons! {
     ArrowDown => "arrow-down", r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#;
     Save => "save", r#"<path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 10.5v3h11v-3"/>"#;
     Upload => "upload", r#"<path d="M8 10.5V3M5 6l3-3 3 3M2.5 10.5v3h11v-3"/>"#;
+    Redo => "redo", r#"<path d="M10.5 3.5l3 3-3 3"/><path d="M13.5 6.5h-7a4 4 0 0 0 0 8h3"/>"#;
     Restore => "restore", r#"<path d="M5.5 3.5 2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8h-3"/>"#;
     Settings => "settings", r#"<path d="M12.73 6.38 14.5 6.87v2.26l-1.77.49-.24.58.91 1.6-1.6 1.6-1.6-.91-.58.24-.49 1.77H6.87l-.49-1.77-.58-.24-1.6.91-1.6-1.6.91-1.6-.24-.58-1.77-.49V6.87l1.77-.49.24-.58-.91-1.6 1.6-1.6 1.6.91.58-.24.49-1.77h2.26l.49 1.77.58.24 1.6-.91 1.6 1.6-.91 1.6z"/><circle cx="8" cy="8" r="2"/>"#;
     History => "history", r#"<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>"#;

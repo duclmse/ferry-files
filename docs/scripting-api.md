@@ -187,8 +187,8 @@ a list and 10 lists a run. Changes nothing, and works the same in a trial.
 ## Archives
 
 A ZIP and what's a ZIP inside (CBZ, EPUB, APK, JAR…), and with the `archive`
-feature RAR, 7z and tar
-(`.rar .cbr .7z .cb7 .tar .cbt .tar.gz .tgz .tar.bz2 .tbz2`); a lone `.gz` is an
+feature RAR, 7z, tar and disc images
+(`.rar .cbr .7z .cb7 .tar .cbt .tar.gz .tgz .tar.bz2 .tbz2 .tar.zst .tzst .iso`); a lone `.gz` is an
 archive of one file named without `.gz`. Only the parts asked for are read. A
 locked archive is read once its password was typed in the app this run.
 
@@ -196,7 +196,7 @@ locked archive is read once its password was typed in the app this run.
 
 The first 5,000 entries, each `{name, size, dir, stored}`: `name` is the full
 name inside (folders end in `/`), `size` unpacked bytes, `stored` `true` when
-not compressed (never for RAR, 7z, tar). `total` counts them all.
+not compressed (never for RAR, 7z, tar, ISO). `total` counts them all.
 
 ### `ferry.unzip(path, name [, start [, count]])` → string, size
 
@@ -211,7 +211,8 @@ or server needs the whole RAR copied to the computer first.
 Packs `from` (a file, a folder with everything in it, or a list of paths) into a
 new archive at `to`; gives how many files went in. Each goes in under its own
 name (`Photos/a.jpg`). The name says which archive: a tar for `.tar` (`.cbt`),
-gzipped for `.tar.gz` (`.tgz`), bzip2ed for `.tar.bz2` (`.tbz2`, `.tbz`), a ZIP
+gzipped for `.tar.gz` (`.tgz`), bzip2ed for `.tar.bz2` (`.tbz2`, `.tbz`), packed
+with zstd for `.tar.zst` (`.tzst`), a ZIP
 for any other. In a ZIP media and archives are stored, the rest deflated; in a
 tar every file gets mode 644 and every folder 755. Dates are kept (UTC). Built
 in a file on the computer and written to `to`, so it works on phones and

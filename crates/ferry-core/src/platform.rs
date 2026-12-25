@@ -15,6 +15,10 @@ mod shares;
 pub use shares::*;
 mod mounts;
 pub use mounts::*;
+mod speed;
+pub use speed::*;
+mod cloud;
+pub use cloud::*;
 mod shell;
 pub use shell::*;
 mod vars;
@@ -57,6 +61,21 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         c.creation_flags(CREATE_NO_WINDOW);
     }
     c
+}
+
+/// The program at `found`, once it's sure that running it is all that happens. On a Mac the
+/// tools in /usr/bin (git) stand in for those of Apple's developer tools, and without these ask
+/// to install them: the tool itself then, or None.
+pub fn real_program(found: PathBuf) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") || !found.starts_with("/usr/bin") {
+        return Some(found);
+    }
+    let out = command("/usr/bin/xcode-select").arg("-p").output().ok()?;
+    let tools = String::from_utf8(out.stdout).ok()?;
+    let real = Path::new(tools.trim())
+        .join("usr/bin")
+        .join(found.file_name()?);
+    (out.status.success() && real.is_absolute() && real.is_file()).then_some(real)
 }
 
 /// Why no iPhone can be found: Apple's usbmuxd (built into macOS) isn't there.
@@ -381,9 +400,10 @@ pub fn app_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// Moves `from` to `to` on one disk, never over something already at `to`: on Windows the
-/// system refuses (MoveFileExW without MOVEFILE_REPLACE_EXISTING); elsewhere the caller has just
-/// checked that `to` is free, under the device's lock. Fails across disks; see `other_disk`.
+/// Moves `from` to `to` on one disk, never over something already at `to`: the system refuses
+/// (AlreadyExists), however late it came. On a macOS or Linux disk that can't refuse, `to` is
+/// looked at just before, which another program's file could still slip past; this program's
+/// moves there take turns. Fails across disks; see `other_disk`.
 pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
@@ -408,7 +428,56 @@ pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(windows))]
     {
-        std::fs::rename(from, to)
+        match rename_excl(from, to) {
+            // ENOTSUP: macOS on a disk without it. EINVAL: Linux on one. ENOSYS: an old Linux.
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS)
+                ) =>
+            {
+                look_then_rename(from, to)
+            }
+            r => r,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn rename_excl(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (f, t) = (c(from)?, c(to)?);
+    #[cfg(target_os = "macos")]
+    let r = unsafe { libc::renamex_np(f.as_ptr(), t.as_ptr(), libc::RENAME_EXCL) };
+    // By number, as glibc has had a function for it only since 2.28.
+    #[cfg(target_os = "linux")]
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            f.as_ptr(),
+            libc::AT_FDCWD,
+            t.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(windows))]
+fn look_then_rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    // Not `exists`, which says no for a link that leads nowhere.
+    match std::fs::symlink_metadata(to) {
+        Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(e) => Err(e),
     }
 }
 
@@ -508,8 +577,8 @@ pub fn put_back(path: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn trash_label() -> &'static str {
+/// What the computer calls its Trash.
+pub(crate) fn trash_label() -> &'static str {
     if cfg!(windows) {
         "Recycle Bin"
     } else {

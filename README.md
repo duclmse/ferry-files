@@ -15,17 +15,19 @@ and finds any file on the computer as you type.
   in), type a name's first letters to pick it, sort, show hidden files (⌘.).
   Folders on the computer list again as soon as they change.
 - **Everywhere in one sidebar**: favourites, workspaces, disks (with eject),
-  phones, servers, sync pairs, backups and history. Sections move and hide.
+  cloud folders (those in `~/Library/CloudStorage` on a Mac, OneDrive on
+  Windows), phones, servers, sync pairs, backups and history. Sections move and
+  hide.
 - **Phones**: Android over adb (USB or Wi-Fi) or MTP, iPhones and iPads over
   USB. They connect when plugged in.
 - **Servers**: SFTP, SMB, NFS, WebDAV, FTP and FTPS, S3 (AWS, R2, B2, MinIO),
   Everything (voidtools) over HTTP, and fsd on another computer. Passwords, keys
   and tokens stay in the system keychain, or, for the connections you choose, in
   a file of Ferry's, encrypted so it only opens on this computer.
-- **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar and gzip, read
-  without unpacking. A locked one asks for its password, kept until Ferry quits.
-  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar, tar.gz
-  or tar.bz2 of a folder or of everything picked.
+- **Archives open as folders**: ZIP, APK, JAR, RAR, 7z, tar, gzip and ISO disc
+  images, read without unpacking. A locked one asks for its password, kept until Ferry quits.
+  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar, tar.gz,
+  tar.bz2 or tar.zst of a folder or of everything picked.
 - **Preview** beside the files: pictures (zoom, turn, flip, full screen), video
   and audio streamed from any device (subtitles, pop-out window), text and code
   in colour, hex, PDFs (search, selectable text, links, a contents list you can
@@ -54,7 +56,8 @@ and finds any file on the computer as you type.
 - **Rename many** (F2 with several picked): find and replace, regular
   expressions, numbering, dates and case, previewed first.
 - **Import photos** from a phone's DCIM into folders by the date each was taken.
-- **Undo** takes an action back, after checking nothing changed since.
+- **Undo** takes an action back, and **Redo** does it again, after checking
+  nothing changed since.
 
 On an M1 Pro: listing 100,000 items takes 195 ms; copying 5,000 small and 4
 large files 1.16 s (`cp -R`: 1.75 s).
@@ -172,7 +175,7 @@ More commands, and the rules for changing the code, are in
 | [`ferry-logic`](crates/ferry-logic/README.md)                                                                                                                                                                                              | Logic that needs nothing of the computer, and its WebAssembly for fsd's web page ([web/NOTES.md](web/NOTES.md)) |
 | [`ferry-zip`](crates/ferry-zip/README.md)                                                                                                                                                                                                  | Zip files, read and written by Ferry and fsd                                                                    |
 | [`ferry-request`](crates/ferry-request/README.md)                                                                                                                                                                                          | Request files (`.http`, Postman, Bruno, curl and the like), read and written                                    |
-| [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md)                                                                                                                                                                              | RAR, 7z and tar reading                                                                                         |
+| [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md)                                                                                                                                                                              | RAR, 7z, tar and ISO reading                                                                                    |
 | [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md) | Database driver protocol and drivers                                                                            |
 | [`fs-daemon`](crates/fs-daemon/README.md)                                                                                                                                                                                                  | fsd, the search daemon                                                                                          |
 | [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/ext/fs-ext-sftpd/README.md)                                                         | fsd's client, wire format, shared code and SFTP extension                                                       |

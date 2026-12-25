@@ -272,6 +272,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
         dirs.push(home.join("scoop").join("shims"));
         dirs.push(r"C:\Program Files\LLVM\bin".into());
         dirs.push(r"C:\Program Files\Go\bin".into());
+        dirs.push(r"C:\Program Files\Git\cmd".into());
     } else {
         dirs.push(home.join(".local").join("bin"));
         dirs.extend(

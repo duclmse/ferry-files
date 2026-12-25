@@ -1,5 +1,5 @@
--- Converts each archive picked (RAR, 7z, tar, tar.gz, tar.bz2, .gz) into a ZIP beside it, and can
--- make the pictures inside smaller on the way.
+-- Converts each archive picked (RAR, 7z, tar, tar.gz, tar.bz2, tar.zst, .gz, ISO) into a ZIP
+-- beside it, and can make the pictures inside smaller on the way.
 --
 -- Pick one or more archives, then Run script ▸ convert archives to zip. A comic book stays one:
 -- .cbr, .cb7 and .cbt become .cbz, the rest .zip. It asks how big pictures may be: type a size in
@@ -20,7 +20,9 @@ local PIECE = 64 * 1024 * 1024
 -- The ZIP's name for archive `name`, or nil for a file this doesn't convert.
 local function zip_name(name, shrink)
   local lower = name:lower()
-  for _, ext in ipairs({ ".tar.gz", ".tar.bz2", ".tgz", ".tbz2", ".tbz", ".tar", ".7z", ".rar", ".gz" }) do
+  for _, ext in ipairs({
+    ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".tzst", ".tar", ".7z", ".rar", ".gz", ".iso",
+  }) do
     if lower:sub(-#ext) == ext and #name > #ext then
       local stem = name:sub(1, -#ext - 1)
       -- The first part of a split RAR (x.part1.rar) names the whole; the others are read with it.
@@ -57,7 +59,7 @@ for _, path in ipairs(ferry.items) do
   if e and not e.dir and zip_name(e.name, size) then archives[#archives + 1] = e end
 end
 if #archives == 0 then
-  print("Pick the archives to convert first: nothing picked is a RAR, 7z, tar or .gz"
+  print("Pick the archives to convert first: nothing picked is a RAR, 7z, tar, .gz or ISO"
     .. (size and ", or a ZIP to make smaller." or "."))
   return
 end

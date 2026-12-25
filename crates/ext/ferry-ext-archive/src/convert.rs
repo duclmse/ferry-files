@@ -23,8 +23,8 @@ pub fn zip_name(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     let comic = [".cbr", ".cb7", ".cbt"].iter().any(|x| lower.ends_with(x));
     let cut = [
-        ".tar.gz", ".tar.bz2", ".tgz", ".tbz2", ".tbz", ".tar", ".7z", ".cbr", ".cb7", ".cbt",
-        ".rar", ".gz",
+        ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".tzst", ".tar", ".7z", ".cbr",
+        ".cb7", ".cbt", ".rar", ".iso", ".gz",
     ]
     .iter()
     .find(|x| lower.ends_with(*x))
@@ -62,7 +62,7 @@ pub fn rar_to_zip(
     made(dst, |zip| from_rar(src, &file_name(src), zip, stop, each))
 }
 
-/// As `to_zip`, from the archive `r` (named `archive`), read as it goes: a 7z or a tar. A RAR
+/// As `to_zip`, from the archive `r` (named `archive`), read as it goes: any but a RAR. A RAR
 /// needs `to_zip`, as UnRAR reads only a file on the computer.
 pub fn to_zip_in(
     r: &mut dyn ReadSeek,
@@ -76,10 +76,28 @@ pub fn to_zip_in(
             "{archive} is a RAR: it's made a ZIP from a copy on the computer."
         )),
         Format::SevenZ => from_7z(r, archive, zip, stop),
-        Format::Tar | Format::TarGz | Format::TarBz2 => {
+        Format::Tar | Format::TarGz | Format::TarBz2 | Format::TarZst => {
             r.seek(SeekFrom::Start(0))
                 .map_err(|e| format!("Couldn't read {archive}: {e}"))?;
-            from_tar(archive, tar_reader(r, format), zip, stop)
+            let tar = tar_reader(r, format).map_err(|e| tar_error(archive, e))?;
+            from_tar(archive, tar, zip, stop)
+        }
+        Format::Iso => {
+            let mut n = 0;
+            for f in crate::iso::entries(r, archive)? {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(STOPPED.into());
+                }
+                if f.name.is_empty() {
+                    continue;
+                }
+                start(zip, &f.name, f.dir, false)?;
+                if !f.dir {
+                    copy(&mut f.reader(r)?, zip, &f.name)?;
+                    n += 1;
+                }
+            }
+            Ok(n)
         }
         Format::Gz => {
             let name = gz_name(archive);

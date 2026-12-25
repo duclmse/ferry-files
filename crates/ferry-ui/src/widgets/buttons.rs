@@ -149,7 +149,7 @@ pub fn danger_icon_button(
     icon_button_in(id, i, label, enabled, t.danger, t, on_click)
 }
 
-pub(super) fn icon_button_in(
+pub(crate) fn icon_button_in(
     id: impl Into<ElementId>,
     i: Icon,
     label: impl Into<SharedString>,

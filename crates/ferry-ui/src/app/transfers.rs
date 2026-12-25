@@ -250,6 +250,7 @@ impl Ferry {
             verify: prefs(cx).verify,
             stream: prefs(cx).stream_copies,
             direct: prefs(cx).direct_copies,
+            at_once: None,
         };
         // Videos playing what's moved let go first, and play on where it went.
         let mut held = false;
@@ -320,13 +321,13 @@ impl Ferry {
                     }
                     let what = report_words(&done, moving).0;
                     if !moving && !r.made.is_empty() {
-                        this.undos.push((
+                        this.did(
                             what,
                             Undo::Copy {
                                 to: to_src.clone(),
                                 made: r.made.clone(),
                             },
-                        ));
+                        );
                     } else if moving
                         && !r.cancelled
                         && r.skipped.is_empty()
@@ -342,7 +343,7 @@ impl Ferry {
                             back,
                         };
                         this.favs_follow(&u, false, cx);
-                        this.undos.push((what, u));
+                        this.did(what, u);
                     }
                 }
                 let (words, error) = report_words(&done, moving);
@@ -692,6 +693,7 @@ impl Ferry {
             verify: prefs(cx).verify,
             stream: prefs(cx).stream_copies,
             direct: prefs(cx).direct_copies,
+            at_once: None,
             ..Opts::default()
         };
         let hidden = tell.read(cx).hidden();

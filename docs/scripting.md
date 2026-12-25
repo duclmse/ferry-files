@@ -240,8 +240,8 @@ server too. Nothing in the ZIP is changed (for an EPUB, see "Books", below): to
 change a ZIP, `ferry.read` it and `ferry.write` a new one. `ferry.pack` (in
 "Making a ZIP", below) makes a new ZIP from files and folders.
 
-A RAR, 7z or tar (`.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`, `.cbt`, `.tar.gz`,
-`.tgz`, `.tar.bz2`, `.tbz2`) is read with the same `ferry.zip` and
+A RAR, 7z, tar or disc image (`.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`, `.cbt`,
+`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.zst`, `.tzst`, `.iso`) is read with the same `ferry.zip` and
 `ferry.unzip`, by its name. Nothing in one is `stored`, so each file is unpacked
 to be read, and a RAR's compressed file needs the whole RAR copied to the
 computer first when it's on a phone or a server. Any other `.gz` (`app.log.gz`)
@@ -496,7 +496,7 @@ computer, not memory.
 
 | Function               | What it does                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ferry.pack(from, to)` | Packs `from`, a file or a folder with everything in it, into a new ZIP at `to` (a tar when `to` ends in `.tar`, `.tar.gz` or `.tar.bz2`), and returns how many files went in. `from` can also be a list of paths. Each goes in under its own name: packing folder `Photos` gives `Photos/a.jpg`, `Photos/trip/b.jpg`… Fails when something is already at `to`. |
+| `ferry.pack(from, to)` | Packs `from`, a file or a folder with everything in it, into a new ZIP at `to` (a tar when `to` ends in `.tar`, `.tar.gz`, `.tar.bz2` or `.tar.zst`), and returns how many files went in. `from` can also be a list of paths. Each goes in under its own name: packing folder `Photos` gives `Photos/a.jpg`, `Photos/trip/b.jpg`… Fails when something is already at `to`. |
 
 The ZIP is made in a file on the computer, a file at a time, then written to
 `to`, so it works the same on a phone or a server and big folders needn't fit in
@@ -890,7 +890,7 @@ end
 ### Convert archives to ZIPs, making their pictures smaller
 
 `scripts/lua/convert archives to zip.lua` in the app's source turns each RAR,
-7z, tar, tar.gz, tar.bz2 or .gz picked into a ZIP beside it (a .cbr, .cb7 or
+7z, tar, tar.gz, tar.bz2, tar.zst, .gz or ISO picked into a ZIP beside it (a .cbr, .cb7 or
 .cbt into a .cbz). It first asks how many pixels a picture may have: type one
 (1600, for the longer side; 1600 shorter, 1600 width or 1600 height for another)
 and the JPEG, PNG, GIF, WebP and BMP pictures inside that are bigger are made

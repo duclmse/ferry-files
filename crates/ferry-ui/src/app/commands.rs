@@ -175,6 +175,7 @@ impl Ferry {
                 Box::new(ImportPhotos),
             ),
             act("App", "Undo", k("⌘Z", "Ctrl+Z"), Box::new(UndoLast)),
+            act("App", "Redo", k("⇧⌘Z", "Ctrl+Shift+Z"), Box::new(RedoLast)),
             act("App", "History", "", Box::new(OpenHistory)),
             act("App", "Backups", "", Box::new(OpenBackups)),
             act("App", "Settings", k("⌘,", "Ctrl+,"), Box::new(OpenSettings)),
@@ -259,6 +260,9 @@ impl Ferry {
                 &pl.path,
                 format!("{} on {pc}", pl.name),
             );
+        }
+        for (n, path) in &self.devices.clouds {
+            go(&mut out, "Place", "pc", path, format!("{n} on {pc}"));
         }
         for (n, path) in &self.devices.drives {
             go(&mut out, "Disk", "pc", path, n.clone());

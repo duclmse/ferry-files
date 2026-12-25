@@ -1,8 +1,8 @@
-//! Undo: how to take back a file action, and doing it. Each undo first checks that things are still
-//! as the action left them; if not, it says what changed and does nothing. Devices are named by
+//! Undo: how to take back a file action, and doing it; and Redo, doing it again. Each first checks that things are still
+//! as the last one left them; if not, it says what changed and does nothing. Devices are named by
 //! their ids in `AppState`.
 
-use crate::device::{basename, dirname, join};
+use crate::device::{Device, basename, dirname, join};
 use crate::state::AppState;
 use crate::transfer::{Opts, run_transfer};
 use std::sync::atomic::AtomicBool;
@@ -66,8 +66,323 @@ impl Undo {
     }
 }
 
-/// Does the opposite of `u`; says what it did. Slow: on a background thread.
-pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
+/// How to do an action again that was taken back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Redo {
+    act: Act,
+    /// What undo left: (device, path, what was there).
+    left: Vec<(String, String, Seen)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Act {
+    /// (path now, name to have again)
+    Renames {
+        src: String,
+        items: Vec<(String, String)>,
+    },
+    Create {
+        src: String,
+        path: String,
+        folder: bool,
+    },
+    /// (path, is a folder), in the order they go.
+    Delete {
+        src: String,
+        items: Vec<(String, bool)>,
+    },
+    Trash {
+        items: Vec<String>,
+    },
+    /// The copies come back from the backups undo made of them, so they're what they were even if
+    /// the originals have changed or their device is gone.
+    Copy {
+        to: String,
+        made: Vec<String>,
+        items: Vec<(String, bool, Option<String>)>,
+    },
+    /// `back` as in `Undo::Move`: (path it had, folder it's in again).
+    Move {
+        from: String,
+        to: String,
+        back: Vec<(String, String)>,
+    },
+}
+
+/// What's at a path, as far as redo has to know: a folder by what's directly in it.
+#[derive(Clone, Debug, PartialEq)]
+enum Seen {
+    Nothing,
+    File(u64, i64),
+    Folder(Vec<(String, bool, u64, i64)>),
+}
+
+fn seen(d: &Device, path: &str) -> Result<Seen, String> {
+    let msg = |e: crate::device::DevError| e.to_string();
+    Ok(match d.stat(path).map_err(msg)? {
+        None => Seen::Nothing,
+        Some(e) if !e.dir => Seen::File(e.size, e.mtime),
+        Some(_) => {
+            let mut items: Vec<_> = d
+                .listdir(path)
+                .map_err(msg)?
+                .into_iter()
+                // Finder writes its own when a folder is only looked at.
+                .filter(|e| e.name != ".DS_Store")
+                // A folder's time changes with what's in it, also by being looked at.
+                .map(|e| match e.dir {
+                    true => (e.name, true, 0, 0),
+                    false => (e.name, false, e.size, e.mtime),
+                })
+                .collect();
+            items.sort();
+            Seen::Folder(items)
+        }
+    })
+}
+
+/// "a.txt", or "3 items".
+fn named<'a>(mut paths: impl ExactSizeIterator<Item = &'a String>) -> String {
+    match (paths.len(), paths.next()) {
+        (1, Some(p)) => basename(p).to_string(),
+        (n, _) => format!("{n} items"),
+    }
+}
+
+impl Act {
+    /// The paths undo left something at, or took it from: (device, path).
+    fn paths(&self) -> Vec<(String, String)> {
+        let on = |src: &String, p: &String| (src.clone(), p.clone());
+        match self {
+            Act::Renames { src, items } => items.iter().map(|(p, _)| on(src, p)).collect(),
+            Act::Create { src, path, .. } => vec![on(src, path)],
+            Act::Delete { src, items } => items.iter().map(|(p, _)| on(src, p)).collect(),
+            Act::Trash { items } => items.iter().map(|p| on(&"pc".into(), p)).collect(),
+            Act::Copy { to, made, .. } => made.iter().map(|p| on(to, p)).collect(),
+            Act::Move { from, to, back } => back
+                .iter()
+                .flat_map(|(was, dir)| [on(from, &join(dir, basename(was))), on(to, was)])
+                .collect(),
+        }
+    }
+}
+
+/// Does the opposite of `u`; says what it did, and how to do `u`'s action again when that can be
+/// told. Slow: on a background thread.
+pub fn run(st: &AppState, u: &Undo) -> Result<(String, Option<Redo>), String> {
+    let (said, act) = take_back(st, u)?;
+    let left: Result<Vec<_>, String> = act
+        .paths()
+        .into_iter()
+        .map(|(src, p)| {
+            let is = seen(&*st.source(Some(&src))?, &p)?;
+            Ok((src, p, is))
+        })
+        .collect();
+    let redo = left.ok().map(|left| Redo { act, left });
+    Ok((said, redo))
+}
+
+/// Does again what undo took back. Returns how to take back what was done, also when it stopped
+/// part way, and what it did or why it stopped. Slow: on a background thread.
+pub fn redo(st: &AppState, r: &Redo) -> (Option<Undo>, Result<String, String>) {
+    let mut undo = None;
+    let said = again(st, r, &mut undo);
+    (undo, said)
+}
+
+fn again(st: &AppState, r: &Redo, undo: &mut Option<Undo>) -> Result<String, String> {
+    let msg = |e: crate::device::DevError| e.to_string();
+    let dev = |src: &str| st.source(Some(src));
+    for (src, path, left) in &r.left {
+        let name = basename(path);
+        match (left, seen(&*dev(src)?, path)?) {
+            (left, now) if *left == now => {}
+            (_, Seen::Nothing) => return Err(format!("{name} isn't there any more.")),
+            (Seen::Nothing, _) => return Err(format!("Something called {name} is there again.")),
+            _ => return Err(format!("{name} has changed since.")),
+        }
+    }
+    match &r.act {
+        Act::Renames { src, items } => {
+            let (done, err) = crate::rename::rename_all(&*dev(src)?, items.clone());
+            let n = done.len();
+            if n > 0 {
+                *undo = Some(Undo::Renames {
+                    src: src.clone(),
+                    items: done,
+                });
+            }
+            match (err, items.as_slice()) {
+                (Some(e), _) => Err(e),
+                (None, [(_, name)]) => Ok(format!("Renamed to {name} again.")),
+                _ => Ok(format!("Renamed {n} items again.")),
+            }
+        }
+        Act::Create { src, path, folder } => {
+            let d = dev(src)?;
+            if *folder {
+                d.mkdir(path).map_err(msg)?;
+            } else {
+                d.write(path, b"", None, true).map_err(msg)?;
+            }
+            *undo = Some(Undo::Create {
+                src: src.clone(),
+                path: path.clone(),
+                folder: *folder,
+            });
+            Ok(format!("Made {} again.", basename(path)))
+        }
+        Act::Delete { src, items } => {
+            let d = dev(src)?;
+            let mut gone = vec![];
+            let mut failed = None;
+            for (path, dir) in items {
+                match d.remove(path) {
+                    Ok(backup) => gone.push((path.clone(), *dir, backup)),
+                    Err(e) => {
+                        failed = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+            if !gone.is_empty() {
+                *undo = Some(Undo::Delete {
+                    src: src.clone(),
+                    items: gone,
+                });
+            }
+            match failed {
+                Some(e) => Err(e),
+                None => Ok(format!(
+                    "Deleted {} again.",
+                    named(items.iter().map(|x| &x.0))
+                )),
+            }
+        }
+        Act::Trash { items } => {
+            let trash = crate::platform::trash_label();
+            let mut gone = vec![];
+            let mut failed = None;
+            for path in items {
+                match st.pc.trash(path) {
+                    Ok(true) => gone.push(path.clone()),
+                    Ok(false) => {
+                        failed = Some(format!("There's no {trash} for {}.", basename(path)));
+                        break;
+                    }
+                    Err(e) => {
+                        failed = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+            if !gone.is_empty() {
+                *undo = Some(Undo::Trash { items: gone });
+            }
+            match failed {
+                Some(e) => Err(e),
+                None => Ok(format!(
+                    "Moved {} to the {trash} again.",
+                    named(items.iter())
+                )),
+            }
+        }
+        Act::Copy { to, made, items } => {
+            put_back(st, to, items)?;
+            *undo = Some(Undo::Copy {
+                to: to.clone(),
+                made: made.clone(),
+            });
+            Ok(format!("Copied {} again.", named(made.iter())))
+        }
+        Act::Move { from, to, back } => {
+            let (a, b) = (dev(from)?, dev(to)?);
+            let mut groups: Vec<(String, Vec<String>)> = vec![];
+            for (was, dir) in back {
+                let (now, into) = (join(dir, basename(was)), dirname(was));
+                match groups.iter_mut().find(|g| g.0 == into) {
+                    Some(g) => g.1.push(now),
+                    None => groups.push((into, vec![now])),
+                }
+            }
+            let stop = AtomicBool::new(false);
+            let opts = Opts {
+                moving: true,
+                ..Opts::default()
+            };
+            let mut there: Vec<(String, String)> = vec![];
+            let mut failed = None;
+            for (into, items) in groups {
+                match run_transfer(&a, &b, from == to, 0, &items, &into, opts, &stop, |_| {}) {
+                    Ok(r) => {
+                        there.extend(back.iter().filter(|(p, _)| r.made.contains(p)).cloned());
+                        failed = r.skipped.first().map(|(n, why)| format!("{n}: {why}"));
+                    }
+                    Err(e) => failed = Some(e),
+                }
+                if failed.is_some() {
+                    break;
+                }
+            }
+            if !there.is_empty() {
+                *undo = Some(Undo::Move {
+                    from: from.clone(),
+                    to: to.clone(),
+                    back: there,
+                });
+            }
+            match failed {
+                Some(e) => Err(e),
+                None => Ok(format!("Moved {} again.", named(back.iter().map(|x| &x.0)))),
+            }
+        }
+    }
+}
+
+/// Puts deleted items back from their backups.
+fn put_back(
+    st: &AppState,
+    src: &str,
+    items: &[(String, bool, Option<String>)],
+) -> Result<(), String> {
+    let d = st.source(Some(src))?;
+    // Folders first (outermost first), then the files back into them.
+    let mut dirs: Vec<&String> = items.iter().filter(|x| x.1).map(|x| &x.0).collect();
+    dirs.sort_by_key(|d| d.matches('/').count());
+    for p in dirs {
+        d.mkdir(p).map_err(|e| e.to_string())?;
+    }
+    for (path, _, backup) in items.iter().filter(|x| !x.1) {
+        let Some(file) = backup else {
+            return Err(format!("There's no backup of {}.", basename(path)));
+        };
+        crate::safety::restore(&d, src == "pc", file, path, &st.dbs)?;
+    }
+    Ok(())
+}
+
+/// Removes `path`, a folder with everything in it, noting what went in `gone`.
+fn take_out(
+    d: &Device,
+    path: &str,
+    gone: &mut Vec<(String, bool, Option<String>)>,
+) -> Result<(), String> {
+    let msg = |e: crate::device::DevError| e.to_string();
+    let Some(e) = d.stat(path).map_err(msg)? else {
+        return Err(format!("{path} isn't there any more."));
+    };
+    if e.dir {
+        for e in d.listdir(path).map_err(msg)? {
+            take_out(d, &e.path, gone)?;
+        }
+    }
+    let backup = d.remove(path).map_err(msg)?;
+    gone.push((path.to_string(), e.dir, backup));
+    Ok(())
+}
+
+fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
     let msg = |e: crate::device::DevError| e.to_string();
     let dev = |src: &str| st.source(Some(src));
     match u {
@@ -79,13 +394,16 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                 }
             }
             // In an order that works again: names that were swapped, folders and items in them.
-            if let (_, Some(e)) = crate::rename::rename_all(&d, items.clone()) {
+            let (now, err) = crate::rename::rename_all(&d, items.clone());
+            if let Some(e) = err {
                 return Err(e);
             }
-            Ok(match items.as_slice() {
+            let said = match items.as_slice() {
                 [(_, old)] => format!("Renamed back to {old}."),
                 _ => format!("Renamed {} items back.", items.len()),
-            })
+            };
+            let src = src.clone();
+            Ok((said, Act::Renames { src, items: now }))
         }
         Undo::Create { src, path, folder } => {
             let d = dev(src)?;
@@ -100,7 +418,12 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                 Some(_) => {}
             }
             d.remove(path).map_err(msg)?;
-            Ok(format!("Removed {}.", basename(path)))
+            let act = Act::Create {
+                src: src.clone(),
+                path: path.clone(),
+                folder: *folder,
+            };
+            Ok((format!("Removed {}.", basename(path)), act))
         }
         Undo::Delete { src, items } => {
             let d = dev(src)?;
@@ -112,32 +435,24 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                     ));
                 }
             }
-            // Folders first (outermost first), then the files back into them.
-            let mut dirs: Vec<&String> = items.iter().filter(|x| x.1).map(|x| &x.0).collect();
-            dirs.sort_by_key(|d| d.matches('/').count());
-            for p in dirs {
-                d.mkdir(p).map_err(msg)?;
-            }
-            for (path, _, backup) in items.iter().filter(|x| !x.1) {
-                let Some(file) = backup else {
-                    return Err(format!("There's no backup of {}.", basename(path)));
-                };
-                crate::safety::restore(&d, src == "pc", file, path, &st.dbs)?;
-            }
-            Ok(match items.as_slice() {
-                [(path, _, _)] => format!("Put {} back.", basename(path)),
-                _ => format!("Put {} items back.", items.len()),
-            })
+            put_back(st, src, items)?;
+            let act = Act::Delete {
+                src: src.clone(),
+                items: items.iter().map(|x| (x.0.clone(), x.1)).collect(),
+            };
+            Ok((
+                format!("Put {} back.", named(items.iter().map(|x| &x.0))),
+                act,
+            ))
         }
         Undo::Trash { items } => {
             // Last in, first out: a folder trashed after what was in it comes back first.
             for path in items.iter().rev() {
                 crate::platform::put_back(&crate::platform::native(path))?;
             }
-            Ok(match items.as_slice() {
-                [path] => format!("Put {} back.", basename(path)),
-                _ => format!("Put {} items back.", items.len()),
-            })
+            let said = format!("Put {} back.", named(items.iter()));
+            let items = items.clone();
+            Ok((said, Act::Trash { items }))
         }
         Undo::Copy { to, made } => {
             let d = dev(to)?;
@@ -146,13 +461,20 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                     return Err(format!("{} isn't there any more.", basename(path)));
                 }
             }
+            let mut items = vec![];
             for path in made {
-                crate::files::remove_all(&d, path)?;
+                take_out(&d, path, &mut items)?;
             }
-            Ok(format!(
+            let said = format!(
                 "Removed the copies. Their files are in Backups on {}.",
                 crate::platform::COMPUTER
-            ))
+            );
+            let act = Act::Copy {
+                to: to.clone(),
+                made: made.clone(),
+                items,
+            };
+            Ok((said, act))
         }
         Undo::Move { from, to, back } => {
             let (a, b) = (dev(to)?, dev(from)?);
@@ -182,7 +504,12 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                     return Err(format!("Moved {moved} back, then {name}: {why}"));
                 }
             }
-            Ok(format!("Moved {moved} back."))
+            let act = Act::Move {
+                from: from.clone(),
+                to: to.clone(),
+                back: back.clone(),
+            };
+            Ok((format!("Moved {moved} back."), act))
         }
     }
 }
@@ -195,7 +522,173 @@ pub fn renamed(path: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::Device;
+
+    /// Undone, redone, undone and redone again: each time what it was before, or after.
+    #[track_caller]
+    fn there_and_back(st: &AppState, u: Undo, look: &dyn Fn() -> Vec<String>, before: &[&str]) {
+        let after = look();
+        let mut u = u;
+        for _ in 0..2 {
+            let redo = run(st, &u).unwrap().1.expect("nothing to redo with");
+            assert_eq!(look(), before);
+            let (undo, said) = super::redo(st, &redo);
+            said.unwrap();
+            assert_eq!(look(), after);
+            u = undo.unwrap();
+        }
+        run(st, &u).unwrap();
+        assert_eq!(look(), before);
+    }
+
+    /// Everything in `dir`, with what's in the files.
+    fn tree(dir: &std::path::Path) -> Vec<String> {
+        let mut out = vec![];
+        let mut left = vec![dir.to_path_buf()];
+        while let Some(d) = left.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                let rel = p
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if p.is_dir() {
+                    out.push(format!("{rel}/"));
+                    left.push(p);
+                } else {
+                    out.push(format!("{rel}={}", std::fs::read_to_string(p).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn each_action_is_undone_and_redone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (st, dir) = (AppState::default(), tmp.path());
+        let top = crate::platform::app_path(dir);
+        let at = |p: &str| join(&top, p);
+        let pc = || "pc".to_string();
+        std::fs::create_dir_all(dir.join("a/in")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(dir.join("a/1"), "one").unwrap();
+        std::fs::write(dir.join("a/in/2"), "two").unwrap();
+        let before = ["a/", "a/1=one", "a/in/", "a/in/2=two", "b/"];
+        let look = || tree(dir);
+        assert_eq!(look(), before);
+
+        let (items, err) =
+            crate::rename::rename_all(&st.pc, vec![(at("a"), "c".into()), (at("a/1"), "x".into())]);
+        assert_eq!(err, None);
+        there_and_back(&st, Undo::Renames { src: pc(), items }, &look, &before);
+
+        for folder in [true, false] {
+            let path = at("new");
+            if folder {
+                st.pc.mkdir(&path).unwrap();
+            } else {
+                st.pc.write(&path, b"", None, true).unwrap();
+            }
+            let u = Undo::Create {
+                src: pc(),
+                path,
+                folder,
+            };
+            there_and_back(&st, u, &look, &before);
+        }
+
+        let mut items = vec![];
+        take_out(&st.pc, &at("a"), &mut items).unwrap();
+        there_and_back(&st, Undo::Delete { src: pc(), items }, &look, &before);
+
+        let stop = AtomicBool::new(false);
+        for moving in [false, true] {
+            let opts = Opts {
+                moving,
+                ..Opts::default()
+            };
+            let (a, to) = (vec![at("a")], at("b"));
+            let r = run_transfer(&st.pc, &st.pc, true, 0, &a, &to, opts, &stop, |_| {}).unwrap();
+            assert_eq!(r.made, [at("b/a")]);
+            let u = if moving {
+                Undo::Move {
+                    from: pc(),
+                    to: pc(),
+                    back: vec![(at("b/a"), top.clone())],
+                }
+            } else {
+                Undo::Copy {
+                    to: pc(),
+                    made: r.made,
+                }
+            };
+            there_and_back(&st, u, &look, &before);
+        }
+
+        // It ends undone, so nothing of the test stays in the Trash.
+        if cfg!(target_os = "macos") {
+            assert!(st.pc.trash(&at("a")).unwrap());
+            there_and_back(
+                &st,
+                Undo::Trash {
+                    items: vec![at("a")],
+                },
+                &look,
+                &before,
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_redone_after_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (st, dir) = (AppState::default(), tmp.path());
+        let top = crate::platform::app_path(dir);
+        let at = |p: &str| join(&top, p);
+        let pc = || "pc".to_string();
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/1"), "one").unwrap();
+        let refused = |r: &Redo, why: &str| {
+            let was = tree(dir);
+            assert_eq!(redo(&st, r), (None, Err(why.to_string())));
+            assert_eq!(tree(dir), was);
+        };
+        let deleted = || {
+            let mut items = vec![];
+            take_out(&st.pc, &at("a"), &mut items).unwrap();
+            let u = Undo::Delete { src: pc(), items };
+            run(&st, &u).unwrap().1.unwrap()
+        };
+        let r = deleted();
+        std::fs::write(dir.join("a/1"), "longer").unwrap();
+        refused(&r, "1 has changed since.");
+        // A file that came into the folder isn't deleted with it.
+        let r = deleted();
+        std::fs::write(dir.join("a/new"), "").unwrap();
+        refused(&r, "a has changed since.");
+        std::fs::remove_file(dir.join("a/new")).unwrap();
+
+        st.pc.mkdir(&at("b")).unwrap();
+        let u = Undo::Create {
+            src: pc(),
+            path: at("b"),
+            folder: true,
+        };
+        let r = run(&st, &u).unwrap().1.unwrap();
+        std::fs::write(dir.join("b"), "mine").unwrap();
+        refused(&r, "Something called b is there again.");
+
+        let now = st.pc.rename(&at("b"), "c").unwrap();
+        let u = Undo::Renames {
+            src: pc(),
+            items: vec![(now, "b".into())],
+        };
+        let r = run(&st, &u).unwrap().1.unwrap();
+        std::fs::remove_file(dir.join("b")).unwrap();
+        refused(&r, "b isn't there any more.");
+    }
 
     #[test]
     fn a_rename_and_a_new_folder_are_taken_back() {
@@ -211,7 +704,7 @@ mod tests {
             src: "pc".into(),
             items: vec![(b.clone(), "a.txt".into())],
         };
-        assert_eq!(run(&st, &u).unwrap(), "Renamed back to a.txt.");
+        assert_eq!(run(&st, &u).unwrap().0, "Renamed back to a.txt.");
         assert!(mac.stat(&a).unwrap().is_some());
         // Not again: it isn't there to rename any more.
         assert!(run(&st, &u).is_err());
@@ -256,7 +749,7 @@ mod tests {
             src: "pc".into(),
             items,
         };
-        assert_eq!(run(&st, &u).unwrap(), "Renamed 5 items back.");
+        assert_eq!(run(&st, &u).unwrap().0, "Renamed 5 items back.");
         for n in ["1", "2", "3", "4"] {
             assert_eq!(read(&format!("a/{n}")), n);
         }

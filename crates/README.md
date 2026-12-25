@@ -11,7 +11,7 @@ extensions.
 | [ferry-logic](ferry-logic/README.md)                 | `logic.wasm` (`web`)     | Logic that needs nothing of the computer, shared with fsd's web page        |
 | [ferry-zip](ferry-zip/README.md)                     |                          | Zip files, read (locked ones too) and written, for Ferry and fsd            |
 | [ferry-request](ferry-request/README.md)             |                          | Request files (.http, Postman, Bruno, curl and the like), read and written  |
-| [ferry-ext-archive](ext/ferry-ext-archive/README.md) |                          | RAR, 7z and tar reading                                                     |
+| [ferry-ext-archive](ext/ferry-ext-archive/README.md) |                          | RAR, 7z, tar and ISO reading                                                |
 | [ferry-db-protocol](db/ferry-db-protocol/README.md)  | `ferry-db-csv` (example) | Database drivers' types, protocol and SDK                                   |
 | [ferry-db-postgres](db/ferry-db-postgres/README.md)  | `ferry-db-postgres`      | Driver extension: PostgreSQL                                                |
 | [ferry-db-mysql](db/ferry-db-mysql/README.md)        | `ferry-db-mysql`         | Driver extension: MySQL and MariaDB                                         |

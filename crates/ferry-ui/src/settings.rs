@@ -19,6 +19,7 @@ mod fonts;
 mod formatters;
 mod keyboard;
 mod records;
+pub use records::Past;
 mod rules;
 mod scripts;
 mod search;
@@ -220,6 +221,9 @@ pub struct Prefs {
     pub slide_secs: u32,
     #[serde(default)]
     pub slide_shuffle: bool,
+    /// What fills a folder shown as tiles rather than a list (`space`).
+    #[serde(default)]
+    pub space_tiles: bool,
 }
 
 fn sidebar_w() -> f32 {
@@ -339,6 +343,7 @@ impl Default for Prefs {
             pic_keep_view: false,
             slide_secs: 0,
             slide_shuffle: false,
+            space_tiles: false,
         }
     }
 }
@@ -417,6 +422,8 @@ pub enum SettingsEvent {
     },
     /// Undo the action at this place in the app's list (Settings > History).
     Undo(usize),
+    /// The same for what was undone: do it again.
+    Redo(usize),
 }
 
 /// A connection as Settings > Connections lists it: the app's server list and how each is.
@@ -491,7 +498,7 @@ impl SettingsView {
             drivers: Default::default(),
             backups: None,
             state: None,
-            history: std::rc::Rc::new(|_| vec![]),
+            history: std::rc::Rc::new(|_| Default::default()),
             fonts: Default::default(),
             formatters: Default::default(),
             model: Default::default(),

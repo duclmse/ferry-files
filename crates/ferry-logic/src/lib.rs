@@ -8,11 +8,13 @@
 //! - `find`: the Find box's options and name filter.
 //! - `rename`: renaming rules and the names they give.
 //! - `fsd_query`: searches in fsd's syntax, and completing a word of one.
+//! - `git`: what `git status` says, by path.
 //! - `books`: EPUB books in memory, their XML, chapters as text, names in another case.
 //! - `diff`: texts compared line by line, and patches.
 //! - `office`: Word documents, spreadsheets and CSV files read for the preview.
 //! - `similar`: pictures' perceptual hashes, and the groups of those alike.
 //! - `tar`: a tar archive's entries, read from its stream a step at a time.
+//! - `treemap`: sizes laid out as tiles that fill a rectangle.
 //! - `zip`: the ferry-zip crate, which reads zip files a part at a time and writes them.
 //! - `web`: fsd's web page's WebAssembly exports, feature `web` (`web/NOTES.md`).
 //!
@@ -26,11 +28,13 @@ pub mod diff;
 pub mod entry;
 pub mod find;
 pub mod fsd_query;
+pub mod git;
 #[cfg(feature = "zip")]
 pub mod office;
 pub mod rename;
 pub mod similar;
 pub mod tar;
+pub mod treemap;
 // The page's exports, unsafe and `no_mangle`: never in the app's build, only the page's.
 #[cfg(feature = "web")]
 pub mod web;

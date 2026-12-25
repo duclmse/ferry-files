@@ -56,7 +56,7 @@ impl Ferry {
                 let mut dirs = vec![(src.clone(), at.clone())];
                 if let Some(u) = undo {
                     this.favs_follow(u, false, cx);
-                    this.undos.push((what.clone(), u.clone()));
+                    this.did(what.clone(), u.clone());
                     dirs.extend(u.folders());
                 }
                 this.reload_any(&dirs, cx);
@@ -297,7 +297,7 @@ impl Ferry {
                     cx.notify();
                 }
                 DupesEvent::Changed { src, dir } => this.reload(src, dir, cx),
-                DupesEvent::Did(what, u) => this.undos.push((what.clone(), u.clone())),
+                DupesEvent::Did(what, u) => this.did(what.clone(), u.clone()),
             },
         );
         let (src, dir) = {
@@ -352,6 +352,7 @@ impl Ferry {
                 this.panel = None;
                 cx.notify();
             }
+            crate::space::SpaceEvent::Prefs => this.remember(cx),
             crate::space::SpaceEvent::Show(path) => {
                 this.panel = None;
                 let pane = this.files_pane(cx);
@@ -488,9 +489,7 @@ impl Ferry {
             s.with_records(
                 self.st.clone(),
                 std::rc::Rc::new(move |cx| {
-                    me.upgrade()
-                        .map(|f| f.read(cx).undos.iter().map(|(w, _)| w.clone()).collect())
-                        .unwrap_or_default()
+                    me.upgrade().map(|f| f.read(cx).past()).unwrap_or_default()
                 }),
             );
             if let Some(at) = at {
@@ -542,6 +541,12 @@ impl Ferry {
                 }
                 SettingsEvent::Undo(i) => {
                     this.undo_at(*i, cx);
+                    if let Some((v, _)) = &this.settings {
+                        v.update(cx, |_, cx| cx.notify());
+                    }
+                }
+                SettingsEvent::Redo(i) => {
+                    this.redo_at(*i, cx);
                     if let Some((v, _)) = &this.settings {
                         v.update(cx, |_, cx| cx.notify());
                     }

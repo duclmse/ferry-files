@@ -34,6 +34,7 @@ mod commands;
 mod compare;
 mod drag;
 mod filter;
+mod git;
 mod helpers;
 pub(crate) use helpers::{grouped, took_text};
 pub(crate) mod keys;
@@ -632,6 +633,7 @@ pub struct Pane {
     col_menu: Option<Point<Pixels>>,
     /// A script's column (`--@column`), shown after the others, and its values so far.
     script_col: Option<ScriptCol>,
+    repos: git::Repos,
     /// The filter's menu of kind, size and time choices, where it was opened.
     narrow_menu: Option<Point<Pixels>>,
     /// A column being made wider or narrower: its key, and where the pointer and its width were
@@ -852,6 +854,7 @@ impl Pane {
             can_paste: false,
             col_menu: None,
             script_col: None,
+            repos: Default::default(),
             narrow_menu: None,
             resizing: None,
             active: false,

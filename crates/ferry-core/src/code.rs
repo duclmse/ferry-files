@@ -10,6 +10,7 @@ mod own;
 mod tools;
 
 pub use own::Formatter;
+pub(crate) use tools::find;
 
 /// A text to lay out or make small.
 #[derive(Clone, Default)]

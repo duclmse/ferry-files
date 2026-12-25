@@ -611,7 +611,7 @@ impl Pane {
                 format!("Archive {what}"),
                 format!(
                     "The archive goes in {place}. What's packed stays where it is. End the name \
-                     in .tar, .tar.gz or .tar.bz2 for a tar instead of a ZIP."
+                     in .tar, .tar.gz, .tar.bz2 or .tar.zst for a tar instead of a ZIP."
                 ),
                 "Archive",
             ),

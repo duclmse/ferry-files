@@ -71,6 +71,7 @@ actions!(
         Split,
         ToggleSidebar,
         UndoLast,
+        RedoLast,
         FindDupes,
         FindSimilarPictures,
         ShowSpace,
@@ -128,6 +129,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::keys::key("secondary-1", ToggleSidebar, c, cx),
         crate::keys::key("secondary-2", OpenDeveloper, c, cx),
         crate::keys::key("secondary-z", UndoLast, c, cx),
+        crate::keys::key("secondary-shift-z", RedoLast, c, cx),
         crate::keys::key("secondary-shift-p", OpenPalette, c, cx),
         crate::keys::key("secondary-o", QuickOpen, c, cx),
         crate::keys::key("secondary-,", OpenSettings, c, cx),
@@ -474,6 +476,10 @@ pub struct Ferry {
     settings: Option<(Entity<SettingsView>, Subscription)>,
     /// The actions that can be undone, oldest first: what each was, and how.
     undos: Vec<(String, Undo)>,
+    /// What was undone and can be done again; a new action ends that.
+    redos: Vec<(String, undo::Redo)>,
+    /// Counts the actions, for an undo that ends after a new one.
+    acts: u64,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
     /// The sync between the two panes, while there's one, and whether its marks are being
@@ -877,6 +883,8 @@ impl Ferry {
             panel: None,
             settings: None,
             undos: vec![],
+            redos: vec![],
+            acts: 0,
             cmp_content: false,
             sync: None,
             sync_marking: false,
@@ -1106,6 +1114,7 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::split))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
+            .on_action(cx.listener(Self::redo_last))
             .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
             .on_action(cx.listener(|this, _: &FindDupes, window, cx| {
                 this.open_dupes(crate::dupes::Look::Same, window, cx)

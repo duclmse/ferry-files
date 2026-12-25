@@ -261,3 +261,48 @@ fn links_lead_to_their_targets() {
     assert_eq!(link_target(&at("a.txt")), None);
     assert_eq!(link_target(&at("sub")), None);
 }
+
+#[test]
+fn a_move_never_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |n: &str| dir.path().join(n);
+    let moves: &[fn(&Path, &Path) -> std::io::Result<()>] = &[
+        move_no_replace,
+        // What a disk that can't refuse gets.
+        #[cfg(not(windows))]
+        look_then_rename,
+    ];
+    for go in moves {
+        std::fs::write(at("a"), b"a").unwrap();
+        std::fs::write(at("b"), b"b").unwrap();
+        std::fs::create_dir(at("empty")).unwrap();
+        std::fs::create_dir(at("folder")).unwrap();
+        for (from, to) in [("a", "b"), ("folder", "empty")] {
+            let e = go(&at(from), &at(to)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+            assert!(at(from).exists());
+        }
+        assert_eq!(std::fs::read(at("b")).unwrap(), b"b");
+        #[cfg(unix)]
+        {
+            // A disk with no links (FAT) skips this.
+            if std::os::unix::fs::symlink(at("nowhere"), at("link")).is_ok() {
+                assert!(go(&at("a"), &at("link")).is_err(), "a broken link is taken");
+                std::fs::remove_file(at("link")).unwrap();
+            }
+        }
+        go(&at("a"), &at("c")).unwrap();
+        assert_eq!(std::fs::read(at("c")).unwrap(), b"a");
+        assert!(!at("a").exists());
+        assert_eq!(
+            go(&at("a"), &at("d")).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        for f in ["b", "c"] {
+            std::fs::remove_file(at(f)).unwrap();
+        }
+        for d in ["empty", "folder"] {
+            std::fs::remove_dir(at(d)).unwrap();
+        }
+    }
+}

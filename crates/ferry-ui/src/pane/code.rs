@@ -772,6 +772,8 @@ impl Pane {
         }
         self.code_open.insert(path.clone(), None);
         self.list_code_dir(path, true, cx);
+        // It may be a repository of its own.
+        self.read_git(cx);
         cx.notify();
     }
 
@@ -1329,11 +1331,13 @@ impl Pane {
                 paths: vec![archive_file(&e).path],
                 folders: e.dir,
             };
+            let git = self.git_state(&archive_file(&e).path);
+            let said = git.map_or(String::new(), |s| format!(" · {}", s.label()));
             let tip: SharedString = if text {
-                self.shown_path(&e.path).into()
+                (self.shown_path(&e.path) + &said).into()
             } else {
                 format!(
-                    "{}\nNot a text file: shown in the preview tab; double-click to open it",
+                    "{}{said}\nNot a text file: shown in the preview tab; double-click to open it",
                     self.shown_path(&e.path)
                 )
                 .into()
@@ -1351,6 +1355,7 @@ impl Pane {
                 .text_sm()
                 .when(active, |d| d.bg(t.selected))
                 .when(!text, |d| d.text_color(t.muted))
+                .when_some(git, |d, s| d.text_color(super::git::colour(s, t)))
                 .hover(|s| s.bg(t.hover))
                 .child(
                     div()

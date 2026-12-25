@@ -2,6 +2,7 @@
 //! folders and syncing them, with progress and cancel.
 
 use super::*;
+use std::collections::HashSet;
 
 /// Copies a file between the phone and the Mac (or within one) into folder `to_dir`, keeping its
 /// name. Refuses if a file of that name is already there. Returns the new file's path.
@@ -118,6 +119,9 @@ pub struct Opts {
     /// Let the device copied to fetch the file from the other itself, where they can (two S3
     /// buckets on one account, two fsd servers), with nothing passing through this computer.
     pub direct: bool,
+    /// How many small files to copy at once on this computer; None: as many as its disks take
+    /// well (`platform::copy_threads`).
+    pub at_once: Option<usize>,
 }
 
 /// What a file copy wrote: the bytes, or (for a big file) a file on this computer holding them.
@@ -488,8 +492,9 @@ fn too_big(size: u64, max: u64) -> String {
     )
 }
 
-/// Copies (or moves) each item in turn: folders are made (or merged into), files are written
-/// only where nothing is there yet. With `resume` (running a stopped or failed job again), a file
+/// Copies (or moves) each item: folders are made (or merged into), files are written only where
+/// nothing is there yet. In turn, but for many small files between this computer's own disks
+/// (`at_once`). With `resume` (running a stopped or failed job again), a file
 /// already at the target with the same size counts as done instead of skipped; when moving, its
 /// original is kept, since it isn't known that this copy is the one made from it. With `verify`,
 /// a copy that reads back different is removed and reported, and its original is kept.
@@ -521,188 +526,409 @@ fn run_items_on(
     emit: impl Fn(Progress),
     mut report: TransferReport,
 ) -> Result<TransferReport, String> {
-    let Opts {
-        moving,
-        resume,
-        verify,
-        replace,
-        stream,
-        direct,
-    } = opts;
-    // Streamed only between two devices: one device's lock would be taken twice.
-    let streams = stream && !within && a.streams() && b.streams();
-    // Where the device copied to could fetch the files itself.
-    let reach = (direct && !within)
-        .then(|| a.reach())
-        .flatten()
-        .filter(|r| b.fetches(r));
-    let files_total = items.iter().filter(|i| !i.dir).count() as u32;
-    let bytes_total: u64 = items.iter().map(|i| i.size).sum();
-    let mut p = Progress {
-        job,
-        files_done: 0,
-        files_total,
-        bytes_done: 0,
-        bytes_total,
-        current: String::new(),
+    let moving = opts.moving;
+    let run = Run {
+        a,
+        b,
+        within,
+        opts,
+        // Streamed only between two devices: one device's lock would be taken twice.
+        streams: opts.stream && !within && a.streams() && b.streams(),
+        // Where the device copied to could fetch the files itself.
+        reach: (opts.direct && !within)
+            .then(|| a.reach())
+            .flatten()
+            .filter(|r| b.fetches(r)),
+        limit: Default::default(),
+        stop,
+    };
+    let at_once = at_once(a, b, items, opts);
+    let mut t = Tally {
+        p: Progress {
+            job,
+            files_done: 0,
+            files_total: items.iter().filter(|i| !i.dir).count() as u32,
+            bytes_done: 0,
+            bytes_total: items.iter().map(|i| i.size).sum(),
+            current: String::new(),
+        },
+        skipped: vec![],
+        backups: vec![],
+        emptied: vec![],
     };
     // Folders that couldn't be made, so what's inside them is skipped too.
     let mut failed: Vec<String> = vec![];
-    // Folders whose contents were all moved, removed afterwards (deepest first).
-    let mut emptied: Vec<String> = vec![];
-    // The biggest file the disk copied to takes (FAT's 4 GB), asked once, before the first file.
-    let mut limit = None::<Option<u64>>;
-    for it in items {
+    // With several at once, the folders are made first, and the files wait for them.
+    let (mut small, mut rest) = (vec![], vec![]);
+    for (i, it) in items.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
             report.cancelled = true;
             break;
         }
-        let name = device::basename(&it.from).to_string();
-        let replace = replace || it.replace;
         if failed.iter().any(|f| it.from.starts_with(&format!("{f}/"))) {
             continue;
         }
-        p.current = name.clone();
-        emit(p.clone());
-        if it.dir {
-            match b.stat(&it.to).map_err(msg)? {
-                Some(e) if e.dir => {}
-                Some(_) => {
-                    report
-                        .skipped
-                        .push((name, "A file with that name is already there.".into()));
+        if !it.dir {
+            if at_once > 1 && is_small(it) {
+                small.push(i);
+            } else if at_once > 1 {
+                rest.push(i);
+            } else {
+                run.one_by_one(i, it, &mut t, &mut report, &emit);
+            }
+            continue;
+        }
+        let name = device::basename(&it.from).to_string();
+        t.p.current = name.clone();
+        emit(t.p.clone());
+        match b.stat(&it.to).map_err(msg)? {
+            Some(e) if e.dir => {}
+            Some(_) => {
+                let why = "A file with that name is already there.".into();
+                t.skipped.push((i, name, why));
+                failed.push(it.from.clone());
+                continue;
+            }
+            None => {
+                if let Err(e) = b.mkdir(&it.to) {
+                    t.skipped.push((i, name, e.to_string()));
                     failed.push(it.from.clone());
                     continue;
                 }
-                None => {
-                    if let Err(e) = b.mkdir(&it.to) {
-                        report.skipped.push((name, e.to_string()));
-                        failed.push(it.from.clone());
-                        continue;
-                    }
-                }
-            }
-            if moving {
-                emptied.push(it.from.clone());
-            }
-            continue;
-        }
-        if resume && let Ok(Some(e)) = b.stat(&it.to) {
-            // Replacing: a different file there is what's to be replaced, so it goes on.
-            if !e.dir && (e.size == it.size || !replace) {
-                if e.size == it.size {
-                    report.already += 1;
-                } else {
-                    report.skipped.push((
-                        name,
-                        "A different file with this name is already there.".into(),
-                    ));
-                }
-                // Its original stays, so the folders holding it aren't emptied.
-                emptied.retain(|d| !it.from.starts_with(&format!("{d}/")));
-                p.files_done += 1;
-                p.bytes_done += it.size;
-                continue;
             }
         }
-        let max = *limit.get_or_insert_with(|| b.max_file_size(&device::dirname(&it.to)));
-        if let Some(max) = max.filter(|m| it.size > *m) {
-            report.skipped.push((name, too_big(it.size, max)));
-            emptied.retain(|d| !it.from.starts_with(&format!("{d}/")));
-            p.files_done += 1;
-            p.bytes_done += it.size;
-            continue;
+        if moving {
+            t.emptied.push(it.from.clone());
         }
-        let mut counted = 0u64;
-        let done = (|| -> Result<(), String> {
-            let mut moved = |n: u64| {
-                counted += n;
-                p.bytes_done += n;
-                emit(p.clone());
-            };
-            let conflict = |e: DevError| match e {
-                DevError::Conflict(_) => "Already there.".to_string(),
-                e => e.to_string(),
-            };
-            let fetched = match &reach {
-                Some(r) if !crate::inside::is_inside(&it.from) => b
-                    .write_fetched(&it.to, r, &it.from, it.size, None, !replace)
-                    .map_err(conflict)?,
-                _ => None,
-            };
-            // A big file goes through a file on this computer rather than memory.
-            let (w, copied) = if let Some(w) = fetched {
-                moved(it.size);
-                (w, Copied::Fetched(it.from.clone()))
-            } else if it.size < PIECE {
-                let (data, _) = a.read(&it.from).map_err(msg)?;
-                moved(data.len() as u64);
-                (
-                    b.write(&it.to, &data, None, !replace).map_err(conflict)?,
-                    Copied::Bytes(data),
-                )
-            } else if streams && !crate::inside::is_inside(&it.from) {
-                let (w, hash) =
-                    stream::copy(a, b, it, !replace, stop, &mut moved).map_err(conflict)?;
-                (w, Copied::Streamed(hash))
-            } else {
-                let from = Spooled::of(a, &it.from, stop, &mut moved)?;
-                (
-                    b.write_from(&it.to, &from.path, None, !replace)
-                        .map_err(conflict)?,
-                    Copied::File(from),
-                )
-            };
-            if let Some(bk) = w.backup {
-                report.backups.push(bk);
-            }
-            // A move on one device checks its copy whatever `verify` says: its original then
-            // goes without a backup, as the file is still on the device, at its new place.
-            if (verify || (moving && within)) && !copied.matches(a, b, &it.to, stop)? {
-                if replace {
-                    return Err("The copy didn't match the original. The file it replaced is in Backups; try again.".into());
-                }
-                // Not left looking like a finished copy (a retry would count it as done).
-                let _ = b.remove(&it.to);
-                return Err(
-                    "The copy didn't match the original, so it was removed. Try again; if it keeps happening, the cable or the device may be faulty.".into()
-                );
-            }
-            if moving && within {
-                a.remove_moved(&it.from, &it.to)
-                    .map_err(|e| format!("Copied, but the original wasn't removed: {e}"))?;
-            } else if moving {
-                // Between devices the original is backed up on the computer, whatever happens to
-                // the device the copy went to.
-                if let Some(bk) = a
-                    .remove(&it.from)
-                    .map_err(|e| format!("Copied, but the original wasn't removed: {e}"))?
-                {
-                    report.backups.push(bk);
-                }
-            }
-            Ok(())
-        })();
-        match done {
-            Ok(()) => report.copied += 1,
-            Err(e) => {
-                report.skipped.push((name, e));
-                // The folders holding it aren't empty, so they stay.
-                emptied.retain(|d| !it.from.starts_with(&format!("{d}/")));
-            }
-        }
-        p.files_done += 1;
-        p.bytes_done += it.size.saturating_sub(counted);
     }
+    if !report.cancelled && !small.is_empty() {
+        let small = spread(items, &small);
+        run.together(at_once, items, &small, &mut t, &mut report, &emit);
+    }
+    for i in rest {
+        if report.cancelled || stop.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        run.one_by_one(i, &items[i], &mut t, &mut report, &emit);
+    }
+    // In the items' order, whichever was done first.
+    t.skipped.sort_by_key(|(i, _, _)| *i);
+    t.backups.sort_by_key(|(i, _)| *i);
+    let skipped = t.skipped.into_iter().map(|(_, name, why)| (name, why));
+    report.skipped.extend(skipped);
+    report.backups.extend(t.backups.into_iter().map(|(_, b)| b));
     if !report.cancelled {
-        for d in emptied.iter().rev() {
+        for d in t.emptied.iter().rev() {
             // Only empty folders are removed; anything left behind keeps its folder.
             let _ = a.remove(d);
         }
     }
-    p.current = String::new();
-    emit(p);
+    t.p.current = String::new();
+    emit(t.p);
     Ok(report)
+}
+
+/// Whether the file may be copied beside others: held in memory whole, and not in an archive,
+/// which would be read from its start for each.
+fn is_small(it: &Item) -> bool {
+    it.size < PIECE && !crate::inside::is_inside(&it.from)
+}
+
+/// How many small files to copy at once: more than one only when both ends are this computer's
+/// and take it, and there are enough of them to be worth asking what the disks are.
+fn at_once(a: &Device, b: &Device, items: &[Item], opts: Opts) -> usize {
+    const WORTH_IT: usize = 200;
+    if !(a.writes_together() && b.writes_together()) {
+        return 1;
+    }
+    if let Some(n) = opts.at_once {
+        return n.max(1);
+    }
+    if items.iter().filter(|i| !i.dir && is_small(i)).count() < WORTH_IT {
+        return 1;
+    }
+    // The folders the items were picked in and go to; what's inside those is on the same disks.
+    let inner: HashSet<&str> = items
+        .iter()
+        .filter(|i| i.dir)
+        .map(|i| i.from.as_str())
+        .collect();
+    let mut dirs: Vec<String> = items
+        .iter()
+        .filter(|i| !inner.contains(device::dirname(&i.from).as_str()))
+        .flat_map(|i| {
+            let from = if i.dir {
+                i.from.clone()
+            } else {
+                device::dirname(&i.from)
+            };
+            [from, device::dirname(&i.to)]
+        })
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    crate::platform::copy_threads(&dirs)
+}
+
+/// The files at `which`, one from each folder in turn: threads writing in one folder hold each
+/// other up.
+fn spread(items: &[Item], which: &[usize]) -> Vec<usize> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut turns: Vec<(usize, usize)> = which
+        .iter()
+        .map(|&i| {
+            let n = seen.entry(device::dirname(&items[i].to)).or_default();
+            *n += 1;
+            (*n, i)
+        })
+        .collect();
+    turns.sort();
+    turns.into_iter().map(|(_, i)| i).collect()
+}
+
+/// What `run_items_on` keeps count of. What was skipped and backed up goes by the item's place
+/// in the list, as several copied at once don't finish in order.
+struct Tally {
+    p: Progress,
+    skipped: Vec<(usize, String, String)>,
+    backups: Vec<(usize, String)>,
+    /// Folders whose contents were all moved, removed afterwards (deepest first).
+    emptied: Vec<String>,
+}
+
+/// What came of one file.
+enum Done {
+    Copied,
+    /// Resuming: it was there already.
+    Already,
+    Skipped(String),
+}
+
+impl Tally {
+    /// Counts a file as finished; `counted` of its bytes were counted as they were read.
+    fn finished(
+        &mut self,
+        i: usize,
+        it: &Item,
+        done: Done,
+        backups: Vec<String>,
+        counted: u64,
+        report: &mut TransferReport,
+    ) {
+        if !matches!(done, Done::Copied) {
+            // Its original stays, so the folders holding it aren't emptied.
+            self.emptied
+                .retain(|d| !it.from.starts_with(&format!("{d}/")));
+        }
+        match done {
+            Done::Copied => report.copied += 1,
+            Done::Already => report.already += 1,
+            Done::Skipped(why) => {
+                let name = device::basename(&it.from).to_string();
+                self.skipped.push((i, name, why));
+            }
+        }
+        self.backups.extend(backups.into_iter().map(|b| (i, b)));
+        self.p.files_done += 1;
+        self.p.bytes_done += it.size.saturating_sub(counted);
+    }
+}
+
+/// What the threads of `Run::together` tell the one that started them.
+enum Told {
+    Started(usize),
+    Read(u64),
+    Finished(usize, Done, Vec<String>, u64),
+    Stopped,
+}
+
+/// One run of `run_items_on`: what each of its files needs.
+struct Run<'a> {
+    a: &'a Device,
+    b: &'a Device,
+    within: bool,
+    opts: Opts,
+    streams: bool,
+    reach: Option<device::Reach>,
+    /// The biggest file the disk copied to takes (FAT's 4 GB), asked once, for the first file.
+    limit: std::sync::OnceLock<Option<u64>>,
+    stop: &'a std::sync::atomic::AtomicBool,
+}
+
+impl Run<'_> {
+    fn one_by_one(
+        &self,
+        i: usize,
+        it: &Item,
+        t: &mut Tally,
+        report: &mut TransferReport,
+        emit: &impl Fn(Progress),
+    ) {
+        t.p.current = device::basename(&it.from).to_string();
+        emit(t.p.clone());
+        let (mut backups, mut counted) = (vec![], 0);
+        let done = self.file(it, &mut backups, &mut |n| {
+            counted += n;
+            t.p.bytes_done += n;
+            emit(t.p.clone());
+        });
+        t.finished(i, it, done, backups, counted, report);
+    }
+
+    /// Copies the files at `which` on `threads` threads. They only copy: this thread counts and
+    /// calls `emit`.
+    fn together(
+        &self,
+        threads: usize,
+        items: &[Item],
+        which: &[usize],
+        t: &mut Tally,
+        report: &mut TransferReport,
+        emit: &impl Fn(Progress),
+    ) {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            for _ in 0..threads.min(which.len()) {
+                let (tell, next) = (tell.clone(), &next);
+                s.spawn(move || {
+                    while let Some(&i) = which.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if self.stop.load(Ordering::Relaxed) {
+                            let _ = tell.send(Told::Stopped);
+                            return;
+                        }
+                        let _ = tell.send(Told::Started(i));
+                        let (mut backups, mut counted) = (vec![], 0);
+                        let done = self.file(&items[i], &mut backups, &mut |n| {
+                            counted += n;
+                            let _ = tell.send(Told::Read(n));
+                        });
+                        let _ = tell.send(Told::Finished(i, done, backups, counted));
+                    }
+                });
+            }
+            // The threads hold the others, so this ends when they do.
+            drop(tell);
+            for m in told {
+                match m {
+                    Told::Started(i) => {
+                        t.p.current = device::basename(&items[i].from).to_string();
+                        emit(t.p.clone());
+                    }
+                    Told::Read(n) => {
+                        t.p.bytes_done += n;
+                        emit(t.p.clone());
+                    }
+                    Told::Finished(i, done, backups, counted) => {
+                        t.finished(i, &items[i], done, backups, counted, report);
+                    }
+                    Told::Stopped => report.cancelled = true,
+                }
+            }
+        });
+    }
+
+    /// Copies (or moves) one file; `moved` is told of the bytes as they're read. A backup made is
+    /// added to `backups` even when the copy then fails.
+    fn file(&self, it: &Item, backups: &mut Vec<String>, moved: &mut dyn FnMut(u64)) -> Done {
+        let b = self.b;
+        if self.opts.resume
+            && let Ok(Some(e)) = b.stat(&it.to)
+        {
+            // Replacing: a different file there is what's to be replaced, so it goes on.
+            if !e.dir && e.size == it.size {
+                return Done::Already;
+            }
+            if !e.dir && !(self.opts.replace || it.replace) {
+                return Done::Skipped("A different file with this name is already there.".into());
+            }
+        }
+        let max = *self
+            .limit
+            .get_or_init(|| b.max_file_size(&device::dirname(&it.to)));
+        if let Some(max) = max.filter(|m| it.size > *m) {
+            return Done::Skipped(too_big(it.size, max));
+        }
+        match self.copy(it, backups, moved) {
+            Ok(()) => Done::Copied,
+            Err(e) => Done::Skipped(e),
+        }
+    }
+
+    fn copy(
+        &self,
+        it: &Item,
+        backups: &mut Vec<String>,
+        mut moved: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        let Run {
+            a, b, within, stop, ..
+        } = *self;
+        let Opts { moving, verify, .. } = self.opts;
+        let replace = self.opts.replace || it.replace;
+        let conflict = |e: DevError| match e {
+            DevError::Conflict(_) => "Already there.".to_string(),
+            e => e.to_string(),
+        };
+        let fetched = match &self.reach {
+            Some(r) if !crate::inside::is_inside(&it.from) => b
+                .write_fetched(&it.to, r, &it.from, it.size, None, !replace)
+                .map_err(conflict)?,
+            _ => None,
+        };
+        // A big file goes through a file on this computer rather than memory.
+        let (w, copied) = if let Some(w) = fetched {
+            moved(it.size);
+            (w, Copied::Fetched(it.from.clone()))
+        } else if it.size < PIECE {
+            let (data, _) = a.read(&it.from).map_err(msg)?;
+            moved(data.len() as u64);
+            (
+                b.write(&it.to, &data, None, !replace).map_err(conflict)?,
+                Copied::Bytes(data),
+            )
+        } else if self.streams && !crate::inside::is_inside(&it.from) {
+            let (w, hash) = stream::copy(a, b, it, !replace, stop, &mut moved).map_err(conflict)?;
+            (w, Copied::Streamed(hash))
+        } else {
+            let from = Spooled::of(a, &it.from, stop, &mut moved)?;
+            (
+                b.write_from(&it.to, &from.path, None, !replace)
+                    .map_err(conflict)?,
+                Copied::File(from),
+            )
+        };
+        if let Some(bk) = w.backup {
+            backups.push(bk);
+        }
+        // A move on one device checks its copy whatever `verify` says: its original then
+        // goes without a backup, as the file is still on the device, at its new place.
+        if (verify || (moving && within)) && !copied.matches(a, b, &it.to, stop)? {
+            if replace {
+                return Err("The copy didn't match the original. The file it replaced is in Backups; try again.".into());
+            }
+            // Not left looking like a finished copy (a retry would count it as done).
+            let _ = b.remove(&it.to);
+            return Err(
+                "The copy didn't match the original, so it was removed. Try again; if it keeps happening, the cable or the device may be faulty.".into()
+            );
+        }
+        if moving && within {
+            a.remove_moved(&it.from, &it.to)
+                .map_err(|e| format!("Copied, but the original wasn't removed: {e}"))?;
+        } else if moving {
+            // Between devices the original is backed up on the computer, whatever happens to
+            // the device the copy went to.
+            if let Some(bk) = a
+                .remove(&it.from)
+                .map_err(|e| format!("Copied, but the original wasn't removed: {e}"))?
+            {
+                backups.push(bk);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// How a folder differs from another, by relative path. Files are compared by size only (times

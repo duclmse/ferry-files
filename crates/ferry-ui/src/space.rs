@@ -1,14 +1,17 @@
 //! The Space panel: what fills a folder of the computer, biggest first, each item's share of it as
-//! a bar. A folder is opened to see what fills it in turn. ferry-core's `space::map` does the
+//! a bar, or as a tile of a map. A folder is opened to see what fills it in turn. ferry-core's `space::map` does the
 //! summing, from fsd's index where it can.
 
 use crate::folder::human_size;
 use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button};
+use crate::widgets::{icon, icon_button, icon_button_in};
 use ferry_core::space::{Space, share};
+use ferry_core::treemap::{Rect, biggest, squarify};
 use gpui::{Context, EventEmitter, SharedString, Window, div, prelude::*, px};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,7 +19,12 @@ pub enum SpaceEvent {
     Close,
     /// Show this item of the computer in the files pane.
     Show(String),
+    /// A choice changed, to be saved.
+    Prefs,
 }
+
+/// The most tiles the map has for items of their own; the rest share one.
+const TILES: usize = 200;
 
 pub struct SpaceView {
     /// The folder mapped, an app path; the one it was opened on is the top Up goes to.
@@ -27,6 +35,8 @@ pub struct SpaceView {
     working: bool,
     /// Set to stop the map being made: another folder was opened, or the panel closed.
     stop: Arc<AtomicBool>,
+    /// The room the tiles were last drawn in.
+    room: Rc<Cell<(f32, f32)>>,
 }
 
 impl EventEmitter<SpaceEvent> for SpaceView {}
@@ -46,6 +56,7 @@ impl SpaceView {
             error: None,
             working: false,
             stop: Arc::new(AtomicBool::new(false)),
+            room: Default::default(),
         };
         v.open(dir, cx);
         v
@@ -103,13 +114,132 @@ impl SpaceView {
             self.open(up, cx);
         }
     }
+
+    fn show_tiles(&mut self, tiles: bool, cx: &mut Context<Self>) {
+        let mut p = crate::settings::prefs(cx);
+        p.space_tiles = tiles;
+        cx.set_global(p);
+        cx.emit(SpaceEvent::Prefs);
+        cx.notify();
+    }
+
+    /// The map: a tile for each item, as big as its share.
+    fn tiles(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let parts = &self.space.parts;
+        let total = self.space.bytes;
+        let sizes: Vec<u64> = parts.iter().map(|p| p.bytes).collect();
+        let (shares, rest) = biggest(&sizes, TILES);
+        let (w, h) = self.room.get();
+        let at = squarify(&shares, Rect::new(0., 0., w, h));
+        let tiles = at.iter().enumerate().map(|(i, r)| {
+            let part = parts.get(i).filter(|_| rest == 0 || i + 1 < at.len());
+            let name = part.map_or_else(|| format!("{rest} smaller items"), |p| p.name.clone());
+            let pct = (share(shares[i], total) * 100.).round();
+            let size = format!("{} · {pct}%", human_size(shares[i]));
+            let does = match part {
+                Some(p) if p.dir => "\nClick to see what fills it",
+                Some(_) => "\nClick to show it in the pane",
+                None => "",
+            };
+            let tip = SharedString::from(format!("{name}\n{size}{does}"));
+            let folder = part.is_some_and(|p| p.dir);
+            let r = r.inset(1.);
+            div()
+                .id(("space-tile", i))
+                .absolute()
+                .left(px(r.x))
+                .top(px(r.y))
+                .w(px(r.w))
+                .h(px(r.h))
+                .overflow_hidden()
+                .rounded(crate::theme::size::r4())
+                .bg(if folder { t.selected } else { t.hover_strong })
+                .when(r.w >= 12. && r.h >= 12., |d| {
+                    d.border_1()
+                        .border_color(if folder { t.accent } else { t.line_strong })
+                })
+                .hover(|s| s.border_1().border_color(t.text))
+                .when(r.w >= 56. && r.h >= 24., |d| {
+                    d.px_1p5()
+                        .py_0p5()
+                        .child(div().truncate().child(name))
+                        .when(r.h >= 54., |d| {
+                            let short = if r.w >= 130. {
+                                size
+                            } else {
+                                human_size(shares[i])
+                            };
+                            d.child(div().truncate().text_color(t.muted).child(short))
+                        })
+                })
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .when_some(part.map(|p| (p.dir, p.path.clone())), |d, (dir, path)| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if dir {
+                                this.open(path.clone(), cx)
+                            } else {
+                                cx.emit(SpaceEvent::Show(path.clone()))
+                            }
+                        }))
+                })
+        });
+        let tiles: Vec<_> = tiles.collect();
+        let room = self.room.clone();
+        let view = cx.entity().downgrade();
+        div()
+            .id("space-tiles")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mx_3()
+            .mb_3()
+            .overflow_hidden()
+            .child(
+                gpui::canvas(
+                    move |b, window, _| {
+                        let now = (f32::from(b.size.width), f32::from(b.size.height));
+                        if room.replace(now) != now {
+                            // Laid out again for the new room, once this frame is drawn.
+                            window.on_next_frame(move |_, cx| {
+                                let _ = view.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .children(tiles)
+            .when(total == 0 && !self.working && self.error.is_none(), |d| {
+                d.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(t.muted)
+                        .child(if parts.is_empty() {
+                            "This folder is empty."
+                        } else {
+                            "Nothing here takes up space."
+                        }),
+                )
+            })
+            .into_any_element()
+    }
 }
 
 impl Render for SpaceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let as_tiles = crate::settings::prefs_ref(cx).space_tiles;
         let total = self.space.bytes;
-        let biggest = self.space.parts.first().map_or(0, |p| p.bytes);
+        let most = self.space.parts.first().map_or(0, |p| p.bytes);
         let summary = if let Some(e) = &self.error {
             e.clone()
         } else if self.working {
@@ -122,7 +252,7 @@ impl Render for SpaceView {
             let path = p.path.clone();
             let (open, show) = (p.dir, p.path.clone());
             // Bars against the biggest, so the rest can be told apart; the share is in words.
-            let w = share(p.bytes, biggest);
+            let w = share(p.bytes, most);
             let pct = (share(p.bytes, total) * 100.).round();
             div()
                 .id(("space-row", i))
@@ -223,6 +353,24 @@ impl Render for SpaceView {
                             }),
                         ))
                     })
+                    .child(icon_button_in(
+                        "space-list-view",
+                        Icon::List,
+                        "Show as a list",
+                        true,
+                        if as_tiles { t.muted } else { t.accent },
+                        t,
+                        cx.listener(|this, _, _, cx| this.show_tiles(false, cx)),
+                    ))
+                    .child(icon_button_in(
+                        "space-tiles-view",
+                        Icon::Grid,
+                        "Show as a map: the bigger the tile, the more space it takes",
+                        true,
+                        if as_tiles { t.accent } else { t.muted },
+                        t,
+                        cx.listener(|this, _, _, cx| this.show_tiles(true, cx)),
+                    ))
                     .child(icon_button(
                         "space-close",
                         Icon::Close,
@@ -244,7 +392,9 @@ impl Render for SpaceView {
                     })
                     .child(summary),
             )
-            .child(
+            .child(if as_tiles {
+                self.tiles(cx)
+            } else {
                 crate::scrollbar::div(
                     div()
                         .id("space-list")
@@ -257,7 +407,78 @@ impl Render for SpaceView {
                         .flex_col()
                         .children(rows),
                 )
-                .into_any_element(),
-            )
+                .into_any_element()
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_tile_opens_its_folder(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("ferry-space-map-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("big/inner")).unwrap();
+        std::fs::write(dir.join("big/inner/a.bin"), vec![0; 90_000]).unwrap();
+        std::fs::write(dir.join("small.bin"), vec![0; 10_000]).unwrap();
+        std::fs::write(dir.join("empty"), "").unwrap();
+        let top = ferry_core::platform::app_path(&dir);
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                space_tiles: true,
+                ..Default::default()
+            })
+        });
+        let at = top.clone();
+        let (v, cx) = cx.add_window_view(move |_, cx| SpaceView::new(at, cx));
+        let summed = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..500 {
+                cx.run_until_parked();
+                if !v.read_with(cx, |v, _| v.working) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // Once to measure the room, once to lay the tiles out in it.
+            for _ in 0..3 {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx)
+                });
+                cx.run_until_parked();
+            }
+        };
+        summed(cx);
+        let (w, h) = v.read_with(cx, |v, _| v.room.get());
+        assert!(w > 100. && h > 100., "{w} × {h}");
+        assert_eq!(v.read_with(cx, |v, _| v.space.bytes), 100_000);
+        // The biggest is on the left, nine tenths of the map.
+        let on_big = cx.update(|window, _| {
+            let all = window.viewport_size();
+            gpui::point(all.width * 0.4, all.height * 0.6)
+        });
+        cx.simulate_click(on_big, gpui::Modifiers::default());
+        summed(cx);
+        assert_eq!(v.read_with(cx, |v, _| v.dir.clone()), format!("{top}/big"));
+        assert_eq!(v.read_with(cx, |v, _| v.space.bytes), 90_000);
+        // Down to a folder with only an empty file, and one with nothing: no tiles, no panic.
+        std::fs::remove_dir_all(dir.join("big/inner")).unwrap();
+        for f in [Some("big/none"), None] {
+            if let Some(f) = f {
+                std::fs::write(dir.join(f), "").unwrap();
+            }
+            v.update(cx, |v, cx| v.open(format!("{top}/big"), cx));
+            summed(cx);
+            assert_eq!(v.read_with(cx, |v, _| v.space.bytes), 0);
+            let _ = std::fs::remove_file(dir.join("big/none"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

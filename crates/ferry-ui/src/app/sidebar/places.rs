@@ -208,7 +208,8 @@ impl Ferry {
         cx.notify();
     }
 
-    /// The computer's home folder (its other usual folders are put in Favourites) and disks.
+    /// The computer's home folder (its other usual folders are put in Favourites),
+    /// cloud folders and disks.
     pub(in crate::app) fn mac_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let list = crate::app::SideList::Computer;
@@ -233,6 +234,21 @@ impl Ferry {
             );
             let kids = self.side_kids(&format!("place-{i}"), "pc", &p.path, 0, cx);
             rows.push(Some((row, p.name.clone().into(), kids)));
+        }
+        for (i, (name, path)) in self.devices.clouds.iter().enumerate() {
+            let id = format!("cloud-{i}");
+            let row = self.side_item(
+                id.clone().into(),
+                Icon::Cloud,
+                name.clone(),
+                "pc".into(),
+                path.clone(),
+                0,
+                true,
+                cx,
+            );
+            let kids = self.side_kids(&id, "pc", path, 0, cx);
+            rows.push(Some((row, name.clone().into(), kids)));
         }
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
             let ejectable = self.devices.ejectable.contains(path);
@@ -371,7 +387,7 @@ impl Ferry {
                         items: vec![(now.clone(), old.clone())],
                     };
                     this.favs_follow(&u, false, cx);
-                    this.undos.push((format!("Renamed {old} to {name}"), u));
+                    this.did(format!("Renamed {old} to {name}"), u);
                     this.folder_moved(&src, &path, &now, cx);
                 }
                 Err(why) => fail(this, why, cx),
@@ -623,6 +639,7 @@ impl Ferry {
         // device names (Home, Storage).
         let fixed = path == "/"
             || ferry_core::device::dirname(&path) == "/"
+            || (mac && self.devices.clouds.iter().any(|(_, p)| *p == path))
             || self.devices.drives.iter().any(|(_, p)| *p == path)
             || (mac && self.places.iter().any(|pl| pl.path == path))
             || self.conns.iter().find(|c| c.id == src).is_some_and(|c| {

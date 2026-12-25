@@ -192,17 +192,11 @@ fn external_drive(_: &str) -> bool {
 /// Whether drive `d` ("E:") can be taken out: GetDriveTypeW says removable or optical, or the
 /// disk's bus (IOCTL_STORAGE_QUERY_PROPERTY) is USB, FireWire, SD or MMC.
 #[cfg(windows)]
-fn external_drive(d: &str) -> bool {
-    use windows::Win32::Foundation::CloseHandle;
+pub(super) fn external_drive(d: &str) -> bool {
     use windows::Win32::Storage::FileSystem::{
-        BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, OPEN_EXISTING,
+        BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, GetDriveTypeW,
     };
-    use windows::Win32::System::IO::DeviceIoControl;
-    use windows::Win32::System::Ioctl::{
-        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
-        STORAGE_PROPERTY_QUERY, StorageDeviceProperty,
-    };
+    use windows::Win32::System::Ioctl::{STORAGE_DEVICE_DESCRIPTOR, StorageDeviceProperty};
     // GetDriveTypeW's documented return values.
     const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_CDROM: u32 = 5;
@@ -211,9 +205,31 @@ fn external_drive(d: &str) -> bool {
     if kind == DRIVE_REMOVABLE || kind == DRIVE_CDROM {
         return true;
     }
+    // The descriptor is followed by its strings; only its fixed part is read.
+    disk_says::<STORAGE_DEVICE_DESCRIPTOR>(d, StorageDeviceProperty).is_some_and(|(desc, got)| {
+        got >= std::mem::offset_of!(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength)
+            && [BusTypeUsb, BusType1394, BusTypeSd, BusTypeMmc].contains(&desc.BusType)
+    })
+}
+
+/// What the disk of drive `d` ("E:") says of `property` (IOCTL_STORAGE_QUERY_PROPERTY), and how
+/// many of `T`'s bytes it filled in. `T` is the property's descriptor, as Windows lays it out.
+#[cfg(windows)]
+pub(super) fn disk_says<T: Default>(
+    d: &str,
+    property: windows::Win32::System::Ioctl::STORAGE_PROPERTY_ID,
+) -> Option<(T, usize)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::{
+        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
+    };
     // The volume, opened with no access rights: enough to ask about its disk, without admin.
     let volume: Vec<u16> = format!("\\\\.\\{d}").encode_utf16().chain([0]).collect();
-    let Ok(h) = (unsafe {
+    let h = unsafe {
         CreateFileW(
             windows::core::PCWSTR(volume.as_ptr()),
             0,
@@ -223,16 +239,14 @@ fn external_drive(d: &str) -> bool {
             FILE_FLAGS_AND_ATTRIBUTES(0),
             None,
         )
-    }) else {
-        return false;
-    };
+    }
+    .ok()?;
     let query = STORAGE_PROPERTY_QUERY {
-        PropertyId: StorageDeviceProperty,
+        PropertyId: property,
         QueryType: PropertyStandardQuery,
         AdditionalParameters: [0],
     };
-    // The descriptor is followed by its strings; only its fixed part is read.
-    let mut desc = STORAGE_DEVICE_DESCRIPTOR::default();
+    let mut desc = T::default();
     let mut got = 0u32;
     let asked = unsafe {
         DeviceIoControl(
@@ -241,7 +255,7 @@ fn external_drive(d: &str) -> bool {
             Some(&query as *const _ as *const std::ffi::c_void),
             std::mem::size_of::<STORAGE_PROPERTY_QUERY>() as u32,
             Some(&mut desc as *mut _ as *mut std::ffi::c_void),
-            std::mem::size_of::<STORAGE_DEVICE_DESCRIPTOR>() as u32,
+            std::mem::size_of::<T>() as u32,
             Some(&mut got),
             None,
         )
@@ -249,9 +263,7 @@ fn external_drive(d: &str) -> bool {
     unsafe {
         let _ = CloseHandle(h);
     }
-    asked.is_ok()
-        && got as usize >= std::mem::offset_of!(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength)
-        && [BusTypeUsb, BusType1394, BusTypeSd, BusTypeMmc].contains(&desc.BusType)
+    asked.is_ok().then_some((desc, got as usize))
 }
 
 /// The largest file the disk holding app path `dir` can take, when it's smaller than files can

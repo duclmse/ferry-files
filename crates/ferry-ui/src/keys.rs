@@ -285,6 +285,13 @@ pub const COMMANDS: &[Command] = &[
     ),
     c("undo", "Undo", "ferry::UndoLast", "Ferry", "secondary-z"),
     c(
+        "redo",
+        "Redo",
+        "ferry::RedoLast",
+        "Ferry",
+        "secondary-shift-z",
+    ),
+    c(
         "palette",
         "Command palette",
         "ferry::OpenPalette",

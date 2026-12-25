@@ -76,7 +76,9 @@ pub const KINDS: &[(&str, &[&str])] = &[
     ),
     (
         "Archives",
-        &["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "apk"],
+        &[
+            "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "tzst", "apk",
+        ],
     ),
 ];
 const MB: u64 = 1024 * 1024;

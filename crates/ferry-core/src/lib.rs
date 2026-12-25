@@ -18,7 +18,9 @@ pub use ferry_logic::find;
 #[cfg(feature = "fsd")]
 pub mod fsd;
 pub use ferry_logic::fsd_query;
+pub use ferry_logic::treemap;
 pub mod fsd_service;
+pub mod git;
 pub mod idle;
 pub mod import;
 pub mod inside;

@@ -32,20 +32,35 @@ fn version_of(m: &fs::Metadata) -> String {
     format!("{}-{ns}", m.len())
 }
 
-/// Writes the file next to `path` with `write`, then renames it over `path`, so a failed write
-/// leaves the old file intact. Checks the new file has `size` bytes; returns its version.
+/// Writes the file next to `path` with `write`, under a name of its own, then moves it to `path`,
+/// so a failed write leaves the old file intact. Over the old file only when it `exists`: one
+/// that came since the caller looked has no backup, so it stays and the write is refused. Checks
+/// the new file has `size` bytes; returns its version.
 fn swap_in(
     path: &str,
     size: u64,
+    exists: bool,
     write: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<String> {
-    let tmp = crate::device::join(&dirname(path), &format!(".{}.ferry-tmp", basename(path)));
+    let tmp = crate::device::join(&dirname(path), &crate::device::temp_name());
     if let Err(e) = write(&native(&tmp)) {
         let _ = fs::remove_file(native(&tmp));
-        return Err(io(&tmp, e));
+        // The file's own name, not the temporary one, which nobody knows.
+        return Err(io(path, e));
     }
-    if let Err(e) = fs::rename(native(&tmp), native(path)) {
+    let moved = if exists {
+        fs::rename(native(&tmp), native(path))
+    } else {
+        crate::platform::move_no_replace(&native(&tmp), &native(path))
+    };
+    if let Err(e) = moved {
         let _ = fs::remove_file(native(&tmp));
+        if !exists && e.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(DevError::Conflict(format!(
+                "{} already exists on the device.",
+                shown(path)
+            )));
+        }
         return Err(io(path, e));
     }
     let m = fs::metadata(native(path)).map_err(|e| io(path, e))?;
@@ -185,6 +200,11 @@ impl Transport for Local {
         true
     }
 
+    /// `replace` ends in a move that refuses to replace (`swap_in`).
+    fn writes_together(&self) -> bool {
+        true
+    }
+
     fn stat(&self, path: &str) -> Result<Option<Entry>> {
         if cfg!(windows) && path == "/" {
             return Ok(Some(top("/")));
@@ -221,9 +241,8 @@ impl Transport for Local {
             .map(|m| version_of(&m)))
     }
 
-    /// Writes next to the file, then renames over it, so a failed write leaves the old file intact.
-    fn replace(&self, path: &str, data: &[u8], _exists: bool) -> Result<String> {
-        swap_in(path, data.len() as u64, |tmp| fs::write(tmp, data))
+    fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String> {
+        swap_in(path, data.len() as u64, exists, |tmp| fs::write(tmp, data))
     }
 
     /// Copied by the system (a clone on APFS, which takes no time or space).
@@ -243,11 +262,11 @@ impl Transport for Local {
         Ok(version_of(&m))
     }
 
-    fn replace_from(&self, path: &str, from: &Path, _exists: bool) -> Result<String> {
+    fn replace_from(&self, path: &str, from: &Path, exists: bool) -> Result<String> {
         let size = fs::metadata(from)
             .map_err(|e| DevError::Msg(format!("{}: {e}", from.display())))?
             .len();
-        swap_in(path, size, |tmp| fs::copy(from, tmp).map(|_| ()))
+        swap_in(path, size, exists, |tmp| fs::copy(from, tmp).map(|_| ()))
     }
 
     fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
@@ -263,6 +282,9 @@ impl Transport for Local {
         match crate::platform::move_no_replace(&native(from), &native(to)) {
             Ok(()) => Ok(true),
             Err(e) if crate::platform::other_disk(&e) => Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(DevError::Conflict(
+                format!("{} already exists there.", basename(to)),
+            )),
             Err(e) => Err(io(from, e)),
         }
     }
@@ -528,6 +550,148 @@ mod tests {
         for b in [first, gone, again] {
             std::fs::remove_file(b).unwrap();
         }
+    }
+
+    fn names(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            // macOS keeps a file's attributes in one of these on FAT and exFAT disks.
+            .filter(|n| !n.starts_with("._"))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Two devices (so no lock is shared) back up files of one name into the one folder: each
+    /// keeps its own contents, under a name of its own.
+    #[test]
+    fn files_of_one_name_backed_up_at_once_each_keep_theirs() {
+        const EACH: usize = 40;
+        let dir = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(4);
+        let made: Vec<(String, String)> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..4)
+                .map(|t| {
+                    let (dir, start) = (dir.path(), &start);
+                    s.spawn(move || {
+                        let dev = Device::new(Box::new(super::Local));
+                        let files: Vec<_> = (0..EACH)
+                            .map(|n| {
+                                let d = dir.join(format!("{t}-{n}"));
+                                std::fs::create_dir(&d).unwrap();
+                                let f = d.join("one-name-at-once.txt");
+                                let text = format!("contents {t} {n}");
+                                std::fs::write(&f, &text).unwrap();
+                                (crate::platform::app_path(&f), text)
+                            })
+                            .collect();
+                        start.wait();
+                        files
+                            .into_iter()
+                            .map(|(f, text)| (dev.remove(&f).unwrap().unwrap(), text))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+        });
+        let wrong = made
+            .iter()
+            .filter(|(b, text)| std::fs::read_to_string(b).ok().as_ref() != Some(text))
+            .count();
+        for (b, _) in &made {
+            let _ = std::fs::remove_file(b);
+        }
+        assert_eq!((made.len(), wrong), (4 * EACH, 0));
+    }
+
+    /// "A.txt" and "a.txt" made at once: on a disk that takes them for one name, one is made and
+    /// the other refused; on one that doesn't, both are made. What was written is never lost.
+    #[test]
+    fn names_differing_in_case_made_at_once_lose_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Case"), b"").unwrap();
+        let one_name = dir.path().join("case").exists();
+        for round in 0..50 {
+            let d = dir.path().join(round.to_string());
+            std::fs::create_dir(&d).unwrap();
+            let start = std::sync::Barrier::new(2);
+            let made: Vec<_> = std::thread::scope(|s| {
+                let runs: Vec<_> = ["A.txt", "a.txt"]
+                    .map(|name| {
+                        let f = crate::platform::app_path(&d.join(name));
+                        let start = &start;
+                        s.spawn(move || {
+                            let dev = Device::new(Box::new(super::Local));
+                            start.wait();
+                            (name, dev.write(&f, name.as_bytes(), None, true))
+                        })
+                    })
+                    .into_iter()
+                    .collect();
+                runs.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            let written: Vec<_> = made.iter().filter(|(_, r)| r.is_ok()).collect();
+            assert_eq!(written.len(), if one_name { 1 } else { 2 });
+            for (name, _) in &written {
+                assert_eq!(std::fs::read(d.join(name)).unwrap(), name.as_bytes());
+            }
+            for (_, r) in &made {
+                if let Err(e) = r {
+                    assert!(matches!(e, crate::device::DevError::Conflict(_)), "{e}");
+                }
+            }
+            assert_eq!(names(&d).len(), written.len(), "nothing else is left");
+        }
+    }
+
+    /// A file another program makes after Ferry looked, and before its own is in place, stays:
+    /// there's no backup of it.
+    #[test]
+    fn a_file_that_comes_during_a_write_is_not_replaced() {
+        struct Comes(std::path::PathBuf, bool);
+        impl std::io::Read for Comes {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::fs::write(&self.0, b"theirs")?;
+                if std::mem::replace(&mut self.1, true) {
+                    return Ok(0);
+                }
+                buf[..4].copy_from_slice(b"ours");
+                Ok(4)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        let dev = Device::new(Box::new(super::Local));
+        for create in [true, false] {
+            let _ = std::fs::remove_file(&f);
+            let path = crate::platform::app_path(&f);
+            let e = dev
+                .write_reader(&path, &mut Comes(f.clone(), false), 4, None, create)
+                .err()
+                .expect("refused");
+            assert!(matches!(e, crate::device::DevError::Conflict(_)), "{e}");
+            assert_eq!(std::fs::read(&f).unwrap(), b"theirs");
+            assert_eq!(names(dir.path()), ["a.txt"]);
+        }
+    }
+
+    /// What a crash left behind is never in the way of a write, nor taken for one; and a name as
+    /// long as the disk allows is written.
+    #[test]
+    fn a_leftover_temporary_file_is_not_in_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        // As versions before named it; a folder, so writing through it would fail.
+        std::fs::create_dir(dir.path().join(".a.txt.ferry-tmp")).unwrap();
+        let root = crate::platform::app_path(dir.path());
+        let dev = Device::new(Box::new(super::Local));
+        let f = format!("{root}/a.txt");
+        dev.write(&f, b"one", None, true).unwrap();
+        assert_eq!(dev.read(&f).unwrap().0, b"one");
+        dev.write(&format!("{root}/{}", "n".repeat(255)), b"", None, true)
+            .unwrap();
+        assert_eq!(names(dir.path()).len(), 3);
     }
 
     /// The listing made many items at a time (macOS) says what a `stat` of each says: names,

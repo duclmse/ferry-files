@@ -1,4 +1,4 @@
-//! RAR, 7z and tar archives (plain, gzip or bzip2) and files packed with gzip alone (`app.log.gz`),
+//! RAR, 7z and tar archives (plain, gzip, bzip2 or zstd), ISO disc images and files packed with gzip alone (`app.log.gz`),
 //! for Ferry: what's in one (`list`), a file read out of it (`read`, `read_part`, `extract`), and the whole made a ZIP (`to_zip`).
 //!
 //! Each reads the archive through any `Read + Seek` (the `_in` functions), so a phone's or
@@ -9,8 +9,10 @@
 //! - a 7z's names are in its header at the end: listing it reads the start and that header. A
 //!   file is unpacked from its block (the whole block before it too, in a solid 7z).
 //! - a tar's names are each before its file: listing it reads a header a file, and a file's bytes
-//!   lie as they are (`Item::at`), read in place. A `.tar.gz` or `.tar.bz2` is unpacked from its
-//!   start, as it goes, up to what's wanted: never held whole, but all read.
+//!   lie as they are (`Item::at`), read in place. A `.tar.gz`, `.tar.bz2` or `.tar.zst` is unpacked
+//!   from its start, as it goes, up to what's wanted: never held whole, but all read.
+//! - a disc image (`.iso`) keeps its folders in tables of their own (`iso`): only those are read
+//!   to list it, and a file's bytes lie as they are.
 //! - a `.gz` holds one file, named as it is without the `.gz`. Gzip doesn't say how big it is
 //!   unpacked (only the last part's size, and that in 32 bits), so listing it unpacks it all, kept
 //!   nowhere.
@@ -23,6 +25,7 @@
 //! words `asks_password` knows.
 
 mod convert;
+mod iso;
 pub mod rar;
 
 pub use convert::{rar_to_zip, to_zip, to_zip_in, zip_name};
@@ -44,13 +47,17 @@ pub enum Format {
     Tar,
     TarGz,
     TarBz2,
+    TarZst,
+    /// A disc image: ISO 9660 or UDF.
+    Iso,
     /// One file packed with gzip, not a tar.
     Gz,
 }
 
 impl Format {
     /// The format of a file by its name: `.rar` and `.cbr`, `.7z` and `.cb7`, `.tar` and `.cbt`,
-    /// `.tar.gz` and `.tgz`, `.tar.bz2`, `.tbz2` and `.tbz`, any other `.gz`. None for any other.
+    /// `.tar.gz` and `.tgz`, `.tar.bz2`, `.tbz2` and `.tbz`, `.tar.zst` and `.tzst`, `.iso`, any
+    /// other `.gz`. None for any other.
     pub fn of(name: &str) -> Option<Format> {
         let n = name.to_ascii_lowercase();
         let ends = |xs: &[&str]| xs.iter().any(|x| n.ends_with(x));
@@ -58,12 +65,16 @@ impl Format {
             Some(Format::TarGz)
         } else if ends(&[".tar.bz2", ".tbz2", ".tbz"]) {
             Some(Format::TarBz2)
+        } else if ends(&[".tar.zst", ".tzst"]) {
+            Some(Format::TarZst)
         } else if ends(&[".tar", ".cbt"]) {
             Some(Format::Tar)
         } else if ends(&[".rar", ".cbr"]) {
             Some(Format::Rar)
         } else if ends(&[".7z", ".cb7"]) {
             Some(Format::SevenZ)
+        } else if n.ends_with(".iso") {
+            Some(Format::Iso)
         } else if n.ends_with(".gz") && n != ".gz" && !n.ends_with("/.gz") {
             Some(Format::Gz)
         } else {
@@ -71,12 +82,13 @@ impl Format {
         }
     }
 
-    /// The format's name in a message: "RAR", "7z", "tar" or "gzip".
+    /// The format's name in a message: "RAR", "7z", "tar", "ISO" or "gzip".
     pub fn label(self) -> &'static str {
         match self {
             Format::Rar => "RAR",
             Format::SevenZ => "7z",
-            Format::Tar | Format::TarGz | Format::TarBz2 => "tar",
+            Format::Tar | Format::TarGz | Format::TarBz2 | Format::TarZst => "tar",
+            Format::Iso => "ISO",
             Format::Gz => "gzip",
         }
     }
@@ -270,12 +282,13 @@ fn open(path: &Path) -> Result<std::io::BufReader<File>, String> {
 }
 
 /// The tar inside `r`, unpacked as it's read when it's compressed.
-fn tar_reader<'a>(r: impl Read + 'a, format: Format) -> Box<dyn Read + 'a> {
-    match format {
+fn tar_reader<'a>(r: impl Read + 'a, format: Format) -> std::io::Result<Box<dyn Read + 'a>> {
+    Ok(match format {
         Format::TarGz => Box::new(flate2::read::MultiGzDecoder::new(r)),
         Format::TarBz2 => Box::new(bzip2::read::MultiBzDecoder::new(r)),
+        Format::TarZst => Box::new(zstd::stream::read::Decoder::new(r)?),
         _ => Box::new(r),
-    }
+    })
 }
 
 /// The length of `r`, and `r` back at its start.
@@ -383,7 +396,7 @@ pub fn list_in(
                 });
             }
         }
-        Format::Tar | Format::TarGz | Format::TarBz2 => {
+        Format::Tar | Format::TarGz | Format::TarBz2 | Format::TarZst => {
             tar_each(r, name, format, &mut |f, _| {
                 add(Item {
                     name: f.name,
@@ -396,6 +409,19 @@ pub fn list_in(
                 });
                 Ok(true)
             })?;
+        }
+        Format::Iso => {
+            for f in iso::entries(r, name)? {
+                let at = f.at();
+                add(Item {
+                    name: f.name,
+                    size: f.size,
+                    packed: Some(f.size),
+                    dir: f.dir,
+                    changed: f.changed,
+                    at,
+                });
+            }
         }
         Format::Gz => add(Item {
             name: gz_name(name),
@@ -489,7 +515,7 @@ fn tar_each(
         let entries = a.entries_with_seek().map_err(|e| tar_error(archive, e))?;
         go(entries, archive, each)
     } else {
-        let mut a = tar::Archive::new(tar_reader(r, format));
+        let mut a = tar::Archive::new(tar_reader(r, format).map_err(|e| tar_error(archive, e))?);
         let entries = a.entries().map_err(|e| tar_error(archive, e))?;
         go(entries, archive, each)
     }
@@ -636,7 +662,7 @@ fn with_entry_in<T>(
             .map_err(|e| seven_error(archive, e))?;
             out.unwrap_or_else(|| Err(not_in(&want, format)))
         }
-        Format::Tar | Format::TarGz | Format::TarBz2 => {
+        Format::Tar | Format::TarGz | Format::TarBz2 | Format::TarZst => {
             let mut out = None;
             tar_each(r, archive, format, &mut |f, rd| {
                 if f.name.trim_end_matches('/') != want {
@@ -650,6 +676,18 @@ fn with_entry_in<T>(
                 Ok(false)
             })?;
             out.unwrap_or_else(|| Err(not_in(&want, format)))
+        }
+        Format::Iso => {
+            let all = iso::entries(r, archive)?;
+            let f = all
+                .iter()
+                .find(|f| f.name.trim_end_matches('/') == want)
+                .ok_or_else(|| not_in(&want, format))?;
+            if f.dir {
+                return Err(a_folder(&want));
+            }
+            check(f.size)?;
+            with(f.size, &mut f.reader(r)?)
         }
         Format::Gz => {
             if want != gz_name(archive) {
@@ -873,6 +911,10 @@ mod tests {
         assert_eq!(Format::of("x.tar.gz"), Some(Format::TarGz));
         assert_eq!(Format::of("x.tgz"), Some(Format::TarGz));
         assert_eq!(Format::of("x.tar.bz2"), Some(Format::TarBz2));
+        assert_eq!(Format::of("x.tar.zst"), Some(Format::TarZst));
+        assert_eq!(Format::of("x.TZST"), Some(Format::TarZst));
+        assert_eq!(Format::of("x.zst"), None);
+        assert_eq!(Format::of("Disc.ISO"), Some(Format::Iso));
         assert_eq!(Format::of("x.gz"), Some(Format::Gz));
         assert_eq!(Format::of("App.log.GZ"), Some(Format::Gz));
         assert_eq!(Format::of(".gz"), None);

@@ -480,6 +480,7 @@ put_licenses() {
   for f in "$libs/pdfium/"*LICENSE*.txt "$libs/"*-COPYING.txt; do
     if [ -f "$f" ]; then put "$f" "$to/$(basename "$f")"; fi
   done
+  put "$root/crates/ferry-logic/licenses/rustyfiles-LICENSE.txt" "$to/rustyfiles-LICENSE.txt"
   if [ -f "$unrar_license" ]; then
     put "$unrar_license" "$to/UnRAR-license.txt"
   else

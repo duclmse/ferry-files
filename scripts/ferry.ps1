@@ -440,6 +440,7 @@ function Build-App([string[]]$list) {
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
     Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
+    $files['licenses\rustyfiles-LICENSE.txt'] = Join-Path $root 'crates\ferry-logic\licenses\rustyfiles-LICENSE.txt'
     # UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
     Push-Location $root
     try {
