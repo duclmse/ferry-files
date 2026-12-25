@@ -14,7 +14,7 @@ fn shown(p: &gpui::Entity<Preview>, cx: &mut VisualTestContext) -> gpui::Entity<
 
 #[gpui::test]
 fn contents_not_saved_are_kept_while_other_files_are_shown(cx: &mut TestAppContext) {
-    if ferry_core::preview::pdfium::pdfium().is_none() {
+    if ferry_core::preview::pdf::pdfium::pdfium().is_none() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("ferry-kept-pdf-{}", std::process::id()));
@@ -93,7 +93,7 @@ fn contents_not_saved_are_kept_while_other_files_are_shown(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_locked_pdf_opens_with_its_own_password(cx: &mut TestAppContext) {
-    if ferry_core::preview::pdfium::pdfium().is_none() {
+    if ferry_core::preview::pdf::pdfium::pdfium().is_none() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("ferry-locked-pdf-{}", std::process::id()));
@@ -115,12 +115,12 @@ fn a_locked_pdf_opens_with_its_own_password(cx: &mut TestAppContext) {
     let asks = |path: &str, cx: &mut VisualTestContext| {
         for (typed, wrong) in [("simsim", false), ("sesame", true)] {
             draw(cx);
-            let asked = cx.update(|_, cx| crate::password_ask::asked(cx));
+            let asked = cx.update(|_, cx| crate::ask::password::asked(cx));
             assert_eq!(asked, Some((path.to_string(), wrong)));
-            cx.update(|window, cx| crate::password_ask::say(typed, window, cx));
+            cx.update(|window, cx| crate::ask::password::say(typed, window, cx));
         }
         draw(cx);
-        assert_eq!(cx.update(|_, cx| crate::password_ask::asked(cx)), None);
+        assert_eq!(cx.update(|_, cx| crate::ask::password::asked(cx)), None);
         shown(&p, cx);
     };
     let e = |n: &str| dev.stat(&at(n)).unwrap().unwrap();

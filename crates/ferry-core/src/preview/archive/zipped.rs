@@ -1,5 +1,5 @@
 //! Files packed in a ZIP, read for the preview. One stored as it is is read in place, a range at
-//! a time (`stored_span`, `crate::device_reader::PartReader`); a compressed one is unpacked as it
+//! a time (`stored_span`, `crate::device::reader::PartReader`); a compressed one is unpacked as it
 //! is read, into a scratch file (`extracted`), so no size of it is held in memory. A picture is
 //! read into memory instead (`read_inner`), with no scratch file.
 //!
@@ -7,7 +7,10 @@
 //! nothing in one is stored as it is, so each file is unpacked.
 
 use crate::device::Device;
-use crate::preview::{archive, packed, password};
+use crate::preview::{
+    archive::{self, packed},
+    password,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 

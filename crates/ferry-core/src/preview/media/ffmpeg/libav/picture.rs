@@ -5,7 +5,7 @@ use super::*;
 /// A picture of a still-image file (HEIC, HEIF, AVIF) as ffmpeg shows it: its tiles put
 /// together (`xstack` in ffmpeg's tool), cropped and turned upright as the file says. Its width,
 /// height and BGRA bytes.
-pub(in crate::preview::ffmpeg) fn picture(url: &str) -> Option<Result<Picture, String>> {
+pub(in crate::preview::media::ffmpeg) fn picture(url: &str) -> Option<Result<Picture, String>> {
     let av = av()?;
     Some((|| {
         let o = open(av, url)?;

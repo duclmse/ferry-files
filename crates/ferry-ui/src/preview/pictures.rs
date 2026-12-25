@@ -292,7 +292,7 @@ pub fn turned_size((w, h): (f32, f32), turns: u8) -> (f32, f32) {
 pub fn is_picture(name: &str) -> bool {
     picture_format(name).is_some()
         || is_raw(name)
-        || (is_heif(name) && ferry_core::preview::ffmpeg::available())
+        || (is_heif(name) && ferry_core::preview::media::ffmpeg::available())
 }
 
 /// Whether `name` is a camera's RAW file, shown by its embedded JPEG (`thumbs::fitted`). Its

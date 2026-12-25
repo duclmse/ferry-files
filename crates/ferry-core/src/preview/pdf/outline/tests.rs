@@ -361,7 +361,7 @@ fn real_pdfs() {
     let tmp = tempfile::NamedTempFile::new().unwrap();
     for (n, p) in files.iter().enumerate() {
         let Ok(b) = std::fs::read(p) else { continue };
-        let Ok(doc) = crate::preview::pdfium::open_bytes(&b) else {
+        let Ok(doc) = crate::preview::pdf::pdfium::open_bytes(&b) else {
             continue;
         };
         let mut parts = match Parts::of(Cursor::new(&b)) {

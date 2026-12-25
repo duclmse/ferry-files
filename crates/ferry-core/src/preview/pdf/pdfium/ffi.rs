@@ -233,7 +233,7 @@ impl Pdfium {
         std::mem::forget(library);
         let pdfium = Pdfium { f };
         let held = pdfium.hold();
-        // Safety: called once, as `super::pdfium` loads PDFium once, before anything else.
+        // Safety: called once, as `crate::preview::pdf::pdfium` loads PDFium once, before anything else.
         unsafe { (held.f.FPDF_InitLibrary)() };
         drop(held);
         Some(pdfium)

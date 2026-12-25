@@ -12,7 +12,6 @@ mod batch;
 mod books;
 mod browse;
 mod changes;
-mod clash_ask;
 mod db;
 mod diff_view;
 mod drag_out;
@@ -26,17 +25,14 @@ mod hex;
 mod icons;
 mod import;
 mod keys;
-mod name_ask;
 mod offline;
 mod palette;
 mod pane;
-mod password_ask;
 mod pdf;
 mod places;
 mod player;
 mod preview;
 mod rules;
-mod script_run;
 mod scripts;
 mod scrollbar;
 mod servers;
@@ -74,8 +70,8 @@ fn main() {
     // Looked for once, off the UI thread: the first preview of a video or HEIC asks whether
     // ffmpeg is there, and finding out runs it twice and loads its libraries.
     std::thread::spawn(|| {
-        ferry_core::preview::ffmpeg::tools();
-        ferry_core::preview::ffmpeg::decode::in_process();
+        ferry_core::preview::media::ffmpeg::tools();
+        ferry_core::preview::media::ffmpeg::decode::in_process();
     });
     // The thumbnail and preview caches are cut back to their limits once a run, off the UI
     // thread: it lists every file in them.

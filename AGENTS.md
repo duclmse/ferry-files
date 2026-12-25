@@ -14,10 +14,10 @@ what the app does and how the code is laid out.
 
 ```sh
 cargo test -p ferry-core                      # the backend
-FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_outline -- --ignored --nocapture   # the contents editor on your own PDFs (only read)
-FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
-FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_unlock -- --ignored --nocapture   # taking passwords off, and that they look the same (only read)
-FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf_pages -- --ignored --nocapture   # taking pages out and merging, and that they look and read the same (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::outline -- --ignored --nocapture   # the contents editor on your own PDFs (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::unlock -- --ignored --nocapture   # taking passwords off, and that they look the same (only read)
+FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::pages -- --ignored --nocapture   # taking pages out and merging, and that they look and read the same (only read)
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
 FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc -- --ignored reads_and_changes_a_live_fsd hashes_pictures_on_a_live_fsd settings_tries_a_live_fsd_over_grpc   # against a scratch fsd it may change, its picture hashes, and as Settings' Connect tries it
@@ -238,12 +238,12 @@ isn't the user's own session.
   `stop_copies`, `MTP_HINT`). On macOS a phone is opened with libmtp's
   `NO_RELEASE_INTERFACE` flag (`ffi::close_safely`): without it, a phone that
   doesn't answer crashes the app inside libusb. Keep it.
-- **PDFium** is loaded at runtime (`preview/pdfium.rs`), from the bundle or
+- **PDFium** is loaded at runtime (`preview/pdf/pdfium.rs`), from the bundle or
   `libs/pdfium` (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Its bindings
-  are written by hand in `preview/pdfium/ffi.rs`, for the version the scripts
+  are written by hand in `preview/pdf/pdfium/ffi.rs`, for the version the scripts
   fetch (8125) and only the functions used; all `unsafe` PDFium code stays
   there, behind its one lock (`Doc::hold`). Moving to another version means
-  running `preview/pdfium/pdfium_offsets.c` against its headers, comparing the
+  running `preview/pdf/pdfium/pdfium_offsets.c` against its headers, comparing the
   functions' declarations, and comparing what the `pdf_dump` example writes
   before and after. It is the only PDF reader in the app (lopdf is a
   dev-dependency, for building test PDFs), so the rest of the app must not
@@ -253,31 +253,31 @@ isn't the user's own session.
   are the ones marked and the text selected is the text searched. Page links go
   to their page, and only http, https and mailto addresses are opened
   (`pdfium::openable`).
-- **A PDF's contents list** is edited by `preview/pdf_outline.rs`, over the bytes
-  `preview/pdf_file.rs` reads itself, as PDFium can't write an outline. Showing
+- **A PDF's contents list** is edited by `preview/pdf/outline.rs`, over the bytes
+  `preview/pdf/file.rs` reads itself, as PDFium can't write an outline. Showing
   a PDF stays with PDFium. Saving adds an update
   after the file's own bytes, which stay as they are, and refuses encrypted,
   signed and damaged PDFs. The reader's side is `pdf/outline.rs` in ferry-ui;
   `preview/pdfs.rs` there keeps changes not saved while other files are shown.
-- **A PDF is made smaller** by `preview/pdf_shrink.rs`, which writes a new file from
-  what `pdf_file.rs` reads and must leave every page looking the same: check a
+- **A PDF is made smaller** by `preview/pdf/shrink.rs`, which writes a new file from
+  what `pdf/file.rs` reads and must leave every page looking the same: check a
   change to it with its `real_pdfs` test, which compares pages drawn by PDFium.
   Reduce file size… in the pane's menu (`pane/shown.rs`) asks whether it goes
   beside the PDF or in its place.
 - **A PDF's pages** are turned, moved, deleted, extracted and merged by
-  `preview/pdf_pages.rs`, which writes a whole new file, so a page deleted is
+  `preview/pdf/pages.rs`, which writes a whole new file, so a page deleted is
   gone from it, and clears up the links, headings and form fields that named
   that page. It refuses encrypted and signed PDFs and XFA forms. The reader's
   side is `pdf/pages.rs` in ferry-ui: a draft, which isn't open at the same time
-  as the contents'. `preview/pdf_write.rs` writes the file for it and for
-  `pdf_shrink`; check a change with both their `real_pdfs` tests.
+  as the contents'. `preview/pdf/write.rs` writes the file for it and for
+  `shrink`; check a change with both their `real_pdfs` tests.
 - **A locked PDF** opens with the password typed for it (`password::of`, by the
   path `password::place` gives, for one in an archive too). Remove password…
-  (`preview/pdf_unlock.rs`) makes a file without it: PDFium decrypts it
+  (`preview/pdf/unlock.rs`) makes a file without it: PDFium decrypts it
   (`Held::write_unlocked`), so don't add cryptography of Ferry's own, and
-  `pdf_write` writes it again, without what's no longer used. The other PDF
+  `write` writes it again, without what's no longer used. The other PDF
   tools still refuse an encrypted PDF. Check a change with its `real_pdfs` test.
-- **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
+- **RAR, 7z and tar** (`preview/archive/packed.rs`, feature `archive`) are read with
   `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a
   C++ compiler is needed); the build scripts put its licence in the bundle.
   UnRAR's licence allows reading RAR, never making it.
@@ -289,10 +289,10 @@ isn't the user's own session.
     the scratch folder, as UnRAR reads only files on the computer.
   - Convert to ZIP writes through `Device::write_from`, never over a file.
   - A locked ZIP, RAR or 7z (or PDF) asks for its password in a dialog
-    (`password_ask.rs` in ferry-ui), kept for the run only, never saved (`preview::password`);
+    (`ask/password.rs` in ferry-ui), kept for the run only, never saved (`preview::password`);
     `password::with` gives it to the readers, and
     `ferry_ext_archive::with_password` passes it on.
-- **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
+- **ffmpeg** (`preview/media/ffmpeg.rs`) plays and decodes what the app can't itself.
   - It's an LGPL build in `libs/ffmpeg` (`scripts/ferry.sh libs` or `ferry.ps1`:
     BtbN's for Linux and Windows, built from source for macOS and carried in
     `Contents/Frameworks`), else one on the PATH. Never link it in or bundle a

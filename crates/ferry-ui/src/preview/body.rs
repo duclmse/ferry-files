@@ -16,7 +16,7 @@ impl Preview {
             matches!(self.shown, Shown::Compare(_)).then(|| self.compare_view(window, t, cx));
         // A locked archive asks for its password once, as it fails.
         if let Shown::Failed(why) = &self.shown
-            && crate::password_ask::wanted(why)
+            && crate::ask::password::wanted(why)
             && self.password_for != self.asked
         {
             self.password_for = self.asked;
@@ -147,7 +147,7 @@ impl Preview {
                 .flex_col()
                 .items_start()
                 .child(note(why.clone(), t.danger))
-                .child(div().px_4().child(if crate::password_ask::wanted(why) {
+                .child(div().px_4().child(if crate::ask::password::wanted(why) {
                     let why = why.clone();
                     crate::widgets::icon_button(
                         "preview-password",

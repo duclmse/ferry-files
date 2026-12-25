@@ -1,14 +1,14 @@
 //! A PDF with its password taken off. PDFium, which knows every way a PDF is encrypted that Ferry
 //! can open, writes it with nothing encrypted; it writes each object apart, with those not in use,
-//! so it's then written again as Ferry writes PDFs (`pdf_write.rs`), and read back.
+//! so it's then written again as Ferry writes PDFs (`write.rs`), and read back.
 
-use super::pdf_file::{Dict, PdfFile, catalog, encrypted};
-use super::pdf_outline::{Temp, signed};
-use super::pdf_pages::fetch;
-use super::pdf_write::{Files, Job, Made, Watch, write};
-use super::pdfium::{Doc, Input, PdfRead, open_input, open_locked};
-use super::{password, pdf, pdfium};
+use super::file::{Dict, PdfFile, catalog, encrypted};
+use super::outline::{Temp, signed};
+use super::pages::fetch;
+use super::pdfium::{self, Doc, Input, PdfRead, open_input, open_locked};
+use super::write::{Files, Job, Made, Watch, write};
 use crate::Device;
+use crate::preview::password;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
@@ -29,7 +29,7 @@ pub fn is_locked(dev: &Arc<Device>, path: &str, size: u64) -> bool {
         if dev.kind() == "pc" && !crate::inside::is_inside(path) {
             return Some(Box::new(opened(&crate::platform::native(path)).ok()?));
         }
-        let part = crate::device_reader::PartReader::new(dev.clone(), path, 0, size);
+        let part = crate::device::reader::PartReader::new(dev.clone(), path, 0, size);
         Some(Box::new(part))
     };
     let Some(r) = reader() else {
@@ -142,9 +142,9 @@ fn unlock(from: &Path, given: Option<&str>, watch: Watch) -> Result<(Temp, bool)
 
 /// What must be the same in both.
 fn said(doc: &Doc) -> impl PartialEq + use<> {
-    let i = pdf::info(doc);
+    let i = super::info(doc);
     let named = (i.title, i.author, i.subject, i.attachments);
-    (pdfium::sizes(doc), pdf::bookmarks(doc), named)
+    (pdfium::sizes(doc), super::bookmarks(doc), named)
 }
 
 #[cfg(test)]

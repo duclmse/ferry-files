@@ -1,6 +1,6 @@
 //! Editing the contents list (the PDF's outline, or bookmarks) in the Contents panel: headings
 //! added, named, moved with those under them, sent to another page and deleted, then saved into
-//! the PDF (`ferry_core::preview::pdf_outline`). Each change can be undone till it's saved, so
+//! the PDF (`ferry_core::preview::pdf::outline`). Each change can be undone till it's saved, so
 //! deleting doesn't ask first; leaving with changes does.
 
 use super::*;
@@ -8,7 +8,7 @@ use crate::scrollbar::Scrollbars;
 use crate::theme::Theme;
 use crate::widgets::{danger_icon_button, danger_word_button, word_button};
 use ferry_core::device::Entry;
-use ferry_core::preview::pdf_outline::{self, Item, Move};
+use ferry_core::preview::pdf::outline::{self, Item, Move};
 
 /// How many changes can be undone. Those before them are kept as made.
 const UNDO_MAX: usize = 50;
@@ -188,7 +188,7 @@ impl PdfView {
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { pdf_outline::open(&dev, &entry.path) })
+                .spawn(async move { outline::open(&dev, &entry.path) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // The pages were changed meanwhile.
@@ -278,7 +278,7 @@ impl PdfView {
             return;
         };
         d.keep();
-        let at = pdf_outline::add(&mut d.items, NEW.into(), page);
+        let at = outline::add(&mut d.items, NEW.into(), page);
         d.at = Some(at);
         self.edit_scroll
             .scroll_to_item(at, gpui::ScrollStrategy::Center);
@@ -301,11 +301,11 @@ impl PdfView {
         let Some(d) = self.draft(cx) else {
             return;
         };
-        let Some(k) = d.at.filter(|k| pdf_outline::can_move(&d.items, *k, m)) else {
+        let Some(k) = d.at.filter(|k| outline::can_move(&d.items, *k, m)) else {
             return;
         };
         d.keep();
-        d.at = pdf_outline::shift(&mut d.items, k, m);
+        d.at = outline::shift(&mut d.items, k, m);
         if let Some(at) = d.at {
             self.edit_scroll
                 .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
@@ -324,7 +324,7 @@ impl PdfView {
             return;
         };
         let mut items = d.items.clone();
-        if let Some(at) = pdf_outline::put(&mut items, k, to, level) {
+        if let Some(at) = outline::put(&mut items, k, to, level) {
             d.keep();
             d.items = items;
             d.at = Some(at);
@@ -352,7 +352,7 @@ impl PdfView {
                 let x: f32 = (e.event.position.x - e.bounds.left()).into();
                 let steps = ((x - self.grabbed.get()) / INDENT).round();
                 let level = (d.items[from].level as f32 + steps).max(1.0) as usize;
-                Some((to, pdf_outline::landing(&d.items, from, to, level)?))
+                Some((to, outline::landing(&d.items, from, to, level)?))
             })
             .flatten();
         if self.heading_over != over {
@@ -368,7 +368,7 @@ impl PdfView {
         };
         if let Some(k) = d.at {
             d.keep();
-            let end = pdf_outline::end(&d.items, k);
+            let end = outline::end(&d.items, k);
             d.items.drain(k..end);
             d.at = (!d.items.is_empty()).then(|| k.min(d.items.len() - 1));
         }
@@ -398,9 +398,9 @@ impl PdfView {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    let saved = pdf_outline::save(&dev, &entry.path, &items, &version)?;
+                    let saved = outline::save(&dev, &entry.path, &items, &version)?;
                     // The headings added are the PDF's own now.
-                    Ok((saved, pdf_outline::open(&dev, &entry.path)))
+                    Ok((saved, outline::open(&dev, &entry.path)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| this.contents_saved(done, cx));
@@ -411,7 +411,7 @@ impl PdfView {
     #[allow(clippy::type_complexity)]
     fn contents_saved(
         &mut self,
-        done: Result<(pdf_outline::Saved, Result<(Vec<Item>, String), String>), String>,
+        done: Result<(outline::Saved, Result<(Vec<Item>, String), String>), String>,
         cx: &mut Context<Self>,
     ) {
         cx.notify();
@@ -532,7 +532,7 @@ impl PdfView {
         };
         let free = !d.saving;
         let on = free && d.at.is_some();
-        let can = |m| on && d.at.is_some_and(|k| pdf_outline::can_move(&d.items, k, m));
+        let can = |m| on && d.at.is_some_and(|k| outline::can_move(&d.items, k, m));
         let mac = crate::pane::keys;
         let mover = |id: &'static str, i: Icon, label: &'static str, m, cx: &mut Context<Self>| {
             icon_button(

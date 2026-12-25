@@ -1,7 +1,7 @@
 use super::*;
-use crate::preview::pdf_pages::tests::sample;
-use crate::preview::pdf_shrink::tests::{WATCH, unlike};
-use crate::preview::pdfium::{open_bytes, pdfium};
+use crate::preview::pdf::pages::tests::sample;
+use crate::preview::pdf::pdfium::{open_bytes, pdfium};
+use crate::preview::pdf::shrink::tests::{WATCH, unlike};
 use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
 use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions};
 use std::io::Cursor;
@@ -104,7 +104,7 @@ fn every_kind_opens_with_its_password_and_loses_it() {
             let (out, signed) = unlocked(&locked, Some(given)).unwrap();
             assert_eq!(unlike(&plain, &out, 9), None, "{how:?} {given}");
             assert!(!signed);
-            assert!(!pdf::info(&open_bytes(&out).unwrap()).encrypted);
+            assert!(!crate::preview::pdf::info(&open_bytes(&out).unwrap()).encrypted);
             // Its fields, tags and links are still there, no longer encrypted.
             let doc = Document::load_mem(&out).unwrap();
             let all = format!("{:?}", doc.objects);

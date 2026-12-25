@@ -41,7 +41,7 @@ pub(super) fn read(dev: &Device, e: &Entry) -> Option<Shown> {
         return Some(Shown::Failed(office::too_big(what, e.size)));
     }
     // The ZIP is read a part at a time from the device, not fetched whole first.
-    let src = ferry_core::device_reader::DeviceReader::of(dev, &e.path, e.size);
+    let src = ferry_core::device::reader::DeviceReader::of(dev, &e.path, e.size);
     let parsed = if sheet {
         office::read_sheet_from(src, e.size).map(Parsed::Sheet)
     } else {

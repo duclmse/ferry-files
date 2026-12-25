@@ -3,9 +3,9 @@
 //! can, the same picture or font once however many copies there are, and small objects packed
 //! together. Pictures already compressed another way (JPEG and the like) keep their bytes.
 
-use super::pdf_file::{Dict, Obj, Objects, PdfFile, Ref, catalog, encrypted};
-use super::pdf_outline::Temp;
-use super::pdf_write::{Files, Item, Job, Made, Watch, write};
+use super::file::{Dict, Obj, Objects, PdfFile, Ref, catalog, encrypted};
+use super::outline::Temp;
+use super::write::{Files, Item, Job, Made, Watch, write};
 use crate::Device;
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
@@ -44,12 +44,12 @@ impl Smaller {
 pub fn make(dev: &Device, path: &str, watch: Watch) -> Result<Smaller, String> {
     let size = dev.stat(path).ok().flatten().map_or(0, |e| e.size);
     let from = Temp::new("pdf-from");
-    let version = super::pdf_pages::fetch(dev, path, &from, size, watch, (0.0, 0.3))?;
+    let version = super::pages::fetch(dev, path, &from, size, watch, (0.0, 0.3))?;
     let made = Temp::new("pdf-smaller");
     let far = |f: f64| (watch.far)(0.3 + 0.7 * f);
     let s = shrink(&from.0, &made.0, Watch { far: &far, ..watch })?;
     if s.after < s.before && super::pdfium::pdfium().is_some() {
-        let doc = |t: &Temp| super::pdf_pages::shown(&t.0);
+        let doc = |t: &Temp| super::pages::shown(&t.0);
         let (a, b) = (doc(&from)?, doc(&made)?);
         if a != b {
             return Err(
@@ -93,7 +93,7 @@ fn smaller<R: Read + Seek, W: Write>(r: R, w: W, watch: Watch) -> Result<Shrunk,
         );
     }
     let (_, root) = catalog(&mut files, &from)?;
-    if super::pdf_outline::signed(&mut files, &root)? {
+    if super::outline::signed(&mut files, &root)? {
         return Err(
             "This PDF is digitally signed, and writing it again would break the signature.".into(),
         );

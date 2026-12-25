@@ -26,11 +26,11 @@ grpc = [
     "tokio/rt-multi-thread",
 ]
 # RAR, 7z and tar archives shown and read by scripts as a ZIP is, and made ZIPs
-# (`preview::packed`). UnRAR is C++, so building it needs a C++ compiler.
+# (`preview::archive::packed`). UnRAR is C++, so building it needs a C++ compiler.
 archive = ["dep:ferry-ext-archive"]
 # Videos and sounds decoded in this program with ffmpeg's libraries (LGPL, loaded at runtime
 # from the app's ffmpeg folder, never linked in), not by an ffmpeg process each
-# (`preview::ffmpeg::libav`). Without the libraries, the ffmpeg program is run as before.
+# (`preview::media::ffmpeg::libav`). Without the libraries, the ffmpeg program is run as before.
 libav = []
 # Find similar pictures with an AI model too (DINOv2, `fs_protocol::pictures::dino`, which fsd
 # shares), on candle: crops, edits and mirrored copies that the perceptual hash misses. The

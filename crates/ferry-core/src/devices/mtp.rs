@@ -102,7 +102,7 @@ impl Inner {
     }
 }
 
-/// A file copied whole to be played (see `crate::preview::stream`), as the device can't send part
+/// A file copied whole to be played (see `crate::preview::media::stream`), as the device can't send part
 /// of a file: its parts are read from the copy without waiting for the device, which the copy
 /// holds.
 #[derive(Clone)]
@@ -116,7 +116,7 @@ struct Streamed {
 
 pub struct Mtp {
     inner: Arc<Mutex<Inner>>,
-    /// The last few files copied to be played (see `crate::preview::stream`).
+    /// The last few files copied to be played (see `crate::preview::media::stream`).
     streamed: Mutex<Vec<Streamed>>,
     storages: Vec<(String, u32)>,
     model: String,
@@ -294,7 +294,8 @@ impl Mtp {
                 .map_err(|e| e.to_string())
         };
         let (key, ext, size) = (s.key.clone(), s.ext.clone(), s.size);
-        crate::preview::stream::read(&key, &ext, size, start, len, fill).map_err(DevError::Msg)
+        crate::preview::media::stream::read(&key, &ext, size, start, len, fill)
+            .map_err(DevError::Msg)
     }
 
     /// Writes change what's on the device: a copy being played is let go of.
@@ -533,7 +534,7 @@ impl Transport for Mtp {
             let mut all = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
             all.retain(|o| o.path != path);
             all.push(s.clone());
-            // As many as `crate::preview::stream` keeps copies of.
+            // As many as `crate::preview::media::stream` keeps copies of.
             let extra = all.len().saturating_sub(3);
             all.drain(..extra);
         }

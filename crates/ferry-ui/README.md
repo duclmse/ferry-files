@@ -26,7 +26,7 @@ app).
 | `preview.rs`, `preview/`, `player/`, `pdf/`, `epub_peek/`, `hex.rs` | The preview and the media player                                      |
 | `editor/`, `diff_view/`, `terminal.rs`, `db/`, `books/`             | The views a pane can hold besides files                               |
 | `sync.rs`, `dupes.rs`, `batch.rs`, `import.rs`, `backups.rs`        | Panels for sync, duplicates, renaming many, importing photos, backups |
-| `settings/`, `servers.rs`, `wifi.rs`, `password_ask.rs`, `ask.rs`   | Settings, connections, and the dialogs over the window                |
+| `settings/`, `servers.rs`, `wifi.rs`, `ask.rs`, `ask/`              | Settings, connections, and the dialogs over the window                |
 | `text_field.rs`, `widgets.rs`, `theme.rs`, `icons.rs`, `keys.rs`    | Shared widgets, light and dark themes, shortcuts                      |
 
 How it's laid out, how to add a feature, and the UI rules (icon buttons with

@@ -484,7 +484,7 @@ pub struct Pane {
     /// The terminal under the files, and the device it runs on; kept running while hidden.
     term: Option<(Entity<TermView>, String, Subscription)>,
     /// A script running or run, in a sheet at the bottom as the terminal is.
-    script_run: Option<(Entity<crate::script_run::ScriptRun>, Subscription)>,
+    script_run: Option<(Entity<crate::scripts::run::ScriptRun>, Subscription)>,
     term_on: bool,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: thumbcache::Cache<Arc<gpui::RenderImage>>,

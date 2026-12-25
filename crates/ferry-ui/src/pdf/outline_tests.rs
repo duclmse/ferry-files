@@ -4,7 +4,7 @@ use super::link_tests::linked_pdf;
 use super::outline::Edit;
 use super::*;
 use ferry_core::device::Entry;
-use ferry_core::preview::pdf_outline::{self, Move};
+use ferry_core::preview::pdf::outline::{self, Move};
 use gpui::{TestAppContext, VisualTestContext};
 
 pub(crate) fn draw(cx: &mut VisualTestContext) {
@@ -58,7 +58,7 @@ fn names(view: &gpui::Entity<PdfView>, cx: &mut VisualTestContext) -> Vec<(Strin
 
 #[gpui::test]
 fn headings_are_added_named_moved_and_saved(cx: &mut TestAppContext) {
-    if ferry_core::preview::pdfium::pdfium().is_none() {
+    if ferry_core::preview::pdf::pdfium::pdfium().is_none() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("ferry-outline-{}", std::process::id()));
@@ -126,7 +126,7 @@ fn headings_are_added_named_moved_and_saved(cx: &mut TestAppContext) {
         let shown: Vec<_> = v.outline.iter().map(|h| (&*h.title, h.page)).collect();
         assert_eq!(shown, [("One", 1), ("Two", 5)]);
     });
-    let (items, _) = pdf_outline::open(&dev, &path).unwrap();
+    let (items, _) = outline::open(&dev, &path).unwrap();
     let there: Vec<_> = (items.iter())
         .map(|h| (&*h.title, h.level, h.page))
         .collect();
@@ -135,7 +135,7 @@ fn headings_are_added_named_moved_and_saved(cx: &mut TestAppContext) {
     add(&view, "Three", cx);
     save(&view, cx);
     assert_eq!(said(&view, cx), None);
-    assert_eq!(pdf_outline::open(&dev, &path).unwrap().0.len(), 3);
+    assert_eq!(outline::open(&dev, &path).unwrap().0.len(), 3);
     // With nothing to lose, it ends without asking.
     end(&view, cx);
     assert!(view.read_with(cx, |v, _| matches!(v.edit, Edit::Off)));

@@ -1,6 +1,6 @@
 //! The Pages panel: the pages as thumbnails, picked to turn, delete, move (dragged, or a step at a
 //! time) and take into a PDF of their own. The changes are to a draft, which can be undone, till
-//! they're saved into the PDF (`ferry_core::preview::pdf_pages`); the reader shows the pages as
+//! they're saved into the PDF (`ferry_core::preview::pdf::pages`); the reader shows the pages as
 //! saved. Pages and contents aren't edited at once, as each saves the PDF as it was read.
 
 use super::draw::to_image;
@@ -9,8 +9,8 @@ use crate::scrollbar::Scrollbars;
 use crate::theme::{Theme, size};
 use crate::widgets::{danger_icon_button, danger_word_button, word_button};
 use ferry_core::device::basename;
-use ferry_core::preview::pdf_pages::{self, Pick};
-use ferry_core::preview::pdf_write::Watch;
+use ferry_core::preview::pdf::pages::{self, Pick};
+use ferry_core::preview::pdf::write::Watch;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -212,7 +212,7 @@ impl PdfView {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    let version = pdf_pages::open(&dev, &entry.path)?;
+                    let version = pages::open(&dev, &entry.path)?;
                     same_file(&dev, &entry)?;
                     Ok(version)
                 })
@@ -275,7 +275,7 @@ impl PdfView {
     /// Moves the pages at `which` together before the one now at `to`.
     pub(super) fn put_pages(&mut self, which: BTreeSet<usize>, to: usize, cx: &mut Context<Self>) {
         self.change_pages(
-            |picks, picked| match pdf_pages::put(picks, &which, to) {
+            |picks, picked| match pages::put(picks, &which, to) {
                 Some(now) => {
                     *picked = now;
                     true
@@ -389,7 +389,7 @@ impl PdfView {
             "Saving",
             true,
             move |watch| {
-                let saved = pdf_pages::save(&dev, &entry.path, &picks, &version, watch)?;
+                let saved = pages::save(&dev, &entry.path, &picks, &version, watch)?;
                 let entry = match saved.entry {
                     Some(e) => e,
                     None => (dev.stat(&entry.path).ok().flatten())
@@ -489,7 +489,7 @@ impl PdfView {
             false,
             move |watch| {
                 same_file(&dev, &entry)?;
-                pdf_pages::extract(&dev, &entry.path, &picks, watch)
+                pages::extract(&dev, &entry.path, &picks, watch)
             },
             |this, made: Result<String, String>, stopped, cx| match made {
                 Ok(path) => {

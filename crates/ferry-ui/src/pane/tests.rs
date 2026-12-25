@@ -658,9 +658,9 @@ impl gpui::Render for Asked {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement, Styled};
-        let naming = crate::name_ask::layer(window, cx);
+        let naming = crate::ask::name::layer(window, cx);
         let asking = crate::ask::layer(window, cx);
-        let password = crate::password_ask::layer(window, cx);
+        let password = crate::ask::password::layer(window, cx);
         gpui::div()
             .size_full()
             .child(self.0.clone())
@@ -2149,7 +2149,7 @@ fn pdfs_are_made_smaller_and_merged(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn a_pdf_loses_its_password(cx: &mut gpui::TestAppContext) {
-    if ferry_core::preview::pdfium::pdfium().is_none() {
+    if ferry_core::preview::pdf::pdfium::pdfium().is_none() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("ferry-pdf-unlock-{}", std::process::id()));
@@ -2196,7 +2196,7 @@ fn a_pdf_loses_its_password(cx: &mut gpui::TestAppContext) {
         draw(cx);
     };
     let wanted = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, cx| crate::password_ask::asked(cx).map(|(_, wrong)| wrong))
+        cx.update(|_, cx| crate::ask::password::asked(cx).map(|(_, wrong)| wrong))
     };
     let title = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| crate::ask::asked(cx));
     let said = |cx: &mut gpui::VisualTestContext| {
@@ -2237,8 +2237,8 @@ fn a_pdf_loses_its_password(cx: &mut gpui::TestAppContext) {
     assert_eq!(said(cx), "Made a (unlocked).pdf: it has no password.");
     assert_eq!(std::fs::read(dir.join("a.pdf")).unwrap(), locked);
     let copy = std::fs::read(dir.join("a (unlocked).pdf")).unwrap();
-    let input = ferry_core::preview::pdfium::Input::Bytes(copy.clone());
-    assert!(ferry_core::preview::pdfium::open_input(input).is_ok());
+    let input = ferry_core::preview::pdf::pdfium::Input::Bytes(copy.clone());
+    assert!(ferry_core::preview::pdf::pdfium::open_input(input).is_ok());
 
     // The password is known now, and Replace it takes it off the file itself.
     unlock(cx);

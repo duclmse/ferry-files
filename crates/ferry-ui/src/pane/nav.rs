@@ -206,7 +206,7 @@ impl Pane {
     /// says it is); without ffmpeg, says why it can't and shows the preview, which can open it
     /// in its app.
     pub(super) fn play(&mut self, e: Entry, as_video: bool, cx: &mut Context<Self>) {
-        let ffmpeg = ferry_core::preview::ffmpeg::available();
+        let ffmpeg = ferry_core::preview::media::ffmpeg::available();
         if !ffmpeg {
             // Said plainly rather than opened elsewhere unasked: the preview has the button.
             self.notice = Some(Notice::Error(

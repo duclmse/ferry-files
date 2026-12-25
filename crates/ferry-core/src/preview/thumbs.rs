@@ -102,8 +102,8 @@ fn raw_preview(dev: &Device, path: &str, size: u64) -> Option<RawPreview> {
     let p = crate::raw::preview(size, &mut read)?;
     let jpeg = dev.read_range(path, p.at, p.len).ok()?;
     let o = crate::raw::turn(&p, &jpeg);
-    let head = &jpeg[..jpeg.len().min(crate::preview::media::HEAD as usize)];
-    let dims = p.pixels.or_else(|| crate::preview::media::picture(head));
+    let head = &jpeg[..jpeg.len().min(super::media::HEAD as usize)];
+    let dims = p.pixels.or_else(|| super::media::picture(head));
     Some((jpeg, o, dims))
 }
 
@@ -350,8 +350,8 @@ pub fn fitted(
         // Part of the file to its end, not `read`: no version to work out (an MD5 of it, on a
         // phone through adb), and no waiting behind a copy to or from the device.
         let data = dev.read_range(path, 0, size).map_err(|e| e.to_string())?;
-        let head = &data[..data.len().min(crate::preview::media::HEAD as usize)];
-        let dims = crate::preview::media::picture(head);
+        let head = &data[..data.len().min(super::media::HEAD as usize)];
+        let dims = super::media::picture(head);
         let (fit, img) = fit_of(data, None);
         (fit, img, dims)
     };
@@ -552,7 +552,7 @@ pub enum Photo<'a> {
 /// program took 950 ms for a 12-megapixel PNG, 250 ms for the fitted BMP), and it's read back
 /// without decompressing.
 pub fn heif_still(photo: Photo, fit: Option<u32>) -> Option<Vec<u8>> {
-    if !super::ffmpeg::available() {
+    if !super::media::ffmpeg::available() {
         return None;
     }
     let scratch = match photo {
@@ -573,7 +573,7 @@ pub fn heif_still(photo: Photo, fit: Option<u32>) -> Option<Vec<u8>> {
         (_, Some(s)) => s.clone(),
         _ => return None,
     };
-    if let Some(pic) = super::ffmpeg::decode::picture(&src.to_string_lossy()) {
+    if let Some(pic) = super::media::ffmpeg::decode::picture(&src.to_string_lossy()) {
         if let Some(s) = scratch {
             let _ = std::fs::remove_file(s);
         }
@@ -592,7 +592,7 @@ pub fn heif_still(photo: Photo, fit: Option<u32>) -> Option<Vec<u8>> {
         img.write_to(&mut bmp, ImageFormat::Bmp).ok()?;
         return Some(bmp.into_inner());
     }
-    let Some(tools) = super::ffmpeg::tools() else {
+    let Some(tools) = super::media::ffmpeg::tools() else {
         if let Some(s) = scratch {
             let _ = std::fs::remove_file(s);
         }
@@ -627,7 +627,7 @@ pub fn cover(dev: &Device, path: &str, size: u64) -> Result<Option<(Vec<u8>, Str
         return Ok(None);
     }
     // The zip is read a part at a time from the device, not fetched whole first.
-    let src = crate::device_reader::DeviceReader::of(dev, path, size);
+    let src = crate::device::reader::DeviceReader::of(dev, path, size);
     Ok(Book::open_from(src, path.to_string(), String::new())
         .ok()
         .and_then(|b| cover_of(&b)))
@@ -693,7 +693,7 @@ pub(crate) mod tests {
     /// nothing to check.
     #[test]
     fn a_heif_photo_comes_back_fitted_as_a_bmp() {
-        let Some(t) = super::super::ffmpeg::tools() else {
+        let Some(t) = super::super::media::ffmpeg::tools() else {
             return;
         };
         let dir = tempfile::tempdir().unwrap();

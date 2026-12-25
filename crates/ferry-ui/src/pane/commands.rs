@@ -1032,7 +1032,7 @@ fn renamed_letting_go(dev: &Device, path: &str, name: &str, held: bool) -> Resul
                 if tries == 0 {
                     return Err(e.to_string());
                 }
-                ferry_core::preview::ffmpeg::decode::let_go();
+                ferry_core::preview::media::ffmpeg::decode::let_go();
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
         }

@@ -16,7 +16,7 @@ use super::{Body, OfficeView};
 use crate::books::{PICTURE_PX, Picture, glyph_starts, picture_of_format, runs_in, wrap_indented};
 use crate::theme::Theme;
 use ferry_core::preview::office::{Align, Block, Doc, Line, Para, Pic, Run, Table};
-use ferry_core::preview::pdfium::openable;
+use ferry_core::preview::pdf::pdfium::openable;
 use gpui::{
     AnyElement, App, Bounds, Context, Font, FontStyle, FontWeight, ImageFormat, ListAlignment,
     ListOffset, ListState, Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, TextRun,

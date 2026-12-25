@@ -417,7 +417,7 @@ fn the_grayscale_script_moves_gray_pictures_three_levels_down() {
 fn scripts_read_whats_in_a_tar_as_in_a_zip() {
     let (_s, dir) = scratch("tar");
     let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
-    let tar = crate::preview::packed::tests::tar_of(&[
+    let tar = crate::preview::archive::packed::tests::tar_of(&[
         ("ch1/a.txt", b"plain text"),
         ("b.txt", &b"abc".repeat(100)),
     ]);
@@ -472,7 +472,7 @@ fn scripts_resize_the_pictures_in_a_rar_into_a_new_zip() {
         image::RgbaImage::from_pixel(100, 100, image::Rgba([0, 0, 0, 0])).into(),
         image::ImageFormat::Png,
     );
-    let rar = crate::preview::packed::tests::rar_of(&[
+    let rar = crate::preview::archive::packed::tests::rar_of(&[
         ("pages/01.jpeg", &jpg),
         ("pages/02.png", &png),
         ("ComicInfo.xml", b"<ComicInfo/>"),
@@ -679,7 +679,7 @@ fn the_convert_archives_script_makes_zips_with_smaller_pictures() {
     );
     let bmp = encoded(rgb(80, 80).into(), image::ImageFormat::Bmp);
     let tiny = encoded(rgb(10, 10).into(), image::ImageFormat::Jpeg);
-    let rar = crate::preview::packed::tests::rar_of(&[
+    let rar = crate::preview::archive::packed::tests::rar_of(&[
         ("pages/01.jpeg", &jpg),
         ("pages/02.png", &png),
         // Made a JPEG, so 03.jpg.
@@ -814,7 +814,7 @@ fn the_downloaded_archives_rule_shrinks_their_pictures() {
     ])
     .unwrap();
     let fits_zip = ferry_zip::write([("small.png", &small[..], true)]).unwrap();
-    let rar = crate::preview::packed::tests::rar_of(&[("01.png", &picture(1000, 2600))]);
+    let rar = crate::preview::archive::packed::tests::rar_of(&[("01.png", &picture(1000, 2600))]);
     dev.write(&at("pics.zip"), &big_zip, None, true).unwrap();
     dev.write(&at("fits.zip"), &fits_zip, None, true).unwrap();
     dev.write(&at("comic.cbr"), &rar, None, true).unwrap();

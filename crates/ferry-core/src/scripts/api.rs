@@ -261,15 +261,15 @@ pub(super) fn api(
         )?,
     )?;
     // A ZIP's directory and the files packed in it, read a range at a time: never the whole ZIP.
-    // A RAR, 7z or tar is read the same way through `preview::packed`.
+    // A RAR, 7z or tar is read the same way through `preview::archive::packed`.
     let d = dev.clone();
     t.set(
         "zip",
         func(lua, move |lua, path: String| {
             let e = zip_file(&d, &path)?;
             let l = crate::preview::password::with(&d, &path, || {
-                if crate::preview::packed::is_packed(&path) {
-                    crate::preview::packed::list(&d, &path, e.size)
+                if crate::preview::archive::packed::is_packed(&path) {
+                    crate::preview::archive::packed::list(&d, &path, e.size)
                 } else {
                     crate::preview::archive::list(e.size, &mut |at, len| {
                         stopped(stop)?;
@@ -300,8 +300,8 @@ pub(super) fn api(
                 let name = name.trim_start_matches('/');
                 let (start, count) = (start.unwrap_or(0), count.unwrap_or(u64::MAX));
                 let (data, size) = crate::preview::password::with(&d, &path, || {
-                    if crate::preview::packed::is_packed(&path) {
-                        crate::preview::packed::read_part(
+                    if crate::preview::archive::packed::is_packed(&path) {
+                        crate::preview::archive::packed::read_part(
                             &d, &path, e.size, name, start, count, READ_MAX,
                         )
                     } else {

@@ -1049,9 +1049,9 @@ impl Render for Ferry {
         let id = cx.entity_id();
         self.teller.hand_on(id, &mut self.note, "Devices", cx);
         let asked = crate::ask::layer(window, cx);
-        let password = crate::password_ask::layer(window, cx);
-        let naming = crate::name_ask::layer(window, cx);
-        let clashing = crate::clash_ask::layer(window, cx);
+        let password = crate::ask::password::layer(window, cx);
+        let naming = crate::ask::name::layer(window, cx);
+        let clashing = crate::ask::clash::layer(window, cx);
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.

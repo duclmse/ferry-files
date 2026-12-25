@@ -215,7 +215,7 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         let e = match self.chosen().as_slice() {
-            [e] if !e.dir && ferry_core::preview::packed::is_packed(&e.name) => e.clone(),
+            [e] if !e.dir && ferry_core::preview::archive::packed::is_packed(&e.name) => e.clone(),
             _ => return,
         };
         let dev = self.dev.clone();
@@ -225,7 +225,7 @@ impl Pane {
         self.work(
             doing.clone(),
             move || {
-                let got = ferry_core::preview::packed::to_zip(
+                let got = ferry_core::preview::archive::packed::to_zip(
                     &dev,
                     &e.path,
                     e.size,
@@ -237,7 +237,7 @@ impl Pane {
                 }
                 let (made, n) = got.map_err(|why| {
                         // The password is typed where the archive is opened, then kept.
-                        if crate::password_ask::wanted(&why) {
+                        if crate::ask::password::wanted(&why) {
                             format!("{why} Open it in the preview to type its password, then convert it again.")
                         } else {
                             why
@@ -316,7 +316,7 @@ impl Pane {
     /// Reduce file size: makes the PDF picked smaller off the UI thread, its pages looking the
     /// same, then says what that saves and asks where it goes.
     pub(super) fn reduce_pdf(&mut self, _: &ReducePdf, _: &mut Window, cx: &mut Context<Self>) {
-        use ferry_core::preview::pdf_shrink;
+        use ferry_core::preview::pdf::shrink;
         let e = match self.chosen_pdfs().as_slice() {
             [e] => e.clone(),
             _ => return,
@@ -331,11 +331,11 @@ impl Pane {
             doing.clone(),
             move || {
                 let far = |f| m.far(f);
-                let watch = ferry_core::preview::pdf_write::Watch {
+                let watch = ferry_core::preview::pdf::write::Watch {
                     stop: &m.stop,
                     far: &far,
                 };
-                let got = pdf_shrink::make(&from, &file.path, watch);
+                let got = shrink::make(&from, &file.path, watch);
                 if m.stopped() && got.is_err() {
                     return Ok((Some(format!("Stopped: {} is as it was.", file.name)), None));
                 }
@@ -369,7 +369,7 @@ impl Pane {
         src: String,
         dev: Arc<Device>,
         e: Entry,
-        small: ferry_core::preview::pdf_shrink::Smaller,
+        small: ferry_core::preview::pdf::shrink::Smaller,
         cx: &mut Context<Self>,
     ) {
         let (was, now) = (small.was, small.now);
@@ -398,7 +398,7 @@ impl Pane {
 
     /// Remove password for this PDF, asking for its password when it isn't known yet.
     fn unlock(&mut self, pdf: (String, Arc<Device>, Entry), cx: &mut Context<Self>) {
-        use ferry_core::preview::pdf_unlock;
+        use ferry_core::preview::pdf::unlock;
         let doing = format!("Removing the password from {}", pdf.2.name);
         let meter = Meter::percent();
         let m = meter.clone();
@@ -408,16 +408,16 @@ impl Pane {
             doing.clone(),
             move || {
                 let far = |f| m.far(f);
-                let watch = ferry_core::preview::pdf_write::Watch {
+                let watch = ferry_core::preview::pdf::write::Watch {
                     stop: &m.stop,
                     far: &far,
                 };
-                let got = pdf_unlock::make(&from, &file.path, watch);
+                let got = unlock::make(&from, &file.path, watch);
                 if m.stopped() && got.is_err() {
                     return Ok((Some(format!("Stopped: {} is as it was.", file.name)), None));
                 }
                 // Asked for in a dialog, not said as something that went wrong.
-                let asks = matches!(&got, Err(why) if crate::password_ask::wanted(why));
+                let asks = matches!(&got, Err(why) if crate::ask::password::wanted(why));
                 if got.is_err() && !asks {
                     return got.map(|_| (None, None));
                 }
@@ -433,7 +433,7 @@ impl Pane {
                     let again = move |_: &mut Window, cx: &mut App| {
                         let _ = me.update(cx, |this, cx| this.unlock(pdf.clone(), cx));
                     };
-                    crate::password_ask::ask_for(dev, &path, &why, again, cx);
+                    crate::ask::password::ask_for(dev, &path, &why, again, cx);
                 }
                 None => {}
             },
@@ -447,7 +447,7 @@ impl Pane {
     fn ask_unlocked(
         &mut self,
         pdf: (String, Arc<Device>, Entry),
-        got: ferry_core::preview::pdf_unlock::Unlocked,
+        got: ferry_core::preview::pdf::unlock::Unlocked,
         cx: &mut Context<Self>,
     ) {
         let name = &pdf.2.name;
@@ -471,7 +471,7 @@ impl Pane {
     fn ask_remade(
         &mut self,
         (src, dev, e): (String, Arc<Device>, Entry),
-        made: ferry_core::preview::pdf_write::Made,
+        made: ferry_core::preview::pdf::write::Made,
         asked: Remade,
         cx: &mut Context<Self>,
     ) {
@@ -540,11 +540,11 @@ impl Pane {
             doing.clone(),
             move || {
                 let far = |f| m.far(f);
-                let watch = ferry_core::preview::pdf_write::Watch {
+                let watch = ferry_core::preview::pdf::write::Watch {
                     stop: &m.stop,
                     far: &far,
                 };
-                let got = ferry_core::preview::pdf_pages::merge(&dev, &paths, watch);
+                let got = ferry_core::preview::pdf::pages::merge(&dev, &paths, watch);
                 if m.stopped() && got.is_err() {
                     return Ok(Some("Stopped: no PDF was made.".into()));
                 }
@@ -606,7 +606,7 @@ impl Pane {
             name => name.to_string(),
         };
         let pane = cx.entity().downgrade();
-        crate::name_ask::ask_for(
+        crate::ask::name::ask_for(
             (
                 format!("Archive {what}"),
                 format!(

@@ -2,6 +2,14 @@
 //! in it, for the preview's Search tab; and each page's text, to select. All read by PDFium
 //! (`pdfium.rs`): without it there's none of these, and no PDF preview.
 
+pub mod file;
+pub mod outline;
+pub mod pages;
+pub mod pdfium;
+pub mod shrink;
+pub mod unlock;
+pub mod write;
+
 use crate::books::epub::{Book, Found, Hit, Query, find_all, snippet};
 use serde::Serialize;
 
@@ -21,7 +29,7 @@ pub struct Outline {
     pub headings: Vec<Heading>,
 }
 
-use super::pdfium::Doc;
+use pdfium::Doc;
 
 /// An outline can be built to loop, or be huge: past these it's cut off.
 pub(super) const HEADINGS_MAX: usize = 20_000;
@@ -49,7 +57,7 @@ pub fn outline(doc: &Doc) -> Result<Outline, String> {
 /// Every heading of the outline, in order: its title, level (from 1) and page (from 1; None when
 /// it goes nowhere in the PDF).
 pub fn bookmarks(doc: &Doc) -> Vec<(String, usize, Option<usize>)> {
-    use super::pdfium::Bookmark;
+    use pdfium::Bookmark;
     type Found = Vec<(String, usize, Option<usize>)>;
     fn walk(first: Option<Bookmark>, level: usize, out: &mut Found) {
         let mut at = first;
@@ -96,7 +104,7 @@ pub struct Info {
 }
 
 pub fn info(doc: &Doc) -> Info {
-    let sizes = super::pdfium::sizes(doc);
+    let sizes = pdfium::sizes(doc);
     let pdf = doc.hold();
     let text = |tag| {
         pdf.meta(doc, tag)
@@ -266,7 +274,7 @@ pub fn find(doc: &Doc, q: &Query) -> Result<Found, String> {
         return Ok(found);
     }
     let re = Book::regex(q)?;
-    super::pdfium::each_text(doc, |i, text| match text {
+    pdfium::each_text(doc, |i, text| match text {
         Ok(t) => add_hit(&mut found, i + 1, &t.text, &matches(&t.text, q, &re)),
         Err(_) => found.skipped.push(format!("Page {}", i + 1)),
     });
@@ -280,7 +288,7 @@ pub fn marks(doc: &Doc, n: usize, q: &Query) -> Result<Vec<Vec<[f32; 4]>>, Strin
         return Ok(vec![]);
     }
     let re = Book::regex(q)?;
-    let t = super::pdfium::text_of(doc, n.checked_sub(1).ok_or("No such page.")?)?;
+    let t = pdfium::text_of(doc, n.checked_sub(1).ok_or("No such page.")?)?;
     Ok(matches(&t.text, q, &re)
         .into_iter()
         .map(|m| t.boxes(m))
@@ -288,15 +296,15 @@ pub fn marks(doc: &Doc, n: usize, q: &Query) -> Result<Vec<Vec<[f32; 4]>>, Strin
 }
 
 /// The text of page `n` (from 1), in runs along its lines (`PageText::runs`), and its links.
-pub fn layer(doc: &Doc, n: usize) -> Result<super::pdfium::Layer, String> {
-    super::pdfium::layer_of(doc, n.checked_sub(1).ok_or("No such page.")?)
+pub fn layer(doc: &Doc, n: usize) -> Result<pdfium::Layer, String> {
+    pdfium::layer_of(doc, n.checked_sub(1).ok_or("No such page.")?)
 }
 
 /// Page `n`'s (from 1) links alone, without its text: reading a page's text for its links took
 /// about 20 ms a page of small print (its links, under 1 ms), and held up drawing pages, which
 /// wait for PDFium meanwhile.
-pub fn links(doc: &Doc, n: usize) -> Result<Vec<super::pdfium::Link>, String> {
-    super::pdfium::links_of(doc, n.checked_sub(1).ok_or("No such page.")?)
+pub fn links(doc: &Doc, n: usize) -> Result<Vec<pdfium::Link>, String> {
+    pdfium::links_of(doc, n.checked_sub(1).ok_or("No such page.")?)
 }
 
 #[cfg(test)]
@@ -326,11 +334,11 @@ mod tests {
 
     /// These need PDFium (scripts/ferry.sh libs); without it there's nothing to test.
     fn no_pdfium() -> bool {
-        crate::preview::pdfium::pdfium().is_none()
+        super::pdfium::pdfium().is_none()
     }
 
     fn opened(file: &[u8]) -> super::Doc {
-        crate::preview::pdfium::open_bytes(file).unwrap()
+        super::pdfium::open_bytes(file).unwrap()
     }
 
     #[test]
@@ -381,7 +389,7 @@ mod tests {
             .collect();
         assert_eq!(got, [("One", 1, 1), ("One, part two", 2, 2), ("Two", 1, 3)]);
 
-        assert!(crate::preview::pdfium::open_bytes(b"not a pdf").is_err());
+        assert!(super::pdfium::open_bytes(b"not a pdf").is_err());
     }
 
     /// A PDF with one page per text, in Courier.
@@ -529,11 +537,11 @@ mod tests {
         let bytes = with_text(&["The cat sat.", "A cat and a Cat."]);
         let file = opened(&bytes);
         assert_eq!(
-            crate::preview::pdfium::sizes(&file),
+            super::pdfium::sizes(&file),
             [[612.0, 792.0], [612.0, 792.0]]
         );
 
-        let drawn = crate::preview::pdfium::render(&file, 0, 300, None).unwrap();
+        let drawn = super::pdfium::render(&file, 0, 300, None).unwrap();
         let (w, h) = (
             u32::from_le_bytes(drawn[..4].try_into().unwrap()),
             u32::from_le_bytes(drawn[4..8].try_into().unwrap()),
@@ -544,13 +552,12 @@ mod tests {
         assert_eq!(drawn[8..12], [255, 255, 255, 255]);
         assert!(drawn[8..].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         assert!(drawn[8..].as_chunks::<4>().0.iter().any(|p| p[0] < 200));
-        assert!(crate::preview::pdfium::render(&file, 5, 300, None).is_err());
+        assert!(super::pdfium::render(&file, 5, 300, None).is_err());
 
         // A piece of the page drawn 3000 wide: the text's corner, 72 points in and 92 down, is
         // as dark as where it is in the whole page drawn that wide.
-        let whole = crate::preview::pdfium::render(&file, 0, 3000, None).unwrap();
-        let piece =
-            crate::preview::pdfium::render(&file, 0, 3000, Some([300, 300, 400, 200])).unwrap();
+        let whole = super::pdfium::render(&file, 0, 3000, None).unwrap();
+        let piece = super::pdfium::render(&file, 0, 3000, Some([300, 300, 400, 200])).unwrap();
         assert_eq!(piece[..8], [144, 1, 0, 0, 200, 0, 0, 0]);
         assert_eq!(piece.len(), 8 + 400 * 200 * 4);
         let at = |px: &[u8], w: usize, x: usize, y: usize| px[8 + (y * w + x) * 4];
@@ -635,7 +642,7 @@ mod tests {
         let bytes = opened(&bytes);
         // The second page is turned on its side.
         assert_eq!(
-            crate::preview::pdfium::sizes(&bytes),
+            super::pdfium::sizes(&bytes),
             [[612.0, 792.0], [792.0, 612.0]]
         );
         let links = super::links(&bytes, 1).unwrap();
@@ -655,8 +662,7 @@ mod tests {
         );
         assert!(super::layer(&bytes, 2).unwrap().links.is_empty());
         assert!(
-            crate::preview::pdfium::openable("MAILTO:a@b.c")
-                && !crate::preview::pdfium::openable("javascript:x")
+            super::pdfium::openable("MAILTO:a@b.c") && !super::pdfium::openable("javascript:x")
         );
     }
 
@@ -673,7 +679,7 @@ mod tests {
         let texts: Vec<String> = (0..4000).map(|p| format!("This is page {p}.")).collect();
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let pdf = with_text(&texts);
-        assert!(pdf.len() > 3 * crate::device_reader::CHUNK);
+        assert!(pdf.len() > 3 * crate::device::reader::CHUNK);
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().join("a.zip");
         std::fs::write(
@@ -685,25 +691,25 @@ mod tests {
         let path = crate::platform::app_path(&at);
         let size = std::fs::metadata(&at).unwrap().len();
         assert!(
-            crate::preview::zipped::stored_span(&dev, &path, size, "in/a.pdf")
+            crate::preview::archive::zipped::stored_span(&dev, &path, size, "in/a.pdf")
                 .unwrap()
                 .is_some()
         );
-        let key = crate::preview::pdfium::Key {
+        let key = super::pdfium::Key {
             src: "test".into(),
             path: path.clone(),
             size,
             mtime: 0,
             inner: Some("in/a.pdf".into()),
         };
-        let zipped = crate::preview::pdfium::doc(key, None, || {
-            crate::preview::pdfium::zipped_reader(&dev, &path, size, "in/a.pdf")
+        let zipped = super::pdfium::doc(key, None, || {
+            super::pdfium::zipped_reader(&dev, &path, size, "in/a.pdf")
         })
         .unwrap();
         let whole = opened(&pdf);
         for n in 0..texts.len() {
-            let a = crate::preview::pdfium::text_of(&zipped, n).unwrap().text;
-            let b = crate::preview::pdfium::text_of(&whole, n).unwrap().text;
+            let a = super::pdfium::text_of(&zipped, n).unwrap().text;
+            let b = super::pdfium::text_of(&whole, n).unwrap().text;
             assert_eq!(a, b, "page {}", n + 1);
         }
     }
@@ -775,10 +781,7 @@ mod tests {
         doc.save_to(&mut file).unwrap();
         let file = opened(&file);
         assert_eq!(
-            crate::preview::pdfium::text_of(&file, 0)
-                .unwrap()
-                .text
-                .trim_end(),
+            super::pdfium::text_of(&file, 0).unwrap().text.trim_end(),
             "One"
         );
         assert!(super::info(&file).encrypted);
@@ -788,7 +791,7 @@ mod tests {
         name: &str,
         read: impl std::io::Read + std::io::Seek + Send + 'static,
     ) -> Result<std::sync::Arc<super::Doc>, String> {
-        use crate::preview::pdfium::{Input, Key, doc};
+        use super::pdfium::{Input, Key, doc};
         let key = Key {
             src: "test".into(),
             path: name.into(),
@@ -839,7 +842,7 @@ mod tests {
             then: || Ok(0),
         };
         let doc = read_from("few", few).unwrap();
-        let text = |n| crate::preview::pdfium::text_of(&doc, n).unwrap().text;
+        let text = |n| super::pdfium::text_of(&doc, n).unwrap().text;
         assert_eq!((text(0).trim(), text(1).trim()), ("One page.", "Another."));
     }
 
@@ -881,9 +884,8 @@ mod tests {
             let doc = opened.unwrap();
             let lost = (0..texts.len())
                 .filter(|&n| {
-                    let _ = crate::preview::pdfium::render(&doc, n, 100, None);
-                    crate::preview::pdfium::text_of(&doc, n)
-                        .map_or(true, |t| t.text.trim() != texts[n])
+                    let _ = super::pdfium::render(&doc, n, 100, None);
+                    super::pdfium::text_of(&doc, n).map_or(true, |t| t.text.trim() != texts[n])
                 })
                 .count();
             assert!(lost > 0, "{name}");
@@ -893,7 +895,7 @@ mod tests {
 
     #[test]
     fn many_threads_draw_read_and_let_go_of_more_pdfs_than_are_kept() {
-        use crate::preview::pdfium::{render, text_of};
+        use super::pdfium::{render, text_of};
         if no_pdfium() {
             return;
         }
@@ -945,7 +947,7 @@ mod tests {
             let read = std::io::Cursor::new(pdf.clone());
             let doc = read_from(&format!("form {turn}"), read).unwrap();
             assert!(doc.has_form());
-            assert!(crate::preview::pdfium::render(&doc, 0, 300, None).is_ok());
+            assert!(super::pdfium::render(&doc, 0, 300, None).is_ok());
         }
     }
 }

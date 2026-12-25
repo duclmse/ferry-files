@@ -246,7 +246,7 @@ impl BookView {
                         .version(&p)
                         .map_err(|e| e.to_string())?
                         .ok_or_else(|| format!("No such file: {p}"))?;
-                    let src = ferry_core::device_reader::DeviceReader::of(&d, &p, st.size);
+                    let src = ferry_core::device::reader::DeviceReader::of(&d, &p, st.size);
                     Book::open_from(src, p.clone(), version).map_err(|e| e.to_string())
                 })
                 .await;

@@ -2,7 +2,7 @@
 //! scripts' `ferry.pack`. A ZIP, or a tar (plain, gzip or bzip2) when the name asks for one.
 
 use crate::device::{self, Device, Entry};
-use crate::preview::packed::untaken;
+use crate::preview::archive::packed::untaken;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 

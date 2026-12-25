@@ -9,7 +9,7 @@
 //! size of it is held in memory, and that copy serves the ranges asked of it after.
 
 use crate::device::{Device, Entry, basename, sort_listing};
-use crate::preview::{packed, zipped};
+use crate::preview::archive::{packed, zipped};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

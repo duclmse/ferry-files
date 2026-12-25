@@ -10,7 +10,7 @@
 //! folders (without `times.tsv`) shows what changed. `--pixels` keeps the pages drawn too.
 //! `OUT/times.tsv` has what each step took. The PDFs are only read.
 
-use ferry_core::preview::{pdf, pdfium};
+use ferry_core::preview::pdf::{self, pdfium};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;

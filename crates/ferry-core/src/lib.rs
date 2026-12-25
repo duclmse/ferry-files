@@ -10,7 +10,6 @@ pub mod code;
 pub use ferry_logic::cron;
 pub mod db;
 pub mod device;
-pub mod device_reader;
 pub mod devices;
 pub mod diff;
 pub mod dupes;

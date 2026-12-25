@@ -1,6 +1,6 @@
 use super::*;
-use crate::preview::pdf_shrink::tests::WATCH;
-use crate::preview::pdfium;
+use crate::preview::pdf::pdfium;
+use crate::preview::pdf::shrink::tests::WATCH;
 use std::io::Cursor;
 
 /// A PDF of these objects, numbered from 1; the first is its catalog.
@@ -233,7 +233,7 @@ fn the_same_pages_look_and_read_the_same() {
         assert!(all(&out).contains(&format!("tag{n}")));
     }
     if pdfium::pdfium().is_some() {
-        let unlike = crate::preview::pdf_shrink::tests::unlike(&b, &out, 5);
+        let unlike = crate::preview::pdf::shrink::tests::unlike(&b, &out, 5);
         assert_eq!(unlike, None);
     }
 }
@@ -432,7 +432,7 @@ fn saved_extracted_and_merged_on_a_device() {
     assert!(save(&dev, &a, &picks(&[1], 0), &version, WATCH).is_err());
     assert_eq!(std::fs::read(dir.path().join("a.pdf")).unwrap(), now);
 
-    let small = crate::preview::pdf_shrink::make(&dev, &a, WATCH).unwrap();
+    let small = crate::preview::pdf::shrink::make(&dev, &a, WATCH).unwrap();
     let got = small.made.save_beside(&dev, &a, "smaller").unwrap();
     assert_eq!(got, file("a (smaller).pdf"));
     small.made.replace(&dev, &a).unwrap();

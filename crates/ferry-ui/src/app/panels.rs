@@ -174,7 +174,7 @@ impl Ferry {
                 return;
             }
         };
-        let on = crate::script_run::RunOn {
+        let on = crate::scripts::run::RunOn {
             src,
             on: ferry_core::scripts::On {
                 dev,
@@ -221,10 +221,10 @@ impl Ferry {
         &mut self,
         path: String,
         trial: bool,
-        on: crate::script_run::RunOn,
+        on: crate::scripts::run::RunOn,
         cx: &mut Context<Self>,
     ) {
-        let run = cx.new(|cx| crate::script_run::ScriptRun::start(on, path, trial, cx));
+        let run = cx.new(|cx| crate::scripts::run::ScriptRun::start(on, path, trial, cx));
         self.active_pane()
             .update(cx, |p, cx| p.show_script_run(run, cx));
     }

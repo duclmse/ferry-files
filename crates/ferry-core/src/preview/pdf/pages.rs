@@ -6,9 +6,9 @@
 //! moves to the next page of its part that's still there), and so do its form fields and tags for
 //! screen readers. PDFs joined lose those tags, as each file numbers its own.
 
-use super::pdf_file::{DAMAGED, Dict, Obj, Objects, PdfFile, Ref, Res, catalog, encrypted};
-use super::pdf_outline::{self as outline, Item, Places, Saved, Temp, Was, name_tree};
-use super::pdf_write::{Files, Job, Watch, write};
+use super::file::{DAMAGED, Dict, Obj, Objects, PdfFile, Ref, Res, catalog, encrypted};
+use super::outline::{self, Item, Places, Saved, Temp, Was, name_tree};
+use super::write::{Files, Job, Watch, write};
 use crate::{Device, device};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{BufReader, Read, Seek};
@@ -462,11 +462,11 @@ fn headings<R: Read + Seek>(f: &mut Files<R>, parts: &mut [Part], kind: Kind) ->
             h.page = to;
             // No deeper than right under the one before it, which may have been under one gone.
             let most = out.last().map_or(1, |h| h.level + 1);
-            h.level = (h.level + under).min(most).min(super::pdf::LEVELS_MAX);
+            h.level = (h.level + under).min(most).min(super::LEVELS_MAX);
             out.push(h);
         }
     }
-    if out.len() > super::pdf::HEADINGS_MAX {
+    if out.len() > super::HEADINGS_MAX {
         return Err("These PDFs' contents lists are too big to join.".into());
     }
     Ok(out)
@@ -726,7 +726,7 @@ fn keep_field<R: Read + Seek>(
     if f.gone.contains(&at) {
         return Ok(false);
     }
-    if depth > super::pdf::LEVELS_MAX || !seen.insert(at) {
+    if depth > super::LEVELS_MAX || !seen.insert(at) {
         return Err(DAMAGED.into());
     }
     let Obj::Dict(mut d) = f.object(at)? else {
@@ -909,7 +909,7 @@ type Shown = (String, usize, Option<usize>);
 /// Each page's size and the headings of the PDF at `p`, as PDFium reads them.
 pub(super) fn shown(p: &Path) -> Res<(Vec<[f32; 2]>, Vec<Shown>)> {
     let doc = super::pdfium::open_input(super::pdfium::Input::Reader(Box::new(opened(p)?)))?;
-    Ok((super::pdfium::sizes(&doc), super::pdf::bookmarks(&doc)))
+    Ok((super::pdfium::sizes(&doc), super::bookmarks(&doc)))
 }
 
 /// The PDF of `picks` from those at `from`, made in the temporary folder and read back.

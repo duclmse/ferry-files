@@ -505,9 +505,9 @@ impl Transport for Everything {
                 .map_or(String::new(), |(_, x)| format!(".{x}"));
             let mut body = web::reader(res);
             let fill = move |to: &std::path::Path, stop: &std::sync::atomic::AtomicBool| {
-                crate::preview::stream::copy_until(&mut body, to, stop)
+                crate::preview::media::stream::copy_until(&mut body, to, stop)
             };
-            return crate::preview::stream::read(&key, &ext, size, start, len, fill)
+            return crate::preview::media::stream::read(&key, &ext, size, start, len, fill)
                 .map_err(DevError::Msg);
         }
         let skip = if res.status() == 206 { 0 } else { start };

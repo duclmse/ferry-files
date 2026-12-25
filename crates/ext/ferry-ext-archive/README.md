@@ -11,7 +11,7 @@ gzip alone (`app.log.gz`, an archive of the one file `app.log`) for Ferry:
 - `to_zip`: the whole archive as a ZIP (`zip_name`: `x.rar` → `x.zip`, `x.cbr` →
   `x.cbz`).
 
-ferry-core uses it behind its `archive` feature (`preview/packed.rs`, on in
+ferry-core uses it behind its `archive` feature (`preview/archive/packed.rs`, on in
 `crates/ferry-ui`), so the preview, the column view and scripts'
 `ferry.zip`/`ferry.unzip` read these archives as they read a ZIP, and a file's
 menu has Convert to ZIP. It began as fsd's `fs-ext-rar2zip` extension; only the

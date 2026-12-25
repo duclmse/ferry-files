@@ -1,6 +1,10 @@
 //! Width, height and length of pictures and videos, from the file's header: only the first part
 //! of the file is read (and, for an MP4 or MOV, its `moov` box, wherever it is).
 
+pub mod ffmpeg;
+pub mod stream;
+pub mod subs;
+
 use serde::Serialize;
 
 #[derive(Serialize, Default, Debug, PartialEq)]

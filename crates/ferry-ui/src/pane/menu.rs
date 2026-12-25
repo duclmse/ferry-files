@@ -156,7 +156,7 @@ impl Pane {
             let locked =
                 cx.background_executor()
                     .spawn(async move {
-                        ferry_core::preview::pdf_unlock::is_locked(&dev, &e.path, e.size)
+                        ferry_core::preview::pdf::unlock::is_locked(&dev, &e.path, e.size)
                     })
                     .await;
             let _ = this.update(cx, |this, cx| {
@@ -703,7 +703,7 @@ impl Pane {
             && self
                 .chosen()
                 .first()
-                .is_some_and(|e| ferry_core::preview::packed::is_packed(&e.name));
+                .is_some_and(|e| ferry_core::preview::archive::packed::is_packed(&e.name));
         let one_list = one_file
             && self
                 .chosen()

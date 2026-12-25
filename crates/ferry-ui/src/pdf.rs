@@ -1,4 +1,4 @@
-//! The PDF reader in the preview, drawn by PDFium through ferry-core (`preview::pdfium`,
+//! The PDF reader in the preview, drawn by PDFium through ferry-core (`preview::pdf::pdfium`,
 //! `preview::pdf`): every page, drawn as many pixels across as it takes on the screen when it comes
 //! into view (roughly at once, sharp once the reader stops, and for a page zoomed far in only the
 //! piece in view); zoom (as wide as the preview, a whole page, actual size, in and out, panning
@@ -17,7 +17,10 @@ use crate::theme::theme;
 use crate::widgets::{icon_button, toggle_button};
 use ferry_core::books::epub::{Query, Snippet};
 use ferry_core::device::Device;
-use ferry_core::preview::{password, pdf, pdfium};
+use ferry_core::preview::{
+    password,
+    pdf::{self, pdfium},
+};
 use gpui::{EventEmitter, FocusHandle, Focusable, MouseButton, Point, actions};
 
 actions!(

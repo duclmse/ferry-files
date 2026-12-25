@@ -7,7 +7,7 @@ pub(super) const CUE_LONGEST: u64 = 5_000;
 
 /// The cues of the text subtitle stream `index` of the file at `url`, read through the whole
 /// file, as a stream's subtitles are spread through it.
-pub(in crate::preview::ffmpeg) fn subtitles(
+pub(in crate::preview::media::ffmpeg) fn subtitles(
     url: &str,
     index: usize,
 ) -> Option<Result<Vec<Cue>, String>> {

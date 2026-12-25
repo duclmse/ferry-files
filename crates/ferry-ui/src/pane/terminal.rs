@@ -27,10 +27,10 @@ impl Pane {
     /// Shows `run`, a script running, in a sheet at the bottom, in place of the one there.
     pub fn show_script_run(
         &mut self,
-        run: Entity<crate::script_run::ScriptRun>,
+        run: Entity<crate::scripts::run::ScriptRun>,
         cx: &mut Context<Self>,
     ) {
-        use crate::script_run::ScriptRunEvent;
+        use crate::scripts::run::ScriptRunEvent;
         let sub = cx.subscribe(&run, |this, _, ev: &ScriptRunEvent, cx| match ev {
             ScriptRunEvent::Show { src, dir, list } => cx.emit(PaneEvent::ShowList {
                 src: src.clone(),

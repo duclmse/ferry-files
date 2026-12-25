@@ -1,9 +1,9 @@
 //! A PDF written whole from the objects of one or more others: only those its trailer leads to,
-//! numbered anew. For a PDF made smaller (`pdf_shrink.rs`) and one of other pages
-//! (`pdf_pages.rs`).
+//! numbered anew. For a PDF made smaller (`shrink.rs`) and one of other pages
+//! (`pages.rs`).
 
-use super::pdf_file::{DAMAGED, Dict, Obj, Objects, PdfFile, Ref, Res};
-use super::pdf_shrink::{Shrunk, compressed, deflate, duplicates, last};
+use super::file::{DAMAGED, Dict, Obj, Objects, PdfFile, Ref, Res};
+use super::shrink::{Shrunk, compressed, deflate, duplicates, last};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ impl Watch<'_> {
 
 /// A PDF made from another, in the temporary folder till it's saved or this is dropped.
 pub struct Made {
-    pub(super) file: super::pdf_outline::Temp,
+    pub(super) file: super::outline::Temp,
     /// The version of the PDF it's made from.
     pub(super) version: String,
 }
@@ -38,7 +38,7 @@ pub struct Made {
 impl Made {
     /// Saves it beside the PDF at `path`, as "a (`what`).pdf", never over a file there. Its path.
     pub fn save_beside(&self, dev: &crate::Device, path: &str, what: &str) -> Res<String> {
-        let stem = super::pdf_pages::stem(crate::device::basename(path));
+        let stem = super::pages::stem(crate::device::basename(path));
         crate::files::put_beside(dev, path, &format!("{stem} ({what}).pdf"), &self.file.0)
     }
 
@@ -352,7 +352,7 @@ pub fn refs(o: &Obj, met: &mut impl FnMut(Ref)) {
 
 /// Whether it says it's PDF/A-1, whose files may not pack objects.
 fn old_archive<R: Read + Seek>(files: &mut Files<R>, trailer: &Dict) -> Res<bool> {
-    let (_, catalog) = super::pdf_file::catalog(files, trailer)?;
+    let (_, catalog) = super::file::catalog(files, trailer)?;
     let Some(&Obj::Ref(r)) = catalog.get("Metadata") else {
         return Ok(false);
     };

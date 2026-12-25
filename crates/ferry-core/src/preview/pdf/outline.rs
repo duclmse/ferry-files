@@ -1,13 +1,13 @@
 //! Changing a PDF's outline (its headings, which PDFium only reads): the headings with what each
 //! is in the file, the changes made to a list of them, and the PDF saved with them.
 //!
-//! A PDF is changed by adding to its end (`pdf_file.rs`), so its pages keep their exact bytes, and
+//! A PDF is changed by adding to its end (`file.rs`), so its pages keep their exact bytes, and
 //! a heading left alone keeps what it had: the place on its page, its colour, a link to the web.
 //! It also means a heading deleted is still in the file for whoever looks into its bytes, and the
 //! file grows a little with each save.
 
-use super::pdf::{HEADINGS_MAX, LEVELS_MAX};
-use super::pdf_file::{DAMAGED, Dict, Obj, Objects, PdfFile, Ref, catalog, encrypted};
+use super::file::{DAMAGED, Dict, Obj, Objects, PdfFile, Ref, catalog, encrypted};
+use super::{HEADINGS_MAX, LEVELS_MAX};
 use crate::Device;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek};
@@ -741,7 +741,7 @@ fn check(tmp: &std::path::Path, items: &[Item], pages: usize) -> Result<(), Stri
         return Ok(());
     }
     let doc = super::pdfium::open_input(super::pdfium::Input::Reader(Box::new(opened()?)))?;
-    let shown = super::pdf::bookmarks(&doc);
+    let shown = super::bookmarks(&doc);
     let there = doc.hold().page_count(&doc);
     // Only what was changed must read the same there: PDFium may read an odd heading left alone
     // differently.

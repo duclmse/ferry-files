@@ -729,7 +729,7 @@ impl Pane {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    ferry_core::preview::zipped::list(&dev, &e.path, e.size)
+                    ferry_core::preview::archive::zipped::list(&dev, &e.path, e.size)
                         .map(|l| (Arc::new(l.items), l.total))
                 })
                 .await;
@@ -743,10 +743,10 @@ impl Pane {
                     }
                     // A locked archive: its password, then it's read again.
                     if let Err(why) = &got
-                        && crate::password_ask::wanted(why)
+                        && crate::ask::password::wanted(why)
                     {
                         let me = cx.weak_entity();
-                        crate::password_ask::ask_for(
+                        crate::ask::password::ask_for(
                             this.dev.clone(),
                             &z.zip.path,
                             why,
@@ -857,7 +857,7 @@ impl Pane {
         // to play it; a picture is read into memory. Anything else is copied out first.
         let plays_in_place = item.stored
             && crate::player::plays(&item.name)
-            && ferry_core::preview::ffmpeg::available();
+            && ferry_core::preview::media::ffmpeg::available();
         let picture = crate::preview::zipped_picture(&item.name, item.size).is_some();
         if crate::preview::is_pdf(&item.name) || plays_in_place || picture {
             z.shown = Some(ZipShown::InPlace(crate::preview::ZipFile {
@@ -876,7 +876,7 @@ impl Pane {
             let made = cx
                 .background_executor()
                 .spawn(async move {
-                    let file = ferry_core::preview::zipped::extracted(
+                    let file = ferry_core::preview::archive::zipped::extracted(
                         &dev,
                         &zip.path,
                         zip.size,
@@ -899,10 +899,10 @@ impl Pane {
                     return;
                 }
                 if let (Some(z), Err(why)) = (&this.zip, &made)
-                    && crate::password_ask::wanted(why)
+                    && crate::ask::password::wanted(why)
                 {
                     let me = cx.weak_entity();
-                    crate::password_ask::ask_for(
+                    crate::ask::password::ask_for(
                         this.dev.clone(),
                         &z.zip.path,
                         why,

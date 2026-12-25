@@ -4,7 +4,7 @@ use super::*;
 use gpui::{Modifiers, TestAppContext};
 
 /// Five pages with headings, locked with the password "sesame" (AES-128; made with lopdf from the
-/// `sample` of ferry-core's `pdf_pages` tests).
+/// `sample` of ferry-core's `pdf::pages` tests).
 pub const LOCKED: &[u8] = include_bytes!("locked.pdf");
 
 /// A PDF of `pages` Letter pages; the first has a link (72, 600)-(300, 700) to page `to`, over
@@ -68,7 +68,7 @@ endstream",
 
 #[gpui::test]
 fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
-    if ferry_core::preview::pdfium::pdfium().is_none() {
+    if ferry_core::preview::pdf::pdfium::pdfium().is_none() {
         return;
     }
     let file = std::env::temp_dir().join(format!("ferry-link-{}.pdf", std::process::id()));
@@ -166,7 +166,7 @@ impl Render for Panes {
 
 #[gpui::test]
 fn pages_are_drawn_sharp_again_in_a_wider_reader(cx: &mut TestAppContext) {
-    if ferry_core::preview::pdfium::pdfium().is_none() {
+    if ferry_core::preview::pdf::pdfium::pdfium().is_none() {
         return;
     }
     let file = std::env::temp_dir().join(format!("ferry-wider-{}.pdf", std::process::id()));

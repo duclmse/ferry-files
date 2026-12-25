@@ -158,10 +158,10 @@ fn zipped_reader_now(
     size: u64,
     name: &str,
 ) -> Result<Input, String> {
-    use crate::preview::{archive, packed, zipped};
+    use crate::preview::archive::{self, packed, zipped};
     if let Some((at, len)) = zipped::stored_span(dev, path, size, name)? {
         return Ok(Input::Reader(Box::new(
-            crate::device_reader::PartReader::new(dev.clone(), path, at, len),
+            crate::device::reader::PartReader::new(dev.clone(), path, at, len),
         )));
     }
     if packed::is_packed(path) {
@@ -239,7 +239,7 @@ fn open(pdfium: &'static Pdfium, input: Input, password: Option<&str>) -> Result
         Input::Reader(r) => pdfium.open_reader(r, given.as_deref()),
     }
     .map_err(|e| match e {
-        Unopened::Locked => super::password::locked_pdf(password.is_some()),
+        Unopened::Locked => crate::preview::password::locked_pdf(password.is_some()),
         // What PDFium found isn't a PDF's structure: a damaged file, or another kind named .pdf.
         Unopened::NotPdf => NOT_PDF.to_string(),
         Unopened::TooBig => "This PDF is over 4 GB, too big to open here.".to_string(),

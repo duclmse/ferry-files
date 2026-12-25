@@ -1,6 +1,6 @@
 //! A PDF's objects, read by their number from the file's own index (its cross-reference table or
 //! stream), and new ones added at its end as an update: what changing the outline needs, as PDFium
-//! can't write one (`pdf_outline.rs`). Everything shown comes from PDFium; this reads only what is
+//! can't write one (`outline.rs`). Everything shown comes from PDFium; this reads only what is
 //! about to be changed, and gives up on a file whose index is damaged (PDFium guesses at those)
 //! rather than write into it.
 
@@ -423,7 +423,7 @@ pub struct PdfFile<R> {
 
 pub(super) type Res<T> = Result<T, String>;
 
-/// What objects are read from: one file, or those being written as one (`pdf_write.rs`).
+/// What objects are read from: one file, or those being written as one (`write.rs`).
 pub trait Objects {
     /// The object `r` names; null when there's none.
     fn object(&mut self, r: Ref) -> Res<Obj>;

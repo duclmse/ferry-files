@@ -4,7 +4,7 @@ use super::*;
 
 /// The sound from `at` seconds on, as 16-bit little-endian samples, `RATE` a second,
 /// `CHANNELS` interleaved.
-pub(in crate::preview::ffmpeg) fn sound(url: &str, at: f64) -> Option<Decoding> {
+pub(in crate::preview::media::ffmpeg) fn sound(url: &str, at: f64) -> Option<Decoding> {
     let av = av()?;
     let url = url.to_string();
     Some(decoding(move |tx, stop| {

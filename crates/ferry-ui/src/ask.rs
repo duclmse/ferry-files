@@ -4,6 +4,10 @@
 //! answers yes; Tab moves the focus to the others and back. Esc or a click on the dimmed window cancels. The window draws the one asked last
 //! (`layer`); a new question replaces the one before.
 
+pub mod clash;
+pub mod name;
+pub mod password;
+
 use crate::icons::Icon;
 use crate::theme::{size, theme};
 use crate::widgets::{dialog_box, dialog_title, icon, word_button};

@@ -20,7 +20,7 @@ impl Ferry {
 
     /// A copy or move; with `replace`, files already there are written over (backed up first);
     /// with `resume` (Retry), files already there with the same size count as done. Otherwise,
-    /// files whose names are taken where they go are asked about first (`clash_ask`).
+    /// files whose names are taken where they go are asked about first (`ask::clash`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn transfer_with(
         &mut self,
@@ -190,7 +190,7 @@ impl Ferry {
                     );
                     let verb = if go.moving { "Move" } else { "Copy" };
                     let go = std::cell::RefCell::new(Some(go));
-                    crate::clash_ask::ask(
+                    crate::ask::clash::ask(
                         title,
                         verb,
                         found,

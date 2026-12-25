@@ -3,7 +3,7 @@
 //! pane's columns, a PDF, video or sound is read in place and a picture into memory.
 
 use super::*;
-use ferry_core::preview::{password, zipped};
+use ferry_core::preview::{archive::zipped, password};
 
 impl Preview {
     /// The row `at` of the ZIP's tree was clicked: a folder opens or closes, a file is shown.
@@ -144,7 +144,7 @@ impl Preview {
             (None, None) => return,
         };
         let (me, asked) = (cx.weak_entity(), self.asked);
-        crate::password_ask::ask_for(
+        crate::ask::password::ask_for(
             dev,
             &path,
             why,
@@ -226,8 +226,9 @@ impl Preview {
         }
         // A video or sound stored as it is plays in place; one that's compressed is unpacked by
         // the caller.
-        let media =
-            crate::player::plays(&name) && f.stored && ferry_core::preview::ffmpeg::available();
+        let media = crate::player::plays(&name)
+            && f.stored
+            && ferry_core::preview::media::ffmpeg::available();
         let picture = zipped_picture(&name, f.size);
         if ext(&name) != "pdf" && !media && picture.is_none() {
             return false;
@@ -389,7 +390,7 @@ pub(super) struct ZipFrom {
 /// The archive whose password a read of `path` wants: the one it's in, unless it's an archive
 /// that can lock its own list of names.
 fn locked(path: &str) -> &str {
-    if ferry_core::preview::packed::is_packed(path) {
+    if ferry_core::preview::archive::packed::is_packed(path) {
         return path;
     }
     ferry_core::inside::split(path).map_or(path, |(archive, _)| archive)

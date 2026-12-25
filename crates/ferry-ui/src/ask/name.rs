@@ -1,5 +1,5 @@
 //! Asking for the name of a file about to be made (an archive), in a dialog over the window, as
-//! `password_ask` asks for a password. A name that can't be used is said in the dialog, which
+//! `ask::password` asks for a password. A name that can't be used is said in the dialog, which
 //! stays to type another.
 
 use crate::text_field::{FieldEvent, TextField};

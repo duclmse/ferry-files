@@ -32,8 +32,8 @@ use crate::theme::theme;
 use crate::widgets::{icon, icon_button};
 use audio::play_sound;
 use ferry_core::device::Device;
-use ferry_core::preview::ffmpeg::decode::{self, CHANNELS, FPS, Info, RATE};
-use ferry_core::preview::subs;
+use ferry_core::preview::media::ffmpeg::decode::{self, CHANNELS, FPS, Info, RATE};
+use ferry_core::preview::media::subs;
 pub use follow::{follow, follow_all, follow_moved, let_go_of, settle};
 use gpui::{
     App, Bounds, Context, EventEmitter, FocusHandle, MouseButton, MouseDownEvent, ObjectFit,

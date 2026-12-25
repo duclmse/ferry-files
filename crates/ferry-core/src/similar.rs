@@ -341,7 +341,7 @@ pub fn is_picture(name: &str) -> bool {
     let e = ext(name);
     EXTS.contains(&e.as_str())
         || crate::raw::EXTS.contains(&e.as_str())
-        || HEIF.contains(&e.as_str()) && crate::preview::ffmpeg::available()
+        || HEIF.contains(&e.as_str()) && crate::preview::media::ffmpeg::available()
 }
 
 /// A RAW file's embedded preview decoded as `decode` does a JPEG, with the photo's upright size:
@@ -646,7 +646,7 @@ fn from_index(dir: &str, hidden: bool, max: usize) -> Option<(Vec<Entry>, bool)>
     let exts: Vec<&str> = EXTS
         .iter()
         .chain(crate::raw::EXTS)
-        .chain(if crate::preview::ffmpeg::available() {
+        .chain(if crate::preview::media::ffmpeg::available() {
             HEIF
         } else {
             &[]

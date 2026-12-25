@@ -559,7 +559,7 @@ fn lock(inner: &Mutex<Inner>) -> std::sync::MutexGuard<'_, Inner> {
     inner.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A file copied whole to be played (see `crate::preview::stream`), as the device can't send part
+/// A file copied whole to be played (see `crate::preview::media::stream`), as the device can't send part
 /// of a file: its parts are read from the copy without waiting for the device, which the copy
 /// holds.
 #[derive(Clone)]
@@ -616,7 +616,7 @@ impl Inner {
 
 pub struct Wpd {
     inner: Arc<Mutex<Inner>>,
-    /// The last few files copied to be played (see `crate::preview::stream`).
+    /// The last few files copied to be played (see `crate::preview::media::stream`).
     streamed: Mutex<Vec<Streamed>>,
     /// Set when the device is let go of: stops a copy being played.
     stop: Arc<AtomicBool>,
@@ -726,7 +726,7 @@ impl Wpd {
                 .download_until(&id, to, &[&stop, cancel])
                 .map_err(|e| e.to_string())
         };
-        crate::preview::stream::read(&s.key, &s.ext, s.size, start, len, fill)
+        crate::preview::media::stream::read(&s.key, &s.ext, s.size, start, len, fill)
             .map_err(DevError::Msg)
     }
 
@@ -1017,7 +1017,7 @@ impl Transport for Wpd {
             let mut all = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
             all.retain(|o| o.path != path);
             all.push(s.clone());
-            // As many as `crate::preview::stream` keeps copies of.
+            // As many as `crate::preview::media::stream` keeps copies of.
             let extra = all.len().saturating_sub(3);
             all.drain(..extra);
         }

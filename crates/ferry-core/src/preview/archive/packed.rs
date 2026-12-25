@@ -67,7 +67,7 @@ fn local(dev: &Device, path: &str, size: u64) -> Result<PathBuf, String> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (dev.key(), path, size).hash(&mut h);
     let dir = copies_dir();
-    let file = dir.join(crate::preview::zipped::scratch_name(
+    let file = dir.join(crate::preview::archive::zipped::scratch_name(
         &format!("{:016x}", h.finish()),
         path,
     ));
@@ -115,13 +115,13 @@ fn ranges<'a>(
     path: &'a str,
     size: u64,
     format: ferry_ext_archive::Format,
-) -> crate::device_reader::DeviceReader<'a> {
+) -> crate::device::reader::DeviceReader<'a> {
     use ferry_ext_archive::Format;
     let chunk = match format {
         Format::Rar | Format::Tar => 64 * 1024,
-        _ => crate::device_reader::CHUNK,
+        _ => crate::device::reader::CHUNK,
     };
-    crate::device_reader::RangeReader::with_chunk(
+    crate::device::reader::RangeReader::with_chunk(
         Box::new(move |at, len| {
             dev.read_range(path, at, len)
                 .map_err(|e| std::io::Error::other(e.to_string()))
@@ -516,7 +516,7 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), b"hello");
 
         // The ZIP's own reads take it too, by its name.
-        use crate::preview::zipped;
+        use crate::preview::archive::zipped;
         assert_eq!(zipped::list(&dev, &p, size).unwrap().total, 1);
         assert_eq!(
             zipped::stored_span(&dev, &p, size, "hi.txt").unwrap(),

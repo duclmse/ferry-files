@@ -1,6 +1,6 @@
 use super::*;
-use crate::preview::pdf_file::DAMAGED;
-use crate::preview::{pdf, pdfium};
+use crate::preview::pdf::file::DAMAGED;
+use crate::preview::pdf::{self, pdfium};
 use lopdf::{Document, Object, Stream, dictionary};
 use std::io::Cursor;
 

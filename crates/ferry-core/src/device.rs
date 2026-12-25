@@ -2,6 +2,8 @@
 //! every write refuses if the file changed since it was read, keeps a backup of the old version
 //! on the computer, and is verified afterwards.
 
+pub mod reader;
+
 use serde::Serialize;
 use std::fmt;
 

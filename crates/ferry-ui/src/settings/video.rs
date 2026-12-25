@@ -31,7 +31,7 @@ impl SettingsView {
 
     pub(super) fn video_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        let langs = ferry_core::preview::subs::pref_langs(&prefs(cx).sub_langs);
+        let langs = ferry_core::preview::media::subs::pref_langs(&prefs(cx).sub_langs);
         let speed = prefs(cx).hold_speed;
         let hold = prefs(cx).hold_play;
         let tip = |tip: &'static str| {

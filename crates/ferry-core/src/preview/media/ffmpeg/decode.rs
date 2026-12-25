@@ -188,7 +188,7 @@ fn inner_subs(streams: &[super::Stream]) -> Vec<InnerSub> {
         .map(|(n, s)| {
             let tag = |k: &str| s.tags.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
             let language = tag("language").filter(|l| *l != "und");
-            let lang = language.and_then(crate::preview::subs::lang_code);
+            let lang = language.and_then(crate::preview::media::subs::lang_code);
             let words = match (tag("title"), language) {
                 (Some(t), Some(l)) if !t.to_lowercase().contains(&l.to_lowercase()) => {
                     format!("{t} ({l})")
@@ -212,7 +212,7 @@ fn inner_subs(streams: &[super::Stream]) -> Vec<InnerSub> {
 pub fn sub_text(input: &str, index: usize) -> Result<String, String> {
     #[cfg(feature = "libav")]
     if let Some(cues) = super::libav::subtitles(input, index) {
-        return Ok(crate::preview::subs::ass_to_vtt(&cues?));
+        return Ok(crate::preview::media::subs::ass_to_vtt(&cues?));
     }
     let t = tools().ok_or(NO_FFMPEG)?;
     let out = platform::command(&t.ffmpeg)
@@ -412,16 +412,17 @@ mod tests {
 
     #[test]
     fn text_subtitles_inside_are_named_by_title_and_language() {
-        let sub = |index, codec: &str, tags: &[(&str, &str)]| crate::preview::ffmpeg::Stream {
-            index,
-            codec_type: "subtitle".into(),
-            codec_name: codec.into(),
-            tags: tags
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-            ..Default::default()
-        };
+        let sub =
+            |index, codec: &str, tags: &[(&str, &str)]| crate::preview::media::ffmpeg::Stream {
+                index,
+                codec_type: "subtitle".into(),
+                codec_name: codec.into(),
+                tags: tags
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                ..Default::default()
+            };
         let found = super::inner_subs(&[
             sub(2, "subrip", &[("language", "eng")]),
             sub(3, "hdmv_pgs_subtitle", &[("language", "fre")]),
@@ -499,7 +500,9 @@ mod tests {
         assert_eq!(langs, [Some("en"), Some("vi")]);
         let en = super::sub_text(&input, info.subs[0].index).unwrap();
         let vi = super::sub_text(&input, info.subs[1].index).unwrap();
-        let line = |vtt: &str| crate::preview::subs::at(&crate::preview::subs::cues(vtt), 0.5);
+        let line = |vtt: &str| {
+            crate::preview::media::subs::at(&crate::preview::media::subs::cues(vtt), 0.5)
+        };
         assert_eq!(line(&en), "Hello there");
         assert_eq!(line(&vi), "Xin chào");
         // A seek bar's picture comes from it too, whole.
