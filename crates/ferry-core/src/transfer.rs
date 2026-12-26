@@ -217,11 +217,13 @@ impl Spooled {
         Ok(s)
     }
 
+    /// Not named as `device::TempFile`'s, which are counted apart: two at once would be one file.
     fn temp() -> Spooled {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
         Spooled {
-            path: std::env::temp_dir().join(format!("ferry-files-copy-{}-{n}", std::process::id())),
+            path: std::env::temp_dir()
+                .join(format!("ferry-files-transfer-{}-{n}", std::process::id())),
             temp: true,
         }
     }

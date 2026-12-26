@@ -133,7 +133,7 @@ fn big_files_are_copied_through_a_file() {
         .filter(|e| {
             e.file_name()
                 .to_string_lossy()
-                .starts_with(&format!("ferry-files-copy-{}-", std::process::id()))
+                .starts_with(&format!("ferry-files-transfer-{}-", std::process::id()))
         })
         .collect();
     assert!(left.is_empty(), "temporary copies are deleted");
