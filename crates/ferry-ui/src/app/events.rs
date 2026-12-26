@@ -113,7 +113,7 @@ impl Ferry {
                 tab.update(cx, |p, cx| {
                     // The files are on the script's device, which may have gone meanwhile.
                     if p.src == *src {
-                        p.show_listed(list.clone(), cx);
+                        p.show_listed(list.clone(), "listed by a script", cx);
                     }
                 });
             }

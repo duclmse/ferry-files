@@ -313,9 +313,15 @@ impl Pane {
         )
     }
 
-    /// Shows what a script listed (`ferry.show`) in place of the folder, which needn't have been
+    /// Shows files listed by a script (`ferry.show`) or by their tag in place of the folder, which needn't have been
     /// read first: none of it is seen.
-    pub fn show_listed(&mut self, list: ferry_core::scripts::Shown, cx: &mut Context<Self>) {
+    /// `from` says where the list came from, beside its title.
+    pub fn show_listed(
+        &mut self,
+        list: ferry_core::scripts::Shown,
+        from: impl Into<gpui::SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         // The listing this overtakes is dropped.
         self.asked += 1;
         self.loading = false;
@@ -327,6 +333,7 @@ impl Pane {
         self.found_took = None;
         self.listed = Some(Listed {
             title: list.title.into(),
+            from: from.into(),
             paths: Arc::new(list.entries.iter().map(|e| e.path.clone()).collect()),
         });
         self.found_all = list.entries;

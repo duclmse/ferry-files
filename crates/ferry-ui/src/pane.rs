@@ -148,10 +148,12 @@ pub enum Reopen {
     Listed(Listed),
 }
 
-/// What a script listed: the list's title, and its files on the tab's device.
+/// Files listed by a script or by their tag: the list's title, where it came from ("listed by a
+/// script"), and its files on the tab's device.
 #[derive(Clone, Debug)]
 pub struct Listed {
     pub title: SharedString,
+    pub from: SharedString,
     pub paths: Arc<Vec<String>>,
 }
 

@@ -58,6 +58,26 @@ use std::sync::Arc;
 
 actions!(ferry, [Quit]);
 
+/// Lets macOS ask a window which element has the focus, as VoiceOver may when it comes to Ferry.
+/// GPUI gives the keyboard to a view inside the one AccessKit answers for, so without this the
+/// answer is the window itself. Called once: a second call panics, as would GPUI's window class
+/// renamed or answering by itself, which the test below finds first.
+#[cfg(target_os = "macos")]
+fn tell_focus() {
+    // SAFETY: the class is GPUI's subclass of NSWindow, made before `main` runs, and AccessKit is
+    // linked into the program, so its code stays loaded.
+    unsafe { accesskit_macos::add_focus_forwarder_to_window_class("GPUIWindow") };
+}
+
+#[cfg(not(target_os = "macos"))]
+fn tell_focus() {}
+
+#[cfg(test)]
+#[test]
+fn gpui_s_windows_can_tell_the_focus() {
+    tell_focus();
+}
+
 fn main() {
     // Run by ssh to ask for a saved password (an SFTP connection's): it prints it and exits.
     ferry_core::servers::secrets::askpass();
@@ -84,6 +104,7 @@ fn main() {
             eprintln!("Couldn't encrypt the passwords saved before: {e}");
         }
     });
+    tell_focus();
     let state = Arc::new(ferry_core::state::AppState::default());
     let for_quit = state.clone();
     gpui_platform::application()

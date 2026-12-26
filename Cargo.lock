@@ -3146,6 +3146,7 @@ dependencies = [
 name = "ferry-ui"
 version = "0.1.0"
 dependencies = [
+ "accesskit_macos",
  "arboard",
  "chrono",
  "dirs 7.0.0",

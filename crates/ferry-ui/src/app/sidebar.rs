@@ -247,6 +247,20 @@ impl Ferry {
             .children(self.search_menu(cx).map(IntoElement::into_any_element))
     }
 
+    /// Folds a section away, or shows it.
+    fn fold_side(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut p = prefs(cx);
+        if !p.side_folded.remove(key) {
+            p.side_folded.insert(key.to_string());
+            if key == "workspaces" {
+                self.cancel_workspace_name(window, cx);
+            }
+        }
+        cx.set_global(p);
+        self.remember(cx);
+        cx.notify();
+    }
+
     /// A section's heading: its name, which folds the section away, and its buttons, under a
     /// line unless it's the `first`. Dragged onto another heading it goes there; right-clicked,
     /// it gives the sections' menu.
@@ -284,22 +298,24 @@ impl Ferry {
                     folded,
                     t,
                 )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let mut p = prefs(cx);
-                    if !p.side_folded.remove(key) {
-                        p.side_folded.insert(key.to_string());
-                        if key == "workspaces" {
-                            this.cancel_workspace_name(window, cx);
-                        }
+                .on_click(cx.listener(move |this, _, window, cx| this.fold_side(key, window, cx)))
+                // A screen reader's press is otherwise a click on the middle, where the buttons
+                // may lie.
+                .on_a11y_action(gpui::accesskit::Action::Click, {
+                    let me = cx.entity().downgrade();
+                    move |_, window, cx| {
+                        let _ = me.update(cx, |this, cx| this.fold_side(key, window, cx));
                     }
-                    cx.set_global(p);
-                    this.remember(cx);
-                    cx.notify();
-                })),
+                }),
             )
             .relative()
             .group(SharedString::from(format!("section-{key}")))
-            .children(buttons.map(|b| on_hover(format!("section-{key}"), b, t)))
+            .children(buttons.map(|b| {
+                // A click on a button isn't one on the heading under it.
+                on_hover(format!("section-{key}"), b, t)
+                    .debug_selector(move || format!("head-buttons-{key}"))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            }))
             // Folders from a list dropped on Favourites' heading are added to it, at the top, as a
             // favourite dragged there goes; while it's folded the heading shows it takes them.
             .when(key == "favs", |d| {

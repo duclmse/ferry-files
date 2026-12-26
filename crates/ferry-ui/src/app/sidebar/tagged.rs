@@ -49,7 +49,12 @@ impl Ferry {
                     let home = Some(("pc".into(), crate::places::home()));
                     let title = format!("Tagged {name}");
                     this.open_tab(home, window, cx).update(cx, |p, cx| {
-                        p.show_listed(ferry_core::scripts::Shown { title, entries }, cx)
+                        let list = ferry_core::scripts::Shown { title, entries };
+                        p.show_listed(
+                            list,
+                            format!("on this {}", ferry_core::platform::COMPUTER),
+                            cx,
+                        )
                     });
                 }
                 Ok(_) => {

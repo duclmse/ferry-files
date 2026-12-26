@@ -50,7 +50,7 @@ impl Pane {
                     .search_crumb(q, format!("on this {}", platform::COMPUTER), cx)
                     .into_any_element(),
                 (None, Some(Reopen::Listed(l))) => self
-                    .search_crumb(l.title.to_string(), "listed by a script".into(), cx)
+                    .search_crumb(l.title.to_string(), l.from.to_string(), cx)
                     .into_any_element(),
                 (None, Some(Reopen::SearchHere(q))) => self
                     .search_crumb(

@@ -333,6 +333,30 @@ fn arrows_past_the_rows_shown_are_followed(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A heading's buttons lie over its name, which folds the section away when clicked.
+#[gpui::test]
+fn a_headings_button_doesnt_fold_its_section(cx: &mut TestAppContext) {
+    let (_app, _dir, cx) = window("heading", cx);
+    let folded = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::settings::prefs(cx).side_folded.contains("devices"))
+    };
+    let was = folded(cx);
+    let over = cx.debug_bounds("head-buttons-devices").unwrap();
+    let last = gpui::point(over.right() - gpui::px(13.), over.center().y);
+    cx.simulate_click(last, gpui::Modifiers::default());
+    draw(cx);
+    assert!(
+        nodes(&tree(cx))
+            .iter()
+            .any(|n| n.contains("Receive files from paired"))
+    );
+    assert_eq!(folded(cx), was);
+    // Its name still does.
+    let name = gpui::point(over.left() - gpui::px(20.), over.center().y);
+    cx.simulate_click(name, gpui::Modifiers::default());
+    assert_ne!(folded(cx), was);
+}
+
 #[gpui::test]
 fn an_offer_waits_in_the_notifications_and_a_code_in_its_panel(cx: &mut TestAppContext) {
     use ferry_core::nearby::Event;

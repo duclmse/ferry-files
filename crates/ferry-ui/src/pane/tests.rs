@@ -565,6 +565,7 @@ fn a_script_runs_on_a_searchs_results_and_lists_its_own(cx: &mut gpui::TestAppCo
                 title: "Picked out".into(),
                 entries: vec![one.clone(), two.clone()],
             },
+            "listed by a script",
             cx,
         );
     });
