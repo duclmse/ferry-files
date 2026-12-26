@@ -34,7 +34,8 @@ and finds any file on the computer as you type.
   another archive; the ZIP is backed up first. Dragging into or out of a ZIP
   copies; hold ⌘ (Shift on Windows and Linux) to move. Ferry asks before it
   changes a signed archive (an APK, IPA, JAR…), as that breaks its signature.
-  Convert to ZIP makes a ZIP of the others, and Archive makes a ZIP, tar,
+  Convert to ZIP makes a ZIP of the others (a RAR or ZIP that unpacks itself, a
+  `.exe`, opens with Open as archive in its menu, without being run), and Archive makes a ZIP, tar,
   tar.gz, tar.bz2 or tar.zst of a folder or of everything picked.
 - **Preview** beside the files: pictures (zoom, turn, flip, full screen), video
   and audio streamed from any device (subtitles, pop-out window), text and code

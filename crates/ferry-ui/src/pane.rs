@@ -1734,6 +1734,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::check_book))
             .on_action(cx.listener(Self::show_as_text))
             .on_action(cx.listener(Self::show_as_bytes))
+            .on_action(cx.listener(Self::open_as_archive))
             .on_action(cx.listener(Self::open_as_zip))
             .on_action(cx.listener(Self::open_as_video))
             .on_action(cx.listener(Self::open_location))

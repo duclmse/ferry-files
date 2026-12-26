@@ -249,6 +249,51 @@ impl Pane {
         }
     }
 
+    /// The program picked, which may be an archive that unpacks itself.
+    pub(super) fn one_program(&self) -> Option<Entry> {
+        match self.chosen().as_slice() {
+            [e] if !e.dir && ferry_core::preview::archive::packed::is_program(&e.name) => {
+                Some(e.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Open as archive: the program picked opened as the folder of the RAR or ZIP in it, which is
+    /// looked for off the UI thread, or says there's none. The program isn't run.
+    pub(super) fn open_as_archive(
+        &mut self,
+        _: &OpenAsArchive,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(e) = self.one_program() else {
+            // From the command palette, whatever is picked.
+            self.tell(
+                "Pick one program (.exe) to open the archive in it.".into(),
+                true,
+                cx,
+            );
+            return;
+        };
+        let dev = self.dev.clone();
+        let from = (self.src.clone(), self.path.clone());
+        let to = ferry_core::inside::folder_of(&e.path);
+        self.work_run(
+            format!("Looking for an archive in {}", e.name),
+            move || ferry_core::inside::opens_as(&dev, &e.path).map(|_| (None, None)),
+            None,
+            move |this, found, cx| {
+                // Not when the pane went elsewhere meanwhile.
+                if found && (&this.src, &this.path) == (&from.0, &from.1) {
+                    this.go_into(to, false, cx);
+                }
+            },
+            false,
+            cx,
+        );
+    }
+
     /// Open as video: the file picked played in the preview, whatever its name says it is.
     pub(super) fn open_as_video(
         &mut self,

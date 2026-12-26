@@ -35,7 +35,12 @@ fn main() -> Res<()> {
             let (path, name) = f.map(|f| (f.path(), f.file_name()))?;
             let rar = path.extension().is_some_and(|e| e == "rar");
             if rar && path.metadata()?.len() < 64 << 10 {
-                c.put("rar", &name.to_string_lossy(), &std::fs::read(path)?)?;
+                let (name, rar) = (name.to_string_lossy(), std::fs::read(path)?);
+                c.put("rar", &name, &rar)?;
+                // One that unpacks itself: a program, then the RAR.
+                if name == "version.rar" {
+                    c.put("rar", "version.exe", &[&b"MZ a program"[..], &rar].concat())?;
+                }
             }
         }
     }

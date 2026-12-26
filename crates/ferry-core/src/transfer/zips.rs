@@ -17,7 +17,7 @@ pub(super) fn may_go(
 ) -> Result<bool, String> {
     let into = inside::is_inside(to_dir);
     if into && !inside::can_change(to_dir) {
-        return Err(inside::NOT_INTO.into());
+        return Err(inside::not_into(to_dir).into());
     }
     let zip = |p: &str| split(p).map(|x| inside::folder_of(x.0));
     let within = |p: &str, folder: &str| p.starts_with(&format!("{folder}/"));

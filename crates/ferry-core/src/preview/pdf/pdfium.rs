@@ -164,7 +164,7 @@ fn zipped_reader_now(
             crate::device::reader::PartReader::new(dev.clone(), path, at, len),
         )));
     }
-    if packed::is_packed(path) {
+    if packed::reads(dev, path, size) {
         // Unpacked beside the spool and copied in: the RAR reader opens the file it writes by itself,
         // and the spool already holds `tmp` open.
         return spooled(|tmp| {

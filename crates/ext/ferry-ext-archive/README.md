@@ -45,8 +45,10 @@ for it in a dialog); without one, the error says it's locked (`asks_password`).
 RAR is unpacked by `rarchive`, in Rust alone (MIT; `licenses/`, which the build
 scripts put in the bundle). It took the place of RARLAB's UnRAR, in C++, and is
 pinned as it's young: before moving to another version, run the tests here and
-`scripts/ferry.sh fuzz rar`. It doesn't read a RAR that unpacks itself (`.exe`),
-one older than RAR 1.5, one locked by RAR 1.5 or 2.0, or a dictionary over 4 GB.
+`scripts/ferry.sh fuzz rar`. It reads only a file that starts with the RAR, so
+the RAR in a program that unpacks itself (`.exe`) is found by `rar::start` and
+copied out for it. It doesn't read a RAR older than RAR 1.5, one locked by RAR
+1.5 or 2.0, or a dictionary over 4 GB.
 A dictionary's memory is asked for before it's used (`unpack::Rar::room`), as
 running out would end the app.
 

@@ -203,11 +203,23 @@ fn error(name: &str, e: Error) -> String {
         Error::Corrupt(w) | Error::Unsupported(w)
             if w.contains("missing") && w.contains("volume") =>
         {
+            // The RAR of a program is unpacked from a copy of that part alone.
+            if name.to_ascii_lowercase().ends_with(".exe") {
+                return format!(
+                    "{name} goes on in another part of the archive, which Ferry can't follow \
+                     from a program (.exe)."
+                );
+            }
             format!(
                 "{name} goes on in another part of the archive, which isn't beside it. Put all \
                  the parts in one folder."
             )
         }
+        // No password opens it, so none is asked for.
+        Error::Unsupported("encryption method" | "old RAR encryption") => format!(
+            "{name} is locked in a way Ferry can't open, even with its password: RAR 1.5 and 2.0 \
+             locked files that way."
+        ),
         Error::Unsupported(w) => format!("{name} uses something Ferry can't read ({w})."),
         Error::Corrupt(w) => format!("{name} is damaged ({w})."),
         Error::BadChecksum(f) => format!("{name} is damaged ({f} doesn't match its checksum)."),

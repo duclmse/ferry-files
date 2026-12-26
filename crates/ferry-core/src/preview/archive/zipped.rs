@@ -30,7 +30,7 @@ fn msg(e: impl ToString) -> String {
 /// directory are read.
 pub fn list(dev: &Device, path: &str, size: u64) -> Result<archive::Listing, String> {
     password::with(dev, path, || {
-        if packed::is_packed(path) {
+        if packed::reads(dev, path, size) {
             return packed::list(dev, path, size);
         }
         archive::list(size, &mut |at, len| {
@@ -47,7 +47,7 @@ pub fn stored_span(
     size: u64,
     name: &str,
 ) -> Result<Option<(u64, u64)>, String> {
-    if packed::is_packed(path) {
+    if packed::reads(dev, path, size) {
         return password::with(dev, path, || packed::span(dev, path, size, name));
     }
     /// The key asked about and its answer.
@@ -97,7 +97,7 @@ fn read_inner_now(
             }
             Ok(data)
         }
-        None if packed::is_packed(path) => packed::read(dev, path, zip_size, name, max),
+        None if packed::reads(dev, path, zip_size) => packed::read(dev, path, zip_size, name, max),
         None => archive::unpack(
             zip_size,
             &mut |at, len| dev.read_range(path, at, len).map_err(msg),
@@ -108,13 +108,18 @@ fn read_inner_now(
 }
 
 /// The scratch file name for a file in a ZIP: the key's hash, then its own name (so a viewer
-/// that tells files apart by path does), with what a path can't hold made a `_`.
+/// that tells files apart by path does).
 pub fn scratch_name(key: &str, name: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut h);
+    format!("{:016x}-{}", h.finish(), plain_name(name))
+}
+
+/// The last name in the path `name`, with what a path can't hold made a `_`.
+pub(crate) fn plain_name(name: &str) -> String {
     let short = name.rsplit('/').next().unwrap_or(name);
-    let short: String = short
+    short
         .chars()
         .map(|c| {
             if matches!(c, '\\' | ':' | '/') {
@@ -123,8 +128,7 @@ pub fn scratch_name(key: &str, name: &str) -> String {
                 c
             }
         })
-        .collect();
-    format!("{:016x}-{short}", h.finish())
+        .collect()
 }
 
 /// The file `name` packed in the ZIP copied out into `dir`: a stored one a piece at a time, a
@@ -172,7 +176,7 @@ fn extracted_now(
                     done += piece.len() as u64;
                 }
             }
-            None if packed::is_packed(path) => {
+            None if packed::reads(dev, path, zip_size) => {
                 drop(out);
                 packed::extract(dev, path, zip_size, name, &part)?;
                 return std::fs::rename(&part, &file).map_err(msg);

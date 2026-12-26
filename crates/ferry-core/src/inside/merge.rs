@@ -205,7 +205,7 @@ pub fn merge(
         .ok_or_else(|| DevError::Msg(format!("No such archive: {from_path}")))?
         .size;
     let chosen: HashSet<&str> = chosen.iter().map(String::as_str).collect();
-    if !packed::is_packed(from_path) {
+    if !packed::reads(from, from_path, size) {
         let mut zip = Zip::open(RangeReader::of(from, from_path, size)).map_err(bad)?;
         return add(dev, archive, into, &mut zip, &chosen, stop, far);
     }

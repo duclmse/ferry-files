@@ -406,6 +406,42 @@ fn a_locked_rar_asks_for_its_password() {
     }
 }
 
+/// No password opens a file locked by RAR 1.5 or 2.0, so none is asked for.
+#[test]
+fn a_file_locked_by_an_old_rar_says_so() {
+    use ferry_ext_archive::{asks_password, with_password};
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["v15.rar", "v20.rar"] {
+        let mut b = std::fs::read(data("packed").join(name)).unwrap();
+        // Every file's header marked as locked, and its checksum (half a CRC-32) made right again.
+        let word = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]) as usize;
+        let mut at = 7;
+        while at + 11 <= b.len() {
+            let size = word(&b, at + 5);
+            // What follows a header, when it says so, is counted after its size.
+            let more = match b[at + 4] & 0x80 {
+                0 => 0,
+                _ => word(&b, at + 7) + (word(&b, at + 9) << 16),
+            };
+            if b[at + 2] == 0x74 {
+                b[at + 3] |= 0x04;
+                let sum = crc32fast::hash(&b[at + 2..at + size]) as u16;
+                b[at..at + 2].copy_from_slice(&sum.to_le_bytes());
+            }
+            at += size + more;
+        }
+        let a = dir.path().join(name);
+        std::fs::write(&a, b).unwrap();
+        let l = list(&a, Format::Rar, 10).unwrap();
+        let file = &l.items.iter().find(|i| !i.dir).unwrap().name;
+        for password in [None, Some("any")] {
+            let e = with_password(password, || read(&a, Format::Rar, file, 1 << 24));
+            let e = e.map(|b| b.len()).unwrap_err();
+            assert!(!asks_password(&e) && e.contains("RAR 1.5 and 2.0"), "{e}");
+        }
+    }
+}
+
 #[test]
 fn a_damaged_rar_leaves_nothing_and_says_so() {
     let dir = tempfile::tempdir().unwrap();

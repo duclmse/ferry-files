@@ -17,9 +17,10 @@ zstd        = "0.14"
 # UDF discs: its reader alone, without what makes images. Pinned, as it's young.
 libmkiso    = { version = "=0.1.5", default-features = false }
 ferry-zip   = { path = "../../ferry-zip" }
+# The checksum of a RAR's first header, to tell a RAR in a program from bytes like one's.
+crc32fast   = "1"
 
 [dev-dependencies]
-crc32fast = "1"
 sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress", "util"] }
 tempfile = "3"
 

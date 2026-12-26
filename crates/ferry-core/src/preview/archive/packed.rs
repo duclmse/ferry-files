@@ -10,6 +10,11 @@
 //! computer, as `rarchive` reads nothing else: it's copied to this run's scratch folder, whole, and
 //! the copy is used again while the file keeps its size. A few copies are kept; older ones go. A
 //! RAR in parts is read whole only on the computer, where its other parts lie beside it.
+//!
+//! A program (`.exe`) may be a RAR that unpacks itself: the program that does it, then the RAR.
+//! It's looked for (`start`) only when a program is opened as an archive, as most hold none, and
+//! never run. What reads one says so by `reads`; `is_packed` stays false for it, so a program
+//! isn't shown as a folder. `rarchive` gets a copy of the RAR's part alone.
 
 use crate::device::Device;
 use crate::preview::archive::Listing;
@@ -43,9 +48,101 @@ pub fn is_packed(name: &str) -> bool {
     }
 }
 
+/// Whether a file of this name is a program that may have an archive in it.
+pub fn is_program(name: &str) -> bool {
+    name.len() > 4 && name.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// Whether the files in an archive of this name can only be read: any but a ZIP's, and a
+/// program's whatever it holds.
+pub fn only_read(name: &str) -> bool {
+    is_packed(name) || is_program(name)
+}
+
+/// Whether the archive at `path` on `dev` (`size` bytes) is read here rather than as a ZIP: by its
+/// name, or for a program, by whether there's a RAR in it.
+pub fn reads(dev: &Device, path: &str, size: u64) -> bool {
+    is_packed(path) || is_program(path) && matches!(start(dev, path, size), Ok(Some(_)))
+}
+
+/// Where the RAR in the program at `path` starts, None when there's none. The last few answers are
+/// kept, as each read of the archive asks.
+pub fn start(dev: &Device, path: &str, size: u64) -> Result<Option<u64>, String> {
+    #[cfg(feature = "archive")]
+    {
+        use std::sync::Mutex;
+        static LAST: Mutex<Vec<(String, Option<u64>)>> = Mutex::new(Vec::new());
+        let key = key(dev, path, size);
+        let kept = |l: &[(String, Option<u64>)]| l.iter().find(|k| k.0 == key).map(|k| k.1);
+        if let Some(at) = kept(&LAST.lock().unwrap_or_else(|e| e.into_inner())) {
+            return Ok(at);
+        }
+        let bad = |e: std::io::Error| format!("Couldn't read {}: {e}", device::basename(path));
+        let at = match on_computer(dev, path) {
+            Some(file) => {
+                std::fs::File::open(file).and_then(|mut f| ferry_ext_archive::rar::start(&mut f))
+            }
+            None => ferry_ext_archive::rar::start(&mut ranges(
+                dev,
+                path,
+                size,
+                ferry_ext_archive::Format::Rar,
+            )),
+        }
+        .map_err(bad)?;
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.len() >= 8 {
+            last.remove(0);
+        }
+        last.push((key, at));
+        Ok(at)
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size);
+        Ok(None)
+    }
+}
+
+/// What an answer about the archive at `path` is kept by.
+#[cfg(feature = "archive")]
+fn key(dev: &Device, path: &str, size: u64) -> String {
+    // One of the computer's own may be replaced by another as big.
+    let when = on_computer(dev, path).and_then(|f| std::fs::metadata(f).ok()?.modified().ok());
+    format!(
+        "{}\n{path}\n{size}\n{when:?}\n{}",
+        dev.key(),
+        crate::inside::changes()
+    )
+}
+
+/// The RAR in the program at `path`, as a reader of it alone, and where it starts.
+#[cfg(feature = "archive")]
+type InProgram<'a> = (
+    ferry_ext_archive::rar::From<Box<dyn ferry_ext_archive::ReadSeek + 'a>>,
+    u64,
+);
+
+#[cfg(feature = "archive")]
+fn in_program<'a>(dev: &'a Device, path: &'a str, size: u64) -> Result<InProgram<'a>, String> {
+    let name = device::basename(path);
+    let at = start(dev, path, size)?.ok_or_else(|| format!("{name} has no RAR archive in it."))?;
+    let bad = |e: std::io::Error| format!("Couldn't read {name}: {e}");
+    let r: Box<dyn ferry_ext_archive::ReadSeek + 'a> = match on_computer(dev, path) {
+        Some(file) => Box::new(std::io::BufReader::new(
+            std::fs::File::open(file).map_err(bad)?,
+        )),
+        None => Box::new(ranges(dev, path, size, ferry_ext_archive::Format::Rar)),
+    };
+    Ok((ferry_ext_archive::rar::From::new(r, at).map_err(bad)?, at))
+}
+
 #[cfg(feature = "archive")]
 fn format_of(path: &str) -> Result<ferry_ext_archive::Format, String> {
     let name = device::basename(path);
+    if is_program(name) {
+        return Ok(ferry_ext_archive::Format::Rar);
+    }
     ferry_ext_archive::Format::of(name)
         .ok_or_else(|| format!("{name} isn't a RAR, 7z, tar, ISO or gzip archive."))
 }
@@ -57,29 +154,41 @@ fn copies_dir() -> PathBuf {
 }
 
 /// The archive at `path` (`size` bytes) as a file on the computer, copied there first when it's
-/// on another device.
+/// on another device, or in a program (the RAR alone).
 #[cfg(feature = "archive")]
 fn local(dev: &Device, path: &str, size: u64) -> Result<PathBuf, String> {
-    if dev.kind() == "pc" && !crate::inside::is_inside(path) {
-        return Ok(crate::platform::native(path));
+    let program = is_program(path);
+    if let Some(file) = on_computer(dev, path).filter(|_| !program) {
+        return Ok(file);
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (dev.key(), path, size, crate::inside::changes()).hash(&mut h);
-    let dir = copies_dir();
-    let file = dir.join(crate::preview::archive::zipped::scratch_name(
-        &format!("{:016x}", h.finish()),
-        path,
-    ));
+    key(dev, path, size).hash(&mut h);
+    // In a folder of its own under its own name, which is what messages about it say.
+    let copies = copies_dir();
+    let dir = copies.join(format!("{:016x}", h.finish()));
+    let file = dir.join(crate::preview::archive::zipped::plain_name(path));
     if file.is_file() {
         return Ok(file);
     }
+    forget_old(&copies);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a copy: {e}"))?;
-    forget_old(&dir);
     // Copied under another name and moved, so a half-made copy is never taken for a whole one.
     let part = file.with_extension("part");
-    dev.read_to(path, &part, &mut |_| {}, &AtomicBool::new(false))
-        .map_err(|e| format!("Couldn't copy {} to read it: {e}", device::basename(path)))?;
+    let name = device::basename(path);
+    if program {
+        let (mut r, _) = in_program(dev, path, size)?;
+        let copied = std::fs::File::create(&part).and_then(|mut to| std::io::copy(&mut r, &mut to));
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!(
+                "Couldn't copy the archive in {name} to read it: {e}"
+            ));
+        }
+    } else {
+        dev.read_to(path, &part, &mut |_| {}, &AtomicBool::new(false))
+            .map_err(|e| format!("Couldn't copy {name} to read it: {e}"))?;
+    }
     std::fs::rename(&part, &file).map_err(|e| format!("Couldn't make a copy: {e}"))?;
     Ok(file)
 }
@@ -96,7 +205,7 @@ fn forget_old(dir: &Path) {
         .collect();
     copies.sort_by_key(|c| std::cmp::Reverse(c.0));
     for (_, p) in copies.into_iter().skip(KEPT) {
-        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_dir_all(p);
     }
 }
 
@@ -141,21 +250,30 @@ fn listing(
     use std::sync::{Arc, Mutex};
     type Kept = (String, Arc<ferry_ext_archive::Listing>);
     static LAST: Mutex<Option<Kept>> = Mutex::new(None);
-    let key = format!(
-        "{}\n{path}\n{size}\n{}",
-        dev.key(),
-        crate::inside::changes()
-    );
+    let key = key(dev, path, size);
     if let Some((k, l)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && *k == key
     {
         return Ok(l.clone());
     }
     let format = format_of(path)?;
+    let name = device::basename(path);
     let l = match on_computer(dev, path) {
+        _ if is_program(name) => {
+            let (mut r, at) = in_program(dev, path, size)?;
+            match ferry_ext_archive::list_in(&mut r, name, format, LIST_MAX) {
+                Ok(mut l) => {
+                    // Read in place, a file lies as far in as it does in the program.
+                    for i in &mut l.items {
+                        i.at = i.at.and_then(|i| i.checked_add(at));
+                    }
+                    l
+                }
+                Err(_) => ferry_ext_archive::list(&local(dev, path, size)?, format, LIST_MAX)?,
+            }
+        }
         Some(file) => ferry_ext_archive::list(&file, format, LIST_MAX)?,
         None => {
-            let name = device::basename(path);
             match ferry_ext_archive::list_in(
                 &mut ranges(dev, path, size, format),
                 name,
@@ -247,6 +365,9 @@ fn reading<T>(
     ) -> Result<T, String>,
 ) -> Result<T, String> {
     let format = format_of(path)?;
+    if is_program(path) {
+        return by_file(&local(dev, path, size)?, format);
+    }
     if let Some(file) = on_computer(dev, path) {
         return by_file(&file, format);
     }
@@ -590,6 +711,128 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A sample RAR of ferry-ext-archive's.
+    #[cfg(feature = "archive")]
+    fn sample(name: &str) -> Vec<u8> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ext/ferry-ext-archive/tests/data");
+        std::fs::read(dir.join(name)).unwrap()
+    }
+
+    /// A program with a RAR after it reads as that RAR does, on the computer and elsewhere, and
+    /// is left as it was.
+    #[cfg(feature = "archive")]
+    #[test]
+    fn a_rar_that_unpacks_itself_is_read_as_the_rar() {
+        use crate::preview::archive::zipped;
+        let dir = tempfile::tempdir().unwrap();
+        let stub = [&b"MZ"[..], &[0x90; 300_000]].concat();
+        let made = rar_of(&[("docs/a.txt", b"stored as it is")]);
+        for (n, rar) in [
+            made,
+            sample("version.rar"),
+            sample("packed/v15.rar"),
+            sample("packed/v20.rar"),
+            sample("packed/ppmd-solid.rar"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let plain = dir.path().join(format!("{n}.rar"));
+            std::fs::write(&plain, &rar).unwrap();
+            let program = dir.path().join(format!("setup{n}.exe"));
+            let bytes = [&stub[..], &rar].concat();
+            std::fs::write(&program, &bytes).unwrap();
+            let plain = crate::platform::app_path(&plain);
+            let path = crate::platform::app_path(&program);
+            let (plain_size, size) = (rar.len() as u64, bytes.len() as u64);
+            for dev in [
+                Device::new(Box::new(crate::local::Local)),
+                Device::new(Box::new(Far)),
+            ] {
+                assert!(reads(&dev, &path, size));
+                assert_eq!(
+                    crate::inside::opens_as(&dev, &path).unwrap(),
+                    format!("{path}!")
+                );
+                let want = zipped::list(&dev, &plain, plain_size).unwrap();
+                let got = zipped::list(&dev, &path, size).unwrap();
+                let names = |l: &Listing| -> Vec<String> {
+                    l.items.iter().map(|i| i.name.clone()).collect()
+                };
+                assert_eq!(names(&got), names(&want), "{path}");
+                for i in want.items.iter().filter(|i| !i.name.ends_with('/')) {
+                    let a = zipped::read_inner(&dev, &plain, plain_size, &i.name, 1 << 26);
+                    let b = zipped::read_inner(&dev, &path, size, &i.name, 1 << 26);
+                    assert!(a.is_ok() && a == b, "{path}: {}", i.name);
+                }
+                // As the panes read it.
+                let top = dev.listdir(&format!("{path}!")).unwrap();
+                assert!(!top.is_empty());
+            }
+            assert_eq!(std::fs::read(&program).unwrap(), bytes);
+        }
+        // A stored file is read where it lies in the program.
+        let dev = Device::new(Box::new(crate::local::Local));
+        let path = crate::platform::app_path(&dir.path().join("setup0.exe"));
+        let size = std::fs::metadata(dir.path().join("setup0.exe"))
+            .unwrap()
+            .len();
+        let (at, len) = zipped::stored_span(&dev, &path, size, "docs/a.txt")
+            .unwrap()
+            .unwrap();
+        assert!(at > stub.len() as u64 && len == 15);
+    }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn a_program_that_isnt_a_whole_rar_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = Device::new(Box::new(crate::local::Local));
+        let put = |name: &str, bytes: &[u8]| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, bytes).unwrap();
+            (crate::platform::app_path(&file), bytes.len() as u64)
+        };
+        // No archive in it, and one that isn't a program.
+        let (path, size) = put("plain.exe", &[0x90; 5000]);
+        assert!(!reads(&dev, &path, size));
+        assert_eq!(
+            crate::inside::opens_as(&dev, &path).unwrap_err(),
+            "There's no RAR or ZIP archive in plain.exe."
+        );
+        let (path, _) = put("a.bin", &sample("version.rar"));
+        assert!(crate::inside::opens_as(&dev, &path).is_err());
+        // A ZIP that unpacks itself opens too.
+        let zip = ferry_zip::write([("a.txt", &b"zipped"[..], true)]).unwrap();
+        let (path, size) = put("zip.exe", &[&[0x90; 5000][..], &zip].concat());
+        assert!(!reads(&dev, &path, size));
+        let to = crate::inside::opens_as(&dev, &path).unwrap();
+        assert_eq!(dev.read(&format!("{to}/a.txt")).unwrap().0, b"zipped");
+        // One whose names are locked opens to be asked for its password, by its own name.
+        let locked = [&b"MZ"[..], &sample("packed/enc-headers.rar")].concat();
+        let (path, size) = put("locked.exe", &locked);
+        assert!(crate::inside::opens_as(&dev, &path).is_ok());
+        let e = list(&dev, &path, size).unwrap_err();
+        assert!(ferry_ext_archive::asks_password(&e), "{e}");
+        assert!(
+            e.contains("locked.exe") && !e.contains("ferry-archives"),
+            "{e}"
+        );
+        // The first of a set: its other parts aren't looked for beside the copy.
+        let part = [&b"MZ"[..], &sample("packed/vol.part1.rar")].concat();
+        let (path, size) = put("vol.part1.exe", &part);
+        let l = list(&dev, &path, size).unwrap();
+        let cut = l.items.iter().filter(|i| !i.name.ends_with('/'));
+        let e = cut
+            .filter_map(|i| read(&dev, &path, size, &i.name, 1 << 26).err())
+            .next()
+            .expect("a file goes on in the next part");
+        assert!(
+            e.contains("can't follow") && !e.contains("beside it"),
+            "{e}"
+        );
+    }
+
     /// The computer's files as if on another device, counting the bytes read from them.
     #[cfg(feature = "archive")]
     struct Far;
@@ -675,10 +918,7 @@ pub(crate) mod tests {
         assert!(read < 600_000, "read {read} of {size} bytes");
         // Nothing was copied to the computer.
         let copied = std::fs::read_dir(copies_dir())
-            .map(|d| {
-                d.flatten()
-                    .any(|e| e.file_name().to_string_lossy().ends_with("far.tar"))
-            })
+            .map(|d| d.flatten().any(|e| e.path().join("far.tar").exists()))
             .unwrap_or(false);
         assert!(!copied);
         let _ = std::fs::remove_dir_all(&dir);

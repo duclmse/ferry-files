@@ -814,6 +814,17 @@ impl Pane {
                     cx,
                 )));
             }
+            if self.one_program().is_some() {
+                parts.push(Some(item(
+                    "m-as-archive",
+                    Icon::Folder,
+                    "Open as archive",
+                    "",
+                    true,
+                    Box::new(OpenAsArchive),
+                    cx,
+                )));
+            }
             if one_dir.is_some() {
                 parts.push(Some(item(
                     "m-tab",

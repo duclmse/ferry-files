@@ -2757,3 +2757,60 @@ fn sounds_picked_are_converted_as_chosen_and_undone(cx: &mut gpui::TestAppContex
     assert!(!dir.join("a.flac").exists() && dir.join("a.wav").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Open as archive goes into the archive a program holds, and says when it holds none.
+#[gpui::test]
+fn a_program_opens_as_the_archive_in_it(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let rar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ext/ferry-ext-archive/tests/data/version.rar");
+    let program = [&b"MZ the program"[..], &std::fs::read(rar).unwrap()].concat();
+    std::fs::write(dir.path().join("a.exe"), program).unwrap();
+    std::fs::write(dir.path().join("b.exe"), b"MZ only a program").unwrap();
+    let path = ferry_core::platform::app_path(dir.path());
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| {
+            let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+            p.view = super::View::List;
+            p.preview_on = false;
+            p
+        }))
+    });
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    cx.executor().allow_parking();
+    pane.update(cx, |p, cx| p.load(cx));
+    cx.run_until_parked();
+    let open = |name: &str, cx: &mut gpui::VisualTestContext| {
+        pane.update_in(cx, |p, window, cx| {
+            p.selected = p
+                .entries
+                .iter()
+                .position(|e| e.name == name)
+                .into_iter()
+                .collect();
+            assert!(p.one_program().is_some());
+            p.open_as_archive(&super::OpenAsArchive, window, cx);
+        });
+        cx.run_until_parked();
+    };
+    open("b.exe", cx);
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.path, path);
+        assert!(
+            matches!(&p.notice, Some(super::Notice::Error(m)) if m == "There's no RAR or ZIP archive in b.exe.")
+        );
+    });
+    open("a.exe", cx);
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.path, format!("{path}/a.exe!"));
+        assert!(!p.entries.is_empty());
+        assert!(!matches!(p.notice, Some(super::Notice::Error(_))));
+    });
+}

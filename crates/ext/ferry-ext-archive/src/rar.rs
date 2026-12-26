@@ -43,6 +43,93 @@ fn read_exact(r: &mut dyn ReadSeek, n: usize) -> Result<Vec<u8>, String> {
 pub trait ReadSeek: Read + Seek {}
 impl<T: Read + Seek + ?Sized> ReadSeek for T {}
 
+/// How far into a program its RAR is looked for: the part that unpacks it is far smaller.
+const PROGRAM_MAX: u64 = 4 << 20;
+/// What's read at a time while looking.
+const LOOK: usize = 256 * 1024;
+
+/// Where the RAR in the self-extracting program `r` starts, looked for in its first 4 MB. None
+/// when there's none. The program itself may hold a RAR's first bytes, to look for them: they
+/// count only with a RAR's first header after them.
+pub fn start(r: &mut dyn ReadSeek) -> std::io::Result<Option<u64>> {
+    // The first bytes of both kinds.
+    let sig = &RAR5[..6];
+    let mut buf: Vec<u8> = Vec::new();
+    let mut at = 0u64;
+    while at < PROGRAM_MAX {
+        r.seek(SeekFrom::Start(at + buf.len() as u64))?;
+        let got = (&mut *r).take(LOOK as u64).read_to_end(&mut buf)?;
+        let mut from = 0;
+        while let Some(i) = buf[from..].windows(sig.len()).position(|w| w == sig) {
+            let found = at + (from + i) as u64;
+            if is_rar(r, found)? {
+                return Ok(Some(found));
+            }
+            from += i + 1;
+        }
+        if got == 0 {
+            return Ok(None);
+        }
+        // The first bytes may go on in the next piece.
+        let done = buf.len().saturating_sub(sig.len() - 1);
+        buf.drain(..done);
+        at += done as u64;
+    }
+    Ok(None)
+}
+
+/// Whether a RAR starts at `at`: its first bytes, then its first header.
+fn is_rar(r: &mut dyn ReadSeek, at: u64) -> std::io::Result<bool> {
+    let mut b = Vec::new();
+    r.seek(SeekFrom::Start(at))?;
+    (&mut *r).take(512).read_to_end(&mut b)?;
+    if let Some(head) = b.strip_prefix(&RAR4[..]) {
+        // The archive's header, of 13 bytes, more with a comment in it.
+        return Ok(head.len() >= 7 && head[2] == 0x73 && u16_at(head, 5) >= 13);
+    }
+    let Some(head) = b.strip_prefix(&RAR5[..]) else {
+        return Ok(false);
+    };
+    // The archive's header, or the one that says the rest are locked, and its checksum.
+    let whole = || {
+        let (size, n) = vint(head, 4)?;
+        let sized = head.get(4..usize::try_from(size).ok()?.checked_add(4 + n)?)?;
+        let (kind, _) = vint(sized, n)?;
+        Some(matches!(kind, 1 | 4) && u64::from(crc32fast::hash(sized)) == u32_at(head, 0))
+    };
+    Ok(whole().unwrap_or(false))
+}
+
+/// `r` from its byte `start` on, as if it started there: the RAR in a program.
+pub struct From<R> {
+    r: R,
+    start: u64,
+}
+
+impl<R: Seek> From<R> {
+    pub fn new(mut r: R, start: u64) -> std::io::Result<From<R>> {
+        r.seek(SeekFrom::Start(start))?;
+        Ok(From { r, start })
+    }
+}
+
+impl<R: Read> Read for From<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.r.read(buf)
+    }
+}
+
+impl<R: Seek> Seek for From<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let before = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+        let to = match to {
+            SeekFrom::Start(n) => SeekFrom::Start(n.checked_add(self.start).ok_or_else(before)?),
+            to => to,
+        };
+        self.r.seek(to)?.checked_sub(self.start).ok_or_else(before)
+    }
+}
+
 /// The files and folders in the RAR `r` (`size` bytes long), in order, calling `each` with each
 /// one; it returns false to stop. Files carried on from an earlier part of a multi-part RAR
 /// aren't given (they're given in the part they start in).
@@ -374,6 +461,49 @@ fn changed5(record: &[u8]) -> Option<When> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The samples' first bytes after a program's, wherever the pieces read of it end.
+    #[test]
+    fn a_rar_is_found_in_a_program() {
+        use std::io::Cursor;
+        let data = |name: &str| {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+            std::fs::read(dir.join(name)).unwrap()
+        };
+        let program = |n: usize| {
+            // What it looks for, as it may hold it itself: with nothing of a RAR's after it.
+            let mut b = [b"MZ", &RAR5[..], &[7; 40], &RAR4[..], &[7; 40]].concat();
+            b.resize(n, 0x90);
+            b
+        };
+        for rar in [
+            "version.rar",
+            "packed/v15.rar",
+            "packed/v20.rar",
+            "packed/enc-headers.rar",
+            "packed/enc-solid-headers.rar",
+            "comment.rar",
+            "packed/vol.part1.rar",
+        ] {
+            let rar_bytes = data(rar);
+            for n in [200, LOOK - 3, LOOK, LOOK + 1, 700_000] {
+                let b = [program(n), rar_bytes.clone()].concat();
+                let got = start(&mut Cursor::new(b)).unwrap();
+                assert_eq!(got, Some(n as u64), "{rar} after {n}");
+            }
+            assert_eq!(
+                start(&mut Cursor::new(rar_bytes)).unwrap(),
+                Some(0),
+                "{rar}"
+            );
+        }
+        assert_eq!(start(&mut Cursor::new(program(700_000))).unwrap(), None);
+        assert_eq!(start(&mut Cursor::new(b"Rar!".to_vec())).unwrap(), None);
+        assert_eq!(start(&mut Cursor::new(vec![])).unwrap(), None);
+        // Too far in to be one.
+        let far = [vec![0; PROGRAM_MAX as usize + LOOK], data("version.rar")].concat();
+        assert_eq!(start(&mut Cursor::new(far)).unwrap(), None);
+    }
 
     #[test]
     fn numbers_take_seven_bits_a_byte() {

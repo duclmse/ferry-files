@@ -49,6 +49,32 @@ pub fn is_archive(name: &str) -> bool {
     ZIP_EXTS.contains(&ext.as_str()) || packed::is_packed(name)
 }
 
+/// Whether a file of this name can be read as a folder: an archive, or a program that may have one
+/// in it, which opens as a folder only when asked to (`opens_as`).
+fn may_open(name: &str) -> bool {
+    is_archive(name) || packed::is_program(name)
+}
+
+/// The folder the program at `path` on `dev` opens as, when there's an archive in it: a RAR that
+/// unpacks itself, or a ZIP that does. The program is only read, never run.
+pub fn opens_as(dev: &Device, path: &str) -> Result<String, String> {
+    let name = basename(path);
+    let size = dev
+        .stat(path)
+        .map_err(|e| e.to_string())?
+        .filter(|e| !e.dir)
+        .ok_or_else(|| format!("No such file: {path}"))?
+        .size;
+    // One found opens even when it can't be listed: the folder asks for its password, or says why.
+    let any = packed::is_program(name)
+        && (packed::start(dev, path, size)?.is_some()
+            || zipped::list(dev, path, size).is_ok_and(|l| l.total > 0));
+    match any {
+        true => Ok(folder_of(path)),
+        false => Err(format!("There's no RAR or ZIP archive in {name}.")),
+    }
+}
+
 /// The folder an archive opens as.
 pub fn folder_of(archive: &str) -> String {
     format!("{archive}!")
@@ -62,7 +88,7 @@ pub fn split(path: &str) -> Option<(&str, &str)> {
         let archive = &path[..i];
         ((after.is_empty() || after.starts_with('/')) && archive.len() > 1)
             .then_some(())
-            .filter(|_| is_archive(basename(archive)))
+            .filter(|_| may_open(basename(archive)))
             .map(|_| (archive, after.trim_start_matches('/')))
     })
 }
@@ -75,7 +101,7 @@ pub fn is_inside(path: &str) -> bool {
 /// A name as it's shown: an archive's folder ("b.zip!") without its mark.
 pub fn shown_name(name: &str) -> &str {
     match name.strip_suffix('!') {
-        Some(n) if is_archive(n) => n,
+        Some(n) if may_open(n) => n,
         _ => name,
     }
 }
@@ -94,7 +120,7 @@ pub fn can_change(path: &str) -> bool {
     let mut at = path;
     let mut any = false;
     while let Some((archive, _)) = split(at) {
-        if packed::is_packed(archive) {
+        if packed::only_read(archive) {
             return false;
         }
         any = true;
@@ -106,7 +132,30 @@ pub fn can_change(path: &str) -> bool {
 /// What stops the files in the folder `path` being changed, if it's in an archive that can only
 /// be read.
 pub fn fixed(path: &str) -> Option<&'static str> {
-    (is_inside(path) && !can_change(path)).then_some(READ_ONLY)
+    (is_inside(path) && !can_change(path)).then(|| match in_program(path) {
+        true => "A program's files can't be changed. Copy them out of it first.",
+        false => READ_ONLY,
+    })
+}
+
+/// Why nothing can be copied into the folder `path` of an archive that can only be read.
+pub fn not_into(path: &str) -> &'static str {
+    match in_program(path) {
+        true => "Files can only be copied into a ZIP, not into a program.",
+        false => NOT_INTO,
+    }
+}
+
+/// Whether `path` is in a program opened as an archive, which isn't converted to a ZIP.
+fn in_program(path: &str) -> bool {
+    let mut at = path;
+    while let Some((archive, _)) = split(at) {
+        if packed::is_program(archive) {
+            return true;
+        }
+        at = archive;
+    }
+    false
 }
 
 /// How many times an archive was changed by this program: part of what's kept of archives is
@@ -120,14 +169,13 @@ pub(crate) fn changes() -> u64 {
 
 /// The archive at `path` was written: nothing kept of any is used again.
 pub(crate) fn written(path: &str) {
-    if is_archive(basename(path)) {
+    if may_open(basename(path)) {
         CHANGES.fetch_add(1, Ordering::AcqRel);
     }
 }
 
 /// What copying files into an archive that isn't a ZIP says.
-pub const NOT_INTO: &str =
-    "Files can only be copied into a ZIP. Convert this archive to ZIP first.";
+const NOT_INTO: &str = "Files can only be copied into a ZIP. Convert this archive to ZIP first.";
 
 /// What changing a file in an archive that isn't a ZIP says.
 pub const READ_ONLY: &str = "Only a ZIP's files can be changed. Copy these out of the archive, or \
@@ -503,6 +551,23 @@ mod listed_tests {
         assert_eq!(split("/a/b.zip!c"), None);
         assert_eq!(split("/a/wow!/b"), None);
         assert_eq!(split("/a/b.zip"), None);
+        // A program opens only when asked to, and is never changed.
+        assert!(!is_archive("setup.exe"));
+        assert_eq!(split("/a/setup.EXE!/c"), Some(("/a/setup.EXE", "c")));
+        assert!(!can_change("/a/setup.exe!/c") && !can_change("/a/b.zip!/setup.exe!"));
+        assert_eq!(shown_name("setup.exe!"), "setup.exe");
+        // Nor is converting it to a ZIP spoken of.
+        for why in [
+            fixed("/a/setup.exe!/c").unwrap(),
+            not_into("/a/setup.exe!/b.zip!"),
+        ] {
+            assert!(why.contains("program") && !why.contains("onvert"), "{why}");
+        }
+        #[cfg(feature = "archive")]
+        {
+            assert_eq!(fixed("/a/b.rar!/c"), Some(READ_ONLY));
+            assert_eq!(not_into("/a/b.rar!"), NOT_INTO);
+        }
         assert_eq!(shown_name("b.zip!"), "b.zip");
         assert_eq!(shown_name("wow!"), "wow!");
     }

@@ -1323,6 +1323,7 @@ name = "ferry-ext-archive"
 version = "0.1.0"
 dependencies = [
  "bzip2",
+ "crc32fast",
  "ferry-zip",
  "flate2",
  "libmkiso",

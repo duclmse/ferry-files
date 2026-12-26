@@ -268,7 +268,7 @@ pub(super) fn api(
         func(lua, move |lua, path: String| {
             let e = zip_file(&d, &path)?;
             let l = crate::preview::password::with(&d, &path, || {
-                if crate::preview::archive::packed::is_packed(&path) {
+                if crate::preview::archive::packed::reads(&d, &path, e.size) {
                     crate::preview::archive::packed::list(&d, &path, e.size)
                 } else {
                     crate::preview::archive::list(e.size, &mut |at, len| {
@@ -300,7 +300,7 @@ pub(super) fn api(
                 let name = name.trim_start_matches('/');
                 let (start, count) = (start.unwrap_or(0), count.unwrap_or(u64::MAX));
                 let (data, size) = crate::preview::password::with(&d, &path, || {
-                    if crate::preview::archive::packed::is_packed(&path) {
+                    if crate::preview::archive::packed::reads(&d, &path, e.size) {
                         crate::preview::archive::packed::read_part(
                             &d, &path, e.size, name, start, count, READ_MAX,
                         )

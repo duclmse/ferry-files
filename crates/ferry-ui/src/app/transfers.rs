@@ -104,7 +104,7 @@ impl Ferry {
         };
         if ferry_core::inside::fixed(&to_dir).is_some() {
             to.update(cx, |p, cx| {
-                p.tell(ferry_core::inside::NOT_INTO.into(), true, cx)
+                p.tell(ferry_core::inside::not_into(&to_dir).into(), true, cx)
             });
             return;
         }

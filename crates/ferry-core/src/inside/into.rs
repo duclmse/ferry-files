@@ -365,7 +365,7 @@ pub(crate) fn put_all(
                 continue;
             }
             (how.next)(i);
-            let from = split(&it.from).filter(|x| !packed::is_packed(x.0));
+            let from = split(&it.from).filter(|x| !packed::only_read(x.0));
             let added = match from {
                 Some((zip, inner)) => {
                     let open = match zips.entry(zip) {

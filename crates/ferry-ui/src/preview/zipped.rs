@@ -390,7 +390,7 @@ pub(super) struct ZipFrom {
 /// The archive whose password a read of `path` wants: the one it's in, unless it's an archive
 /// that can lock its own list of names.
 fn locked(path: &str) -> &str {
-    if ferry_core::preview::archive::packed::is_packed(path) {
+    if ferry_core::preview::archive::packed::only_read(path) {
         return path;
     }
     ferry_core::inside::split(path).map_or(path, |(archive, _)| archive)

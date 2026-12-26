@@ -67,6 +67,7 @@ actions!(
         CheckBook,
         ShowAsText,
         ShowAsBytes,
+        OpenAsArchive,
         OpenAsZip,
         OpenAsVideo,
         ConvertToZip,
