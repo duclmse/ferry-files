@@ -305,15 +305,14 @@ isn't the user's own session.
   `write` writes it again, without what's no longer used. The other PDF
   tools still refuse an encrypted PDF. Check a change with its `real_pdfs` test.
 - **RAR, 7z, tar and ISO** (`preview/archive/packed.rs`, feature `archive`) are read with
-  `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a
-  C++ compiler is needed); the build scripts put its licence in the bundle.
-  UnRAR's licence allows reading RAR, never making it.
+  `crates/ext/ferry-ext-archive`, RAR with `rarchive` (in Rust; pinned, as it's
+  young: fuzz it before moving to another version). Ferry only reads RAR.
   - `zipped`, `pdfium::zipped_reader` and scripts' `ferry.zip`/`ferry.unzip`
     pass an archive to `packed` by its name, so it's read as a ZIP is.
   - Another device's archive is read where it is, a range at a time
     (`DeviceReader`); a plain tar's or stored RAR file is read in place
     (`packed::span`). Only a RAR's compressed file needs the archive copied to
-    the scratch folder, as UnRAR reads only files on the computer.
+    the scratch folder, as `rarchive` reads only files on the computer.
   - A disc image's UDF is read with `libmkiso`, pinned as it's young; its ISO 9660
     with `iso/iso9660.rs`, as `libmkiso` refuses a whole disc for one odd record
     (libarchive's for an empty file, macOS's own).

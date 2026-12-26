@@ -1,7 +1,7 @@
 //! What's in a RAR, from its block headers, read through any `Read + Seek`: only the headers are
 //! read, each one's data skipped, so a phone's or server's RAR is listed a few bytes a file
 //! without being copied. RAR 1.5-4.x and RAR 5 are both read, as RARLAB's technical notes
-//! describe them. Unpacking a file still needs UnRAR, which reads only files on the computer;
+//! describe them. Unpacking a file is `unpack`'s, which reads only files on the computer;
 //! a file held as it is (method "store") is read in place, from where its bytes lie.
 
 use crate::When;
@@ -28,7 +28,7 @@ fn bad(what: &str) -> String {
     format!("The RAR's headers are damaged ({what}).")
 }
 
-/// The RAR's names are encrypted: only UnRAR, with the password, lists them (`list` falls back
+/// The RAR's names are encrypted: only `unpack`, with the password, lists them (`list` falls back
 /// to it). Worded as `asks_password` knows.
 const LOCKED: &str = "the RAR's names are locked with a password";
 
@@ -138,7 +138,10 @@ fn walk4(
                 } else {
                     name
                 };
-                let dir = flags & 0x00E0 == 0x00E0;
+                // RAR 1.5 marks a folder as DOS does, later ones as a dictionary of no size.
+                let version = rest[17];
+                let dir = flags & 0x00E0 == 0x00E0
+                    || (version < 20 && host <= 2 && u32_at(&rest, 21) & 0x10 != 0);
                 let (before, after, locked) =
                     (flags & 0x01 != 0, flags & 0x02 != 0, flags & 0x04 != 0);
                 let data = at + head_size;

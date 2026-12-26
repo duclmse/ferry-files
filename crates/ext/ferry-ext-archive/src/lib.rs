@@ -3,7 +3,7 @@
 //!
 //! Each reads the archive through any `Read + Seek` (the `_in` functions), so a phone's or
 //! server's archive is read a range at a time without being copied, with one exception: a RAR's
-//! compressed files, which UnRAR unpacks from a file on the computer only (the path functions).
+//! compressed files, unpacked from a file on the computer only (`unpack`, the path functions).
 //! What reads where:
 //!
 //! - a 7z's names are in its header at the end: listing it reads the start and that header. A
@@ -27,6 +27,7 @@
 mod convert;
 mod iso;
 pub mod rar;
+mod unpack;
 
 pub use convert::{rar_to_zip, to_zip, to_zip_in, zip_name};
 pub use rar::ReadSeek;
@@ -38,7 +39,7 @@ use std::io::{Read, SeekFrom, Write};
 use std::path::Path;
 
 /// A file read out of a RAR is held in memory up to this size; a bigger one is unpacked into a
-/// scratch file first, as UnRAR gives a file whole, not as a stream.
+/// scratch file first, as its bytes are handed over as they come, not read as a stream.
 const IN_MEMORY: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +138,7 @@ pub enum When {
 }
 
 impl When {
-    /// A FAT date and time, the date in the high half (RAR 4, UnRAR).
+    /// A FAT date and time, the date in the high half (RAR 4).
     fn of_dos(v: u32) -> When {
         ferry_zip::unix_time(v as u16, (v >> 16) as u16).map_or(When::Unknown, When::Local)
     }
@@ -204,36 +205,11 @@ fn locked(name: &str) -> String {
     }
 }
 
-/// The RAR at `path`, with the password given for the call, opened by `open`.
-fn rar_open<T>(
-    path: &Path,
-    open: impl FnOnce(unrar::Archive<'_>) -> Result<T, unrar::error::UnrarError>,
-) -> Result<T, unrar::error::UnrarError> {
-    match password() {
-        Some(p) => open(unrar::Archive::with_password(path, p.as_bytes())),
-        None => open(unrar::Archive::new(path)),
-    }
-}
-
 /// The password given for the call, for sevenz.
 fn seven_password() -> sevenz_rust2::Password {
     match password() {
         Some(p) => sevenz_rust2::Password::from(p.as_str()),
         None => sevenz_rust2::Password::empty(),
-    }
-}
-
-fn rar_error(name: &str, e: unrar::error::UnrarError) -> String {
-    use unrar::error::Code;
-    match e.code {
-        Code::MissingPassword | Code::BadPassword | Code::UnknownFormat => locked(name),
-        Code::BadArchive => format!("{name} isn't a RAR archive."),
-        Code::EOpen if e.when == unrar::error::When::Process => format!(
-            "{name} goes on in another part of the archive, which isn't beside it. Put all \
-             the parts in one folder."
-        ),
-        Code::BadData => format!("{name} is damaged ({e})."),
-        _ => format!("Couldn't read {name}: {e}."),
     }
 }
 
@@ -312,39 +288,12 @@ pub fn list(path: &Path, format: Format, max: usize) -> Result<Listing, String> 
     let name = file_name(path);
     let got = list_in(&mut open(path)?, &name, format, max);
     match got {
-        // UnRAR reads some RARs the headers alone don't (one that unpacks itself, say).
-        Err(_) if format == Format::Rar => list_rar_unrar(path, max),
+        // Names locked with a password aren't in the headers alone.
+        Err(_) if format == Format::Rar => {
+            unless_panics(&name, || Ok(unpack::Rar::open(path)?.list(max)))
+        }
         got => got,
     }
-}
-
-fn list_rar_unrar(path: &Path, max: usize) -> Result<Listing, String> {
-    let name = file_name(path);
-    let mut l = Listing {
-        items: Vec::new(),
-        total: 0,
-    };
-    let open = rar_open(path, |a| a.open_for_listing()).map_err(|e| rar_error(&name, e))?;
-    for h in open {
-        let h = h.map_err(|e| rar_error(&name, e))?;
-        let dir = h.is_directory();
-        let n = clean(&h.filename.to_string_lossy(), dir);
-        if n.is_empty() {
-            continue;
-        }
-        l.total += 1;
-        if l.items.len() < max {
-            l.items.push(Item {
-                name: n,
-                size: h.unpacked_size,
-                packed: None,
-                dir,
-                changed: When::of_dos(h.file_time),
-                at: None,
-            });
-        }
-    }
-    Ok(l)
 }
 
 /// What's in the archive `r` (named `name`, for messages): the first `max` items, and how many
@@ -548,27 +497,6 @@ fn a_folder(want: &str) -> String {
     format!("{want} is a folder in the archive, not a file.")
 }
 
-/// The RAR at `path` read up to the file `want`, ready to read it.
-fn rar_find(
-    path: &Path,
-    want: &str,
-) -> Result<unrar::OpenArchive<unrar::Process, unrar::CursorBeforeFile>, String> {
-    let name = file_name(path);
-    let mut a = rar_open(path, |a| a.open_for_processing()).map_err(|e| rar_error(&name, e))?;
-    loop {
-        let Some(h) = a.read_header().map_err(|e| rar_error(&name, e))? else {
-            return Err(not_in(want, Format::Rar));
-        };
-        if clean(&h.entry().filename.to_string_lossy(), false) == want {
-            if h.entry().is_directory() {
-                return Err(a_folder(want));
-            }
-            return Ok(h);
-        }
-        a = h.skip().map_err(|e| rar_error(&name, e))?;
-    }
-}
-
 /// A scratch file's path, for a RAR's file unpacked whole: this run's own, and not used before.
 fn scratch() -> std::path::PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -602,25 +530,32 @@ fn with_entry<T>(
             with,
         );
     }
-    let want = clean(name, false);
-    let h = rar_find(path, &want)?;
-    let size = h.entry().unpacked_size;
-    check(size)?;
     let archive = file_name(path);
-    if size <= IN_MEMORY {
-        let (data, _) = h.read().map_err(|e| rar_error(&archive, e))?;
-        return with(size, &mut data.as_slice());
+    unless_panics(&archive, || {
+        let want = clean(name, false);
+        let rar = unpack::Rar::open(path)?;
+        let size = rar.size(&want)?;
+        check(size)?;
+        if size <= IN_MEMORY {
+            let mut data = Vec::new();
+            rar.file(&want, &mut data)?;
+            return with(size, &mut data.as_slice());
+        }
+        let tmp = Scratch(scratch());
+        let bad = |e: std::io::Error| format!("Couldn't unpack {want}: {e}");
+        let mut f = File::create_new(&tmp.0).map_err(bad)?;
+        rar.file(&want, &mut f)?;
+        with(size, &mut File::open(&tmp.0).map_err(bad)?)
+    })
+}
+
+/// A scratch file, deleted when it's done with, a panic included.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
-    let tmp = scratch();
-    let got = h
-        .extract_to(&tmp)
-        .map_err(|e| rar_error(&archive, e))
-        .and_then(|_| {
-            let mut f = File::open(&tmp).map_err(|e| format!("Couldn't unpack {want}: {e}"))?;
-            with(size, &mut f)
-        });
-    let _ = std::fs::remove_file(&tmp);
-    got
 }
 
 /// As `with_entry`, from the archive `r` (named `archive`). A RAR's file is read only when it's
@@ -879,11 +814,13 @@ fn gz_extract(r: &mut dyn ReadSeek, archive: &str, name: &str, to: &Path) -> Res
 /// were written. Nothing is left at `to` when it fails.
 pub fn extract(path: &Path, format: Format, name: &str, to: &Path) -> Result<u64, String> {
     let made = if format == Format::Rar {
-        let want = clean(name, false);
-        rar_find(path, &want).and_then(|h| {
-            let size = h.entry().unpacked_size;
-            h.extract_to(to)
-                .map_err(|e| rar_error(&file_name(path), e))?;
+        unless_panics(&file_name(path), || {
+            let want = clean(name, false);
+            let rar = unpack::Rar::open(path)?;
+            let size = rar.size(&want)?;
+            let bad = |e: std::io::Error| format!("Couldn't unpack {want}: {e}");
+            let mut out = File::create(to).map_err(bad)?;
+            rar.file(&want, &mut out)?;
             Ok(size)
         })
     } else if format == Format::Gz {

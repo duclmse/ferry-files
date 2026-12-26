@@ -30,11 +30,13 @@ fn main() -> Res<()> {
     let tests = here.join("../../crates/ext/ferry-ext-archive/tests");
     zips(&c)?;
     packed(&c, &tests.join("discs"))?;
-    for f in std::fs::read_dir(tests.join("data"))? {
-        let (path, name) = f.map(|f| (f.path(), f.file_name()))?;
-        let data = std::fs::read(path)?;
-        if data.len() < 64 << 10 {
-            c.put("rar", &name.to_string_lossy(), &data)?;
+    for dir in ["data", "data/packed"] {
+        for f in std::fs::read_dir(tests.join(dir))? {
+            let (path, name) = f.map(|f| (f.path(), f.file_name()))?;
+            let rar = path.extension().is_some_and(|e| e == "rar");
+            if rar && path.metadata()?.len() < 64 << 10 {
+                c.put("rar", &name.to_string_lossy(), &std::fs::read(path)?)?;
+            }
         }
     }
     pdfs(&c)?;

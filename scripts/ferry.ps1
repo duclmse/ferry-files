@@ -442,18 +442,7 @@ function Build-App([string[]]$list) {
     Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
     $files['licenses\rustyfiles-LICENSE.txt'] = Join-Path $root 'crates\ferry-logic\licenses\rustyfiles-LICENSE.txt'
-    # UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
-    Push-Location $root
-    try {
-        $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
-    } finally { Pop-Location }
-    $unrar = $meta.packages | Where-Object { $_.name -eq "unrar_sys" } | Select-Object -First 1
-    $license = if ($unrar) { Join-Path (Split-Path $unrar.manifest_path) "vendor\unrar\license.txt" }
-    if ($license -and (Test-Path $license)) {
-        $files['licenses\UnRAR-license.txt'] = $license
-    } else {
-        Write-Warning "UnRAR's license.txt wasn't found in the unrar_sys crate; the bundle goes without it."
-    }
+    $files['licenses\rarchive-LICENSE.txt'] = Join-Path $root 'crates\ext\ferry-ext-archive\licenses\rarchive-LICENSE.txt'
 
     New-Item -ItemType Directory -Force $dir | Out-Null
     $copied = 0

@@ -7,7 +7,7 @@
 //! header at its end, a tar's or RAR's header before each file, and a file held as it is (a plain
 //! tar's, a RAR's stored one) in place, as a ZIP's stored file is (`span`). A compressed tar is
 //! unpacked from its start up to the file, and a `.gz` whole, to know its size. Only a RAR's compressed file needs the archive on the
-//! computer, as UnRAR reads nothing else: it's copied to this run's scratch folder, whole, and
+//! computer, as `rarchive` reads nothing else: it's copied to this run's scratch folder, whole, and
 //! the copy is used again while the file keeps its size. A few copies are kept; older ones go. A
 //! RAR in parts is read whole only on the computer, where its other parts lie beside it.
 
@@ -162,8 +162,7 @@ fn listing(
                 format,
                 LIST_MAX,
             ) {
-                // UnRAR reads some RARs their headers alone don't give (one that unpacks
-                // itself, say).
+                // Some RARs' headers alone don't give their names (when they're locked, say).
                 Err(_) if format == ferry_ext_archive::Format::Rar => {
                     ferry_ext_archive::list(&local(dev, path, size)?, format, LIST_MAX)?
                 }
@@ -453,7 +452,7 @@ fn zip_at_now(
         let name = device::basename(path);
         if format == ferry_ext_archive::Format::Rar {
             let file = local(dev, path, size)?;
-            // UnRAR reads the file itself, so this goes by the files done.
+            // The RAR reader opens the file itself, so this goes by the files done.
             let total: u64 =
                 listing(dev, path, size).map_or(0, |l| l.items.iter().map(|i| i.size).sum());
             let done = std::cell::Cell::new(0u64);
@@ -711,7 +710,7 @@ pub(crate) mod tests {
     }
 
     /// A RAR 5 of the files `files`, stored (not compressed), made by hand from RARLAB's
-    /// description of the format: nothing here can write RAR, and UnRAR's licence keeps it so.
+    /// description of the format: nothing here can write RAR.
     #[cfg(feature = "archive")]
     pub(crate) fn rar_of(files: &[(&str, &[u8])]) -> Vec<u8> {
         fn crc32(data: &[u8]) -> u32 {

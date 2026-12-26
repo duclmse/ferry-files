@@ -9,13 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferry_zip::How;
 
-use crate::{Format, IN_MEMORY, ReadSeek, open};
-use crate::{
-    clean, file_name, gz_name, gz_reader, rar_error, scratch, seven_error, tar_error, tar_reader,
-};
-
-/// RAR's method number for a file held as it is.
-const RAR_STORED: u32 = 0x30;
+use crate::unpack::{Files, Next, Rar, a_link, elsewhere, name_of};
+use crate::{Format, ReadSeek, open};
+use crate::{clean, file_name, gz_name, gz_reader, seven_error, tar_error, tar_reader};
 
 /// The ZIP's name for the archive `name`: `.rar`, `.7z`, `.tar`, `.tar.gz`… made `.zip`, and a
 /// comic book's `.cbr`, `.cb7` or `.cbt` made `.cbz`. The first part of a multi-part RAR
@@ -60,11 +56,23 @@ pub fn rar_to_zip(
     stop: &AtomicBool,
     each: &dyn Fn(u64),
 ) -> Result<u64, String> {
-    made(dst, |zip| from_rar(src, &file_name(src), zip, stop, each))
+    made(dst, |zip| {
+        crate::unless_panics(&file_name(src), || {
+            let mut into = IntoZip {
+                zip,
+                stop,
+                each,
+                name: String::new(),
+                n: 0,
+            };
+            Rar::open(src)?.each(None, &mut into)?;
+            Ok(into.n)
+        })
+    })
 }
 
 /// As `to_zip`, from the archive `r` (named `archive`), read as it goes: any but a RAR. A RAR
-/// needs `to_zip`, as UnRAR reads only a file on the computer.
+/// needs `to_zip`, as it's unpacked only from a file on the computer.
 pub fn to_zip_in(
     r: &mut dyn ReadSeek,
     archive: &str,
@@ -157,52 +165,51 @@ fn copy(r: &mut dyn Read, zip: &mut Zip, name: &str) -> Result<(), String> {
         .map_err(|e| format!("{name}: {e}"))
 }
 
-fn from_rar(
-    src: &Path,
-    archive: &str,
-    zip: &mut Zip,
-    stop: &AtomicBool,
-    each: &dyn Fn(u64),
-) -> Result<u64, String> {
-    let mut n = 0;
-    let mut a =
-        crate::rar_open(src, |a| a.open_for_processing()).map_err(|e| rar_error(archive, e))?;
-    loop {
-        if stop.load(Ordering::Relaxed) {
+/// A RAR's files, put in a ZIP as they're unpacked.
+struct IntoZip<'a> {
+    zip: &'a mut Zip,
+    stop: &'a AtomicBool,
+    each: &'a dyn Fn(u64),
+    /// The file being put in.
+    name: String,
+    n: u64,
+}
+
+impl Files for IntoZip<'_> {
+    fn next(&mut self, e: &rarchive::Entry) -> Result<Next, String> {
+        if self.stop.load(Ordering::Relaxed) {
             return Err(STOPPED.into());
         }
-        let Some(h) = a.read_header().map_err(|e| rar_error(archive, e))? else {
-            return Ok(n);
-        };
-        let e = h.entry();
-        let dir = e.is_directory();
-        let name = clean(&e.filename.to_string_lossy(), dir);
-        let (size, stored) = (e.unpacked_size, e.method == RAR_STORED);
-        if name.is_empty() || dir {
-            if !name.is_empty() {
-                start(zip, &name, true, true)?;
-            }
-            a = h.skip().map_err(|e| rar_error(archive, e))?;
-            continue;
+        let name = name_of(e, e.is_dir);
+        // A link has nothing a ZIP can hold; a file held once for several like it does, and
+        // isn't left out unsaid.
+        if name.is_empty() || (elsewhere(e) && e.size == 0) {
+            return Ok(Next::Skip);
         }
-        start(zip, &name, false, stored)?;
-        a = if size <= IN_MEMORY {
-            let (data, next) = h.read().map_err(|e| rar_error(archive, e))?;
-            copy(&mut data.as_slice(), zip, &name)?;
-            next
-        } else {
-            let tmp = scratch();
-            let next = h.extract_to(&tmp).map_err(|e| rar_error(archive, e));
-            let copied = next.and_then(|next| {
-                let mut f = File::open(&tmp).map_err(|e| format!("{name}: {e}"))?;
-                copy(&mut f, zip, &name)?;
-                Ok(next)
-            });
-            let _ = std::fs::remove_file(&tmp);
-            copied?
-        };
-        each(size);
-        n += 1;
+        if elsewhere(e) {
+            return Err(a_link(&name));
+        }
+        start(self.zip, &name, e.is_dir, e.method == 0)?;
+        if e.is_dir {
+            return Ok(Next::Skip);
+        }
+        self.name = name;
+        Ok(Next::Take)
+    }
+
+    fn data(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(STOPPED.into());
+        }
+        self.zip
+            .write_all(bytes)
+            .map_err(|e| format!("{}: {e}", self.name))
+    }
+
+    fn done(&mut self, e: &rarchive::Entry) -> Result<(), String> {
+        (self.each)(e.size);
+        self.n += 1;
+        Ok(())
     }
 }
 

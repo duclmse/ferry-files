@@ -1,6 +1,7 @@
-//! RAR: its headers read by Ferry, and by UnRAR (C++), which takes only a file on the disk.
+//! RAR: its headers read by Ferry, and its files unpacked by rarchive, which takes only a file on
+//! the disk. The password is one of the examples'.
 #![no_main]
-use ferry_ext_archive::{Format, list, list_in, read};
+use ferry_ext_archive::{Format, list, list_in, read, with_password};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -18,10 +19,12 @@ static FILE: LazyLock<PathBuf> = LazyLock::new(|| {
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let _ = list_in(&mut Cursor::new(data), "a.rar", Format::Rar, 50);
     std::fs::write(&*FILE, data).expect("the scratch file is written");
-    let Ok(l) = list(&FILE, Format::Rar, 50) else {
-        return;
-    };
-    for i in l.items.iter().filter(|i| !i.dir).take(4) {
-        let _ = read(&FILE, Format::Rar, &i.name, 1 << 20);
-    }
+    with_password(Some("şifre 123"), || {
+        let Ok(l) = list(&FILE, Format::Rar, 50) else {
+            return;
+        };
+        for i in l.items.iter().filter(|i| !i.dir).take(4) {
+            let _ = read(&FILE, Format::Rar, &i.name, 1 << 23);
+        }
+    });
 });

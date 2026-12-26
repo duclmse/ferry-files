@@ -33,7 +33,7 @@ copied:
   Ridge names, its Joliet ones or its plain ones (`iso/iso9660.rs`). Links are
   left out, and a file packed with zisofs is listed but not read.
 - RAR: one header per file (`rar.rs`, RAR 4 and 5); a stored file is read in
-  place. A compressed one needs UnRAR, which opens only files on the computer
+  place. A compressed one needs `rarchive` (`unpack.rs`), which opens only files on the computer
   (and finds a multi-part RAR's other parts beside it), so ferry-core copies the
   archive first.
 
@@ -42,11 +42,13 @@ for it in a dialog); without one, the error says it's locked (`asks_password`).
 
 ## Building
 
-The `unrar` crate compiles RARLAB's UnRAR C++ source, so a C++ compiler is
-needed (MSVC on Windows, Xcode's command line tools or `build-essential`
-elsewhere). UnRAR's licence allows reading RAR, never making it, and must ship
-with the program: the build scripts put it in the bundle's `licenses` folder
-(see `THIRD_PARTY_NOTICES.md`).
+RAR is unpacked by `rarchive`, in Rust alone (MIT; `licenses/`, which the build
+scripts put in the bundle). It took the place of RARLAB's UnRAR, in C++, and is
+pinned as it's young: before moving to another version, run the tests here and
+`scripts/ferry.sh fuzz rar`. It doesn't read a RAR that unpacks itself (`.exe`),
+one older than RAR 1.5, one locked by RAR 1.5 or 2.0, or a dictionary over 4 GB.
+A dictionary's memory is asked for before it's used (`unpack::Rar::room`), as
+running out would end the app.
 
 ```sh
 cargo test -p ferry-ext-archive
@@ -56,7 +58,8 @@ cargo test -p ferry-core --features archive
 The tests make their tar, gzip, bzip2, zstd and 7z archives in a scratch folder.
 The disc images in `tests/discs` were made for them with macOS's `hdiutil` and with
 `bsdtar`.
-Nothing may make a RAR, so the RARs in `tests/data` come from the `unrar`
+Nothing here can make a RAR, so the RARs in `tests/data` come from the `unrar`
 crate's own tests (MIT or Apache-2.0): RAR 4 and 5, solid, multi-part, Unicode
-names and password-locked. Each is listed from its headers and checked against
-UnRAR's listing.
+names and password-locked. Those in `tests/data/packed` are `rarchive`'s. Each is
+listed from its headers and checked against `rarchive`'s listing, and what's
+unpacked against the sizes and checksums UnRAR gave.

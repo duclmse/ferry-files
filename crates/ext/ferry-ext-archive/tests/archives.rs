@@ -1,6 +1,6 @@
 //! Each format listed, read, extracted and made a ZIP, from archives made here in a scratch
-//! folder; RAR from two small archives of the `unrar` crate's tests (`tests/data`), as nothing
-//! may make one.
+//! folder; RAR from small archives of the `unrar` crate's tests (`tests/data`) and of
+//! rarchive's (`tests/data/packed`), as nothing here can make one.
 
 use ferry_ext_archive::{Format, Item, extract, list, read, read_part, to_zip};
 use ferry_ext_archive::{extract_in, list_in, read_in, read_part_in, to_zip_in};
@@ -210,62 +210,233 @@ fn locked_and_broken_archives_say_so() {
     }
 }
 
-/// Every RAR fixture's names, as UnRAR lists them.
-fn unrar_listing(a: &Path) -> Option<Vec<(String, u64, bool)>> {
-    let mut out = Vec::new();
-    for h in unrar::Archive::new(a).open_for_listing().ok()? {
-        let h = h.ok()?;
-        let dir = h.is_directory();
-        let mut n = h.filename.to_string_lossy().replace('\\', "/");
-        if dir {
-            n.push('/');
-        }
-        out.push((n, h.unpacked_size, dir));
+/// What RARLAB's UnRAR unpacked from `tests/data/packed`: the RAR, its password, and each file's
+/// size and CRC-32.
+type Unpacked = (
+    &'static str,
+    Option<&'static str>,
+    &'static [(&'static str, u64, u32)],
+);
+const UNRAR: &[Unpacked] = &[
+    (
+        "v15.rar",
+        None,
+        &[
+            ("boş.txt", 0, 0),
+            ("gürültü.bin", 20000, 0xc9a60b4e),
+            ("kayıt.bin", 37500, 0x26e5ba26),
+            ("metin.txt", 90000, 0x89875745),
+        ],
+    ),
+    (
+        "v20.rar",
+        None,
+        &[
+            ("boş.txt", 0, 0),
+            ("kayıt.bin", 37500, 0x26e5ba26),
+            ("metin.txt", 90000, 0x89875745),
+            ("ses.wav", 60044, 0xac42b09d),
+        ],
+    ),
+    (
+        "ppmd-solid.rar",
+        None,
+        &[
+            ("kayıt.bin", 37500, 0x26e5ba26),
+            ("metin.txt", 90000, 0x89875745),
+            ("metin2.txt", 70000, 0x11af9221),
+        ],
+    ),
+    (
+        "flt-solid-e8.rar",
+        None,
+        &[
+            ("a.bin", 60006, 0x0274f01e),
+            ("b.bin", 60005, 0x5d3ad29c),
+            ("c.bin", 60006, 0x0274f01e),
+        ],
+    ),
+    (
+        "many-blocks.rar",
+        None,
+        &[("a.txt", 531, 0xf4ee263c), ("e.bin", 4000000, 0xf48d526b)],
+    ),
+    (
+        "enc-headers.rar",
+        Some("başlık şifresi"),
+        &[
+            ("boş.txt", 0, 0),
+            ("kayıt.bin", 37500, 0x26e5ba26),
+            ("metin.txt", 90000, 0x89875745),
+        ],
+    ),
+    (
+        "enc-solid-headers.rar",
+        Some("şifre 123"),
+        &[
+            ("a.txt", 15600, 0x02810923),
+            ("klasör/b.bin", 120000, 0x06097596),
+            ("klasör/boş.txt", 0, 0),
+        ],
+    ),
+];
+
+#[test]
+fn rars_unpack_to_what_unrar_unpacked() {
+    let dir = tempfile::tempdir().unwrap();
+    for &(rar, password, files) in UNRAR {
+        let a = data("packed").join(rar);
+        ferry_ext_archive::with_password(password, || {
+            let mut listed: Vec<_> = list(&a, Format::Rar, 100)
+                .unwrap()
+                .items
+                .into_iter()
+                .filter(|i| !i.dir)
+                .map(|i| (i.name, i.size))
+                .collect();
+            listed.sort();
+            let want: Vec<_> = files.iter().map(|f| (f.0.to_string(), f.1)).collect();
+            assert_eq!(listed, want, "{rar}");
+
+            let z = dir.path().join("all.zip");
+            let n = to_zip(&a, Format::Rar, &z, &AtomicBool::new(false)).unwrap();
+            assert_eq!(n, files.len() as u64, "{rar}");
+            let mut zip = ferry_zip::Zip::open(std::fs::File::open(&z).unwrap()).unwrap();
+            for &(name, size, crc) in files {
+                let got = read(&a, Format::Rar, name, 1 << 30).unwrap();
+                assert_eq!(
+                    (got.len() as u64, crc32fast::hash(&got)),
+                    (size, crc),
+                    "{rar} {name}"
+                );
+                let out = dir.path().join("out");
+                assert_eq!(extract(&a, Format::Rar, name, &out).unwrap(), size);
+                assert_eq!(std::fs::read(&out).unwrap(), got, "{rar} {name}");
+                let zipped = zip.read_name(name, 1 << 30).unwrap().unwrap();
+                assert_eq!(zipped, got, "{rar} {name}");
+                if size > 10 {
+                    let (part, _) = read_part(&a, Format::Rar, name, 5, 5, 100).unwrap();
+                    assert_eq!(part, got[5..10], "{rar} {name}");
+                }
+            }
+        });
     }
-    Some(out)
 }
 
 #[test]
-fn a_rars_headers_list_what_unrar_lists() {
-    let mut compared = 0;
+fn a_rar_in_parts_is_read_from_any_of_them() {
+    let dir = tempfile::tempdir().unwrap();
+    for part in ["vol.part1.rar", "vol.part2.rar", "vol.part3.rar"] {
+        let a = data("packed").join(part);
+        // As UnRAR unpacked them from the first.
+        for (name, size, crc) in [
+            ("gürültü.bin", 150000, 0x30ce99bcu32),
+            ("küçük.txt", 7, 0x76dff90d),
+            ("metin.txt", 135000, 0x5a35210b),
+        ] {
+            let got = read(&a, Format::Rar, name, 1 << 30).unwrap();
+            assert_eq!((got.len(), crc32fast::hash(&got)), (size, crc), "{part}");
+        }
+        // Alone, it says what's wrong.
+        let alone = dir.path().join(part);
+        std::fs::copy(&a, &alone).unwrap();
+        let e = read(&alone, Format::Rar, "gürültü.bin", 1 << 30).unwrap_err();
+        assert!(e.contains("goes on in another part"), "{part}: {e}");
+        std::fs::remove_file(&alone).unwrap();
+    }
+}
+
+#[test]
+fn every_rar_file_listed_is_read_or_says_why_not() {
+    let mut read_right = 0;
     for f in std::fs::read_dir(data("")).unwrap() {
         let a = f.unwrap().path();
-        let name = a.file_name().unwrap().to_string_lossy().into_owned();
-        let mut file = std::fs::File::open(&a).unwrap();
-        let got = list_in(&mut file, &name, Format::Rar, 1000);
-        let Some(want) = unrar_listing(&a) else {
-            // UnRAR won't list a part without the others beside it, or names locked with a
-            // password; the headers give a part's own files, and say when they're locked.
-            if let Err(e) = got {
-                assert!(e.contains("password"), "{name}: {e}");
-            }
+        if a.is_dir() {
             continue;
+        }
+        let name = a.file_name().unwrap().to_string_lossy().into_owned();
+        let l = match list(&a, Format::Rar, 1000) {
+            Ok(l) => l,
+            Err(e) => {
+                let part = name == "100M.part00002.rar" && e.contains("another part");
+                assert!(part || e.contains("password"), "{name}: {e}");
+                continue;
+            }
         };
-        let got = got.unwrap_or_else(|e| panic!("{name}: {e}"));
-        let got: Vec<_> = got
-            .items
-            .iter()
-            .map(|i| (i.name.clone(), i.size, i.dir))
-            .collect();
-        // UnRAR also lists a file carried on from an earlier part; the headers give it in the
-        // part it starts in.
-        let want: Vec<_> = want.into_iter().filter(|w| got.contains(w)).collect();
-        assert_eq!(got, want, "{name}");
-        compared += 1;
-
-        // A file held as it is reads the same in place as UnRAR unpacks it.
-        let l = list(&a, Format::Rar, 1000).unwrap();
-        for i in l.items.iter().filter(|i| i.at.is_some()) {
-            let mut file = std::fs::File::open(&a).unwrap();
-            let here = read_in(&mut file, &name, Format::Rar, &i.name, 1 << 30).unwrap();
-            assert_eq!(
-                here,
-                read(&a, Format::Rar, &i.name, 1 << 30).unwrap(),
-                "{name}"
-            );
+        for i in l.items.iter().filter(|i| !i.dir) {
+            match read(&a, Format::Rar, &i.name, 1 << 30) {
+                Ok(got) => {
+                    assert_eq!(got.len() as u64, i.size, "{name} {}", i.name);
+                    read_right += 1;
+                    // A file held as it is reads the same in place.
+                    if i.at.is_some() {
+                        let mut file = std::fs::File::open(&a).unwrap();
+                        let here = read_in(&mut file, &name, Format::Rar, &i.name, 1 << 30);
+                        assert_eq!(here.unwrap(), got, "{name}");
+                    }
+                }
+                Err(e) => assert!(
+                    e.contains("locked with a password")
+                        || (name.contains(".part") && e.contains("goes on in another part")),
+                    "{name}: {e}"
+                ),
+            }
         }
     }
-    assert!(compared >= 8, "{compared}");
+    assert!(read_right >= 8, "{read_right}");
+}
+
+#[test]
+fn a_locked_rar_asks_for_its_password() {
+    use ferry_ext_archive::{asks_password, with_password};
+    for name in ["enc-headers.rar", "enc-solid-headers.rar"] {
+        let a = data("packed").join(name);
+        for password in [None, Some("wrong")] {
+            let e = with_password(password, || list(&a, Format::Rar, 10)).unwrap_err();
+            assert!(asks_password(&e), "{name}: {e}");
+            assert_eq!(e.contains("isn't right"), password.is_some(), "{e}");
+        }
+    }
+    let a = data("crypted.rar");
+    for (password, right) in [(None, false), (Some("wrong"), false), (Some("unrar"), true)] {
+        match with_password(password, || read(&a, Format::Rar, ".gitignore", 1000)) {
+            Ok(got) => assert!(right && got.len() == 18),
+            Err(e) => assert!(!right && asks_password(&e), "{e}"),
+        }
+    }
+}
+
+#[test]
+fn a_damaged_rar_leaves_nothing_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = std::fs::read(data("packed").join("many-blocks.rar")).unwrap();
+    let at = b.len() / 2;
+    b[at] ^= 0xff;
+    let a = dir.path().join("a.rar");
+    std::fs::write(&a, b).unwrap();
+    let out = dir.path().join("out");
+    let e = extract(&a, Format::Rar, "e.bin", &out).unwrap_err();
+    assert!(e.contains("damaged"), "{e}");
+    let e = to_zip(&a, Format::Rar, &out, &AtomicBool::new(false)).unwrap_err();
+    assert!(e.contains("damaged"), "{e}");
+    assert!(!out.exists());
+    // The file before the damage still reads.
+    assert_eq!(read(&a, Format::Rar, "a.txt", 1000).unwrap().len(), 531);
+}
+
+#[test]
+fn a_zip_called_rar_isnt_read_as_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.rar");
+    to_zip(
+        &data("version.rar"),
+        Format::Rar,
+        &a,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let e = list(&a, Format::Rar, 10).unwrap_err();
+    assert!(e.contains("isn't a RAR"), "{e}");
 }
 
 #[test]

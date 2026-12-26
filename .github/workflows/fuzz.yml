@@ -1,7 +1,7 @@
 name: fuzz
 
 # Damaged files thrown at Ferry's readers (fuzz/), as `scripts/ferry.sh fuzz` does, here with the
-# address sanitizer too, which watches UnRAR's C++. A file that stops one is kept as an artifact:
+# address sanitizer too, which watches `unsafe` code. A file that stops one is kept as an artifact:
 # fix what it finds, and add the file or a smaller one like it to that crate's own tests.
 on:
   schedule:
@@ -40,7 +40,6 @@ jobs:
           SECS: ${{ inputs.secs || '600' }}
           CC: clang
           CXX: clang++
-          CXXFLAGS: -fsanitize=address -fno-omit-frame-pointer
         run: |
           cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time="$SECS" -timeout=30 \
             -rss_limit_mb=2048 -max_len=65536

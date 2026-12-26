@@ -161,7 +161,7 @@ the installed Rust. Targets, all of them unless named: zip packed rar pdf books 
 Several run at the same time, one core each. A file that crashes one is kept in
 fuzz/artifacts/TARGET; what a run learns is in fuzz/corpus/TARGET, which the next starts from.
   --secs N   how long each runs (default: 60)
-Memory errors in UnRAR's C++ are only found by the weekly run on GitHub (fuzz.yml), which has the
+Memory errors in unsafe code are only found by the weekly run on GitHub (fuzz.yml), which has the
 address sanitizer. Not on Windows.
 EOF
 }
@@ -377,11 +377,6 @@ out="$root/target/$profile"
 bundle="$out/bundle"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$app_dir/Cargo.toml" | head -1)"
 
-# UnRAR's licence must go with the program: it's in the source the unrar crate compiled.
-unrar_license="$(cd "$root" && cargo metadata --format-version 1 --locked 2>/dev/null |
-  grep -o '"manifest_path":"[^"]*unrar_sys-[^"]*Cargo.toml"' | head -1 |
-  sed 's|^"manifest_path":"||; s|Cargo.toml"$|vendor/unrar/license.txt|')"
-
 # The bundle is kept between builds: `put` copies only what changed (size or time; on macOS, where
 # copies are signed, a newer source) and `prune` drops what it no longer gets.
 kept="$(mktemp)"
@@ -496,11 +491,7 @@ put_licenses() {
     if [ -f "$f" ]; then put "$f" "$to/$(basename "$f")"; fi
   done
   put "$root/crates/ferry-logic/licenses/rustyfiles-LICENSE.txt" "$to/rustyfiles-LICENSE.txt"
-  if [ -f "$unrar_license" ]; then
-    put "$unrar_license" "$to/UnRAR-license.txt"
-  else
-    echo "UnRAR's license.txt wasn't found in the unrar_sys crate; the bundle goes without it." >&2
-  fi
+  put "$root/crates/ext/ferry-ext-archive/licenses/rarchive-LICENSE.txt" "$to/rarchive-LICENSE.txt"
 }
 
 if [ "$os" = Darwin ]; then
@@ -1764,7 +1755,7 @@ case "$secs" in ''|*[!0-9]*) echo "fuzz: --secs needs a number" >&2; exit 2 ;; e
 fuzz="$root/fuzz"
 host="$(rustc -vV | sed -n 's/^host: //p')"
 # What cargo-fuzz passes, without the address sanitizer, which needs a nightly Rust.
-flags="-Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4"
+flags="--cfg=fuzzing -Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4"
 flags="$flags -Cllvm-args=-sanitizer-coverage-inline-8bit-counters"
 flags="$flags -Cllvm-args=-sanitizer-coverage-pc-table"
 flags="$flags -Cllvm-args=-sanitizer-coverage-trace-compares -Ccodegen-units=1"

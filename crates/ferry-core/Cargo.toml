@@ -26,7 +26,7 @@ grpc = [
     "tokio/rt-multi-thread",
 ]
 # RAR, 7z and tar archives shown and read by scripts as a ZIP is, and made ZIPs
-# (`preview::archive::packed`). UnRAR is C++, so building it needs a C++ compiler.
+# (`preview::archive::packed`).
 archive = ["dep:ferry-ext-archive"]
 # Videos and sounds decoded in this program with ffmpeg's libraries (LGPL, loaded at runtime
 # from the app's ffmpeg folder, never linked in), not by an ffmpeg process each

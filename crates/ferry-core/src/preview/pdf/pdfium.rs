@@ -165,7 +165,7 @@ fn zipped_reader_now(
         )));
     }
     if packed::is_packed(path) {
-        // Unpacked beside the spool and copied in: UnRAR opens the file it writes by itself,
+        // Unpacked beside the spool and copied in: the RAR reader opens the file it writes by itself,
         // and the spool already holds `tmp` open.
         return spooled(|tmp| {
             let out = tmp.with_extension("unpacked");
