@@ -61,6 +61,7 @@ impl Ferry {
                 "F6",
                 Box::new(p::MoveToOther),
             ),
+            act("Here", p::SEND_NEARBY, "", Box::new(p::SendNearby)),
             act(
                 "Here",
                 "Select all",
@@ -188,6 +189,7 @@ impl Ferry {
             act("App", "Settings", k("⌘,", "Ctrl+,"), Box::new(OpenSettings)),
             act("App", "Keyboard shortcuts", "?", Box::new(ShowShortcuts)),
             act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
+            act("App", "Nearby computers", "", Box::new(OpenNearby)),
             act("App", "Look for devices again", "", Box::new(LookAgain)),
             act("App", "Connect to a database…", "", Box::new(OpenDatabases)),
             act("App", "New tab", k("⌘T", "Ctrl+T"), Box::new(NewTab)),

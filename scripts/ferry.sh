@@ -157,7 +157,7 @@ usage_fuzz() {
 usage: scripts/ferry.sh fuzz [TARGET...] [--secs N]
 
 Throws damaged files at what reads them (fuzz/), looking for crashes, hangs and wrong results, on
-the installed Rust. Targets, all of them unless named: zip packed rar pdf books office heif request.
+the installed Rust. Targets, all of them unless named: zip packed rar pdf books office heif request nearby.
 Several run at the same time, one core each. A file that crashes one is kept in
 fuzz/artifacts/TARGET; what a run learns is in fuzz/corpus/TARGET, which the next starts from.
   --secs N   how long each runs (default: 60)
@@ -543,6 +543,8 @@ if [ "$os" = Darwin ]; then
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Ferry looks for your other computers here, to send files to them and take files from them.</string>
+  <key>NSBonjourServices</key><array><string>_ferry-files._tcp</string></array>
 </dict>
 </plist>
 EOF
@@ -1733,7 +1735,7 @@ if [ -n "$ext" ]; then
   echo "fuzz: runs on macOS and Linux only" >&2
   exit 2
 fi
-all="zip packed rar pdf books office heif request"
+all="zip packed rar pdf books office heif request nearby"
 secs=60
 targets=()
 while [ $# -gt 0 ]; do

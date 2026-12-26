@@ -65,6 +65,12 @@ path = "targets/request.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "nearby"
+path = "targets/nearby.rs"
+test = false
+doc = false
+
 # Optimised, with the checks a release build leaves out.
 [profile.release]
 debug = 1

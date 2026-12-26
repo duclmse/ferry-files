@@ -968,6 +968,15 @@ impl Pane {
                     )));
                 }
             }
+            parts.push(Some(item(
+                "m-send-nearby",
+                Icon::Desktop,
+                SEND_NEARBY,
+                "",
+                true,
+                Box::new(SendNearby),
+                cx,
+            )));
             if self.src != "pc" && one_file {
                 parts.push(Some(item(
                     "m-download",

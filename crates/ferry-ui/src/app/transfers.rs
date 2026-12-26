@@ -4,6 +4,9 @@ use super::notes::{Notes, row};
 use super::*;
 use std::time::Instant;
 
+/// What a copy says until it knows how much there is.
+pub(super) const LOOKING: &str = "Looking at what to copy…";
+
 impl Ferry {
     /// Copies (or moves) `paths` on `src` into the folder `to` shows, in the background, with
     /// progress under the panes and a Stop button (`ferry_core::transfer::run_transfer`).
@@ -255,6 +258,7 @@ impl Ferry {
                 if moving { "Moving" } else { "Copying" },
                 crate::pane::folder_name(&to_label, &to_dir)
             ),
+            waits: LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
             rate: Default::default(),
@@ -575,6 +579,7 @@ impl Ferry {
             .into_iter()
             .map(|r| r.into_any_element())
             .collect();
+        rows.extend(self.offer_row(cx));
         rows.extend(self.progress(cx));
         let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
         for (k, tab) in tabs.into_iter().enumerate() {
@@ -618,7 +623,7 @@ impl Ferry {
                             pace.map(|w| (w, p.current.clone())),
                         )
                     }
-                    _ => ("Looking at what to copy…".to_string(), 0.0, None),
+                    _ => (job.waits.to_string(), 0.0, None),
                 };
                 let stop = job.stop.clone();
                 row(t)
@@ -722,6 +727,7 @@ impl Ferry {
                 "Importing photos into {}",
                 crate::pane::folder_name(&to.2, &to.1)
             ),
+            waits: LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
             rate: Default::default(),

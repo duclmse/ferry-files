@@ -27,6 +27,7 @@ pub mod import;
 pub mod inside;
 pub mod local;
 pub mod local_history;
+pub mod nearby;
 pub mod platform;
 pub use fs_protocol::pictures::raw;
 pub mod preview;

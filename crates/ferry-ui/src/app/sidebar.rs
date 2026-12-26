@@ -172,6 +172,14 @@ impl Ferry {
                         t,
                         cx.listener(|this, _, _, cx| this.open_wifi(cx)),
                     ))
+                    .child(icon_button(
+                        "nearby",
+                        Icon::Desktop,
+                        "Nearby computers: send files to Ferry there, or take them",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.open_nearby(None, cx)),
+                    ))
                     .into_any_element(),
             ),
             (

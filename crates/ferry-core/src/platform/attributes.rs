@@ -27,6 +27,40 @@ pub fn create_private(path: &Path) -> Result<File> {
     o.open(path)
 }
 
+/// A new folder at `path` that only this user can open (on Windows, as `create_private`).
+pub fn create_private_dir(path: &Path) -> Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(path)
+}
+
+/// Marks the file at `path` as come from another computer, as a browser does what it downloads,
+/// so the system asks before a program in it runs: macOS's quarantine, Windows' zone. Linux has
+/// none. A disk that can't hold the mark goes without.
+pub fn mark_received(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mark = format!("0081;{now:x};Ferry;");
+        let _ = xattr::set(path, "com.apple.quarantine", mark.as_bytes());
+    }
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = path;
+}
+
 /// Whether `a` can be read by some that `b` can't.
 pub fn more_open(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]

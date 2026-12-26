@@ -30,6 +30,7 @@ actions!(
         PasteInto,
         CopyToOther,
         MoveToOther,
+        SendNearby,
         TogglePreview,
         ToggleMaximizePreview,
         SwitchPreviewFocus,

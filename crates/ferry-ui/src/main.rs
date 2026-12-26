@@ -25,6 +25,7 @@ mod hex;
 mod icons;
 mod import;
 mod keys;
+mod nearby;
 mod offline;
 mod palette;
 mod pane;

@@ -43,7 +43,21 @@ fn main() -> Res<()> {
     books(&c)?;
     office(&c)?;
     heif(&c)?;
-    requests(&c)
+    requests(&c)?;
+    nearby(&c)
+}
+
+/// What another computer sends: an offer, and a file in two pieces.
+fn nearby(c: &Corpus) -> Res<()> {
+    let said = |s: &str| [&(s.len() as u32).to_be_bytes()[..], s.as_bytes()].concat();
+    let offer = r#"{"items":[{"path":"a","dir":true},{"path":"a/b.zip!","size":5,"mtime":1}]}"#;
+    c.put_as("nearby", 0, "offer", &said(offer))?;
+    let pair = r#"{"pair":{"name":"Two","commit":"00ff"}}"#;
+    c.put_as("nearby", 1, "pair", &said(pair))?;
+    let done = r#"{"saved":1,"failed":[["a","It's full."]]}"#;
+    c.put_as("nearby", 1, "done", &said(done))?;
+    let file = b"\0\0\0\x03abc\0\0\0\x02de\0\0\0\0";
+    c.put_as("nearby", 5, "file", file)
 }
 
 /// A photo with an EXIF block and a colour profile's name, without a picture; and that block.

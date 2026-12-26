@@ -48,6 +48,13 @@ impl Ferry {
                     cx.notify();
                 }
             }
+            PaneEvent::SendNearby { paths } => {
+                let picked = crate::nearby::Picked {
+                    src: pane.read(cx).src.clone(),
+                    paths: paths.clone(),
+                };
+                self.open_nearby(Some(picked), cx);
+            }
             PaneEvent::Moved => {
                 let (src, path) = {
                     let p = pane.read(cx);

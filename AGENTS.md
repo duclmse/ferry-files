@@ -20,6 +20,7 @@ FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::unlock -- --ignored --noca
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::pages -- --ignored --nocapture   # taking pages out and merging, and that they look and read the same (only read)
 FERRY_TEST_PICTURES=/scratch/folder cargo test -p ferry-core --features libav convert -- --ignored --nocapture   # pictures converted (it writes the new ones into that folder)
 FERRY_TEST_MEDIA=/scratch/folder cargo test -p ferry-core --features libav real_media -- --ignored --nocapture   # videos and sounds converted (it writes the new ones into that folder)
+cargo test -p ferry-core nearby -- --ignored  # Nearby computers found over the real network
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
 FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc -- --ignored reads_and_changes_a_live_fsd hashes_pictures_on_a_live_fsd settings_tries_a_live_fsd_over_grpc   # against a scratch fsd it may change, its picture hashes, and as Settings' Connect tries it
@@ -332,6 +333,13 @@ isn't the user's own session.
   (`H264` there, the first that opens), as x264 is GPL. HDR is refused for it, and
   interlaced video stays interlaced: the libraries have no filters. Codec numbers
   can differ between ffmpeg's versions (HEVC's does): go by name.
+- **Nearby computers** (`crates/ferry-core/src/nearby.rs`, `docs/nearby.md`) opens
+  a port to the network, so everything read there is hostile: check a length
+  before making room and a path before using it (`wire.rs`), save only through
+  `Device`, and never over a file. Only a paired certificate may offer files, and
+  each offer is asked about. Don't make the pairing digits without the commitment
+  (`pair.rs`), and keep TLS sessions from resuming. A change to the messages gets
+  another ALPN. Update the doc's table with what a change lets someone try.
 - **Tags** (`files/tags.rs`) are the file's own attributes, never a list of
   Ferry's. Setting one goes through `Device::set_tags`.
 - **ffmpeg** (`preview/media/ffmpeg.rs`) plays and decodes what the app can't itself.

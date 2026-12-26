@@ -190,6 +190,11 @@ futures-core = "0.3"
 keyring = "4"
 # Those kept in Ferry's own file are encrypted with it (AES-256-GCM). rustls uses it already.
 ring = "0.17"
+
+# Sending to nearby computers (`nearby`): this computer's own certificate, on the ring above, and
+# finding the others by multicast DNS, without the system's Bonjour (Windows and Linux may have none).
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+mdns-sd = { version = "0.23.1", default-features = false }
 # The Databases view's SQLite (docs/DB_BROWSER_PLAN.md): the workspace's, so one bundled
 # libsqlite3-sys with fs. `column_decltype` gives a result's column types.
 rusqlite = { workspace = true, features = ["column_decltype", "backup"] }

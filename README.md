@@ -73,6 +73,9 @@ and finds any file on the computer as you type.
   in groups to pick the extra copies from.
 - **Rename many** (F2 with several picked): find and replace, regular
   expressions, numbering, dates and case, previewed first.
+- **Nearby computers**: send files to Ferry on another computer of the same
+  network. The two are paired once by comparing six digits, and each offer is
+  asked about ([docs/nearby.md](docs/nearby.md)).
 - **Import photos** from a phone's DCIM into folders by the date each was taken.
 - **Undo** takes an action back, and **Redo** does it again, after checking
   nothing changed since.

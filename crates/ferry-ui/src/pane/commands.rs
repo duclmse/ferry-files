@@ -886,6 +886,13 @@ impl Pane {
         }
     }
 
+    pub(super) fn send_nearby(&mut self, _: &SendNearby, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.clip_paths();
+        if !paths.is_empty() {
+            cx.emit(PaneEvent::SendNearby { paths });
+        }
+    }
+
     pub(super) fn move_to_other(
         &mut self,
         _: &MoveToOther,

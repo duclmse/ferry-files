@@ -44,6 +44,7 @@ mod developer;
 mod devices;
 mod events;
 mod history;
+mod nearby;
 mod notes;
 mod panels;
 mod servers;
@@ -94,6 +95,7 @@ actions!(
         OpenBackups,
         OpenHistory,
         OpenWifi,
+        OpenNearby,
         LookAgain,
         SaveWorkspace,
         OpenDatabases,
@@ -182,6 +184,8 @@ fn look_every(window_active: bool) -> Duration {
 struct Job {
     id: u32,
     doing: String,
+    /// What it says until its first progress.
+    waits: &'static str,
     progress: Arc<Mutex<Option<Progress>>>,
     stop: Arc<AtomicBool>,
     /// What it copies or moves, to keep if Ferry quits before it's done (not an import).
@@ -565,6 +569,8 @@ pub struct Ferry {
     known: Vec<crate::store::KnownDevice>,
     /// The Connect over Wi-Fi panel, while it's open.
     wifi_view: Option<gpui::WeakEntity<WifiView>>,
+    /// Nearby computers: files sent to them and taken from them.
+    near: nearby::Near,
     /// The command palette, over the window while it's open.
     palette: Option<(Entity<PaletteView>, Subscription)>,
     /// The computer's folders shown lately, newest first.
@@ -974,6 +980,7 @@ impl Ferry {
             wifi: saved.wifi.clone(),
             known: saved.known.clone(),
             wifi_view: None,
+            near: Default::default(),
             palette: None,
             recent: saved.recent.clone(),
             last: saved.last.clone(),
@@ -1052,6 +1059,7 @@ impl Ferry {
         crate::rules::start(this.st.pc.clone(), cx);
         this.keep_looking(cx);
         this.reconnect_wifi(cx);
+        this.nearby_again(cx);
         this.follow_changes(cx);
         // The servers are connected again at launch; shares stay as the system has them.
         for c in this.servers.clone() {
@@ -1256,6 +1264,7 @@ impl Render for Ferry {
                 this.open_settings_at(Some(crate::settings::SettingsAt::History), window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
+            .on_action(cx.listener(|this, _: &OpenNearby, _, cx| this.open_nearby(None, cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
             .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(None, cx)))
             .on_action(cx.listener(|this, _: &OpenDeveloper, _, cx| this.open_developer(cx)))

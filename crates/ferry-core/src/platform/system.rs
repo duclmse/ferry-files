@@ -5,6 +5,28 @@
 #[cfg(not(windows))]
 use super::command;
 
+/// This computer's name on the network, to start with: "ann-laptop".
+pub fn computer_name() -> String {
+    #[cfg(unix)]
+    let name = {
+        let mut buf = [0u8; 256];
+        // SAFETY: gethostname writes at most the length it's given into `buf`, whose last byte
+        // it's not told of, so the name always ends in a zero.
+        let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } == 0;
+        let end = buf.iter().position(|b| *b == 0).unwrap_or(0);
+        match ok {
+            true => String::from_utf8_lossy(&buf[..end]).into_owned(),
+            false => String::new(),
+        }
+    };
+    #[cfg(not(unix))]
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    match name.split('.').next().unwrap_or_default() {
+        "" => super::COMPUTER.to_string(),
+        n => n.to_string(),
+    }
+}
+
 /// Seconds since the last key press or mouse move. macOS: IOKit's HIDIdleTime (through `ioreg`,
 /// any user's, so a service sees it too); Windows: GetLastInputInfo, of this program's session
 /// only (a service's has no keyboard: None there); Linux: `xprintidle`, where it's installed and

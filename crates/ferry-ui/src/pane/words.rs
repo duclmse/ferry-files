@@ -92,6 +92,9 @@ pub fn trash_name() -> &'static str {
     }
 }
 
+/// Picks a computer to send what's picked to (`app/nearby.rs`).
+pub const SEND_NEARBY: &str = "Send to a nearby computer…";
+
 /// What Quick Look is called: elsewhere than the Mac the file opens in its default app.
 pub const QUICK_LOOK: &str = if cfg!(target_os = "macos") {
     "Quick Look"

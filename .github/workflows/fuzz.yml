@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [zip, packed, rar, pdf, books, office, heif, request]
+        target: [zip, packed, rar, pdf, books, office, heif, request, nearby]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

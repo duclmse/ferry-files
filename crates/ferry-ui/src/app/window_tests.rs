@@ -332,3 +332,95 @@ fn arrows_past_the_rows_shown_are_followed(cx: &mut TestAppContext) {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+fn an_offer_waits_in_the_notifications_and_a_code_in_its_panel(cx: &mut TestAppContext) {
+    use ferry_core::nearby::Event;
+    let (app, dir, cx) = window("nearby", cx);
+    let files = focused(cx);
+    let has = |cx: &mut VisualTestContext, n: &str| {
+        let t = tree(cx);
+        all_named(&t);
+        nodes(&t).iter().any(|x| x == n)
+    };
+    let offer = |cx: &mut VisualTestContext| {
+        let (answer, heard) = std::sync::mpsc::channel();
+        let ev = Event::Offer {
+            from: "Two".into(),
+            names: vec!["x.txt".into()],
+            more: 0,
+            files: 1,
+            bytes: 5,
+            answer,
+        };
+        app.update(cx, |a, cx| a.nearby_said(ev, cx));
+        draw(cx);
+        heard
+    };
+    // It's told of, and takes neither the keyboard nor an Enter typed for something else.
+    let heard = offer(cx);
+    assert!(has(cx, "Status Two offers “x.txt” (1 file, 5 B)."));
+    assert_eq!(focused(cx), files);
+    assert!(heard.try_recv().is_err());
+    let to = ferry_core::platform::app_path(&dir);
+    app.update(cx, |a, cx| a.take_offer(to.clone(), cx));
+    let take = heard.try_recv().unwrap();
+    assert_eq!(take.to, to);
+    draw(cx);
+    assert!(has(cx, "ProgressIndicator Receiving from Two"));
+    app.update(cx, |a, cx| {
+        let ev = Event::Received {
+            job: take.job,
+            from: "Two".into(),
+            report: Default::default(),
+        };
+        a.nearby_said(ev, cx)
+    });
+    draw(cx);
+    assert!(!has(cx, "ProgressIndicator Receiving from Two"));
+    // Taken as it ended there: no job stays.
+    let heard = offer(cx);
+    app.update(cx, |a, cx| a.take_offer(to.clone(), cx));
+    drop(heard);
+    app.update(cx, |a, cx| a.nearby_said(Event::OfferOver, cx));
+    draw(cx);
+    assert!(!has(cx, "ProgressIndicator Receiving from Two"));
+
+    // A code without the panel is a no.
+    let code = || {
+        let (answer, heard) = std::sync::mpsc::channel();
+        let ev = Event::Pairing {
+            name: "Three".into(),
+            code: "012 345".into(),
+            answer,
+        };
+        (ev, heard)
+    };
+    let (ev, heard) = code();
+    app.update(cx, |a, cx| a.nearby_said(ev, cx));
+    assert!(matches!(
+        heard.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    app.update(cx, |a, cx| a.open_nearby(None, cx));
+    draw(cx);
+    assert!(has(cx, "CheckBox Receive files from paired computers"));
+    let (ev, heard) = code();
+    app.update(cx, |a, cx| a.nearby_said(ev, cx));
+    draw(cx);
+    assert!(has(cx, "Button Same number"));
+    cx.simulate_keystrokes("secondary-f6");
+    draw(cx);
+    tab_to("Same number", cx);
+    press("space", cx);
+    assert_eq!(heard.try_recv(), Ok(true));
+    // Closed, the files have the keyboard again.
+    cx.simulate_keystrokes("secondary-f6");
+    draw(cx);
+    tab_to("Close", cx);
+    press("space", cx);
+    assert!(!has(cx, "CheckBox Receive files from paired computers"));
+    assert_eq!(focused(cx), files);
+    let _ = std::fs::remove_dir_all(super::nearby::dir());
+    let _ = std::fs::remove_dir_all(dir);
+}

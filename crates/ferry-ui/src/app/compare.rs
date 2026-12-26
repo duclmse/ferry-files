@@ -465,6 +465,7 @@ impl Ferry {
         self.jobs.push(Job {
             id,
             doing: format!("Syncing into {}", crate::pane::folder_name(&to.2, &to.1)),
+            waits: transfers::LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
             rate: Default::default(),
