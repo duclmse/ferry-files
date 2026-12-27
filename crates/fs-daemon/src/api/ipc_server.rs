@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
 use crate::extensions::Extensions;
-use crate::indexer::crawler::IndexMetrics;
+use crate::indexer::crawler::{IndexEvent, IndexMetrics};
 use crate::query::{evaluator, parser};
 use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
@@ -54,6 +54,8 @@ pub struct IpcShared {
     pub tantivy: Arc<TantivyStore>,
     pub metrics: Arc<IndexMetrics>,
     pub reindex_tx: watch::Sender<bool>,
+    /// The watcher's changes, applied one after another in their order.
+    pub events: tokio::sync::mpsc::Sender<IndexEvent>,
     pub extensions: Arc<Extensions>,
     pub watch_list: Arc<crate::watch_list::WatchList>,
     pub tidier: Arc<crate::indexer::tidy::Tidier>,
@@ -70,6 +72,7 @@ impl IpcShared {
             tantivy: Arc::clone(&self.tantivy),
             metrics: Arc::clone(&self.metrics),
             reindex_tx: self.reindex_tx.clone(),
+            events: self.events.clone(),
             extensions: Arc::clone(&self.extensions),
             watch_list: Arc::clone(&self.watch_list),
             tidier: Arc::clone(&self.tidier),
@@ -256,6 +259,7 @@ struct ConnCtx {
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     reindex_tx: watch::Sender<bool>,
+    events: tokio::sync::mpsc::Sender<IndexEvent>,
     extensions: Arc<Extensions>,
     watch_list: Arc<crate::watch_list::WatchList>,
     tidier: Arc<crate::indexer::tidy::Tidier>,
@@ -505,6 +509,7 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
         IpcRequest::Rows { query, from, limit } => {
             rows_handler(request_id, query, from, limit, ctx).await
         }
+        IpcRequest::CheckFolder { path } => check_folder_handler(request_id, path, ctx).await,
     }
 }
 
@@ -975,6 +980,47 @@ fn reindex_handler(request_id: u128, full: bool, ctx: &ConnCtx) -> IpcEnvelope {
         request_id,
         IpcMessage::Response(IpcResponse::Reindex { accepted: true }),
     )
+}
+
+async fn check_folder_handler(request_id: u128, path: String, ctx: &ConnCtx) -> IpcEnvelope {
+    // How many entries differ would tell of a folder the client can't see.
+    if !hidden(ctx).await.shows(&path) {
+        return error_response(
+            request_id,
+            "NOT_ALLOWED",
+            "That folder is another user's, which this service doesn't show you.",
+        );
+    }
+    let checked = |n: usize| {
+        IpcEnvelope::new(
+            request_id,
+            IpcMessage::Response(IpcResponse::FolderChecked {
+                differences: n.try_into().unwrap_or(u32::MAX),
+            }),
+        )
+    };
+    // The first crawl brings everything; until then it would all differ.
+    if ctx.metrics.last_crawl_secs.load(Ordering::Relaxed) == 0 {
+        return checked(0);
+    }
+    let cfg = ctx.cfg.read().await.clone();
+    let store = Arc::clone(&ctx.store);
+    let found = tokio::task::spawn_blocking(move || {
+        crate::indexer::crawler::folder_differences(std::path::Path::new(&path), &cfg, &store)
+    })
+    .await;
+    let events = match found {
+        Ok(Ok(events)) => events,
+        Ok(Err(e)) => return error_response(request_id, "CHECK_FAILED", e.to_string()),
+        Err(e) => return error_response(request_id, "CHECK_FAILED", e.to_string()),
+    };
+    let n = events.len();
+    for event in events {
+        if ctx.events.send(event).await.is_err() {
+            return error_response(request_id, "STOPPING", "fsd is stopping");
+        }
+    }
+    checked(n)
 }
 
 async fn open_handler(request_id: u128, path: String, ctx: &ConnCtx) -> IpcEnvelope {

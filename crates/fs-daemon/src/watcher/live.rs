@@ -352,19 +352,6 @@ impl Recovery {
     }
 }
 
-/// The event with the archive variant for archive files, as notify's path
-/// produces them.
-fn with_formats(event: IndexEvent, formats: &[String]) -> IndexEvent {
-    let archive = |p: &PathBuf| super::is_archive_ext(p, formats);
-    match event {
-        IndexEvent::Created(p) | IndexEvent::Modified(p) if archive(&p) => {
-            IndexEvent::ArchiveModified(p)
-        }
-        IndexEvent::Deleted(p) if archive(&p) => IndexEvent::ArchiveDeleted(p),
-        other => other,
-    }
-}
-
 /// Follows `roots` with the sources [`start`] picks until shutdown, and
 /// scans the watch paths it leaves to scans every `watcher.scan_secs`.
 pub(super) async fn run(
@@ -418,7 +405,7 @@ pub(super) async fn run(
                     recovery.mark();
                     let formats = config.read().await.archive_index.formats.clone();
                     for ev in events {
-                        if tx.send(with_formats(ev, &formats)).await.is_err() {
+                        if tx.send(super::with_formats(ev, &formats)).await.is_err() {
                             tracing::warn!("watcher event channel closed");
                             break 'run;
                         }
@@ -655,15 +642,15 @@ mod tests {
     fn archives_get_their_own_events() {
         let formats = vec!["zip".to_owned()];
         assert!(matches!(
-            with_formats(IndexEvent::Created(p("/w/a.ZIP")), &formats),
+            crate::watcher::with_formats(IndexEvent::Created(p("/w/a.ZIP")), &formats),
             IndexEvent::ArchiveModified(_)
         ));
         assert!(matches!(
-            with_formats(IndexEvent::Deleted(p("/w/a.zip")), &formats),
+            crate::watcher::with_formats(IndexEvent::Deleted(p("/w/a.zip")), &formats),
             IndexEvent::ArchiveDeleted(_)
         ));
         assert!(matches!(
-            with_formats(IndexEvent::Deleted(p("/w/a.txt")), &formats),
+            crate::watcher::with_formats(IndexEvent::Deleted(p("/w/a.txt")), &formats),
             IndexEvent::Deleted(_)
         ));
     }

@@ -12,10 +12,18 @@ impl Ferry {
     pub(super) fn follow_changes(&mut self, cx: &mut Context<Self>) {
         let (tx, rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
         let to = tx.clone();
+        // What the system tells is passed to fsd, never what fsd tells: it would go round.
+        #[cfg(feature = "fsd")]
+        let checker = {
+            let checker = ferry_core::fsd::Checker::start();
+            self.checker = Some(checker.clone());
+            checker
+        };
         self.followed = ferry_core::platform::follow_folders(move |dirs| {
+            #[cfg(feature = "fsd")]
+            checker.check(dirs.clone());
             let _ = to.unbounded_send(dirs);
-        })
-        .map(|f| (f, vec![]));
+        });
         #[cfg(feature = "fsd")]
         {
             // The rules get fsd's alone, once they've settled: a file gone from one folder and
@@ -72,11 +80,9 @@ impl Ferry {
         }
     }
 
-    /// Has the system tell of changes in the folders the panes list now, the shown ones' first.
+    /// Has the system tell of changes in the folders the panes list now, the shown ones' first,
+    /// and fsd check those just opened.
     pub(super) fn follow_shown(&mut self, cx: &gpui::App) {
-        let Some((followed, dirs)) = &mut self.followed else {
-            return;
-        };
         let mut now: Vec<String> = vec![];
         for p in self.panes.iter().chain(self.tabs.iter().flatten()) {
             for d in p.read(cx).on_computer() {
@@ -85,10 +91,18 @@ impl Ferry {
                 }
             }
         }
-        if now != *dirs {
-            followed.set(now.clone());
-            *dirs = now;
+        if now == self.shown_dirs {
+            return;
         }
+        #[cfg(feature = "fsd")]
+        if let Some(checker) = &self.checker {
+            let opened = now.iter().filter(|d| !self.shown_dirs.contains(d));
+            checker.check(opened.cloned().collect());
+        }
+        if let Some(followed) = &mut self.followed {
+            followed.set(now.clone());
+        }
+        self.shown_dirs = now;
     }
 
     /// Looks for devices now, then again when something changes: a device plugged into USB or

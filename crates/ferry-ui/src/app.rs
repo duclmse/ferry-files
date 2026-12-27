@@ -614,7 +614,11 @@ pub struct Ferry {
     /// The panes' events, dropped with the panes when a workspace is opened.
     watches: Vec<Subscription>,
     /// What has the system tell of changes in the folders shown, and those folders.
-    followed: Option<(ferry_core::platform::Followed, Vec<String>)>,
+    followed: Option<ferry_core::platform::Followed>,
+    /// The computer's folders the panes list, as `follow_shown` last saw them.
+    shown_dirs: Vec<String>,
+    #[cfg(feature = "fsd")]
+    checker: Option<ferry_core::fsd::Checker>,
     /// Whether the launch has settled (the session is in): not remembered before.
     started: bool,
     /// The newest workspace opening.
@@ -1008,6 +1012,9 @@ impl Ferry {
             ],
             watches: vec![],
             followed: None,
+            shown_dirs: vec![],
+            #[cfg(feature = "fsd")]
+            checker: None,
             started: false,
             apply_gen: Default::default(),
         };

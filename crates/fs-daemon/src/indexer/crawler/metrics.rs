@@ -438,7 +438,7 @@ mod tests {
 // IndexEvent
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexEvent {
     Created(PathBuf),
     Modified(PathBuf),

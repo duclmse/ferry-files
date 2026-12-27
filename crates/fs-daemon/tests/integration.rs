@@ -677,6 +677,60 @@ async fn test_folder_size_over_ipc() {
     assert!(!ask(&w.join("nowhere")).await.indexed);
 }
 
+/// A folder a client opens is compared with the index, and what differs is
+/// indexed. A polled watch path has no watcher, so nothing else tells fsd.
+#[tokio::test]
+async fn test_check_folder_over_ipc() {
+    use fs_protocol::ipc_client::IpcClient;
+    use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
+
+    let dir = TempDir::new().unwrap();
+    let watch_dir = TempDir::new().unwrap();
+    #[cfg(unix)]
+    let real = watch_dir.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let real = watch_dir.path().to_path_buf();
+    let w = real.as_path();
+    let polled = w.join("polled");
+    std::fs::create_dir_all(polled.join("a")).unwrap();
+    std::fs::create_dir_all(w.join("watched")).unwrap();
+    std::fs::write(polled.join("a/before.txt"), b"x").unwrap();
+
+    let extra = format!(
+        "\n[[watch]]\npath = \"{}\"\nmode = \"poll\"\npoll_secs = 3600\n",
+        polled.to_string_lossy().replace('\\', "/")
+    );
+    let daemon = TestDaemon::start_with(&w.join("watched"), dir, &extra).await;
+    daemon
+        .wait_until(Duration::from_secs(30), |s| s.last_crawl_secs > 0)
+        .await;
+    wait_for_hits(&daemon, "before.txt", 30, |p| p.len() == 1).await;
+    std::fs::remove_file(polled.join("a/before.txt")).unwrap();
+    std::fs::write(polled.join("a/missed.txt"), b"y").unwrap();
+
+    let mut client = IpcClient::connect(Path::new(&daemon.ipc)).await.unwrap();
+    let mut check = async |p: &Path| {
+        let path = p.to_string_lossy().into_owned();
+        match client
+            .request(IpcRequest::CheckFolder { path })
+            .await
+            .unwrap()
+        {
+            IpcResponse::FolderChecked { differences } => differences,
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    assert!(check(&polled.join("a")).await >= 2);
+    wait_for_hits(&daemon, "missed.txt", 30, |p| p.len() == 1).await;
+    wait_for_hits(&daemon, "before.txt", 30, |p| p.is_empty()).await;
+    assert_eq!(check(&polled.join("a")).await, 0, "nothing differs now");
+    assert_eq!(
+        check(std::env::temp_dir().as_path()).await,
+        0,
+        "not watched"
+    );
+}
+
 /// Watch paths change over IPC (the `fs watch` commands) and REST, and the
 /// change reaches the config file.
 #[tokio::test]

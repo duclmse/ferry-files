@@ -22,6 +22,19 @@ fn is_archive_ext(path: &std::path::Path, formats: &[String]) -> bool {
         .unwrap_or(false)
 }
 
+/// The event with the archive variant for archive files, as notify's path
+/// produces them.
+pub fn with_formats(event: IndexEvent, formats: &[String]) -> IndexEvent {
+    let archive = |p: &std::path::PathBuf| is_archive_ext(p, formats);
+    match event {
+        IndexEvent::Created(p) | IndexEvent::Modified(p) if archive(&p) => {
+            IndexEvent::ArchiveModified(p)
+        }
+        IndexEvent::Deleted(p) if archive(&p) => IndexEvent::ArchiveDeleted(p),
+        other => other,
+    }
+}
+
 /// Windows' change notifications name a path by its 8.3 alias (`RUNNER~1`)
 /// when that is how it was opened. The crawl and the journal replay use long
 /// names, so an alias indexed a second copy of whatever it named, which no

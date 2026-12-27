@@ -16,11 +16,13 @@ use super::mft::MftCache;
 
 mod crawl;
 mod dzx_sidecars;
+mod folder_check;
 mod fsmeta;
 mod metrics;
 #[cfg(test)]
 mod tests;
 
+pub use folder_check::folder_differences;
 pub use metrics::{IndexEvent, IndexMetrics, Notice, RootProgress, RootState, next_notice};
 
 use crawl::{SidecarConfig, crawl_archive_sync};

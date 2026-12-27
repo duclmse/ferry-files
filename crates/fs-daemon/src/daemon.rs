@@ -393,6 +393,8 @@ pub async fn run_with_options(
     // ── 13. Filesystem watcher → IndexEvent channel ────────────────────────
     let (ev_tx, mut ev_rx) = mpsc::channel::<IndexEvent>(1024);
     let catchup_tx = ev_tx.clone();
+    #[cfg(feature = "ipc")]
+    let checks_tx = ev_tx.clone();
     let crawler = Crawler {
         active: Arc::clone(&crawl_active),
         store: Arc::clone(&store),
@@ -439,6 +441,7 @@ pub async fn run_with_options(
                 tantivy: Arc::clone(&tantivy),
                 metrics: Arc::clone(&metrics),
                 reindex_tx: reindex_tx.clone(),
+                events: checks_tx,
                 extensions: Arc::clone(&extensions),
                 watch_list: Arc::clone(&watch_list),
                 tidier: Arc::clone(&tidier),

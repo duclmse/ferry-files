@@ -90,7 +90,7 @@ fn populate(store: &MemoryStore) {
 fn config(dir: &std::path::Path) -> Arc<RwLock<Config>> {
     let dir = dir.to_string_lossy().replace('\\', "/");
     let toml = format!(
-        "watch_paths = [\"{dir}\"]\ndata_dir = \"{dir}/d\"\nlog_dir = \"{dir}/l\"\n\n[api]\nipc_path = \"{dir}/s\"\n"
+        "watch_paths = [\"{dir}\"]\ndata_dir = \"{dir}/d\"\nlog_dir = \"{dir}/l\"\n\n[api]\nauth_mode = \"writes\"\nipc_path = \"{dir}/s\"\n"
     );
     Arc::new(RwLock::new(toml::from_str(&toml).expect("valid config")))
 }
@@ -230,6 +230,7 @@ fn bench_ipc(
                 tantivy: Arc::clone(tantivy),
                 metrics: IndexMetrics::new(),
                 reindex_tx: tokio::sync::watch::channel(false).0,
+                events: tokio::sync::mpsc::channel(1).0,
                 extensions: Arc::new(Default::default()),
                 watch_list: fs_daemon::watch_list::WatchList::new(Arc::clone(cfg)),
                 tidier: fs_daemon::indexer::tidy::Tidier::new(

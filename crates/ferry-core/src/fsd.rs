@@ -483,6 +483,78 @@ async fn folder_size_in(dir: &str) -> Option<FolderSize> {
     })
 }
 
+/// Has fsd compare folders with its index as they're shown, so a search finds what's in them now:
+/// changes it missed, or looks for only now and then (`watcher.scan_secs`). It says nothing when
+/// fsd isn't running or is of another version: the listing itself doesn't come from fsd.
+#[derive(Clone)]
+pub struct Checker(std::sync::mpsc::Sender<Vec<String>>);
+
+/// A folder that keeps changing is asked about no more often than this.
+const CHECK_GAP: Duration = Duration::from_millis(300);
+
+impl Checker {
+    /// Its thread ends with the last copy of it.
+    pub fn start() -> Checker {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<String>>();
+        let run = move || {
+            while let Ok(mut dirs) = rx.recv() {
+                dirs.extend(rx.try_iter().flatten());
+                let mut seen = std::collections::HashSet::new();
+                dirs.retain(|d| seen.insert(d.clone()));
+                let _ = check_folders(&dirs);
+                std::thread::sleep(CHECK_GAP);
+            }
+        };
+        if let Err(e) = std::thread::Builder::new()
+            .name("fsd-check".into())
+            .spawn(run)
+        {
+            eprintln!("Can't start checking folders with Ferry Service: {e}");
+        }
+        Checker(tx)
+    }
+
+    /// Asks about `dirs`, app paths on the computer.
+    pub fn check(&self, dirs: Vec<String>) {
+        if !dirs.is_empty() {
+            let _ = self.0.send(dirs);
+        }
+    }
+}
+
+/// Asks a running fsd to bring its index up to date with what's in `dirs` (app paths on the
+/// computer; what's in their folders isn't looked at): how many of their entries differed. None
+/// when it isn't running.
+pub fn check_folders(dirs: &[String]) -> Result<Option<u64>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(None);
+            };
+            let mut differed = 0;
+            for dir in dirs {
+                let path = crate::platform::native(dir).to_string_lossy().into_owned();
+                match fsd.request(Request::CheckFolder { path }).await {
+                    Ok(Response::FolderChecked { differences }) => differed += differences as u64,
+                    Ok(_) => return Err("Ferry Service answered something else.".to_string()),
+                    // One folder it won't show or can't read; the others are still asked about.
+                    Err(e) if e.starts_with("Ferry Service: ") => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(Some(differed))
+        };
+        match tokio::time::timeout(FOLDER_SIZE_TIME, ask).await {
+            Ok(r) => r,
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
+        }
+    })
+}
+
 pub use fs_protocol::ipc_protocol::ChangeKind;
 
 /// A change fsd saw in a folder (`changes`).
@@ -1615,6 +1687,19 @@ mod tests {
         wait("index the new file", &|| {
             names("ferry-real-fsd-new").len() == 1
         });
+
+        // The folder is compared with the index as it's shown; nothing differs once it's applied.
+        std::fs::write(root.join("inner/ferry-real-fsd-shown.txt"), "shown").unwrap();
+        let shown = [app_path(&root), app_path(&root.join("inner"))];
+        assert!(check_folders(&shown).unwrap().is_some());
+        wait("index the shown folder's file", &|| {
+            names("ferry-real-fsd-shown").len() == 1
+        });
+        wait("have nothing left that differs", &|| {
+            check_folders(&shown) == Ok(Some(0))
+        });
+        let outside = app_path(scratch.path());
+        assert_eq!(check_folders(&[outside]), Ok(Some(0)));
 
         // Another on the same index says why it doesn't start, and leaves the first running.
         let second = Command::new(&exe)

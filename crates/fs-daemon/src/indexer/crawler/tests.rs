@@ -782,3 +782,126 @@ async fn ignore_files_leave_nothing_out_of_a_crawl() {
         );
     }
 }
+
+/// A folder a client opens: what the index holds of it is compared with the
+/// disk, and the differences applied as the watcher's would be.
+#[tokio::test]
+async fn a_folder_checked_is_brought_up_to_date() {
+    let dir = TempDir::new().unwrap();
+    let top = crate::config::without_verbatim(dir.path().canonicalize().unwrap());
+    let root = top.join("r");
+    let a = root.join("a");
+    std::fs::create_dir_all(a.join("old").join("deep")).unwrap();
+    for f in ["kept.txt", "grown.txt", "gone.txt", "old/deep/x.txt"] {
+        std::fs::write(a.join(f), b"x").unwrap();
+    }
+    let cfg = make_config(&root);
+    {
+        let mut c = cfg.write().await;
+        c.data_dir = top.join("data");
+        c.log_dir = top.join("logs");
+        c.exclusions.path_patterns = vec!["**/*.tmp".into(), "**/cache".into()];
+    }
+    let (store, tantivy) = (make_store(&dir), make_tantivy(&dir));
+    let registry = Arc::new(ArchiveRegistry::disabled());
+    full_crawl(
+        Arc::clone(&cfg),
+        store.clone(),
+        Arc::clone(&tantivy),
+        IndexMetrics::new(),
+        Arc::clone(&registry),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let config = cfg.read().await.clone();
+    let differ = |d: &Path| folder_differences(d, &config, &store).unwrap();
+    assert_eq!(differ(&a), vec![]);
+    assert_eq!(differ(&root), vec![]);
+
+    std::fs::write(a.join("grown.txt"), b"longer").unwrap();
+    std::fs::remove_file(a.join("gone.txt")).unwrap();
+    std::fs::remove_dir_all(a.join("old")).unwrap();
+    std::fs::create_dir_all(a.join("new").join("in")).unwrap();
+    std::fs::write(a.join("new").join("in").join("y.txt"), b"y").unwrap();
+    std::fs::write(a.join("left.tmp"), b"t").unwrap();
+    std::fs::create_dir_all(a.join("cache")).unwrap();
+
+    let mut found = differ(&a);
+    found.sort_by_key(|e| format!("{e:?}"));
+    assert_eq!(
+        found,
+        vec![
+            IndexEvent::Created(a.join("new")),
+            IndexEvent::Deleted(a.join("gone.txt")),
+            IndexEvent::Deleted(a.join("old")),
+            IndexEvent::Modified(a.join("grown.txt")),
+        ]
+    );
+    // A folder not indexed yet is walked from its topmost new folder.
+    assert_eq!(
+        differ(&a.join("new").join("in")),
+        vec![IndexEvent::Created(a.join("new"))]
+    );
+    // Left out by a pattern, outside the watch path (by `..` too), or gone.
+    for d in [
+        a.join("cache"),
+        top.clone(),
+        root.join("..").join("data"),
+        a.join("nowhere"),
+    ] {
+        assert_eq!(differ(&d), vec![], "{}", d.display());
+    }
+
+    process_events(
+        found,
+        Arc::clone(&cfg),
+        store.clone(),
+        tantivy,
+        IndexMetrics::new(),
+        registry,
+    )
+    .await;
+    assert_eq!(differ(&a), vec![]);
+    let row = |p: &str| store.get_by_path(&a.join(p).to_string_lossy()).unwrap();
+    assert_eq!(row("grown.txt").unwrap().size_bytes, 6);
+    assert!(row("new/in/y.txt").is_some());
+    assert!(row("old/deep/x.txt").is_none() && row("gone.txt").is_none());
+
+    // A watch path that is away keeps its entries.
+    std::fs::rename(&root, top.join("away")).unwrap();
+    assert_eq!(differ(&root), vec![]);
+    assert_eq!(differ(&a), vec![]);
+}
+
+/// What is behind a link is indexed where it really is, and a link's own row
+/// doesn't differ after each crawl.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_is_not_checked_through() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap().join("r");
+    std::fs::create_dir_all(root.join("real")).unwrap();
+    std::fs::write(root.join("real/a.txt"), b"a").unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    std::os::unix::fs::symlink(root.join("real/a.txt"), root.join("a")).unwrap();
+    let cfg = make_config(&root);
+    cfg.write().await.data_dir = dir.path().join("data");
+    let store = make_store(&dir);
+    full_crawl(
+        Arc::clone(&cfg),
+        store.clone(),
+        make_tantivy(&dir),
+        IndexMetrics::new(),
+        Arc::new(ArchiveRegistry::disabled()),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let config = cfg.read().await.clone();
+    let differ = |d: &Path| folder_differences(d, &config, &store).unwrap();
+    assert_eq!(differ(&root), vec![]);
+    std::fs::write(root.join("real/b.txt"), b"b").unwrap();
+    assert_eq!(differ(&root.join("link")), vec![]);
+    assert_eq!(differ(&root.join("real")).len(), 1);
+}

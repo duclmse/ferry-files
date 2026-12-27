@@ -746,7 +746,10 @@ fsd refuses any other protocol version, so a client and fsd must be built from
 matching sources.
 
 **Requests:** `Search`, `Stats`, `Reindex`, `Open`, `Extension`, `Roots`,
-`WatchAdd`, `WatchRemove`, `Subscribe`, `ConfigGet` and `ConfigChange`. A config
+`WatchAdd`, `WatchRemove`, `Subscribe`, `ConfigGet`, `ConfigChange` and
+`CheckFolder`. `CheckFolder {path}` compares that one folder (not the ones in it)
+with the index and has what differs indexed at once; it's answered with
+`FolderChecked {differences}`. Ferry asks for each folder it opens. A config
 change is answered with `ConfigApplied {restart, reloaded, problems}`. Errors
 come back as `Error {code, message}`.
 
