@@ -160,6 +160,44 @@ impl Preview {
         );
     }
 
+    /// ‹ or › (`by` -1 or 1): in a file opened from the preview's listing of an archive, to the
+    /// archive's picture, video or sound before or after it; else the pane steps through its
+    /// folder.
+    pub(super) fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.zip_from_listing() {
+            if let Some(at) = self.zip_media_step(by) {
+                self.zip_back(cx);
+                self.zip_row(at, cx);
+            }
+            return;
+        }
+        cx.emit(PreviewEvent::Step(by));
+    }
+
+    /// Whether what's shown was opened from the preview's own listing of an archive.
+    pub(super) fn zip_from_listing(&self) -> bool {
+        self.context.as_ref().is_some_and(|c| c.back)
+            && matches!(
+                self.zip_from.last(),
+                Some(ZipFrom {
+                    shown: Shown::Zip { .. },
+                    ..
+                })
+            )
+    }
+
+    /// The archive's node `by` media files on from the one shown, in its listing.
+    pub(super) fn zip_media_step(&self, by: isize) -> Option<usize> {
+        let path = &self.context.as_ref()?.path;
+        match self.zip_from.last()? {
+            ZipFrom {
+                shown: Shown::Zip { tree, .. },
+                ..
+            } => tree.media_step(path, by),
+            _ => None,
+        }
+    }
+
     /// Goes back from a file opened from an archive to the archive's listing, as it was left.
     pub(super) fn zip_back(&mut self, cx: &mut Context<Self>) {
         let Some(from) = self.zip_from.pop() else {

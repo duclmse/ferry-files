@@ -425,8 +425,8 @@ impl Preview {
                 let on = !self.full;
                 self.set_full(on, window, cx);
             }
-            "left" if back => cx.emit(PreviewEvent::Step(-1)),
-            "right" if on => cx.emit(PreviewEvent::Step(1)),
+            "left" if back => self.step(-1, cx),
+            "right" if on => self.step(1, cx),
             // Past the first or last, nothing: the pane's own arrow would pick a file that
             // isn't a picture, and full screen would end.
             "left" | "right" => {}
@@ -685,7 +685,7 @@ impl Preview {
                 Icon::Left,
                 "Previous picture (←)",
                 back,
-                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
+                cx.listener(|this, _, _, cx| this.step(-1, cx)),
             ));
         }
         if steps_fit && (on || !self.full) {
@@ -693,7 +693,7 @@ impl Preview {
                 Icon::Right,
                 "Next picture (→)",
                 on,
-                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
+                cx.listener(|this, _, _, cx| this.step(1, cx)),
             ));
         }
         let gif = self.animated().map(|n| {

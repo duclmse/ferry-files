@@ -25,7 +25,7 @@ impl Preview {
                 t,
                 cx.listener(move |this, _, _, cx| {
                     close(this);
-                    cx.emit(PreviewEvent::Step(-1));
+                    this.step(-1, cx);
                 }),
             )
             .into_any_element(),
@@ -38,7 +38,7 @@ impl Preview {
                 t,
                 cx.listener(move |this, _, _, cx| {
                     close(this);
-                    cx.emit(PreviewEvent::Step(1));
+                    this.step(1, cx);
                 }),
             )
             .into_any_element(),

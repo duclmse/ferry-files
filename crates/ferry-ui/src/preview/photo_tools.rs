@@ -298,6 +298,12 @@ impl Preview {
     /// Whether there's a picture before and after this one in the folder (both, when its place
     /// isn't known: in a ZIP).
     pub(super) fn can_step(&self) -> (bool, bool) {
+        if self.zip_from_listing() {
+            return (
+                self.zip_media_step(-1).is_some(),
+                self.zip_media_step(1).is_some(),
+            );
+        }
         match self.place {
             Some((i, n)) if self.context.is_none() && self.zip_showing.is_none() => (i > 1, i < n),
             _ => (true, true),

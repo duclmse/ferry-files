@@ -92,6 +92,19 @@ impl ZipTree {
         self.nodes.get(at)
     }
 
+    /// The node of the picture, video or sound `by` such files on from the file at `path`
+    /// (-1: before), in the tree's order, its folders open or not; None at the ends.
+    pub(super) fn media_step(&self, path: &str, by: isize) -> Option<usize> {
+        let here = self.nodes.iter().position(|n| n.path == path)?;
+        let media = |n: &archive::Node| !n.dir && is_media(&n.name);
+        if by < 0 {
+            self.nodes[..here].iter().rposition(media)
+        } else {
+            let after = self.nodes[here + 1..].iter().position(media)?;
+            Some(here + 1 + after)
+        }
+    }
+
     /// Opens the folder at `path` in the tree if it's closed, else closes it.
     pub(super) fn toggle(&mut self, path: &str) {
         if !self.open.remove(path) {
@@ -548,6 +561,37 @@ mod tests {
         assert_eq!(t.visible.len(), 5);
         t.toggle("app/");
         assert_eq!(t.visible.len(), 1);
+    }
+
+    /// ‹ and › in a file opened from the listing go to the media files before and after it, in
+    /// closed folders too, past what isn't media.
+    #[test]
+    fn steps_go_to_the_media_files_around_one() {
+        let p = |name: &str| Packed {
+            crc: None,
+            name: name.into(),
+            size: 1,
+            packed: None,
+            dir: false,
+            mtime: 0,
+            stored: false,
+        };
+        let items = [
+            p("a/1.jpg"),
+            p("a/notes.txt"),
+            p("b/2.mp4"),
+            p("b/3.png"),
+            p("c.txt"),
+        ];
+        let t = ZipTree::new(&items, 5, 5);
+        let at = |name: &str| t.nodes.iter().position(|n| n.name == name).unwrap();
+        let path = |name: &str| t.nodes[at(name)].path.clone();
+        assert_eq!(t.media_step(&path("1.jpg"), 1), Some(at("2.mp4")));
+        assert_eq!(t.media_step(&path("2.mp4"), 1), Some(at("3.png")));
+        assert_eq!(t.media_step(&path("3.png"), 1), None);
+        assert_eq!(t.media_step(&path("2.mp4"), -1), Some(at("1.jpg")));
+        assert_eq!(t.media_step(&path("1.jpg"), -1), None);
+        assert_eq!(t.media_step(&path("c.txt"), -1), Some(at("3.png")));
     }
 
     fn entry(path: &std::path::Path) -> Entry {

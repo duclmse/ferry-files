@@ -98,7 +98,7 @@ impl Preview {
                     // Every click steps, quick ones too: a double click here is two
                     // steps, not a zoom (`press`).
                     if enabled && !this.was_dragged() {
-                        cx.emit(PreviewEvent::Step(if left { -1 } else { 1 }));
+                        this.step(if left { -1 } else { 1 }, cx);
                     }
                 }))
         };

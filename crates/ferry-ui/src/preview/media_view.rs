@@ -91,7 +91,7 @@ impl Preview {
         // Popped out to a window of its own: the player here closes.
         self.view_sub = Some(cx.subscribe(&view, move |this, _, ev: &PlayerEvent, cx| {
             if let PlayerEvent::Step(by) = ev {
-                cx.emit(PreviewEvent::Step(*by));
+                this.step(*by, cx);
                 return;
             }
             this.showing = None;

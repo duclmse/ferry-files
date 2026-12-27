@@ -74,6 +74,8 @@ impl Preview {
         };
         let (wide, max) = (self.wide, self.max);
         let is_text = matches!(self.shown, Shown::Text { .. });
+        // A file opened from the preview's listing of an archive: the way back to it.
+        let back = self.context.as_ref().is_some_and(|c| c.back);
         let title = title?;
         Some(
             div()
@@ -86,6 +88,16 @@ impl Preview {
                 .flex_row()
                 .items_center()
                 .gap_2()
+                .when(back, |d| {
+                    d.child(crate::widgets::icon_button(
+                        "zip-back",
+                        Icon::Left,
+                        "Back to the archive",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.zip_back(cx)),
+                    ))
+                })
                 .child(
                     div()
                         .flex_1()

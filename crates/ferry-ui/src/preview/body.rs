@@ -23,7 +23,7 @@ impl Preview {
             let why = why.clone();
             cx.defer_in(window, move |this, _, cx| this.ask_password(&why, cx));
         }
-        let body = match &self.shown {
+        match &self.shown {
             Shown::Nothing => crate::widgets::empty_state(
                 Icon::Preview,
                 "No preview",
@@ -200,31 +200,6 @@ impl Preview {
                 .into_any_element(),
             Shown::Opened(..) => note(String::new(), t.muted),
             Shown::Text { lines, next, .. } => self.text_view(lines, *next, window, t, cx),
-        };
-        // A file opened from the preview's listing of a ZIP: the way back to it.
-        match &self.context {
-            Some(c) if c.back => div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex_none()
-                        .px_3()
-                        .pb_1()
-                        .child(crate::widgets::icon_button(
-                            "zip-back",
-                            Icon::Left,
-                            "Back to the archive",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| this.zip_back(cx)),
-                        )),
-                )
-                .child(body)
-                .into_any_element(),
-            _ => body,
         }
     }
 

@@ -47,12 +47,12 @@ impl Preview {
                             Some((i, n)) if this.context.is_none() => {
                                 let to = slide_next(i, n, shuffle, roll());
                                 if to == i + 1 {
-                                    cx.emit(PreviewEvent::Step(1));
+                                    this.step(1, cx);
                                 } else {
                                     cx.emit(PreviewEvent::GoTo(to));
                                 }
                             }
-                            _ => cx.emit(PreviewEvent::Step(1)),
+                            _ => this.step(1, cx),
                         }
                         true
                     })
