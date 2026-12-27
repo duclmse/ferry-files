@@ -17,6 +17,74 @@ pub(super) struct Closed {
 /// How many closed tabs are kept to open again.
 const CLOSED_KEPT: usize = 20;
 
+/// A folder the system asked to show, and what to pick in it.
+#[derive(Debug, PartialEq)]
+struct HandedPlace {
+    folder: String,
+    pick: Option<String>,
+}
+
+/// The most folders opened in tabs at once for another app.
+const HANDED_MAX: usize = 10;
+
+/// Where each of `paths` is shown: a folder itself, a file or an app picked in its folder, one
+/// tab for a folder however many of its files are asked for. What isn't there is left out.
+fn handed_places(paths: &[std::path::PathBuf]) -> Vec<HandedPlace> {
+    let mut places: Vec<HandedPlace> = vec![];
+    for p in paths {
+        // Not followed: a link asked for is what's picked, wherever it leads.
+        if p.symlink_metadata().is_err() {
+            continue;
+        }
+        let path = ferry_core::platform::app_path(p);
+        let path = match path.trim_end_matches('/') {
+            "" => "/".to_string(),
+            t => t.to_string(),
+        };
+        let place = if p.is_dir() && !ferry_core::platform::is_package(p) {
+            HandedPlace {
+                folder: path,
+                pick: None,
+            }
+        } else {
+            HandedPlace {
+                folder: dirname(&path),
+                pick: Some(path),
+            }
+        };
+        if places.len() < HANDED_MAX && !places.iter().any(|x| x.folder == place.folder) {
+            places.push(place);
+        }
+    }
+    places
+}
+
+#[cfg(test)]
+#[test]
+fn what_another_app_asks_to_show_gets_a_tab_for_each_folder() {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b) = (d.path().join("a.txt"), d.path().join("b.txt"));
+    let sub = d.path().join("sub");
+    std::fs::write(&a, "").unwrap();
+    std::fs::write(&b, "").unwrap();
+    std::fs::create_dir(&sub).unwrap();
+    let places = handed_places(&[a.clone(), b, sub.join(""), d.path().join("gone")]);
+    let at = |p: &std::path::Path| ferry_core::platform::app_path(p);
+    assert_eq!(
+        places,
+        [
+            HandedPlace {
+                folder: at(d.path()),
+                pick: Some(at(&a))
+            },
+            HandedPlace {
+                folder: at(&sub),
+                pick: None
+            },
+        ]
+    );
+}
+
 impl Ferry {
     pub(super) fn watch(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
         let sub = cx.subscribe(pane, |this, pane, ev: &PaneEvent, cx| {
@@ -160,6 +228,61 @@ impl Ferry {
                 self.open_tab(Some((src.into(), path.into())), window, cx);
             }
         }
+    }
+
+    /// Shows what the system hands over, as it comes: folders and files other apps ask the default
+    /// file browser for.
+    pub fn show_handed(
+        window: gpui::WindowHandle<Self>,
+        mut handed: futures::channel::mpsc::UnboundedReceiver<Vec<std::path::PathBuf>>,
+        cx: &mut gpui::App,
+    ) {
+        use futures::StreamExt as _;
+        cx.spawn(async move |cx| {
+            while let Some(paths) = handed.next().await {
+                // Off the UI thread: a folder may be on a disk or server slow to answer.
+                let places = cx
+                    .background_executor()
+                    .spawn(async move { handed_places(&paths) })
+                    .await;
+                let shown = window.update(cx, |this, window, cx| {
+                    this.show_places(places, window, cx);
+                    window.activate_window();
+                    cx.activate(true);
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn show_places(
+        &mut self,
+        places: Vec<HandedPlace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if places.is_empty() {
+            return self.active_pane().update(cx, |p, cx| {
+                p.tell(
+                    "What another app asked to show isn't there any more.".into(),
+                    true,
+                    cx,
+                )
+            });
+        }
+        self.close_settings(window, cx);
+        for HandedPlace { folder, pick } in places {
+            let side = self.active.min(self.panes.len() - 1);
+            self.show_folder(side, ("pc", &folder), window, cx);
+            if let Some(file) = pick {
+                self.active_pane()
+                    .update(cx, |p, cx| p.show_file("pc", file, cx));
+            }
+        }
+        cx.notify();
     }
 
     /// Whether `pane` has the files of the folder `path` of `src`, not a search or a database.

@@ -198,6 +198,8 @@ pub enum SettingsDo {
     SubColor(&'static str),
     SubBox(u32),
     ResetSidebar,
+    /// Ferry as the app the computer opens folders with, or not.
+    DefaultBrowser(bool),
     /// Install (or install again), restart, remove or reindex Ferry Service.
     Service(&'static str),
     Tidy,
@@ -250,7 +252,7 @@ impl SettingsDo {
                 .iter()
                 .find(|(_, f)| f.id == id)
                 .map_or(Tab::General, |(t, _)| *t),
-            Look(_) | Accent(_) | FontSize(..) | ResetSidebar => Tab::General,
+            Look(_) | Accent(_) | FontSize(..) | ResetSidebar | DefaultBrowser(_) => Tab::General,
             HoldSpeed(_) | SubSize(_) | SubColor(_) | SubBox(_) | UseModel(_) | GetModel(_)
             | RemoveModel(_) => Tab::Media,
             Service(_) | Tidy | FsdFlag(_) | FsdLogs | FsdInfo | FsdAllow | FsdAsk
@@ -358,6 +360,10 @@ pub fn offered(cx: &App, open: Option<&SettingsView>) -> Vec<(&'static str, Stri
     }
     for (t, f) in PREF_FLAGS {
         out.push((page_name(*t).1, turn((f.on)(p), f.words), D::Pref(f.id)));
+    }
+    // Whether it is now takes asking the system, so both are offered.
+    for on in [true, false] {
+        out.push((general, browser::words(on), D::DefaultBrowser(on)));
     }
     if !p.side_order.is_empty() {
         out.push((
@@ -612,6 +618,7 @@ impl SettingsView {
             D::UseModel(m) => self.set(move |p| p.ai_model = m.key().into(), cx),
             D::GetModel(m) => self.download_model(m, cx),
             D::RemoveModel(m) => self.ask_remove_model(m, cx),
+            D::DefaultBrowser(on) => self.set_browser(on, cx),
             D::ResetSidebar => self.set(|p| p.side_order.clear(), cx),
             D::NewConnection => cx.emit(SettingsEvent::EditServer(None, None)),
             D::ShowFolder(w) => self.show_folder(w, cx),

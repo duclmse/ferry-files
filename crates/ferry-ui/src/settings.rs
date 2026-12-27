@@ -13,6 +13,7 @@ use gpui::{App, Context, EventEmitter, Global, SharedString, Window, div, prelud
 use serde::{Deserialize, Serialize};
 
 mod ai;
+mod browser;
 mod commands;
 mod connections;
 mod databases;
@@ -474,6 +475,7 @@ pub struct SettingsView {
     formatters: formatters::Rows,
     /// The AI model for Find similar pictures (Settings > Media).
     model: ai::Model,
+    browser: browser::Part,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -507,7 +509,9 @@ impl SettingsView {
             fonts: Default::default(),
             formatters: Default::default(),
             model: Default::default(),
+            browser: Default::default(),
         };
+        this.load_browser(cx);
         this.load_folders(cx);
         this.size_fields(cx);
         this
@@ -666,6 +670,7 @@ impl SettingsView {
             .child(div().pt_2().text_color(t.muted).child("View"))
             .child(self.pref_check("p-compact", cx))
             .child(div().pt_2().text_color(t.muted).child("General"))
+            .child(self.browser_part(cx))
             .child(self.pref_check("p-restore", cx))
             .child(self.pref_check("p-hidden", cx))
             .child(self.pref_check("p-colour", cx))

@@ -167,6 +167,15 @@ install -Dm644 assets/ferry-ui.desktop ~/.local/share/applications/ferry-ui.desk
 install -Dm644 assets/icon.png ~/.local/share/icons/hicolor/512x512/apps/ferry-ui.png
 ```
 
+A folder, file or `file://` address given as the first argument, or on macOS
+sent by another program, opens in a tab (`tabs::show_handed`). **Settings >
+General** makes Ferry what opens folders (`settings/browser.rs`,
+`ferry_core::platform::browser`): on macOS the global `NSFileViewer` and Launch
+Services' handler for `public.folder`, on Windows a verb on `Directory` and
+`Drive` in the user's registry, on Linux `xdg-mime`. What was there before is
+kept and put back. Only the built app offers it, as the system must find it
+again. On Windows and Linux each folder opened starts another Ferry.
+
 On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
 Xcode's command-line tools with the Metal toolchain
 (`xcodebuild -downloadComponent MetalToolchain`); without it, build with

@@ -14,6 +14,9 @@ and finds any file on the computer as you type.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), type a name's first letters to pick it, sort, show hidden files (⌘.).
   Folders on the computer list again as soon as they change.
+- **In place of Finder or File Explorer**: Settings > General has other programs
+  open folders, and show files, in Ferry. The Dock, the desktop and the dialogs
+  that open and save files stay the system's.
 - **Everywhere in one sidebar**: favourites, workspaces, disks (with eject),
   cloud folders (those in `~/Library/CloudStorage` on a Mac, OneDrive on
   Windows), phones, servers, sync pairs, tags, backups and history. Sections

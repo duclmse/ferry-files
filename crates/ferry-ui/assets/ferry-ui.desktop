@@ -6,4 +6,5 @@ Exec=Ferry %f
 Icon=ferry-ui
 StartupWMClass=ferry-ui
 Categories=Utility;FileManager;
+MimeType=inode/directory;
 Terminal=false

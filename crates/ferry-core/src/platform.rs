@@ -11,6 +11,8 @@ mod links;
 pub use links::*;
 mod attributes;
 pub use attributes::*;
+mod browser;
+pub use browser::*;
 mod listing;
 pub use listing::*;
 mod follow;

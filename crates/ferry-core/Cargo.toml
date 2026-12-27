@@ -208,7 +208,10 @@ candle-core = { version = "0.11.1", optional = true, features = ["metal"] }
 candle-nn = { version = "0.11.1", optional = true, features = ["metal"] }
 # The Trash through NSFileManager, which says where the item went, so Undo can put it back.
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL", "NSUserDefaults"] }
+# Which app opens folders (`platform::browser`).
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
+objc2-core-services = { version = "0.3", default-features = false, features = ["std", "LaunchServices", "LSConstants", "LSInfo"] }
 
 [target.'cfg(unix)'.dependencies]
 # The user's id, for checking who owns a database driver before running it, and macOS's id for
