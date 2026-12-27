@@ -219,8 +219,7 @@ fn from_7z(
     zip: &mut Zip,
     stop: &AtomicBool,
 ) -> Result<u64, String> {
-    let mut r = sevenz_rust2::ArchiveReader::new(r, crate::seven_password())
-        .map_err(|e| seven_error(archive, e))?;
+    let mut r = crate::seven_reader(r, archive)?;
     let mut n = 0;
     let mut failed = None;
     r.for_each_entries_with_decision(|e, rd| {

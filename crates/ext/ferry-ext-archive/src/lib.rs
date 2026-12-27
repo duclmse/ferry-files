@@ -213,6 +213,55 @@ fn seven_password() -> sevenz_rust2::Password {
     }
 }
 
+/// The most memory a 7z's list of files may take to read, in KiB. A damaged one can ask for
+/// gigabytes, and running out ends the app.
+const SEVEN_LIST_KB: usize = 512 << 10;
+
+/// The largest dictionary (or PPMd model) of a 7z's files that's unpacked: what 7-Zip's window
+/// long offered at most. Its newer ones go to 4 GB, which few computers have to spare.
+const SEVEN_DICTIONARY: u64 = 1536 << 20;
+
+/// What's in a 7z, its list read within `SEVEN_LIST_KB`.
+fn seven_list(r: &mut dyn ReadSeek, name: &str) -> Result<sevenz_rust2::Archive, String> {
+    let mut r = r;
+    sevenz_rust2::Archive::read_with_memory_limit(&mut r, &seven_password(), SEVEN_LIST_KB)
+        .map_err(|e| seven_error(name, e))
+}
+
+/// A 7z to unpack files from. Its limits are checked here first, as the crate unpacks LZMA2 on
+/// one thread when given one.
+fn seven_reader<'a>(
+    r: &'a mut dyn ReadSeek,
+    name: &str,
+) -> Result<sevenz_rust2::ArchiveReader<&'a mut dyn ReadSeek>, String> {
+    let list = seven_list(r, name)?;
+    let most = list.blocks.iter().flat_map(|b| &b.coders);
+    let most = most
+        .map(|c| dictionary(c.encoder_method_id(), c.properties()))
+        .max()
+        .unwrap_or(0);
+    if most > SEVEN_DICTIONARY {
+        return Err(format!(
+            "{name} needs {} MB of memory to unpack, more than Ferry uses, or it's damaged.",
+            most >> 20
+        ));
+    }
+    sevenz_rust2::ArchiveReader::new(r, seven_password()).map_err(|e| seven_error(name, e))
+}
+
+/// The bytes a 7z method's settings ask for as its dictionary or model; 0 for a method without,
+/// or with settings the crate refuses.
+fn dictionary(method: &[u8], settings: &[u8]) -> u64 {
+    use sevenz_rust2::EncoderMethod as M;
+    match (method, settings) {
+        (M::ID_LZMA | M::ID_PPMD, [_, a, b, c, d, ..]) => {
+            u32::from_le_bytes([*a, *b, *c, *d]) as u64
+        }
+        (M::ID_LZMA2, [bits @ 0..=40, ..]) => (2 | (*bits as u64 & 1)) << (bits / 2 + 11),
+        _ => 0,
+    }
+}
+
 fn seven_error(name: &str, e: sevenz_rust2::Error) -> String {
     match e {
         sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
@@ -339,14 +388,13 @@ fn listed(r: &mut dyn ReadSeek, name: &str, format: Format, max: usize) -> Resul
             .map_err(|e| format!("{name}: {e}"))?;
         }
         Format::SevenZ => {
-            let z = sevenz_rust2::ArchiveReader::new(r, seven_password())
-                .map_err(|e| seven_error(name, e))?;
-            for (i, f) in z.archive().files.iter().enumerate() {
+            let z = seven_list(r, name)?;
+            for (i, f) in z.files.iter().enumerate() {
                 let dir = f.is_directory();
                 add(Item {
                     name: clean(f.name(), dir),
                     size: f.size(),
-                    packed: packed_7z(z.archive(), i),
+                    packed: packed_7z(&z, i),
                     dir,
                     changed: if f.has_last_modified_date {
                         When::of_windows(f.last_modified_date().into())
@@ -607,8 +655,7 @@ fn entry_in<T>(
             with(h.size, &mut r.take(h.size))
         }
         Format::SevenZ => {
-            let mut z = sevenz_rust2::ArchiveReader::new(r, seven_password())
-                .map_err(|e| seven_error(archive, e))?;
+            let mut z = seven_reader(r, archive)?;
             let mut out = None;
             z.for_each_entries_with_decision(|e, rd| {
                 if clean(e.name(), false) != want {
@@ -863,6 +910,26 @@ pub fn extract_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by fuzzing: 197 bytes whose list of files asks for a 2 GB model to be unpacked.
+    #[test]
+    fn a_7z_asking_for_gigabytes_is_refused() {
+        let file = include_bytes!("../tests/damaged/huge_model.7z");
+        let e = list_in(&mut std::io::Cursor::new(file), "a.7z", Format::SevenZ, 50).unwrap_err();
+        assert!(e.starts_with("Couldn't read a.7z"), "{e}");
+    }
+
+    #[test]
+    fn a_7z_dictionary_is_read_from_its_settings() {
+        use sevenz_rust2::EncoderMethod as M;
+        assert_eq!(dictionary(M::ID_LZMA, &[93, 0, 0, 0, 0x10]), 256 << 20);
+        assert_eq!(dictionary(M::ID_PPMD, &[6, 0, 0, 0, 0x80]), 2 << 30);
+        assert_eq!(dictionary(M::ID_LZMA2, &[24]), 16 << 20);
+        assert_eq!(dictionary(M::ID_LZMA2, &[25]), 24 << 20);
+        assert_eq!(dictionary(M::ID_LZMA2, &[40]), 4 << 30);
+        assert_eq!(dictionary(M::ID_LZMA2, &[]), 0);
+        assert_eq!(dictionary(M::ID_DEFLATE, &[1, 2, 3, 4, 5]), 0);
+    }
 
     #[test]
     fn formats_by_name() {
