@@ -7,7 +7,9 @@ use crate::scrollbar::Scrollbars;
 use crate::split::{self, From, Part};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{field_box, icon, icon_button, search_box, toggle_button, word_button};
+use crate::widgets::{
+    check_box, field_box, icon, icon_button, search_box, toggle_button, word_button,
+};
 use ferry_core::device::{Device, Entry, dirname};
 use ferry_core::rename::{self, CASES, Row, Rule, Swap};
 use ferry_core::undo::Undo;
@@ -53,6 +55,8 @@ pub struct BatchView {
     rule: Rule,
     rows: Result<Vec<Row>, String>,
     busy: bool,
+    /// List only the items the rename changes (and those whose new name can't be used).
+    changed_only: bool,
     /// Give the keyboard to Find when next drawn.
     focus_first: bool,
     _subs: Vec<Subscription>,
@@ -141,6 +145,7 @@ impl BatchView {
             },
             rows: Ok(vec![]),
             busy: false,
+            changed_only: false,
             focus_first: true,
             _subs: subs,
         };
@@ -267,6 +272,11 @@ impl BatchView {
     }
 }
 
+/// Whether the rename does something to `r`'s item: a new name, or one that can't be used.
+fn applies(r: &Row) -> bool {
+    r.new != r.entry.name || r.problem.is_some()
+}
+
 impl Render for BatchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -381,6 +391,14 @@ impl Render for BatchView {
         };
         let bad = rows.iter().filter(|r| r.problem.is_some()).count();
         let n = rows.len();
+        let changing = rows.iter().filter(|r| applies(r)).count();
+        let rows = if self.changed_only {
+            rows.into_iter().filter(applies).collect()
+        } else {
+            rows
+        };
+        let shown = rows.len();
+        let changed_only = self.changed_only;
         div()
             .size_full()
             .flex()
@@ -444,7 +462,26 @@ impl Render for BatchView {
                                     "{bad} new name{} can't be used: see below.",
                                     if bad == 1 { "" } else { "s" }
                                 )))
-                            }),
+                            })
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id("batch-changed-only")
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_1()
+                                    .rounded(crate::theme::size::r4())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.hover))
+                                    .child(check_box(changed_only, t))
+                                    .child(format!("Only those that change ({changing} of {n})"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.changed_only = !this.changed_only;
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .child(
@@ -484,7 +521,7 @@ impl Render for BatchView {
             .child(
                 uniform_list(
                     "batch-rows",
-                    n,
+                    shown,
                     cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
                         let t = theme(cx);
                         let now = split::size(NOW.key, 0.5, cx);
@@ -538,5 +575,39 @@ impl Render for BatchView {
                 .flex_1()
                 .scrollbars(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_items_a_rename_changes_apply() {
+        let entry = |name: &str| Entry {
+            name: name.into(),
+            path: format!("/d/{name}"),
+            ..Default::default()
+        };
+        let rule = Rule {
+            swaps: vec![Swap {
+                find: "a".into(),
+                replace: "b".into(),
+                ..Default::default()
+            }],
+            template: "{name}".into(),
+            start: 1,
+            ..Default::default()
+        };
+        let taken = HashMap::from([("/d".to_string(), HashSet::from(["b2.txt".to_string()]))]);
+        let items = [entry("a1.txt"), entry("c.txt"), entry("a2.txt")];
+        let rows = rename::plan(&items, &rule, &taken).unwrap();
+        let applying: Vec<&str> = rows
+            .iter()
+            .filter(|r| applies(r))
+            .map(|r| r.entry.name.as_str())
+            .collect();
+        // c.txt stays as it is; a2.txt's new name is taken, which it lists.
+        assert_eq!(applying, ["a1.txt", "a2.txt"]);
     }
 }
