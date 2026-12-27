@@ -143,7 +143,17 @@ impl Ferry {
                     t,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _, window, cx| this.show_db(&shown, window, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| this.show_db(&shown, window, cx)))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.db_menu = None;
+                        this.script_menu = None;
+                        this.open_db_menu = Some((ev.position, n));
+                        cx.notify();
+                    }),
+                );
                 let mut tree = vec![];
                 if d.unfolded {
                     tree.push(db_tree(("dev-db-open-tree", n), &view, held, cx));
@@ -267,6 +277,7 @@ impl Ferry {
             .child(crate::scrollbar::div_with(v, &held.scroll))
             .children(db_menus)
             .children(self.db_menu(cx).map(IntoElement::into_any_element))
+            .children(self.open_db_menu(cx).map(IntoElement::into_any_element))
             .children(self.script_menu(cx).map(IntoElement::into_any_element))
             .into_any_element()
     }
@@ -489,6 +500,82 @@ impl Ferry {
             )
             .with_priority(1),
         )
+    }
+
+    /// The menu of database `dbs[n]`, open but not a kept connection: show it, or keep its
+    /// connection.
+    fn open_db_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, n) = self.open_db_menu?;
+        let view = self.dbs.get(n)?.view.upgrade()?;
+        let t = theme(cx);
+        let can_keep = self.keepable(n, cx).is_some();
+        let shown = view.clone();
+        let m = crate::widgets::menu_box(t)
+            .child(crate::widgets::menu_item(
+                "dev-db-open-show",
+                Icon::Plug,
+                "Show",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.open_db_menu = None;
+                    this.show_db(&shown, window, cx);
+                    cx.notify();
+                }),
+            ))
+            .child(crate::widgets::menu_item(
+                "dev-db-open-keep",
+                Icon::Save,
+                "Save connection",
+                "",
+                can_keep,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_db_menu = None;
+                    this.keep_open_db(n, cx);
+                    cx.notify();
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("dev-db-open-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.open_db_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
+    }
+
+    /// The connection `dbs[n]` would be kept as: the one it was connected with (changed in the
+    /// list since), else its file's; None when there's none, or it's kept already.
+    fn keepable(&self, n: usize, cx: &App) -> Option<crate::db::connect::Saved> {
+        let d = self.dbs.get(n)?;
+        let saved = match &d.from {
+            Some(from) => from.clone(),
+            None => d.view.upgrade()?.read(cx).as_saved()?,
+        };
+        (!prefs_ref_conns(cx).contains(&saved)).then_some(saved)
+    }
+
+    /// Keeps the connection of database `dbs[n]` with the others, listed with them from now on.
+    fn keep_open_db(&mut self, n: usize, cx: &mut Context<Self>) {
+        let Some(saved) = self.keepable(n, cx) else {
+            return;
+        };
+        let mut list = prefs(cx).db_conns;
+        crate::db::connect::keep_new(&mut list, saved.clone());
+        self.keep_dbs(list, cx);
+        if let Some(d) = self.dbs.get_mut(n) {
+            d.from = Some(saved);
+        }
+        cx.notify();
     }
 
     /// Lists the database `view` open in a pane, under kept connection `from` (None: a file),

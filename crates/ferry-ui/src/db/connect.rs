@@ -75,6 +75,20 @@ impl From<Kept> for Saved {
 }
 
 impl Saved {
+    /// A connection to the database file `path` on the computer, read with `driver` ("sqlite",
+    /// "fsid"…), as the form keeps one: its file under "path", its keychain id from them.
+    pub fn for_file(name: &str, driver: &str, path: &str, allow: bool, sql_dir: &str) -> Saved {
+        Saved {
+            name: name.trim().to_string(),
+            driver: driver.to_string(),
+            fields: vec![("path".into(), path.to_string())],
+            ssh: String::new(),
+            secret: format!("db:{driver}:path={path}"),
+            allow,
+            sql_dir: sql_dir.to_string(),
+        }
+    }
+
     /// What it's called: its name, else what it connects to.
     pub fn title(&self) -> String {
         if self.name.trim().is_empty() {
@@ -154,6 +168,12 @@ pub fn reconnect(
         ssh,
     )?;
     Ok((Arc::from(s), allow))
+}
+
+/// Keeps `new` in `list` as the form keeps one: first, or in place of one to the same database
+/// under the same name. Where it went.
+pub fn keep_new(list: &mut Vec<Saved>, new: Saved) -> usize {
+    keep_in(list, None, new).0
 }
 
 /// How many connections are kept; past it, the oldest ones without a name go first.
@@ -1401,6 +1421,19 @@ mod tests {
         assert_eq!(list.len(), KEEP_MAX);
         assert_eq!(list[KEEP_MAX - 1].name, "Named");
         assert_eq!(gone, vec![format!("db:postgres:host={}", KEEP_MAX - 2)]);
+    }
+
+    #[test]
+    fn a_file_open_is_kept_as_the_form_keeps_it() {
+        let a = Saved::for_file("notes.db", "sqlite", "/C:/d/notes.db", true, "/C:/sql");
+        assert_eq!(a.title(), "notes.db");
+        assert_eq!(a.target(), "sqlite · /C:/d/notes.db");
+        assert_eq!(a.scripts_dir(), "/C:/sql");
+        let mut list = vec![conn("Work", "a")];
+        assert_eq!(keep_new(&mut list, a.clone()), 0);
+        // The same file again replaces it rather than listing it twice.
+        assert_eq!(keep_new(&mut list, a.clone()), 0);
+        assert_eq!(list, [a, conn("Work", "a")]);
     }
 
     #[test]

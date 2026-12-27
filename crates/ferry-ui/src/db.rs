@@ -264,6 +264,22 @@ impl DbView {
     }
 
     /// What it's called in the Developer view: the file's name, or the connection's.
+    /// The kept connection that opens this database again, for a file on the computer; None for
+    /// a server's (kept from the form) or another device's file.
+    pub fn as_saved(&self) -> Option<connect::Saved> {
+        (!self.server && self.on_computer && !self.driver.is_empty() && !self.path.is_empty()).then(
+            || {
+                connect::Saved::for_file(
+                    &self.name,
+                    &self.driver,
+                    &self.path,
+                    self.allow,
+                    &self.sql_dir,
+                )
+            },
+        )
+    }
+
     pub fn name(&self) -> String {
         if self.name.is_empty() {
             "Database".into()
