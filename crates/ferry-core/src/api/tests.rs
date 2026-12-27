@@ -253,7 +253,9 @@ fn grpc_reads_its_params() {
     let g = &r.list[0];
     assert_eq!(g.protocol, Protocol::Grpc);
     assert_eq!(g.url, "grpc://h.test:1/pkg.Other/Call");
-    assert_eq!(g.proto.as_deref(), Some("/some/dir/p/a.proto"));
+    // Beside the file, as the system writes a path (a backslash before it on Windows).
+    let beside = dir.join("p/a.proto").to_string_lossy().into_owned();
+    assert_eq!(g.proto.as_deref(), Some(beside.as_str()));
     assert_eq!(
         g.headers,
         [
