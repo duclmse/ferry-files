@@ -13,7 +13,7 @@ path = "src/main.rs"
 [features]
 default = ["http", "grpc", "ipc"]
 http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:rustls", "dep:tokio-rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "dep:image", "dep:portable-pty", "os-login"]
-grpc    = ["dep:rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "tonic/tls-ring", "dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:image", "fs-protocol/pictures", "dep:rusqlite", "dep:tokio-rustls", "dep:tower", "dep:hyper-util", "os-login"]
+grpc    = ["dep:rustls", "dep:rcgen", "dep:sha2", "dep:trash", "dep:objc2-foundation", "tonic/tls-ring", "dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:image", "fs-protocol/pictures", "dep:rusqlite", "dep:tokio-rustls", "dep:tower", "dep:hyper-util", "dep:ureq", "dep:url", "os-login"]
 ipc     = []
 # gRPC's PictureHashes makes Find similar pictures' AI vectors too (DINOv2 on candle, Metal on
 # macOS), with the model's file in data_dir/models. Off by default: candle is a long build.
@@ -69,6 +69,11 @@ axum       = { version = "0.8", features = ["macros", "ws"], optional = true }
 tower      = { version = "0.5", features = ["util"], optional = true }
 # gRPC's FetchFile: its own connection to another fsd, to pin that one's certificate.
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+# gRPC's StartDownload: files from web addresses. ureq is pinned to 3.5, as Ferry has it: its
+# resolver interface, which api/web/get.rs needs, may change in any minor version. url reads an
+# address as a browser does.
+ureq       = { version = "~3.5", default-features = false, features = ["rustls"], optional = true }
+url        = { version = "2.5", optional = true }
 tower-http = { version = "0.7", features = ["cors", "fs"], optional = true }
 # The web page's thumbnails (/fs/thumb): the kinds of picture a camera or a browser makes.
 image      = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }

@@ -207,6 +207,15 @@ rest_port = 7700
 # deleted.
 # keep_picture_hashes = true
 
+# On, a gRPC client that may change files (Ferry, connected with the token or an
+# account) can have this computer download a file from a web address into one of
+# its folders. Only public addresses are opened, never this network's or this
+# computer's own. Turned on only in this file, while fsd is stopped.
+# web_downloads = false
+
+# The largest file it downloads, in GB.
+# web_download_max_gb = 50
+
 # Address gRPC listens on. Default is loopback.
 # grpc_bind = "127.0.0.1"
 

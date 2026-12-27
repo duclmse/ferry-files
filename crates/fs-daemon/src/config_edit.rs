@@ -151,6 +151,14 @@ impl ConfigEditor {
                     .into(),
             ));
         }
+        // Turning it off, or its limit, is no way in.
+        if next.api.web_downloads && !running.api.web_downloads {
+            return Err(ConfigError::Refused(
+                "api.web_downloads has this computer open web addresses others name, so it's \
+                 turned on only in the file, while fsd is stopped"
+                    .into(),
+            ));
+        }
         let started = match self.started.get() {
             Some(s) => s.clone(),
             None => {

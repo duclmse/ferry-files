@@ -163,6 +163,10 @@ daemon's `fs.lock` or mutex ensures.
 - `fsd` runs whatever is in `extensions_dir`. `extensions/trust.rs` and
   `ensure_unprotected` in `api/fs/common.rs` guard it; new file-mutating routes
   must call `ensure_unprotected`.
+- fsd opens a web address someone else names only through `api/web/get.rs`, whose
+  resolver refuses every address that isn't public (`web/address.rs`) and gives
+  the connection the ones it checked. Never follow a redirect or use a proxy
+  outside it.
 - New `/fs/*` routes that change the filesystem belong in the token-protected
   `mutating` router in `api/fs.rs`.
 - The client must stay thin: `fs-cli` depends only on `fs-protocol`, never on

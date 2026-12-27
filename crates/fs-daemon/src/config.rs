@@ -410,6 +410,15 @@ pub struct ApiConfig {
     #[serde(default = "default_true")]
     pub keep_picture_hashes: bool,
 
+    /// Whether whoever may change files may also have fsd download them from web addresses
+    /// (gRPC's `StartDownload`, `api/web.rs`): from the public internet only, but with this
+    /// computer's connection. Turned on only in this file, never through the APIs.
+    #[serde(default)]
+    pub web_downloads: bool,
+    /// The largest file downloaded so, in GB.
+    #[serde(default = "default_web_download_max_gb")]
+    pub web_download_max_gb: u64,
+
     /// A user name of fsd's own, which REST and gRPC take with the password whose hash is
     /// `http_password_hash` (HTTP Basic, or gRPC's `authorization` metadata), from anywhere as
     /// the token is. It may do what the token does. Both set, or neither.
@@ -437,6 +446,10 @@ impl ApiConfig {
     pub fn tls(&self) -> Option<(PathBuf, PathBuf)> {
         Some((self.tls_cert.clone()?, self.tls_key.clone()?))
     }
+}
+
+fn default_web_download_max_gb() -> u64 {
+    50
 }
 
 fn default_pam_service() -> String {
@@ -503,6 +516,8 @@ impl Default for ApiConfig {
             pam_service: default_pam_service(),
             downloads: true,
             keep_picture_hashes: true,
+            web_downloads: false,
+            web_download_max_gb: default_web_download_max_gb(),
             http_user: None,
             http_password_hash: None,
         }
@@ -875,6 +890,9 @@ pub fn validate(cfg: &Config) -> Vec<String> {
                 p.display()
             ));
         }
+    }
+    if cfg.api.web_download_max_gb == 0 {
+        errors.push("api.web_download_max_gb is at least 1".into());
     }
     let user = cfg.api.http_user.as_deref().is_some_and(|u| !u.is_empty());
     let hash = cfg

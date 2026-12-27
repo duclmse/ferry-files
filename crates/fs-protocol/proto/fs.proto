@@ -56,7 +56,54 @@ service FileSearch {
   // Kept in fsd's data folder (api.keep_picture_hashes). Rights as
   // ReadFile's; an fsd without it answers UNIMPLEMENTED.
   rpc PictureHashes (PictureHashesRequest) returns (stream PictureHash);
+  // A file downloaded from a web address into a folder here, by fsd itself:
+  // it goes on when the caller is gone, until fsd stops. All three need the
+  // rights WriteFile does. Off unless api.web_downloads is set in the config
+  // file (StatsResponse.web_downloads), FAILED_PRECONDITION then; only from
+  // the public internet. An fsd without them answers UNIMPLEMENTED.
+  rpc StartDownload  (DownloadRequest)       returns (Download);
+  // The downloads there are, the last ended ones too, then each as it
+  // changes, at most 4 times a second, until the client cancels. A sign-in
+  // sees and cancels its own; the token and api.http_user, all.
+  rpc WatchDownloads (WatchDownloadsRequest) returns (stream Download);
+  // NOT_FOUND for another's. Nothing happens to one that has ended.
+  rpc CancelDownload (DownloadId)            returns (Done);
 }
+
+message DownloadRequest {
+  // http or https, without a login in it.
+  string url = 1;
+  // An absolute path to a folder that's there.
+  string folder = 2;
+  // Empty: the server's, or else the address's last part. One that's taken
+  // gets a number: "file (2).zip".
+  string name = 3;
+  // In hex; empty: not checked.
+  string sha256 = 4;
+}
+message Download {
+  enum State {
+    WAITING = 0;
+    RUNNING = 1;
+    FINISHED = 2;
+    FAILED = 3;
+    CANCELLED = 4;
+  }
+  string id = 1;
+  // Where it goes: its name may change once the server answers, and when it
+  // has finished.
+  string path = 2;
+  // The server asked, never the whole address.
+  string host = 3;
+  uint64 done = 4;
+  // 0: not known.
+  uint64 total = 5;
+  State state = 6;
+  // Why it failed.
+  string error = 7;
+}
+message WatchDownloadsRequest {}
+message DownloadId { string id = 1; }
 
 message ThumbnailRequest {
   string path = 1;
@@ -222,6 +269,8 @@ message StatsResponse {
   string index_size_human        = 9;
   int64  archive_entries_indexed = 10;
   int64  archives_crawled        = 11;
+  // Whether this caller may use StartDownload.
+  bool   web_downloads           = 12;
 }
 
 message ReindexRequest  { bool full = 1; }

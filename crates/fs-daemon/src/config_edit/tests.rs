@@ -159,6 +159,20 @@ async fn extensions_dir_is_not_changed_through_the_api() {
 }
 
 #[tokio::test]
+async fn web_downloads_are_turned_off_but_not_on_through_the_api() {
+    let d = daemon("");
+    let e = d.editor.change(set("api.web_downloads", "true")).await;
+    assert!(matches!(e, Err(ConfigError::Refused(_))), "{e:?}");
+    assert!(!d.config.read().await.api.web_downloads);
+    d.config.write().await.api.web_downloads = true;
+    d.editor
+        .change(set("api.web_downloads", "false"))
+        .await
+        .unwrap();
+    assert!(!d.config.read().await.api.web_downloads);
+}
+
+#[tokio::test]
 async fn the_terminal_is_not_turned_on_through_the_api() {
     let d = daemon("");
     let e = d.editor.change(set("api.terminal", "true")).await;

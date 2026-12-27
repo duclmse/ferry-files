@@ -29,3 +29,5 @@ pub mod session;
 pub mod terminal;
 #[cfg(any(feature = "http", feature = "grpc"))]
 pub mod tls;
+#[cfg(feature = "grpc")]
+pub mod web;

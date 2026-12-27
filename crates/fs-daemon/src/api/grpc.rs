@@ -40,6 +40,8 @@ pub struct FileSearchService {
     pub metrics: Arc<IndexMetrics>,
     pub reindex_tx: watch::Sender<bool>,
     pub watch_list: Arc<crate::watch_list::WatchList>,
+    /// fsd's own, which outlive the server.
+    pub downloads: Arc<super::web::Downloads>,
     /// The server's: subscriptions end when it stops.
     pub stop: tokio_util::sync::CancellationToken,
 }
@@ -71,6 +73,28 @@ impl FileSearch for FileSearchService {
     type SubscribeStream = ReceiverStream<Result<NoticeMsg, Status>>;
     type ReadFileStream = ReceiverStream<Result<proto::FileChunk, Status>>;
     type PictureHashesStream = ReceiverStream<Result<proto::PictureHash, Status>>;
+    type WatchDownloadsStream = ReceiverStream<Result<proto::Download, Status>>;
+
+    async fn start_download(
+        &self,
+        request: Request<proto::DownloadRequest>,
+    ) -> Result<Response<proto::Download>, Status> {
+        self.start_download_call(request).await
+    }
+
+    async fn watch_downloads(
+        &self,
+        request: Request<proto::WatchDownloadsRequest>,
+    ) -> Result<Response<Self::WatchDownloadsStream>, Status> {
+        self.watch_downloads_call(request).await
+    }
+
+    async fn cancel_download(
+        &self,
+        request: Request<proto::DownloadId>,
+    ) -> Result<Response<proto::Done>, Status> {
+        self.cancel_download_call(request).await
+    }
 
     async fn subscribe(
         &self,
@@ -164,8 +188,13 @@ impl FileSearch for FileSearchService {
 
     async fn get_stats(
         &self,
-        _request: Request<StatsRequest>,
+        request: Request<StatsRequest>,
     ) -> Result<Response<StatsResponse>, Status> {
+        let web_downloads = {
+            let api = &self.config.read().await.api;
+            let caller = crate::api::auth::grpc_caller(&request);
+            api.web_downloads && crate::api::auth::grpc_may_change(api, &caller).is_ok()
+        };
         let total_files = self
             .store
             .total_files()
@@ -180,6 +209,7 @@ impl FileSearch for FileSearchService {
             index_size_human: String::new(),
             archive_entries_indexed: m.archive_entries_indexed.load(Ordering::Relaxed) as i64,
             archives_crawled: m.archives_crawled.load(Ordering::Relaxed) as i64,
+            web_downloads,
         }))
     }
 

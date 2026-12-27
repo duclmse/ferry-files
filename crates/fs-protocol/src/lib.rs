@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 pub mod attrib;
+pub mod downloaded;
 pub mod efu;
 pub mod extension;
 pub mod ipc_client;

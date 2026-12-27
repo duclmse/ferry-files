@@ -29,6 +29,8 @@ half        = { version = "2", optional = true }
 sha2        = { version = "0.11", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# macOS's mark on a file from elsewhere (`downloaded`).
+xattr       = "1.6"
 # The model on the Mac's GPU (`pictures::dino::device`).
 candle-core = { version = "0.11.1", optional = true, features = ["metal"] }
 candle-nn   = { version = "0.11.1", optional = true, features = ["metal"] }

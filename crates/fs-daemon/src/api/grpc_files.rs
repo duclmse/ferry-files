@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::RwLock;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
@@ -21,6 +22,7 @@ use super::grpc::proto::{
     PictureHash, PictureHashesRequest, ReadFileRequest, SmallPicture, ThumbnailRequest, Volume,
     Volumes, WriteChunk,
 };
+use crate::config::Config;
 
 type Result<T> = std::result::Result<T, Status>;
 
@@ -37,14 +39,7 @@ impl FileSearchService {
     }
 
     async fn unprotected(&self, targets: &[&Path]) -> Result<()> {
-        match files::protected_target(&self.config, targets).await {
-            Ok(None) => Ok(()),
-            Ok(Some(p)) => Err(Status::permission_denied(format!(
-                "path is protected: {}",
-                p.display()
-            ))),
-            Err(e) => Err(Status::internal(e)),
-        }
+        unprotected(&self.config, targets).await
     }
 
     pub(super) async fn list_drives_call<T>(
@@ -322,11 +317,13 @@ impl FileSearchService {
             _ => return Err(Status::invalid_argument("a file can't be written there")),
         };
         Ok(Target {
+            part: parent.join(part_name(&name)),
             path,
             parent,
             name,
             existing,
             replace,
+            download: false,
         })
     }
 
@@ -622,11 +619,25 @@ fn io_status(e: std::io::Error, path: &Path) -> Status {
     }
 }
 
+async fn unprotected(config: &RwLock<Config>, targets: &[&Path]) -> Result<()> {
+    match files::protected_target(config, targets).await {
+        Ok(None) => Ok(()),
+        Ok(Some(p)) => Err(Status::permission_denied(format!(
+            "path is protected: {}",
+            p.display()
+        ))),
+        Err(e) => Err(Status::internal(e)),
+    }
+}
+
+/// What tells a file still being written, in its name.
+pub(super) const PART: &str = ".fsd-part-";
+
 /// A hidden name beside the file, unique to this write.
 fn part_name(name: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!(
-        ".{name}.fsd-part-{}-{}",
+        ".{name}{PART}{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )
@@ -672,6 +683,75 @@ pub(super) struct Target {
     name: String,
     existing: Option<std::fs::Metadata>,
     replace: bool,
+    /// Where it's written until it's whole.
+    part: PathBuf,
+    /// From the web: marked so, and given a number where its name is taken.
+    download: bool,
+}
+
+impl Target {
+    /// A new file called `name`, which is a name alone, in a folder that's there.
+    pub(super) async fn download(
+        config: &RwLock<Config>,
+        folder: &str,
+        name: &str,
+    ) -> Result<Target> {
+        let parent = change_path(folder)?;
+        let path = parent.join(name);
+        unprotected(config, &[&path]).await?;
+        let meta = tokio::fs::metadata(&parent)
+            .await
+            .map_err(|e| io_status(e, &parent))?;
+        if !meta.is_dir() {
+            return Err(Status::invalid_argument(format!(
+                "not a folder: {}",
+                parent.display()
+            )));
+        }
+        Ok(Target {
+            part: parent.join(part_name(name)),
+            path,
+            parent,
+            name: name.to_owned(),
+            existing: None,
+            replace: false,
+            download: true,
+        })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn part(&self) -> &Path {
+        &self.part
+    }
+
+    /// Puts the finished file in its place, and says where that is. Blocking.
+    fn put(
+        part: &Path,
+        path: &Path,
+        name: &str,
+        replace: bool,
+        download: bool,
+    ) -> std::io::Result<PathBuf> {
+        if replace {
+            return std::fs::rename(part, path).map(|()| path.to_path_buf());
+        }
+        if !download {
+            return files::no_replace::rename_new(part, path).map(|()| path.to_path_buf());
+        }
+        // Before it has a name anyone would open.
+        fs_protocol::downloaded::mark(part);
+        let mut n = 1;
+        loop {
+            let to = path.with_file_name(super::web::address::numbered(name, n));
+            match files::no_replace::rename_new(part, &to) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists && n < 10_000 => n += 1,
+                r => return r.map(|()| to),
+            }
+        }
+    }
 }
 
 /// The pieces of a file as they come: a `WriteFile` stream's, or another fsd's `ReadFile`.
@@ -704,7 +784,7 @@ pub(super) async fn write_into(
         .map_err(|e| io_status(e, &t.parent))?;
     // Written beside it and renamed into place, so a stream that breaks off leaves the old
     // file, or none, never half of the new one.
-    let part = t.parent.join(part_name(&t.name));
+    let part = t.part.clone();
     let written = async {
         let mut f = tokio::fs::OpenOptions::new()
             .write(true)
@@ -728,22 +808,16 @@ pub(super) async fn write_into(
         if let Some(m) = &t.existing {
             let _ = tokio::fs::set_permissions(&part, m.permissions()).await;
         }
-        let (p, to, replace) = (part.clone(), t.path.clone(), t.replace);
-        tokio::task::spawn_blocking(move || {
-            if replace {
-                std::fs::rename(&p, &to)
-            } else {
-                files::no_replace::rename_new(&p, &to)
-            }
-        })
-        .await
-        .map_err(|e| Status::internal(e.to_string()))?
-        .map_err(|e| io_status(e, &t.path))
+        let (p, to, name) = (part.clone(), t.path.clone(), t.name.clone());
+        let (replace, download) = (t.replace, t.download);
+        tokio::task::spawn_blocking(move || Target::put(&p, &to, &name, replace, download))
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?
+            .map_err(|e| io_status(e, &t.path))
     }
     .await;
     if written.is_err() {
         let _ = tokio::fs::remove_file(&part).await;
     }
-    written?;
-    stat(&t.path).await
+    stat(&written?).await
 }

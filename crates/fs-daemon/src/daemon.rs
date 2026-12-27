@@ -496,6 +496,10 @@ pub async fn run_with_options(
     );
     #[cfg(feature = "grpc")]
     {
+        let data_dir = shared_cfg.read().await.data_dir.clone();
+        tokio::task::spawn_blocking(move || crate::api::web::clear_unfinished(&data_dir))
+            .await
+            .unwrap_or_else(|e| tracing::warn!("unfinished downloads weren't looked for: {e}"));
         let grpc = servers::Switch::new(
             servers::Grpc(FileSearchService {
                 store: Arc::clone(&store),
@@ -504,6 +508,10 @@ pub async fn run_with_options(
                 metrics: Arc::clone(&metrics),
                 reindex_tx: reindex_tx.clone(),
                 watch_list: Arc::clone(&watch_list),
+                downloads: crate::api::web::Downloads::new(
+                    Arc::clone(&shared_cfg),
+                    shutdown.clone(),
+                ),
                 stop: CancellationToken::new(),
             }),
             shutdown.clone(),

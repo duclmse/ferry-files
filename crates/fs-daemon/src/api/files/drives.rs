@@ -84,6 +84,34 @@ pub fn list_drives() -> Vec<DriveInfo> {
     vec![]
 }
 
+/// The free and whole size of the disk `path` is on; None when the system doesn't say.
+#[cfg(all(windows, feature = "grpc"))]
+pub fn space_at(path: &std::path::Path) -> Option<(u64, u64)> {
+    use windows::{Win32::Storage::FileSystem::GetDiskFreeSpaceExW, core::HSTRING};
+    let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: the path is a NUL-terminated wide string and the numbers outlive the call.
+    unsafe {
+        GetDiskFreeSpaceExW(
+            &HSTRING::from(path.as_os_str()),
+            Some(&mut free),
+            Some(&mut total),
+            None,
+        )
+    }
+    .ok()?;
+    (total > 0).then_some((free, total))
+}
+
+/// The free and whole size of the disk `path` is on; None when the system doesn't say.
+#[cfg(all(unix, feature = "grpc"))]
+#[allow(clippy::unnecessary_cast)] // As in `list_volumes`.
+pub fn space_at(path: &std::path::Path) -> Option<(u64, u64)> {
+    let st = nix::sys::statvfs::statvfs(path).ok()?;
+    let unit = st.fragment_size() as u64;
+    let total = st.blocks() as u64 * unit;
+    (total > 0).then(|| (st.blocks_available() as u64 * unit, total))
+}
+
 /// A disk and its space: `GET /fs/volumes` and gRPC's `ListVolumes`.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct VolumeInfo {

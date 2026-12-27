@@ -156,7 +156,8 @@ through fsd instead:
   reload (`reload` asks every one). sftpd takes new settings at restart.
 - **Not through the API:** `extensions_dir`, which names the programs fsd runs,
   and `api.terminal`, which lets a browser run them. Change them in the file
-  while fsd is stopped. `/fs/*` refuses to change the config file too.
+  while fsd is stopped. `api.web_downloads` (section 9.3) is turned on only
+  there too; it can be turned off through the API. `/fs/*` refuses to change the config file too.
 - **Who may.** REST and gRPC need the token in every `api.auth_mode`, even to
   read: the config may hold passwords. A system service takes these over IPC
   only from an administrator, as with watch paths (section 4).
@@ -696,6 +697,7 @@ it; each builds it from that file.
 | `WriteFile`, `MakeDir`, `MovePath`, `DeletePath`           | Changes, as `/fs/*`'s; they need the token                                                 |
 | `Thumbnail`                                                | A picture made small and turned upright, as `/fs/thumb` makes it                           |
 | `PictureHashes`                                            | Find similar pictures' hashes of up to 1024 pictures, streamed as each is made             |
+| `StartDownload`, `WatchDownloads`, `CancelDownload`        | Files this computer downloads from web addresses itself (below); they need the token       |
 
 The file calls check paths as `/fs/*` does: absolute, without `..`, never the
 config file or the extensions folder (`PERMISSION_DENIED`). A limited user
@@ -716,6 +718,35 @@ found by its inode, size and modified time. Every row is looked at once a week,
 for changes made where fsd doesn't watch. It's a cache, safe to delete while
 fsd is stopped. `keep_picture_hashes = false` under `[api]` turns it off: each
 picture is decoded every time it's asked for, and the file is left as it is.
+
+**Downloads from web addresses.** With `web_downloads = true` under `[api]`, a
+client that may change files can have this computer download a file into one of
+its folders. It's off by default, and turned on only in the config file while
+fsd is stopped, because it has fsd open addresses someone else names from inside
+its own network. What keeps that in bounds:
+
+- Only `http` and `https`, and only public addresses. This computer's own, the
+  local network's and other reserved ones are refused, all with the same message,
+  after each redirect too (5 at most, never from https to http). The connection
+  is made to the addresses that were checked. Proxy settings are ignored. Over
+  IPv6, other computers of the same provider or network with public addresses
+  can't be told from the rest of the internet, so a firewall has to protect
+  those.
+- At most `web_download_max_gb` (50) a file. A download stops when less than 1 GB
+  or 5% of the disk, whichever is more, would stay free.
+- It never replaces a file: a name that's taken gets a number, `file (2).zip`.
+  The file appears whole when it's done, or not at all, and is marked as
+  downloaded on macOS and Windows. It belongs to the account fsd runs as.
+- 3 at a time, with 100 waiting. fsd's log has the host and path of each address,
+  never its query. Plain http can be changed on the way: give `sha256` to have
+  the file checked.
+
+A download goes on without the client that asked for it. `WatchDownloads` sends
+them all as they are, then as they change; an account sees and stops only its
+own, the token all of them. A restart of fsd ends the downloads going on and
+deletes what came of them. `GetStats` says whether this client may use them
+(`web_downloads`). In Ferry, it's "Download from a web address…" in the menu of a
+folder on that computer.
 
 Ferry reaches another computer's fsd this way when its connection (Settings >
 Connections, type Ferry) has "Through its gRPC API" ticked: its files are

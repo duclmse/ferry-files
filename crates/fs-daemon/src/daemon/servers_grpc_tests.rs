@@ -19,6 +19,7 @@ struct Served {
     cert: Option<String>,
     fingerprint: String,
     stop: CancellationToken,
+    cfg: Arc<tokio::sync::RwLock<crate::config::Config>>,
 }
 
 impl Drop for Served {
@@ -76,6 +77,7 @@ async fn serve(tls: bool) -> Served {
         metrics: crate::indexer::crawler::IndexMetrics::new(),
         reindex_tx: tokio::sync::watch::channel(false).0,
         watch_list: crate::watch_list::WatchList::new(Arc::clone(&cfg)),
+        downloads: crate::api::web::Downloads::new(Arc::clone(&cfg), CancellationToken::new()),
         stop: CancellationToken::new(),
     };
     let api = cfg.read().await.api.clone();
@@ -89,6 +91,7 @@ async fn serve(tls: bool) -> Served {
         cert,
         fingerprint,
         stop,
+        cfg,
     }
 }
 
@@ -594,4 +597,40 @@ async fn one_fsd_fetches_a_file_from_another() {
         b.fetch_file(plain).await.unwrap_err().code(),
         Code::Unauthenticated
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_downloads_need_the_setting_and_the_right_to_change_files() {
+    use crate::api::grpc::proto::{
+        DownloadId, DownloadRequest, StatsRequest, WatchDownloadsRequest,
+    };
+    let s = serve(false).await;
+    let mut c = client(&s, false).await.unwrap();
+    let asked = DownloadRequest {
+        url: "http://127.0.0.1/a".into(),
+        folder: path(&s.root),
+        ..Default::default()
+    };
+    let e = c.start_download(asked.clone()).await.unwrap_err();
+    assert_eq!(e.code(), Code::Unauthenticated);
+    let e = c.watch_downloads(WatchDownloadsRequest {}).await;
+    assert_eq!(e.unwrap_err().code(), Code::Unauthenticated);
+    let e = c.cancel_download(DownloadId::default()).await.unwrap_err();
+    assert_eq!(e.code(), Code::Unauthenticated);
+
+    let offered = c.get_stats(signed(StatsRequest {})).await.unwrap();
+    assert!(!offered.into_inner().web_downloads);
+    let e = c.start_download(signed(asked.clone())).await.unwrap_err();
+    assert_eq!(e.code(), Code::FailedPrecondition);
+    assert!(e.message().contains("web_downloads = true"), "{e}");
+
+    s.cfg.write().await.api.web_downloads = true;
+    let offered = c.get_stats(signed(StatsRequest {})).await.unwrap();
+    assert!(offered.into_inner().web_downloads);
+    // Nothing in the config opens this computer's own addresses.
+    let e = c.start_download(signed(asked)).await.unwrap_err();
+    assert_eq!(e.code(), Code::InvalidArgument);
+    let id = DownloadId { id: "none".into() };
+    let e = c.cancel_download(signed(id)).await.unwrap_err();
+    assert_eq!(e.code(), Code::NotFound);
 }
