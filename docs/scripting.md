@@ -632,6 +632,7 @@ connects, a time comes. Each `--@on` line is a rule:
 | `--@on indexed`                                                                                                      | When Ferry Service finishes indexing.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `--@on after SCRIPT`                                                                                                 | After the script `SCRIPT` ran as a rule.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `--@on opened [PATTERN...]`                                                                                          | When the preview shows a file fitting a `PATTERN` for a moment.                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `--@on clipboard [files\|text\|picture] [PATTERN...]`                                                                | When something is copied, in any program: files, text (`clipboard text https://*`) or a picture.                                                                                                                                                                                                                                                                                                                                                                 |
 | `--@on quit`                                                                                                         | As the app quits (10 seconds for all of them).                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 A `--@if` line holds a script's rules until it holds: `--@if power` (plugged in)
@@ -658,10 +659,11 @@ Quote one with spaces: `"~/My Books"`.
 | `query`        | A search rule's search.                                                                |
 | `name`, `from` | For `conflict`: the name that's taken, and the file being copied.                      |
 | `old`          | For `renamed`: each path's old path, in the order of `paths`.                          |
-| `change`       | What happened: `mounted`/`ejected`, `battery`/`plugged`, `joined`/`left`.              |
+| `change`       | What happened: `mounted`/`ejected`, `battery`/`plugged`, `joined`/`left`, `files`/`text`/`picture`. |
 | `bytes`        | For `grown`: the folder's size; for `low-space`: the space free.                       |
 | `error`        | For `transfer-failed`: what went wrong; for `after`: the first script's error, if any. |
 | `after`        | For `after`: the script that ran.                                                      |
+| `text`, `picture` | For `clipboard`: the text copied, or the picture's bytes (`name`: a name for it).   |
 
 `ferry.items` are `ferry.event.paths`, on the device they're on (the computer
 for schedules, with `ferry.dir` your home folder). Outside a rule, `ferry.event`
@@ -733,8 +735,8 @@ itself. **Settings > Scripts** says which of the two runs them.
   scripts and switches of **Settings > Scripts**, read again within a few
   seconds of a change there, so the app needn't ask it anything. Only one runner
   runs a rule at a time: while fsd's runs them, the app's runs only the rules
-  that need the app: `device`, `copied`, `transfer-failed`, `opened` and `quit`
-  (it sees phones connect, does the copies and shows the preview). Its runs and
+  that need the app: `device`, `copied`, `transfer-failed`, `opened`, `clipboard`
+  and `quit` (it sees phones connect, does the copies and shows the preview). Its runs and
   errors are in fsd's log and in the list of runs.
 - **Ferry Service run for the whole computer** (every Windows service, a system
   unit elsewhere) doesn't run anyone's own rules, as it would run them as the

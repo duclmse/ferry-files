@@ -4,8 +4,8 @@
 
 use ferry_core::device::Device;
 use ferry_core::scripts::On;
-use ferry_core::scripts::rules::{self, Ran, Runner};
-use gpui::{App, EntityId, Global};
+use ferry_core::scripts::rules::{self, Copied, Ran, Runner};
+use gpui::{App, ClipboardEntry, EntityId, Global};
 use std::sync::Arc;
 
 /// The runner, once started.
@@ -15,6 +15,10 @@ impl Global for Rules {}
 
 /// How often folder rules' folders are listed again, whatever fsd says.
 const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How often the clipboard is looked at, while a rule is about it: no system tells every program
+/// of a copy in the same way.
+const CLIPBOARD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Who tells the rules' notes, to the notifications (no view: a number no entity has).
 const TELLER: u64 = u64::MAX - 0x52554c45;
@@ -41,6 +45,14 @@ pub fn start(pc: Arc<Device>, cx: &mut App) {
     })
     .detach();
     cx.spawn(async move |cx| {
+        let mut last = None;
+        loop {
+            cx.background_executor().timer(CLIPBOARD_EVERY).await;
+            cx.update(|cx| clipboard(&mut last, cx));
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
         use futures::StreamExt;
         while let Some(ran) = rx.next().await {
             cx.update(|cx| tell(ran, cx));
@@ -60,6 +72,31 @@ fn tell(ran: Ran, cx: &mut App) {
             .push((EntityId::from(TELLER), Some(n), "Rules".to_string()));
     }
     cx.refresh_windows();
+}
+
+/// Tells the `clipboard` rules what was copied since `last`, the clipboard's mark at the look
+/// before. What's on it when the first such rule is turned on isn't new.
+fn clipboard(last: &mut Option<u64>, cx: &App) {
+    if !rules::wants_clipboard() {
+        *last = None;
+        return;
+    }
+    let now = crate::clipboard::mark(cx);
+    let before = last.replace(now);
+    if before.is_none_or(|b| b == now) || crate::clipboard::private() {
+        return;
+    }
+    let files = crate::app::system_files();
+    let copied = if files.is_empty() {
+        match crate::app::system_item(cx) {
+            Some(ClipboardEntry::Image(i)) => Copied::Picture(i.bytes, i.format.extension()),
+            Some(ClipboardEntry::String(s)) => Copied::Text(s.text),
+            _ => return,
+        }
+    } else {
+        Copied::Files(files)
+    };
+    with(cx, |r| r.clipboard(copied));
 }
 
 fn with(cx: &App, f: impl FnOnce(&Runner)) {

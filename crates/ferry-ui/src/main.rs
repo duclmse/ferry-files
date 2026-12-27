@@ -12,6 +12,7 @@ mod batch;
 mod books;
 mod browse;
 mod changes;
+mod clipboard;
 mod db;
 mod diff_view;
 mod drag_out;

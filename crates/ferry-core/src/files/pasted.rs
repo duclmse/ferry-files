@@ -60,11 +60,10 @@ pub fn save(d: &Device, dir: &str, what: Pasted, now: DateTime<Local>) -> Result
     let at = now.format("%Y-%m-%d at %H.%M");
     let (name, data) = match what {
         Pasted::Text(t) => (format!("Pasted text {at}.txt"), t.into_bytes()),
-        Pasted::Picture(data, ext @ ("png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")) => {
-            let ext = if ext == "jpeg" { "jpg" } else { ext };
+        Pasted::Picture(data, ext) => {
+            let (data, ext) = usable(data, ext)?;
             (format!("Pasted picture {at}.{ext}"), data)
         }
-        Pasted::Picture(data, _) => (format!("Pasted picture {at}.png"), as_png(&data)?),
     };
     let taken = d
         .stat(&device::join(dir, &name))
@@ -78,6 +77,16 @@ pub fn save(d: &Device, dir: &str, what: Pasted, now: DateTime<Local>) -> Result
     d.write(&path, &data, None, true)
         .map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+/// A copied picture's bytes and extension: as they are when it's of a kind that's opened
+/// everywhere, made a PNG otherwise.
+pub fn usable(data: Vec<u8>, ext: &'static str) -> Result<(Vec<u8>, &'static str), String> {
+    match ext {
+        "jpg" | "jpeg" => Ok((data, "jpg")),
+        "png" | "gif" | "webp" | "svg" => Ok((data, ext)),
+        _ => Ok((as_png(&data)?, "png")),
+    }
 }
 
 fn as_png(data: &[u8]) -> Result<Vec<u8>, String> {

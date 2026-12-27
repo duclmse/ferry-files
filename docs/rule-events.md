@@ -27,7 +27,9 @@ There are three ways a rule's event comes:
 Folder rules' folders are also listed again every minute, whatever fsd says, as
 fsd may not be running or may not see a change (a network share).
 
-The runner checks for its looks every 15 seconds, so a time given (`idle 10m`)
+The clipboard is looked at every second, only while a `clipboard` rule is on.
+
+The runner checks for its other looks every 15 seconds, so a time given (`idle 10m`)
 is met within about 15 seconds.
 
 ## Writing times and amounts
@@ -59,6 +61,7 @@ them, so nothing runs twice).
 | Kind                                                    | Runs in                                            |
 | ------------------------------------------------------- | -------------------------------------------------- |
 | `device`, `copied`, `transfer-failed`, `opened`, `quit` | the app only                                       |
+| `clipboard`                                             | the app only                                       |
 | `deleting`, `conflict`                                  | the app, while the delete or copy waits            |
 | `indexed`                                               | whichever runs the rules, when it's built with fsd |
 | every other kind                                        | whichever runs the rules                           |
@@ -309,6 +312,45 @@ counts, and a folder never does.
 | `folder` | its folder |
 | `device` | its device |
 
+### `clipboard [files|text] [PATTERN...]`, `clipboard picture`
+
+When something is copied, in any program, Ferry included.
+
+| Line                        | Runs when                                             |
+| --------------------------- | ----------------------------------------------------- |
+| `clipboard`                 | anything is copied                                    |
+| `clipboard files [PATTERN]` | files are copied, at least one with a name that fits  |
+| `clipboard text [PATTERN]`  | text is copied, and the whole of it fits              |
+| `clipboard picture`         | a picture is copied                                   |
+
+A text's pattern is tried without the spaces and empty lines around the text:
+`clipboard text https://*` is a copied link, `*invoice*` any text with that word.
+A text over 2,000 characters fits only `*`.
+
+| Field             |                                                                       |
+| ----------------- | --------------------------------------------------------------------- |
+| `change`          | `files`, `text` or `picture`                                          |
+| `paths`, `folder` | the files copied, and their folder                                    |
+| `text`            | the text                                                              |
+| `picture`, `name` | the picture's bytes, and a name to save it under, such as `picture.png` |
+
+What was on the clipboard before the rule was on doesn't count, and of two copies
+within a second only the last is seen. A script can read what was copied but
+can't change the clipboard. The list of runs says that a rule ran, never what was
+copied.
+
+What a password manager marks as private is left alone on macOS and Windows.
+**Linux can't tell**, so a rule there sees passwords too; it also can't see the
+same thing copied twice.
+
+```lua
+-- Keeps each link copied in a file.
+--@on clipboard text https://*
+local file = ferry.join(ferry.dir, "links.txt")
+local old = ferry.exists(file) and ferry.read(file) or ""
+ferry.write(file, old .. ferry.event.text .. "\n")
+```
+
 ### `quit`
 
 As the app quits, before it lets go of phones and servers. All `quit` rules have
@@ -376,4 +418,5 @@ The **eye button** runs a rule as a trial with an event made up for it:
 | `transfer-failed`                 | an example file, "the disk is full"                    |
 | `after`                           | the script it follows                                  |
 | `opened`                          | an example file                                        |
+| `clipboard`                       | an example, never what's on the clipboard now          |
 | `idle`, `wake`, `indexed`, `quit` | nothing but its kind                                   |

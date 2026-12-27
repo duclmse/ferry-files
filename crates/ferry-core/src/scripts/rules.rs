@@ -40,6 +40,9 @@ const QUIT_LIMIT: Duration = Duration::from_secs(10);
 /// How long the preview must stay on a file before an `opened` rule takes it: going through a
 /// folder with the arrow keys shows each file for a moment.
 const OPEN_SETTLE: Duration = Duration::from_millis(1500);
+/// Longest copied text a `clipboard text` rule's pattern is tried on, in characters: `glob` takes
+/// far longer with each `*` on a long one.
+const CLIP_PATTERN_MAX: usize = 2000;
 /// Most entries a folder's walk looks at, for `grown` and `stale`.
 const WALK_MAX: usize = 200_000;
 /// A wait that took this much longer by the clock than it was set for: the computer slept.
@@ -166,6 +169,21 @@ pub enum Trigger {
     Quit,
     /// When the app's preview shows a file whose name fits `pattern`.
     Opened { pattern: String },
+    /// When something is copied to the system's clipboard: only what's `only`, when given, and
+    /// files with a name, or text, that fits `pattern`.
+    Clipboard {
+        only: Option<&'static str>,
+        pattern: String,
+    },
+}
+
+/// What was copied to the system's clipboard, for the `clipboard` rules.
+pub enum Copied {
+    /// Files on the computer, as app paths.
+    Files(Vec<String>),
+    Text(String),
+    /// A picture's bytes, in the format whose extension this is.
+    Picture(Vec<u8>, &'static str),
 }
 
 /// How little free space `low-space` is about.
@@ -435,12 +453,34 @@ impl Trigger {
             "opened" => Ok(Trigger::Opened {
                 pattern: templates(1),
             }),
+            "clipboard" => match arg(1) {
+                None => Ok(Trigger::Clipboard {
+                    only: None,
+                    pattern: "*".into(),
+                }),
+                Some("files") => Ok(Trigger::Clipboard {
+                    only: Some("files"),
+                    pattern: templates(2),
+                }),
+                Some("text") => Ok(Trigger::Clipboard {
+                    only: Some("text"),
+                    pattern: templates(2),
+                }),
+                Some("picture") if w.len() == 2 => Ok(Trigger::Clipboard {
+                    only: Some("picture"),
+                    pattern: "*".into(),
+                }),
+                Some(_) => Err(format!(
+                    "“{line}”: say what's copied, as clipboard files *.pdf, clipboard text \
+                     https://* or clipboard picture."
+                )),
+            },
             other => Err(format!(
                 "There's no rule “{other}”: added, changed, removed, renamed, grown, stale, \
                  device, disk, mounted, ejected, low-space, daily, hourly, weekly, weekdays, \
                  weekends, monthly, yearly, every, cron, start, idle, wake, power, battery, \
                  plugged, network, search, indexed, copied, transfer-failed, deleting, conflict, \
-                 after, opened or quit."
+                 after, opened, clipboard or quit."
             )),
         }
     }
@@ -474,6 +514,7 @@ impl Trigger {
             Trigger::After { .. } => "after",
             Trigger::Quit => "quit",
             Trigger::Opened { .. } => "opened",
+            Trigger::Clipboard { .. } => "clipboard",
         }
     }
 
@@ -487,6 +528,7 @@ impl Trigger {
                 | Trigger::TransferFailed
                 | Trigger::Quit
                 | Trigger::Opened { .. }
+                | Trigger::Clipboard { .. }
         )
     }
 
@@ -843,7 +885,7 @@ pub struct Event {
     /// For files renamed: where each of `paths` was before.
     pub old: Vec<String>,
     /// What happened: "mounted" or "ejected" (a disk), "battery" or "plugged" (power), "joined"
-    /// or "left" (a network).
+    /// or "left" (a network), "files", "text" or "picture" (copied to the clipboard).
     pub change: Option<String>,
     /// A folder's size (grown), a disk's free space (low-space).
     pub bytes: Option<u64>,
@@ -851,6 +893,11 @@ pub struct Event {
     pub error: Option<String>,
     /// The script whose run an `after` rule follows.
     pub after: Option<String>,
+    /// The text copied to the clipboard.
+    pub text: Option<String>,
+    /// The picture copied to the clipboard: its bytes. `name` is one it can be saved under.
+    #[serde(skip)]
+    pub picture: Option<Arc<[u8]>>,
 }
 
 /// Adds the rule functions to `ferry`: `event`, `notify`, `refuse` and `rename_to`.
@@ -883,6 +930,10 @@ pub(super) fn add(
         t.set("bytes", e.bytes.map(|b| b.min(i64::MAX as u64) as i64))?;
         t.set("error", e.error.as_deref())?;
         t.set("after", e.after.as_deref())?;
+        t.set("text", e.text.as_deref())?;
+        if let Some(p) = &e.picture {
+            t.set("picture", lua.create_string(p)?)?;
+        }
         ferry.set("event", t)?;
     }
     let raw = lua.create_table()?;
@@ -1318,6 +1369,15 @@ pub fn refresh() -> Vec<Rule> {
     active
 }
 
+/// Whether a rule that runs is about the clipboard: it's looked at only then.
+pub fn wants_clipboard() -> bool {
+    ACTIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|r| matches!(r.trigger, Ok(Trigger::Clipboard { .. })))
+}
+
 fn active() -> Vec<Rule> {
     ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -1471,6 +1531,26 @@ pub fn try_rule(rule: &Rule, pc: Arc<Device>) -> Result<ScriptReport, String> {
         Trigger::After { script } => {
             event.after = Some(script.clone());
         }
+        // An example, never what's on the clipboard now.
+        Trigger::Clipboard { only, .. } => match only.unwrap_or("text") {
+            "files" => {
+                event.change = Some("files".into());
+                event.paths = vec![device::join(&home, "example.txt")];
+            }
+            "picture" => {
+                let mut png = std::io::Cursor::new(vec![]);
+                image::DynamicImage::new_rgb8(1, 1)
+                    .write_to(&mut png, image::ImageFormat::Png)
+                    .map_err(|e| e.to_string())?;
+                event.change = Some("picture".into());
+                event.name = Some("picture.png".into());
+                event.picture = Some(png.into_inner().into());
+            }
+            _ => {
+                event.change = Some("text".into());
+                event.text = Some("https://example.com/example.txt".into());
+            }
+        },
         Trigger::Opened { .. } => {
             event.paths = vec![device::join(&home, "example.txt")];
             event.folder = Some(home.clone());
@@ -1993,6 +2073,7 @@ enum Input {
     },
     /// The preview shows `on.items[0]`.
     Opened(On),
+    Clipboard(Copied),
     Refresh,
 }
 
@@ -2041,6 +2122,12 @@ impl Runner {
     /// OPEN_SETTLE.
     pub fn opened(&self, on: On) {
         let _ = self.tx.send(Input::Opened(on));
+    }
+
+    /// Something was copied to the system's clipboard. Tell it only while `wants_clipboard`, and
+    /// never of what its owner marked as private.
+    pub fn clipboard(&self, copied: Copied) {
+        let _ = self.tx.send(Input::Clipboard(copied));
     }
 
     /// The rules changed (turned on or off, a script edited): finds them again.
@@ -2222,6 +2309,7 @@ impl Work {
             Input::Copied(on) => self.copied(on),
             Input::Failed { on, to, error } => self.failed(on, to, error),
             Input::Opened(on) => self.opened = Some((on, Instant::now())),
+            Input::Clipboard(copied) => self.clipboard(copied),
             Input::Folders(_) | Input::Refresh => {}
         }
     }
@@ -2717,6 +2805,72 @@ impl Work {
         }
     }
 
+    /// Runs the `clipboard` rules for what was copied. The runs' log says what kind of thing it
+    /// was, never what: it's kept on disk.
+    fn clipboard(&mut self, copied: Copied) {
+        let copied = match copied {
+            Copied::Picture(data, ext) => match crate::files::pasted::usable(data, ext) {
+                Ok((data, ext)) => Copied::Picture(data, ext),
+                Err(e) => {
+                    eprintln!("Clipboard rules: {e}");
+                    return;
+                }
+            },
+            c => c,
+        };
+        let picture: Option<Arc<[u8]>> = match &copied {
+            Copied::Picture(data, _) => Some(data.as_slice().into()),
+            _ => None,
+        };
+        for rule in self.rules.clone() {
+            let Ok(Trigger::Clipboard { only, pattern }) = &rule.trigger else {
+                continue;
+            };
+            let takes = |kind: &str| only.is_none_or(|o| o == kind);
+            let mut event = self.event(&rule);
+            let mut on = self.on(&home_dir(), vec![]);
+            let why = match &copied {
+                Copied::Files(paths) if takes("files") => {
+                    let mine: Vec<String> = paths
+                        .iter()
+                        .filter(|p| fits(pattern, device::basename(p)))
+                        .cloned()
+                        .collect();
+                    let Some(first) = mine.first() else {
+                        continue;
+                    };
+                    on.dir = device::dirname(first);
+                    on.items = mine.clone();
+                    event.change = Some("files".into());
+                    event.folder = Some(on.dir.clone());
+                    event.paths = mine;
+                    match event.paths.len() {
+                        1 => "A file copied to the clipboard".to_string(),
+                        n => format!("{n} files copied to the clipboard"),
+                    }
+                }
+                Copied::Text(text) if takes("text") => {
+                    let words = text.trim();
+                    let short = words.chars().nth(CLIP_PATTERN_MAX).is_none();
+                    if words.is_empty() || pattern != "*" && !(short && fits(pattern, words)) {
+                        continue;
+                    }
+                    event.change = Some("text".into());
+                    event.text = Some(text.clone());
+                    "Text copied to the clipboard".into()
+                }
+                Copied::Picture(_, ext) if takes("picture") => {
+                    event.change = Some("picture".into());
+                    event.name = Some(format!("picture.{ext}"));
+                    event.picture = picture.clone();
+                    "A picture copied to the clipboard".into()
+                }
+                _ => continue,
+            };
+            self.fire(&rule, Some((on, event)), why);
+        }
+    }
+
     fn woke(&mut self) {
         for rule in self.rules.clone() {
             if matches!(rule.trigger, Ok(Trigger::Wake)) {
@@ -3032,6 +3186,11 @@ impl Work {
     /// one held.
     fn hold(&mut self, rule: &Rule, with: Option<(On, Event)>, why: String) {
         let (on, event) = with.unwrap_or_else(|| self.plain(rule));
+        // What's copied takes the place of what was: only the last is on the clipboard.
+        if matches!(rule.trigger, Ok(Trigger::Clipboard { .. })) {
+            self.held.insert(rule.key(), (on, event, why));
+            return;
+        }
         match self.held.get_mut(&rule.key()) {
             Some((o, e, w)) => {
                 for (i, p) in event.paths.iter().enumerate() {
@@ -3648,6 +3807,10 @@ print(pcall(ferry.ask, "?"))
             ("indexed", "indexed"),
             ("quit", "quit"),
             ("opened *.epub", "opened"),
+            ("clipboard", "clipboard"),
+            ("clipboard files *.pdf", "clipboard"),
+            ("clipboard text https://*", "clipboard"),
+            ("clipboard picture", "clipboard"),
             ("renamed ~", "renamed"),
         ] {
             assert_eq!(ok(l).kind(), k);
@@ -3660,6 +3823,8 @@ print(pcall(ferry.ask, "?"))
             "stale ~ 30x",
             "idle soon",
             "power soon",
+            "clipboard *.pdf",
+            "clipboard picture *.png",
             "after",
             "removed",
         ] {
@@ -3998,6 +4163,104 @@ print(pcall(ferry.ask, "?"))
             .flat_map(|r| r.output.clone())
             .collect();
         assert_eq!(said, ["first -", "then first", "first then"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clipboard_rules_take_what_they_are_about() {
+        let (dir, app) = scratch("clipboard");
+        let script = dir.join("clip.lua");
+        std::fs::write(
+            &script,
+            r#"local e = ferry.event
+print(e.kind, e.change, e.text or "-", #e.paths, e.name or "-", e.picture and #e.picture or 0)
+"#,
+        )
+        .unwrap();
+        let ran = Arc::new(Mutex::new(vec![]));
+        let r2 = ran.clone();
+        let mut w = Work::new(pc(), Box::new(move |r: Ran| r2.lock().unwrap().push(r)));
+        let mut said = |on: &str, copied: Copied| -> Vec<(String, String)> {
+            let rule = rule_of(&script, &app, on);
+            assert!(rule.trigger.as_ref().is_ok_and(Trigger::app_only), "{on}");
+            w.rules = vec![rule];
+            w.app_input(Input::Clipboard(copied));
+            ran.lock()
+                .unwrap()
+                .drain(..)
+                .map(|r| {
+                    assert_eq!(r.error, None);
+                    (r.output.join("\n").replace('\t', " "), r.why)
+                })
+                .collect()
+        };
+        let text = |t: &str| Copied::Text(t.into());
+        let files = || Copied::Files(vec!["/x/a.pdf".into(), "/x/b.txt".into()]);
+
+        let got = said("clipboard", text("a secret"));
+        assert_eq!(got[0].0, "clipboard text a secret 0 - 0");
+        // The log is kept on disk: it doesn't say what was copied.
+        assert_eq!(got[0].1, "Text copied to the clipboard");
+        assert!(said("clipboard files", text("a.pdf")).is_empty());
+        assert!(said("clipboard text", text(" \n")).is_empty());
+        assert_eq!(
+            said("clipboard text https://*", text("https://a.b/c")).len(),
+            1
+        );
+        assert!(said("clipboard text https://*", text("see https://a.b/c")).is_empty());
+        let long = format!("https://{}", "a".repeat(CLIP_PATTERN_MAX));
+        assert!(said("clipboard text https://*", text(&long)).is_empty());
+        assert_eq!(said("clipboard text", text(&long)).len(), 1);
+        assert_eq!(
+            said("clipboard files *.PDF", files())[0].0,
+            "clipboard files - 1 - 0"
+        );
+        assert!(said("clipboard files *.zip", files()).is_empty());
+        assert_eq!(
+            said("clipboard picture", Copied::Picture(vec![1, 2, 3], "png"))[0].0,
+            "clipboard picture - 0 picture.png 3"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_clipboard_rule_is_tried_on_an_example() {
+        let (dir, app) = scratch("clipboard-try");
+        let script = dir.join("clip.lua");
+        std::fs::write(
+            &script,
+            "print(ferry.event.change, #(ferry.event.picture or ''))\n",
+        )
+        .unwrap();
+        for (on, kind) in [
+            ("clipboard", "text"),
+            ("clipboard files", "files"),
+            ("clipboard picture", "picture"),
+        ] {
+            let r = try_rule(&rule_of(&script, &app, on), pc()).unwrap();
+            assert_eq!(r.error, None);
+            assert!(r.output[0].starts_with(kind), "{:?}", r.output);
+            assert_eq!(r.output[0].ends_with("\t0"), kind != "picture");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_held_clipboard_rule_keeps_the_last_copied() {
+        let (dir, app) = scratch("clipboard-held");
+        let script = dir.join("clip.lua");
+        std::fs::write(&script, "print(ferry.event.text)\n").unwrap();
+        let mut w = Work::new(pc(), Box::new(|_| {}));
+        let rule = rule_of(&script, &app, "clipboard text");
+        for t in ["one", "two"] {
+            let event = Event {
+                text: Some(t.into()),
+                ..w.event(&rule)
+            };
+            let on = w.on(&app, vec![]);
+            w.hold(&rule, Some((on, event)), "copied".into());
+        }
+        assert_eq!(w.held[&rule.key()].1.text.as_deref(), Some("two"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
