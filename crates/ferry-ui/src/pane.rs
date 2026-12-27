@@ -81,6 +81,9 @@ const PAGE: u64 = 1000;
 /// How near the end of what's listed the next page is read.
 const MORE_NEAR: usize = 40;
 const COLUMN_W: f32 = 220.0;
+/// How strongly a hidden item's icon and name are drawn (a dot name, or marked hidden by the
+/// system): faded, as file managers show them, so they stand apart from the rest.
+const HIDDEN_DIM: f32 = 0.5;
 /// How far a row's highlight is set in from its list's sides: the list's and the column view's
 /// rows, their group headings and the list's column header, which all line up.
 const ROW_INSET: f32 = 4.0;

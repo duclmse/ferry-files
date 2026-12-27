@@ -454,6 +454,7 @@ impl Pane {
                 .into_any_element(),
         };
         let tip: SharedString = e.name.clone().into();
+        let hidden = e.is_hidden();
         div()
             .id(("tile", i))
             .map(|d| self.said_as(i, chosen, d))
@@ -477,6 +478,7 @@ impl Pane {
                     .flex()
                     .items_end()
                     .justify_center()
+                    .when(hidden, |d| d.opacity(HIDDEN_DIM))
                     .child(picture),
             )
             // A long name takes two lines, the second cut with an ellipsis when the rest doesn't
@@ -493,6 +495,7 @@ impl Pane {
                 None => div()
                     .w_full()
                     .px_0p5()
+                    .when(hidden, |d| d.opacity(HIDDEN_DIM))
                     .text_xs()
                     .line_height(px(TILE_LINE))
                     .text_center()

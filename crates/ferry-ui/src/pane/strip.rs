@@ -295,6 +295,7 @@ impl Pane {
                                         ("col-item", c * 100_000 + i),
                                         &e.name,
                                         e.dir,
+                                        e.is_hidden(),
                                         e.path == next,
                                         None,
                                         t,
@@ -416,8 +417,16 @@ impl Pane {
                             };
                             let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
                             let (menu_dir, menu_path) = (dir.clone(), path.clone());
-                            let row = col_row(("next-item", i), &e.name, e.dir, false, None, t)
-                                .when(grouped, |d| d.pl(px(GROUP_IN)));
+                            let row = col_row(
+                                ("next-item", i),
+                                &e.name,
+                                e.dir,
+                                e.is_hidden(),
+                                false,
+                                None,
+                                t,
+                            )
+                            .when(grouped, |d| d.pl(px(GROUP_IN)));
                             col_drag(row, &src, &e.path, e.dir, cx)
                                 // Nothing is picked in it yet: a shift-click picks the one.
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -625,6 +634,7 @@ impl Pane {
                                         ("zip-item", n * 100_000 + i),
                                         &it.name,
                                         it.dir,
+                                        it.name.starts_with('.'),
                                         on,
                                         Some(crate::folder::human_size(it.size)),
                                         t,
@@ -1222,10 +1232,12 @@ fn col_row(
     id: impl Into<gpui::ElementId>,
     name: &str,
     dir: bool,
+    hidden: bool,
     on: bool,
     size: Option<String>,
     t: Theme,
 ) -> gpui::Stateful<gpui::Div> {
+    let faded = |d: gpui::Div| if hidden { d.opacity(HIDDEN_DIM) } else { d };
     div()
         .id(id)
         .flex()
@@ -1238,11 +1250,11 @@ fn col_row(
         .rounded(crate::theme::size::r8())
         .when(on, |d| d.bg(t.selected_idle))
         .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-        .child(icon(
+        .child(faded(div().flex_none().child(icon(
             if dir { Icon::Folder } else { Icon::File },
             if dir { t.accent } else { t.muted },
-        ))
-        .child(col_name(name, dir))
+        ))))
+        .child(faded(col_name(name, dir)))
         .children(size.map(|s| div().flex_none().text_xs().text_color(t.subtle).child(s)))
         .children(col_end(dir, t))
 }

@@ -252,6 +252,7 @@ impl Pane {
             .gap_2()
             .min_w_0()
             .when(!hug, |d| d.flex_1())
+            .when(e.is_hidden(), |d| d.opacity(HIDDEN_DIM))
             .child(icon(
                 if e.dir { Icon::Folder } else { Icon::File },
                 if e.dir { t.accent } else { t.muted },
