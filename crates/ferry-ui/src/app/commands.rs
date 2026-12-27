@@ -62,6 +62,7 @@ impl Ferry {
                 Box::new(p::MoveToOther),
             ),
             act("Here", p::SEND_NEARBY, "", Box::new(p::SendNearby)),
+            act("Here", p::FROM_WEB, "", Box::new(p::DownloadFromWeb)),
             act(
                 "Here",
                 "Select all",

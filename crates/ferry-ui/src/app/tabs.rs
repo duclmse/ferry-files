@@ -500,7 +500,7 @@ impl Ferry {
 
     /// The key context of the topmost layer over the window, if any.
     pub(super) fn covered(&self, cx: &gpui::App) -> Option<&'static str> {
-        use crate::ask::{clash, merge, name, options, password};
+        use crate::ask::{clash, merge, name, options, password, web};
         [
             (crate::ask::asking(cx), "OverAsk"),
             (options::asking(cx), "OverOptions"),
@@ -508,6 +508,7 @@ impl Ferry {
             (clash::asking(cx), "OverClash"),
             (name::asking(cx), "OverName"),
             (password::asking(cx), "OverPassword"),
+            (web::asking(cx), "OverWeb"),
             (self.db_form.is_some(), "OverDbForm"),
             (self.form.is_some(), "OverForm"),
             (crate::browse::showing(cx).is_some(), "OverBrowse"),

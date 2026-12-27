@@ -893,6 +893,32 @@ impl Pane {
         }
     }
 
+    /// Whether the device shown downloads from web addresses itself.
+    pub(super) fn takes_web(&self) -> bool {
+        let dev = self.st.source(Some(&self.src));
+        self.src != "pc" && dev.is_ok_and(|d| d.web_downloads())
+    }
+
+    pub(super) fn download_from_web(
+        &mut self,
+        _: &DownloadFromWeb,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.no_folder_here(cx) || self.is_fixed(cx) {
+            return;
+        }
+        let why = if !self.takes_web() {
+            "This is for another computer that Ferry reaches through its fsd with gRPC, once \
+             “web_downloads = true” is under [api] in that fsd's config file."
+        } else if ferry_core::inside::is_inside(&self.path) {
+            "A download can't go into an archive: open a folder for it."
+        } else {
+            return cx.emit(PaneEvent::DownloadFromWeb);
+        };
+        self.tell(why.into(), true, cx);
+    }
+
     pub(super) fn move_to_other(
         &mut self,
         _: &MoveToOther,

@@ -55,6 +55,13 @@ impl Ferry {
                 };
                 self.open_nearby(Some(picked), cx);
             }
+            PaneEvent::DownloadFromWeb => {
+                let (src, folder) = {
+                    let p = pane.read(cx);
+                    (p.src.clone(), p.path.clone())
+                };
+                self.web_ask(src, folder, cx);
+            }
             PaneEvent::Moved => {
                 let (src, path) = {
                     let p = pane.read(cx);

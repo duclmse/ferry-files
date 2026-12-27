@@ -50,6 +50,7 @@ mod panels;
 mod servers;
 mod sidebar;
 mod tabs;
+mod web_downloads;
 #[cfg(test)]
 mod window_tests;
 
@@ -571,6 +572,8 @@ pub struct Ferry {
     wifi_view: Option<gpui::WeakEntity<WifiView>>,
     /// Nearby computers: files sent to them and taken from them.
     near: nearby::Near,
+    /// Connected computers' own downloads from web addresses, by the computer's id.
+    web: HashMap<String, web_downloads::Theirs>,
     /// The command palette, over the window while it's open.
     palette: Option<(Entity<PaletteView>, Subscription)>,
     /// The computer's folders shown lately, newest first.
@@ -985,6 +988,7 @@ impl Ferry {
             known: saved.known.clone(),
             wifi_view: None,
             near: Default::default(),
+            web: Default::default(),
             palette: None,
             recent: saved.recent.clone(),
             last: saved.last.clone(),
@@ -1154,6 +1158,7 @@ impl Render for Ferry {
         let asked = crate::ask::layer(window, cx);
         let password = crate::ask::password::layer(window, cx);
         let naming = crate::ask::name::layer(window, cx);
+        let from_web = crate::ask::web::layer(window, cx);
         let clashing = crate::ask::clash::layer(window, cx);
         let merging = crate::ask::merge::layer(window, cx);
         let choosing = crate::ask::options::layer(window, cx);
@@ -1607,6 +1612,7 @@ impl Render for Ferry {
             // A question over everything, the form included.
             .children(password)
             .children(naming)
+            .children(from_web)
             .children(clashing)
             .children(merging)
             .children(choosing)

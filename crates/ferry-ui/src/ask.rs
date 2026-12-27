@@ -10,6 +10,7 @@ pub mod name;
 pub mod options;
 pub mod password;
 pub mod signed;
+pub mod web;
 
 use crate::icons::Icon;
 use crate::theme::{size, theme};

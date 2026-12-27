@@ -24,6 +24,7 @@ cargo test -p ferry-core nearby -- --ignored  # Nearby computers found over the 
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features grpc      # and its client of another computer's fsd over gRPC
 FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch/folder cargo test -p ferry-core --features grpc -- --ignored reads_and_changes_a_live_fsd hashes_pictures_on_a_live_fsd settings_tries_a_live_fsd_over_grpc   # against a scratch fsd it may change, its picture hashes, and as Settings' Connect tries it
+FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc -- --ignored a_live_fsd_downloads_from_the_web   # and files it downloads itself (web_downloads on in its config; FERRY_WEB_URL: another file than a small page)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc,ai -- --ignored hashes_pictures_on_a_live_fsd   # and its AI vectors (fsd built with ai, the model in its data folder's models)
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers

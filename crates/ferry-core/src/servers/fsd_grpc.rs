@@ -14,6 +14,7 @@ use super::fsd_remote::{
     Drive, FIND_MAX, Login, app_path_of, entry, is_drive, native, places_of, search_query, under,
 };
 use crate::device::{Result, Space, Transport, basename, dirname, err};
+use crate::files::web;
 use crate::*;
 use std::future::Future;
 use std::pin::Pin;
@@ -87,6 +88,8 @@ pub struct FsdGrpc {
     no_thumbnails: AtomicBool,
     /// It answered that it hashes no pictures (`PictureHashes`): older.
     no_hashes: AtomicBool,
+    /// It said it downloads from web addresses for this sign-in.
+    web: AtomicBool,
 }
 
 impl Drop for FsdGrpc {
@@ -170,11 +173,22 @@ impl FsdGrpc {
             no_fetch: AtomicBool::new(false),
             no_thumbnails: AtomicBool::new(false),
             no_hashes: AtomicBool::new(false),
+            web: AtomicBool::new(false),
         };
         let places = fsd.find_places()?;
         fsd.windows = places.iter().any(|(_, p)| is_drive(p));
         *fsd.places.lock().unwrap_or_else(|e| e.into_inner()) = places;
+        fsd.find_web();
         Ok(fsd)
+    }
+
+    /// Asks whether it downloads from web addresses. An older one's answer doesn't have it.
+    fn find_web(&self) {
+        let stats = self.run(self.client().get_stats(self.req(pb::StatsRequest {})));
+        if let Ok(s) = stats {
+            self.web
+                .store(s.into_inner().web_downloads, Ordering::Relaxed);
+        }
     }
 
     pub fn base(&self) -> &str {
@@ -370,6 +384,25 @@ impl FsdGrpc {
         self.run(self.client().delete_path(req))
             .map_err(|s| self.failed(s, path))?;
         Ok(())
+    }
+}
+
+fn web_download(d: pb::Download) -> web::Download {
+    use pb::download::State;
+    let state = match d.state() {
+        State::Waiting => web::State::Waiting,
+        State::Running => web::State::Running,
+        State::Finished => web::State::Finished,
+        State::Failed => web::State::Failed(d.error.clone()),
+        State::Cancelled => web::State::Cancelled,
+    };
+    web::Download {
+        path: app_path_of(&d.path),
+        id: d.id,
+        host: d.host,
+        done: d.done,
+        total: d.total,
+        state,
     }
 }
 
@@ -873,6 +906,58 @@ impl Transport for FsdGrpc {
         if let Ok(p) = self.find_places() {
             *self.places.lock().unwrap_or_else(|e| e.into_inner()) = p;
         }
+        self.find_web();
+    }
+
+    fn web_downloads(&self) -> bool {
+        self.web.load(Ordering::Relaxed)
+    }
+
+    fn download_from_web(&self, ask: &web::Ask) -> Result<web::Download> {
+        let req = self.req(pb::DownloadRequest {
+            url: ask.url.clone(),
+            folder: native(&ask.folder),
+            name: ask.name.clone(),
+            sha256: ask.sha256.clone(),
+        });
+        self.run(self.client().start_download(req))
+            .map(|d| web_download(d.into_inner()))
+            .map_err(|s| self.failed(s, &ask.folder))
+    }
+
+    fn watch_web_downloads(
+        &self,
+        got: &mut dyn FnMut(Option<web::Download>) -> bool,
+    ) -> Result<()> {
+        let what = "The list of downloads";
+        let req = self.req(pb::WatchDownloadsRequest {});
+        let mut stream = self
+            .run(self.client().watch_downloads(req))
+            .map_err(|s| self.failed(s, what))?
+            .into_inner();
+        loop {
+            let next = self.run(async { tokio::time::timeout(web::QUIET, stream.message()).await });
+            let d = match next {
+                Err(_) => None,
+                Ok(Ok(Some(d))) => Some(web_download(d)),
+                // Ended by the server, which is stopping.
+                Ok(Ok(None)) => return err(unreachable(&self.base, None, "")),
+                Ok(Err(s)) => return Err(self.failed(s, what)),
+            };
+            if !got(d) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn cancel_web_download(&self, id: &str) -> Result<()> {
+        let req = self.req(pb::DownloadId { id: id.into() });
+        match self.run(self.client().cancel_download(req)) {
+            Ok(_) => Ok(()),
+            // Gone already.
+            Err(s) if s.code() == Code::NotFound => Ok(()),
+            Err(s) => Err(self.failed(s, "The download")),
+        }
     }
 
     fn search(
@@ -1056,6 +1141,76 @@ mod tests {
         fsd.delete(&format!("{dir}/sub"), true).unwrap();
         fsd.delete(&moved, false).unwrap();
         assert!(fsd.stat(&moved).unwrap().is_none());
+    }
+
+    /// The same live fsd, with `web_downloads = true` in its config, downloads a small page from
+    /// the web itself, refuses an address inside its network, and stops one that's cancelled.
+    /// FERRY_WEB_URL is another file to download (a large one shows its progress).
+    #[test]
+    #[ignore]
+    fn a_live_fsd_downloads_from_the_web() {
+        let at = std::env::var("FERRY_FSD_GRPC").unwrap();
+        let token = std::env::var("FERRY_FSD_TOKEN").unwrap_or_default();
+        let dir = std::env::var("FERRY_FSD_DIR").unwrap();
+        let open = || FsdGrpc::open(&at, &Login::Token(token.clone()), true).unwrap();
+        // For taking away what was downloaded, with no backup kept of it.
+        let raw = open();
+        let dev = Device::new(Box::new(open()));
+        assert!(dev.web_downloads(), "api.web_downloads is off there");
+        let url = std::env::var("FERRY_WEB_URL").unwrap_or("https://example.com/".into());
+        let ask = |url: &str, name: &str| web::Ask {
+            url: url.into(),
+            folder: dir.clone(),
+            name: name.into(),
+            sha256: String::new(),
+        };
+        for inside in ["http://127.0.0.1:7701/", "http://169.254.169.254/latest"] {
+            let e = dev.download_from_web(&ask(inside, "")).unwrap_err();
+            eprintln!("{inside}: {e}");
+        }
+        let follow = web::Follow::default();
+        let d = dev.download_from_web(&ask(&url, "ferry-web-test")).unwrap();
+        let mut ends: Vec<web::End> = follow.started(d).into_iter().collect();
+        follow.run(&dev, &mut |t| {
+            match t {
+                web::Told::Changed => {
+                    for d in follow.live().0 {
+                        eprintln!("{:?} {} of {}", d.state, d.done, d.total);
+                    }
+                }
+                web::Told::Ended(e) => ends.push(e),
+            }
+            true
+        });
+        let [web::End::Over(d)] = &ends[..] else {
+            panic!("{ends:?}");
+        };
+        assert_eq!(d.state, web::State::Finished, "{d:?}");
+        assert_eq!(dev.stat(&d.path).unwrap().unwrap().size, d.done);
+        raw.delete(&d.path, false).unwrap();
+
+        let d = dev.download_from_web(&ask(&url, "ferry-web-gone")).unwrap();
+        dev.cancel_web_download(&d.id).unwrap();
+        ends = follow.started(d).into_iter().collect();
+        follow.run(&dev, &mut |t| {
+            if let web::Told::Ended(e) = t {
+                ends.push(e);
+            }
+            true
+        });
+        // A small file may have come before it was cancelled.
+        let [web::End::Over(d)] = &ends[..] else {
+            panic!("{ends:?}");
+        };
+        match d.state {
+            web::State::Finished => raw.delete(&d.path, false).unwrap(),
+            _ => assert_eq!(d.state, web::State::Cancelled, "{d:?}"),
+        }
+        let left = dev.listdir(&dir).unwrap();
+        assert!(
+            !left.iter().any(|e| e.name.contains("ferry-web")),
+            "{left:?}"
+        );
     }
 
     /// The same live fsd hashes pictures for Find similar pictures as Ferry hashes them, with

@@ -92,6 +92,8 @@ pub fn trash_name() -> &'static str {
     }
 }
 
+/// Has the computer shown download a file itself (`app/web_downloads.rs`).
+pub const FROM_WEB: &str = "Download from a web address…";
 /// Picks a computer to send what's picked to (`app/nearby.rs`).
 pub const SEND_NEARBY: &str = "Send to a nearby computer…";
 

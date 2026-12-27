@@ -4,6 +4,7 @@
 
 pub mod reader;
 
+use crate::files::web;
 use serde::Serialize;
 use std::fmt;
 
@@ -109,6 +110,9 @@ pub fn wrote(e: std::io::Error) -> DevError {
 pub fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(DevError::Msg(msg.into()))
 }
+
+const NO_WEB: &str =
+    "Only a connected computer whose Ferry allows it downloads from web addresses.";
 
 /// A picture made small where it is (`Transport::thumbnail`).
 #[derive(Clone, Debug)]
@@ -337,6 +341,29 @@ pub trait Transport: Send + Sync {
         _got: &mut dyn FnMut(PictureHash) -> bool,
     ) -> bool {
         false
+    }
+    /// Whether it can download files from web addresses itself, for this sign-in (only fsd's gRPC
+    /// server does, once its config says so).
+    fn web_downloads(&self) -> bool {
+        false
+    }
+    /// Has the device download a file from a web address into one of its folders. It goes on
+    /// without this computer.
+    fn download_from_web(&self, _ask: &web::Ask) -> Result<web::Download> {
+        err(NO_WEB)
+    }
+    /// The device's downloads from web addresses, each given to `got` as it is and then as it
+    /// changes, until `got` says to stop (false). `got` gets None whenever nothing came for
+    /// `web::QUIET`.
+    fn watch_web_downloads(
+        &self,
+        _got: &mut dyn FnMut(Option<web::Download>) -> bool,
+    ) -> Result<()> {
+        err(NO_WEB)
+    }
+    /// Stops the download, which leaves nothing behind. One that has ended is left as it is.
+    fn cancel_web_download(&self, _id: &str) -> Result<()> {
+        err(NO_WEB)
     }
     /// Names under `dir` (any depth) that the transport's own index has for `text` (a regular
     /// expression with `regex`; in the same case with `case`): up to `max`, and whether that's
@@ -748,6 +775,36 @@ impl Device {
             return false;
         }
         self.t.picture_hashes(paths, model, got)
+    }
+
+    /// Whether it can download files from web addresses itself (`Transport::web_downloads`).
+    pub fn web_downloads(&self) -> bool {
+        self.t.web_downloads()
+    }
+
+    /// See `Transport::download_from_web`; not into an archive.
+    pub fn download_from_web(&self, ask: &web::Ask) -> Result<web::Download> {
+        let folder = norm(&ask.folder)?;
+        if crate::inside::is_inside(&folder) {
+            return err("A download can't go into an archive. Open a folder for it.");
+        }
+        self.t.download_from_web(&web::Ask {
+            folder,
+            ..ask.clone()
+        })
+    }
+
+    /// See `Transport::watch_web_downloads`.
+    pub fn watch_web_downloads(
+        &self,
+        got: &mut dyn FnMut(Option<web::Download>) -> bool,
+    ) -> Result<()> {
+        self.t.watch_web_downloads(got)
+    }
+
+    /// See `Transport::cancel_web_download`.
+    pub fn cancel_web_download(&self, id: &str) -> Result<()> {
+        self.t.cancel_web_download(id)
     }
 
     /// Part of a file (see `Transport::read_range`). Doesn't wait for the device's other work: a

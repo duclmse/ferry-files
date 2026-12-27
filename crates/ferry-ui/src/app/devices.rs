@@ -574,6 +574,7 @@ impl Ferry {
             self.handled.start(phone, Instant::now());
         }
         self.conns.retain(|c| c.id != id);
+        self.web_forget(&id);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let st2 = st.clone();

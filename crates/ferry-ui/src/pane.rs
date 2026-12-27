@@ -63,7 +63,7 @@ pub use self::helpers::{folder_name, next_picture};
 pub use self::keys::*;
 use self::terminal::*;
 use self::words::*;
-pub use self::words::{PROPERTIES, QUICK_LOOK, SEND_NEARBY, keys, trash_name};
+pub use self::words::{FROM_WEB, PROPERTIES, QUICK_LOOK, SEND_NEARBY, keys, trash_name};
 
 /// Most a search of the subfolders finds, and how long it looks.
 /// What fsd found for a Search tab: its query, results, where its next page starts and how long
@@ -199,6 +199,8 @@ pub enum PaneEvent {
     ToOther { paths: Vec<String>, moving: bool },
     /// Send these paths on its device to a nearby computer, picked next.
     SendNearby { paths: Vec<String> },
+    /// Ask for a web address for its device to download into the folder shown.
+    DownloadFromWeb,
     /// Put these paths on the app's clipboard, to paste into a folder.
     Clip { paths: Vec<String>, moving: bool },
     /// Paste the clipboard into this folder, or (`into`) a folder in it.
@@ -1718,6 +1720,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::paste_into))
             .on_action(cx.listener(Self::copy_to_other))
             .on_action(cx.listener(Self::send_nearby))
+            .on_action(cx.listener(Self::download_from_web))
             .on_action(cx.listener(Self::move_to_other))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_preview_max))

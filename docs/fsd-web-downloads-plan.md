@@ -5,7 +5,16 @@ Ferry server reached through fsd's gRPC API), and that computer downloads the
 file itself. Nothing passes through your own computer, and the download goes on
 if you close Ferry.
 
-This is a plan: none of it is built.
+Phases 1 to 3 are built; phase 4 isn't. How to use it is in
+[fs/USAGE.md](fs/USAGE.md), 9.3. The questions at the end were settled as
+planned: private addresses are refused altogether, plain http is allowed, and
+files belong to fsd's account. What differs from the plan:
+
+- `web_downloads` is turned on only in the config file while fsd is stopped, as
+  `terminal` is: a client with the token could otherwise turn it on for itself.
+- The dialog has a box for the SHA-256 as well.
+- An IPv6 address of the same network can be a public one, which this can't tell
+  from the rest of the internet; a firewall has to.
 
 ## What's there already
 

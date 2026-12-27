@@ -7,6 +7,7 @@ pub mod pack;
 pub mod pasted;
 pub mod picture;
 pub mod tags;
+pub mod web;
 
 use crate::device::{self, Device};
 

@@ -62,6 +62,7 @@ impl Ferry {
                             return;
                         }
                         this.conns = connect::connections(&st);
+                        this.web_follow(&info.id, cx);
                         match then {
                             Then::Stay => {}
                             Then::Show => this.go_device(&info.id, info.default_dir.clone(), cx),

@@ -31,6 +31,7 @@ actions!(
         CopyToOther,
         MoveToOther,
         SendNearby,
+        DownloadFromWeb,
         TogglePreview,
         ToggleMaximizePreview,
         SwitchPreviewFocus,

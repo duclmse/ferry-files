@@ -664,6 +664,7 @@ impl gpui::Render for Asked {
         let asking = crate::ask::layer(window, cx);
         let password = crate::ask::password::layer(window, cx);
         let choosing = crate::ask::options::layer(window, cx);
+        let from_web = crate::ask::web::layer(window, cx);
         gpui::div()
             .size_full()
             .child(self.0.clone())
@@ -671,7 +672,75 @@ impl gpui::Render for Asked {
             .children(asking)
             .children(password)
             .children(choosing)
+            .children(from_web)
     }
+}
+
+/// The clipboard's address is offered; one that can't be right is said and the dialog stays; Tab
+/// goes to the name.
+#[gpui::test]
+fn a_web_address_is_asked_for(cx: &mut gpui::TestAppContext) {
+    use ferry_core::files::web::Ask;
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+        crate::text_field::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        Asked(cx.new(|cx| super::Pane::idle(Default::default(), "/".into(), cx)))
+    });
+    let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Ask>::new()));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    let ask = |copied: &str, cx: &mut gpui::VisualTestContext| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.into()));
+        let got = got.clone();
+        cx.update(|_, cx| {
+            let done = move |a: Ask, _: &mut gpui::Window, _: &mut gpui::App| {
+                got.borrow_mut().push(a);
+            };
+            crate::ask::web::ask_for("Den".into(), "/in".into(), done, cx)
+        });
+        draw(cx);
+    };
+    ask(" https://example.com/a.iso\n", cx);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("b.iso");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(!cx.update(|_, cx| crate::ask::web::asking(cx)));
+    let first = got.borrow_mut().pop().unwrap();
+    assert_eq!(
+        (&*first.url, &*first.folder, &*first.name),
+        ("https://example.com/a.iso", "/in", "b.iso")
+    );
+
+    ask("some words", cx);
+    cx.simulate_input("example.com/a.iso");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(cx.update(|_, cx| crate::ask::web::asking(cx)));
+    assert!(got.borrow().is_empty());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!cx.update(|_, cx| crate::ask::web::asking(cx)));
+
+    // The computer Ferry runs on isn't asked to.
+    let pane = host.read_with(cx, |h, _| h.0.clone());
+    pane.update_in(cx, |p, window, cx| {
+        p.download_from_web(&super::DownloadFromWeb, window, cx);
+        assert!(p.take_said().is_some());
+    });
 }
 
 #[gpui::test]

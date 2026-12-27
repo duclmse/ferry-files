@@ -1193,6 +1193,17 @@ impl Pane {
                     Box::new(NewTextFile),
                     cx,
                 )));
+                if self.takes_web() && !ferry_core::inside::is_inside(&self.path) {
+                    parts.push(Some(item(
+                        "m-from-web",
+                        Icon::Cloud,
+                        FROM_WEB,
+                        "",
+                        true,
+                        Box::new(DownloadFromWeb),
+                        cx,
+                    )));
+                }
             }
             if !can_change && self.zip_to_add_to().is_some() {
                 parts.push(Some(item(
