@@ -3,8 +3,9 @@
 
 use super::*;
 
-/// How many slots a row of tiles takes in a grouped list; a heading takes one.
-const SPAN: usize = 6;
+/// How many slots a row of tiles takes in a grouped list; a heading takes one, so a slot must
+/// be as high as a heading (`size::row`, 32) or it runs on over the tiles under it.
+const SPAN: usize = 4;
 
 /// A slot's height in a grouped list: the list's rows must all be as high, so a row of tiles
 /// spans `SPAN` slots, drawn from its first and overflowing the rest.
@@ -675,6 +676,12 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn a_heading_fits_in_its_slot() {
+        // The list's row height, plain and compact: a heading is drawn that high.
+        assert!(unit() >= 32., "{}", unit());
     }
 
     #[test]
