@@ -185,7 +185,7 @@ the files.
 | -------------------------------------------- | ---------: | ---------------: |
 | Copy 10,000 files of 4 KB                    | **1.21 s** | `cp -R`: 2.92 s  |
 | Copy 5,000 small files and 4 of 64 MB        | **0.78 s** | `cp -R`: 1.59 s  |
-| Index `/System/Library`, 456,895 entries     |  **3.9 s** |                - |
+| Index `/System/Library`, 456,746 entries     |  **3.3 s** |                - |
 | Search 1.44M entries for a word not there    | **1.3 ms** | Everything: 95 ms |
 
 The first three are from an M1 Pro (the copies with some background work), the last from
