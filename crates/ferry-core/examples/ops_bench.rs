@@ -8,6 +8,9 @@
 //!               mixed tree (--small, --big), and replacing the mixed tree's small files, each
 //!               of which is backed up under HOME
 //!   --at-once N  with --copies: small files copied at once (default: as the disk takes them)
+//!   --compare N  only 10,000 small files, N times over, 4, 8 and 16 at once and as Ferry picks
+//!               (fewer while the computer is busy), beside the system's own copy, with how busy
+//!               the processors were on Windows
 //!
 //! Everything is made in a scratch folder in the system's temp folder and deleted afterwards.
 //! Thumbnails and previews go in the caches under HOME: run it with HOME set to a scratch folder
@@ -15,7 +18,7 @@
 use ferry_core::device::Device;
 use ferry_core::dupes::find_dupes;
 use ferry_core::local::Local;
-use ferry_core::platform::app_path;
+use ferry_core::platform::{app_path, copy_threads, cpu_times};
 use ferry_core::preview::thumbs;
 use ferry_core::transfer::{Opts, run_transfer};
 use std::path::Path;
@@ -29,6 +32,7 @@ struct Args {
     photos: usize,
     copies: usize,
     at_once: Option<usize>,
+    compare: usize,
 }
 
 fn args() -> Args {
@@ -38,6 +42,7 @@ fn args() -> Args {
         photos: 24,
         copies: 0,
         at_once: None,
+        compare: 0,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -51,6 +56,7 @@ fn args() -> Args {
             "--photos" => a.photos = v,
             "--copies" => a.copies = v,
             "--at-once" => a.at_once = Some(v),
+            "--compare" => a.compare = v,
             _ => panic!("unknown option {k}; see the top of examples/ops_bench.rs"),
         }
     }
@@ -135,6 +141,11 @@ fn copy_as(dev: &Device, from: &Path, to: &Path, opts: Opts) -> f64 {
 }
 
 fn system_copy(from: &Path, to: &Path) -> Option<f64> {
+    system_copy_with(from, to, &[])
+}
+
+/// `more`: robocopy's further options.
+fn system_copy_with(from: &Path, to: &Path, more: &[&str]) -> Option<f64> {
     std::fs::create_dir_all(to).unwrap();
     let t = Instant::now();
     let ok = if cfg!(windows) {
@@ -142,6 +153,7 @@ fn system_copy(from: &Path, to: &Path) -> Option<f64> {
             .arg(from)
             .arg(to.join(from.file_name()?))
             .args(["/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"])
+            .args(more)
             .status()
             .ok()?
             .code()
@@ -214,6 +226,71 @@ fn copies(dev: &Device, root: &Path, a: &Args) {
     }
 }
 
+/// Small files, by how many are copied at once. The cases take turns, each round starting with
+/// another, so that a busy computer or a warm disk favours none.
+fn compare(dev: &Device, root: &Path, rounds: usize) {
+    const MANY: usize = 10_000;
+    let from = root.join("many");
+    let bytes = make_tree(&from, MANY, 0);
+    let out = root.join("out");
+    println!(
+        "{} processor threads; Ferry picks up to {} at once for this disk\n",
+        std::thread::available_parallelism().map_or(1, |n| n.get()),
+        copy_threads(&[app_path(root)])
+    );
+    let system = if cfg!(windows) {
+        "robocopy /MT:16"
+    } else {
+        "cp -R"
+    };
+    let cases = [
+        ("4 at once", Some(Some(4))),
+        ("8 at once", Some(Some(8))),
+        ("16 at once", Some(Some(16))),
+        ("as Ferry picks", Some(None)),
+        (system, None),
+    ];
+    let mut took = vec![vec![]; cases.len()];
+    let mut busy = vec![vec![]; cases.len()];
+    for round in 0..rounds {
+        for k in 0..cases.len() {
+            let i = (round + k) % cases.len();
+            // What the last case left the system to do: its files' deletion, a virus scan.
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let before = cpu_times();
+            let s = match cases[i].1 {
+                Some(at_once) => {
+                    let opts = Opts {
+                        at_once,
+                        ..Opts::default()
+                    };
+                    Some(copy_as(dev, &from, &out, opts))
+                }
+                None => system_copy_with(&from, &out, &["/MT:16"]),
+            };
+            let after = cpu_times();
+            took[i].extend(s);
+            busy[i].extend(before.zip(after).and_then(|(b, a)| a.busy_since(&b)));
+            std::fs::remove_dir_all(&out).unwrap();
+        }
+    }
+    for (i, (what, _)) in cases.iter().enumerate() {
+        let (t, b) = (&mut took[i], &mut busy[i]);
+        if t.is_empty() {
+            println!("{what}: couldn't run");
+            continue;
+        }
+        t.sort_by(f64::total_cmp);
+        b.sort();
+        line(what, t[t.len() / 2], bytes, MANY);
+        print!("{:>34} {:.2} to {:.2} s", "", t[0], t[t.len() - 1]);
+        match b.get(b.len() / 2) {
+            Some(b) => println!(", processors {b}% busy"),
+            None => println!(),
+        }
+    }
+}
+
 fn make_photos(dir: &Path, n: usize) -> Vec<std::path::PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     (0..n)
@@ -246,6 +323,10 @@ fn main() {
         .expect("make the scratch folder");
     let root = scratch.path();
     let dev = Arc::new(Device::new(Box::new(Local)));
+    if a.compare > 0 {
+        compare(&dev, root, a.compare);
+        return;
+    }
     if a.copies > 0 {
         copies(&dev, root, &a);
         return;

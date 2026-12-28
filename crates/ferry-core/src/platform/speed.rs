@@ -1,28 +1,119 @@
-//! Whether a disk takes several small files at once well.
+//! Whether a disk takes several small files at once well, and how busy the computer is.
 
 use super::*;
 
 /// How many small files to copy at once between the disks holding `dirs` (app paths; one not made
 /// yet counts as the folder it goes in). More than one only when every one of them is known to be
 /// a solid-state disk inside the computer: a spinning disk is slower with several, and a network
-/// or USB one often is.
+/// or USB one often is. As many as the slowest of them takes.
 pub fn copy_threads(dirs: &[String]) -> usize {
-    const AT_ONCE: usize = 4;
     let mut asked = std::collections::HashMap::new();
-    let all = dirs.iter().all(|d| {
+    let mut takes = |d: &String| {
         let mut p = native(d);
         while !p.exists() {
             if !p.pop() {
-                return false;
+                return 1;
             }
         }
-        disk_of(&p).is_some_and(|disk| {
-            *asked
-                .entry(disk)
-                .or_insert_with_key(|disk| solid_inside(disk).unwrap_or(false))
+        disk_of(&p).map_or(1, |disk| {
+            *asked.entry(disk).or_insert_with_key(|disk| {
+                if solid_inside(disk).unwrap_or(false) {
+                    solid_takes(disk)
+                } else {
+                    1
+                }
+            })
         })
-    });
-    if all && !dirs.is_empty() { AT_ONCE } else { 1 }
+    };
+    dirs.iter().map(&mut takes).min().unwrap_or(1)
+}
+
+/// How many small files at once for a solid-state disk inside the computer.
+const SOLID: usize = 4;
+
+#[cfg(not(windows))]
+fn solid_takes(_: &str) -> usize {
+    SOLID
+}
+
+/// On Windows, where a copy writes every byte (NTFS can't share them as APFS does), an NVMe disk
+/// gets a file for each processor thread, 16 at the most. rustyfiles, whose limits these are,
+/// measured 10,000 small files on one at 9.5 s with 4 at once, 5.7 with 8 and 4.1 with 16.
+/// `ops_bench --compare` measures Ferry's own.
+#[cfg(windows)]
+fn solid_takes(d: &str) -> usize {
+    use windows::Win32::Storage::FileSystem::BusTypeNvme;
+    use windows::Win32::System::Ioctl::{STORAGE_DEVICE_DESCRIPTOR, StorageDeviceProperty};
+    // The descriptor is followed by its strings; only its fixed part is read.
+    let nvme = disk_says::<STORAGE_DEVICE_DESCRIPTOR>(d, StorageDeviceProperty).is_some_and(
+        |(desc, got)| {
+            got >= std::mem::offset_of!(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength)
+                && desc.BusType == BusTypeNvme
+        },
+    );
+    if nvme {
+        std::thread::available_parallelism().map_or(SOLID, |n| n.get().clamp(SOLID, 16))
+    } else {
+        SOLID
+    }
+}
+
+/// The time all the processors have spent since the computer started, in all and doing nothing.
+pub struct CpuTimes {
+    all: u64,
+    idle: u64,
+}
+
+impl CpuTimes {
+    /// How busy they were from `before` until this, in percent; None when no time went by.
+    pub fn busy_since(&self, before: &CpuTimes) -> Option<u32> {
+        let all = self.all.checked_sub(before.all).filter(|a| *a > 0)?;
+        let idle = self.idle.saturating_sub(before.idle).min(all);
+        Some(((all - idle) as f64 * 100.0 / all as f64) as u32)
+    }
+}
+
+/// The processors' times now. None off Windows, where nothing asks for them yet.
+#[cfg(not(windows))]
+pub fn cpu_times() -> Option<CpuTimes> {
+    None
+}
+
+#[cfg(windows)]
+pub fn cpu_times() -> Option<CpuTimes> {
+    use windows::Win32::Foundation::FILETIME;
+    let (mut idle, mut kernel, mut user) = <(FILETIME, FILETIME, FILETIME)>::default();
+    unsafe {
+        windows::Win32::System::Threading::GetSystemTimes(
+            Some(&mut idle),
+            Some(&mut kernel),
+            Some(&mut user),
+        )
+    }
+    .ok()?;
+    let n = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    // The kernel's time has the idle time in it.
+    Some(CpuTimes {
+        all: n(kernel).checked_add(n(user))?,
+        idle: n(idle),
+    })
+}
+
+/// How much of the computer's memory is used, in percent. None off Windows, as `cpu_times`.
+#[cfg(not(windows))]
+pub fn memory_used() -> Option<u32> {
+    None
+}
+
+#[cfg(windows)]
+pub fn memory_used() -> Option<u32> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    Some(m.dwMemoryLoad)
 }
 
 /// The disk's device ("/dev/disk3s5"); None for a network one.
@@ -201,6 +292,22 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 0);
+    }
+
+    #[test]
+    fn how_busy_the_processors_were() {
+        let at = |all, idle| CpuTimes { all, idle };
+        assert_eq!(at(200, 125).busy_since(&at(100, 100)), Some(75));
+        assert_eq!(at(200, 100).busy_since(&at(100, 100)), Some(100));
+        assert_eq!(at(100, 100).busy_since(&at(100, 100)), None);
+        assert_eq!(at(50, 0).busy_since(&at(100, 0)), None);
+        #[cfg(windows)]
+        {
+            let before = cpu_times().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(cpu_times().unwrap().busy_since(&before).unwrap() <= 100);
+            assert!((1..=100).contains(&memory_used().unwrap()));
+        }
     }
 
     #[test]

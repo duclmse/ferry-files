@@ -131,7 +131,7 @@ pub struct Opts {
     /// buckets on one account, two fsd servers), with nothing passing through this computer.
     pub direct: bool,
     /// How many small files to copy at once on this computer; None: as many as its disks take
-    /// well (`platform::copy_threads`).
+    /// well (`platform::copy_threads`), fewer while the computer is busy (`pace`).
     pub at_once: Option<usize>,
 }
 
@@ -933,12 +933,25 @@ impl Run<'_> {
         emit: &impl Fn(Progress),
     ) {
         let next = std::sync::atomic::AtomicUsize::new(0);
+        // A number asked for is kept to.
+        let pace = pace::Pace::new(threads, self.opts.at_once.is_none());
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::scope(|s| {
-            for _ in 0..threads.min(which.len()) {
-                let (tell, next) = (tell.clone(), &next);
+            for n in 0..threads.min(which.len()) {
+                let (tell, next, pace) = (tell.clone(), &next, &pace);
                 s.spawn(move || {
-                    while let Some(&i) = which.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    loop {
+                        // One too many for now waits, unless there's nothing left to wait for.
+                        while !pace.lets(n) {
+                            let over = next.load(Ordering::Relaxed) >= which.len();
+                            if over || self.stop.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        let Some(&i) = which.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            return;
+                        };
                         if self.stop.load(Ordering::Relaxed) {
                             let _ = tell.send(Told::Stopped);
                             return;
@@ -950,6 +963,7 @@ impl Run<'_> {
                             let _ = tell.send(Told::Read(n));
                         });
                         let _ = tell.send(Told::Finished(i, done, backups, counted));
+                        pace.look();
                     }
                 });
             }
@@ -1361,5 +1375,6 @@ pub fn compare_report(
 #[cfg(test)]
 mod tests;
 
+mod pace;
 mod stream;
 mod zips;
