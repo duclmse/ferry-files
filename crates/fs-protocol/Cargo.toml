@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 serde    = { workspace = true }
-# Only what ipc_client needs, not the workspace's "full": Ferry Files depends
+# Only what ipc_client needs, not the workspace's "full": Ferry depends
 # on this crate and shouldn't pull in the rest of tokio.
 tokio    = { version = "1", features = ["net", "io-util"] }
 postcard = { version = "1", features = ["alloc"] }

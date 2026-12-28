@@ -1,6 +1,6 @@
 # Lua scripting API reference
 
-Every value and function a Ferry Files script gets, with its arguments, what it
+Every value and function a Ferry script gets, with its arguments, what it
 gives back, its limits and what it does in a trial. [scripting.md](scripting.md)
 is the guide (running scripts, examples); this is the reference. The code is
 `crates/ferry-core/src/scripts.rs` and `scripts/` (`api.rs`, `search.rs`,

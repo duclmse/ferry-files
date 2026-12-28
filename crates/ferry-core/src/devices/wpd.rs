@@ -662,7 +662,7 @@ impl Wpd {
         let client = create::<IPortableDeviceValues>(&PortableDeviceValues)?;
         let device: IPortableDevice = create(&PortableDeviceFTM)?;
         unsafe {
-            let _ = client.SetStringValue(&WPD_CLIENT_NAME, &HSTRING::from("Ferry Files"));
+            let _ = client.SetStringValue(&WPD_CLIENT_NAME, &HSTRING::from("Ferry"));
             let _ = client.SetUnsignedIntegerValue(&WPD_CLIENT_MAJOR_VERSION, 1);
             let _ = client.SetUnsignedIntegerValue(&WPD_CLIENT_MINOR_VERSION, 0);
             let _ = client.SetUnsignedIntegerValue(&WPD_CLIENT_REVISION, 0);

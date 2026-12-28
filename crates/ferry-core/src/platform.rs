@@ -258,7 +258,7 @@ pub fn lasting_exe(exe: &Path) -> Result<PathBuf, String> {
     if cfg!(target_os = "macos") {
         let s = exe.to_string_lossy();
         if s.starts_with("/Volumes/") || s.contains("/AppTranslocation/") {
-            return Err("Ferry Files is running from a disk image or a temporary folder, where Ferry Service can't be found later. Move it to Applications, open it from there and install again.".into());
+            return Err("Ferry is running from a disk image or a temporary folder, where Ferry Service can't be found later. Move it to Applications, open it from there and install again.".into());
         }
         return copy_for_service(exe);
     }

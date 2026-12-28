@@ -178,13 +178,12 @@ impl SettingsView {
         if self.search.busy && matches!(d, D::Service(_) | D::Tidy) {
             return say(self, "Ferry Service is busy. Try again when it's done.", cx);
         }
-        let not_ours =
-            "This Ferry Service wasn't installed by Ferry Files, so Ferry leaves it as it is.";
+        let not_ours = "This Ferry Service wasn't installed by Ferry, so Ferry leaves it as it is.";
         match d {
             D::Service("install") if !can_change => say(self, not_ours, cx),
             D::Service("restart" | "remove") if !st.ours => say(
                 self,
-                "Ferry Files hasn't installed Ferry Service on this computer.",
+                "Ferry hasn't installed Ferry Service on this computer.",
                 cx,
             ),
             D::Service("reindex") | D::Tidy | D::FsdInfo if st.daemon.is_none() => say(
@@ -422,7 +421,7 @@ impl SettingsView {
         let (title, body, yes, icon) = match what {
             "install" if again => (
                 "Install Ferry Service again?",
-                "It's installed again from this copy of Ferry Files and restarts. Its settings and index stay.",
+                "It's installed again from this copy of Ferry and restarts. Its settings and index stay.",
                 "Reinstall",
                 Icon::Plug,
             ),
@@ -1659,7 +1658,7 @@ fn service_words(st: &FsdStatus) -> String {
         (None, _) => "Not installed".to_string(),
         (Some(p), true) => format!("Installed ({p})"),
         (Some(p), false) => format!(
-            "Installed with its own settings ({p}): Ferry Files searches with it and leaves it as \
+            "Installed with its own settings ({p}): Ferry searches with it and leaves it as \
              it is"
         ),
     }

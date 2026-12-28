@@ -39,14 +39,14 @@ fn main() {
         &format!("ferry-files-smoke-{}.txt", std::process::id()),
     );
     let r1 = dev
-        .write(&scratch, b"hello from Ferry Files\n", None, true)
+        .write(&scratch, b"hello from Ferry\n", None, true)
         .expect("create");
     println!(
         "created {scratch} version {} backup {:?}",
         r1.version, r1.backup
     );
     let (data, v) = dev.read(&scratch).expect("read back");
-    assert_eq!(data, b"hello from Ferry Files\n");
+    assert_eq!(data, b"hello from Ferry\n");
     assert_eq!(
         v, r1.version,
         "version after read should match version after write"

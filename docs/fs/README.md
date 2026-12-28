@@ -36,7 +36,7 @@ cargo fs-test
 # Crawl, query load and restart catch-up; add -UseMft for the file table crawl.
 .\scripts\bench.ps1 windows -TargetDir C:\Windows\System32
 .\scripts\bench.ps1 windows -TargetDir C:\Windows\System32 -UseMft
-# Windows Service (FsDaemon): installs and starts it, then stops and removes it.
+# Windows Service (FsDaemon, shown as Ferry Service): installs and starts it, then stops and removes it.
 .\target\release\fsd.exe --config C:\path\config.toml install-service
 .\target\release\fsd.exe uninstall-service
 ```

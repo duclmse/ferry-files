@@ -173,6 +173,8 @@ windows = { version = "0.62", features = [
 [build-dependencies]
 tonic-prost-build   = { version = "0.14", optional = true }
 protoc-bin-vendored = { version = "3", optional = true }
+# The name Windows shows for fsd.exe; the version ferry-ui uses.
+winresource         = "0.1"
 
 [dev-dependencies]
 tempfile   = "3"

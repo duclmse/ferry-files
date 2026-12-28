@@ -7,6 +7,7 @@ fn main() {
     {
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libcmt.lib");
     }
+    windows_name();
     // The crates fsd is built from, as scripts/ferry.sh's `fsd_stale` lists them.
     build_version(&[
         ".",
@@ -44,6 +45,20 @@ fn main() {
     }
 }
 
+/// The name Windows shows for fsd.exe, in Task Manager and when it asks about a program. fsd works
+/// without it, so a computer with no resource compiler still builds it.
+fn windows_name() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let mut res = winresource::WindowsResource::new();
+    res.set("FileDescription", "Ferry Service");
+    res.set("ProductName", "Ferry");
+    if let Err(e) = res.compile() {
+        println!("cargo:warning=fsd.exe is built without its name for Windows ({e})");
+    }
+}
+
 /// The web page, which `rest.rs` builds in from `FSD_PAGE`. It isn't kept in git: `npm run build`
 /// in web/ writes `web/index.html`, and when it's missing, as in a fresh clone, that's run here.
 /// Without npm that fails: fsd is built with a page that says so, and its API works as ever.
@@ -62,7 +77,7 @@ fn web_page() {
         let stand_in = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("index.html");
         std::fs::write(
             &stand_in,
-            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>fsd</title>\
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Ferry</title>\
                  <p>This fsd was built without its web page. Its API works. To get the page, run \
                  <code>npm ci</code> and <code>npm run build</code> in <code>web/</code>, then \
                  build fsd again.</p>",

@@ -74,10 +74,9 @@ cmd_run() {
 
 cmd_start() {
     local wait="${FS_WAIT:-30}"
-    # `fsd install-service` names the unit fsd and the launchd job fs.fsd;
-    # scripts/ferry.sh install fs names them fs and com.fs.daemon.
+    # `fsd install-service` names both fs.daemon. The others are from before.
     if command -v systemctl >/dev/null 2>&1; then
-        for unit in fsd fs; do
+        for unit in fs.daemon fsd fs; do
             for scope in --user --system; do
                 systemctl "$scope" cat "$unit.service" >/dev/null 2>&1 || continue
                 if systemctl "$scope" is-active --quiet "$unit.service"; then
@@ -91,7 +90,7 @@ cmd_start() {
         done
     fi
     if [ "$(uname -s)" = Darwin ]; then
-        for label in fs.fsd com.fs.daemon; do
+        for label in fs.daemon fs.fsd com.fs.daemon; do
             for domain in "gui/$(id -u)" system; do
                 info="$(launchctl print "$domain/$label" 2>/dev/null)" || continue
                 if grep -q 'state = running' <<<"$info"; then
@@ -151,7 +150,7 @@ cmd_start() {
 cmd_stop() {
     local wait="${FS_WAIT:-60}"
     if [ -z "${FS_PIDS:-}" ] && command -v systemctl >/dev/null 2>&1; then
-        for unit in fsd fs; do
+        for unit in fs.daemon fsd fs; do
             for scope in --user --system; do
                 systemctl "$scope" is-active --quiet "$unit.service" 2>/dev/null || continue
                 echo "==> Stopping $unit.service ($scope)"
@@ -160,7 +159,7 @@ cmd_stop() {
         done
     fi
     if [ -z "${FS_PIDS:-}" ] && [ "$(uname -s)" = Darwin ]; then
-        for label in fs.fsd com.fs.daemon; do
+        for label in fs.daemon fs.fsd com.fs.daemon; do
             for domain in "gui/$(id -u)" system; do
                 info="$(launchctl print "$domain/$label" 2>/dev/null)" || continue
                 grep -q 'state = running' <<<"$info" || continue

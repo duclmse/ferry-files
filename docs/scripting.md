@@ -1,6 +1,6 @@
-# Scripting Ferry Files
+# Scripting Ferry
 
-Ferry Files runs [Lua 5.4](https://www.lua.org/manual/5.4/) scripts on the files
+Ferry runs [Lua 5.4](https://www.lua.org/manual/5.4/) scripts on the files
 you pick: rename a batch of photos, sort downloads into folders, write a list of
 what's on a phone. A script works the same on the computer, a phone or a server,
 through the app, so every file it replaces or deletes is backed up first, as

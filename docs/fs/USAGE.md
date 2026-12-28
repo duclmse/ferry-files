@@ -408,7 +408,7 @@ fsd logs JSON lines to `log_dir`, one file per day.
 ## 8. Running as a service
 
 ```sh
-# Windows (administrator): the FsDaemon service, as LocalSystem, from boot
+# Windows (administrator): the service FsDaemon, shown as Ferry Service, as LocalSystem, from boot
 fsd --config C:/ProgramData/fs/config.toml install-service
 
 # Linux: a systemd user unit, or a system unit from boot
@@ -423,6 +423,11 @@ fsd uninstall-service              # --system for a system service
 ```
 
 The config is validated before the service is registered.
+
+On Linux and macOS the service is called `fs.daemon` (`fs.daemon.service`,
+`fs.daemon.plist`). Installing replaces one under an earlier name: `fsd` or
+`fs.fsd` always, and `fs` or `com.fs.daemon`, which `ferry.sh install fs` made,
+when it has the same config. Until then the other commands act on the old one.
 
 **System and user services.** A system service (every Windows service, and
 `--system` elsewhere) serves all local users. Any of them can search its index

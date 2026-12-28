@@ -323,7 +323,7 @@ mod imp {
                 .map(|p| format!(" (PID {p})"))
                 .unwrap_or_default();
             return Err(AppError::Config(format!(
-                "fs daemon is already running for {}{who}; `fsd stop` with the same config stops it",
+                "fsd is already running for {}{who}; `fsd stop` with the same config stops it",
                 data_dir.display()
             )));
         }

@@ -19,17 +19,16 @@ use std::process::Command;
 
 use crate::error::{AppError, Result};
 
-/// Name of the Windows service, the systemd unit (`fsd.service`) and, as a
-/// launchd label, the job.
+/// Name of the Windows service, the systemd unit (`fs.daemon.service`) and, as
+/// a launchd label, the job.
 pub const SERVICE_NAME: &str = if cfg!(windows) {
     "FsDaemon"
-} else if cfg!(target_os = "macos") {
-    "fs.fsd"
 } else {
-    "fsd"
+    "fs.daemon"
 };
 
-const DESCRIPTION: &str = "fs file-search daemon";
+/// What people see it called: Windows' list of services and systemd's.
+const DISPLAY_NAME: &str = "Ferry Service";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -118,6 +117,75 @@ fn installed_config(scope: Scope) -> Option<PathBuf> {
 fn config_arg(args: &[String]) -> Option<PathBuf> {
     let at = args.iter().position(|a| a == "--config" || a == "-c")?;
     args.get(at + 1).map(PathBuf::from)
+}
+
+/// One of fsd's registrations on systemd or launchd.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+struct Registration {
+    /// The unit's or plist's file name.
+    file: &'static str,
+    config: Option<PathBuf>,
+}
+
+/// fsd's registrations in `dir`: `files` are the names it has had, the one
+/// used now first. Under an earlier name only one that runs fsd counts, as
+/// `fs.service` could be another program's.
+#[cfg_attr(windows, allow(dead_code))]
+fn registrations(
+    dir: &Path,
+    files: &[&'static str],
+    arguments: fn(&str) -> Vec<String>,
+) -> Vec<Registration> {
+    let mut found = vec![];
+    for (i, file) in files.iter().enumerate() {
+        let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
+            continue;
+        };
+        let args = arguments(&text);
+        let config = config_arg(&args);
+        if i == 0 || (config.is_some() && args.iter().any(|a| a == "daemon")) {
+            found.push(Registration { file, config });
+        }
+    }
+    found
+}
+
+/// Which of `found` a new registration for `config` takes the place of:
+/// `own`, the name `install-service` used before, as installing always
+/// replaced its own, and any other for the same config. Another config's
+/// fsd is left alone.
+#[cfg_attr(windows, allow(dead_code))]
+fn replaced(found: &[Registration], own: &str, config: &Path) -> Vec<&'static str> {
+    found
+        .iter()
+        .filter(|r| !r.file.starts_with(SERVICE_NAME))
+        .filter(|r| r.file == own || same_config(r, Some(config)))
+        .map(|r| r.file)
+        .collect()
+}
+
+/// The registrations `uninstall-service` removes: the one in use, and any
+/// other for the same config.
+#[cfg_attr(windows, allow(dead_code))]
+fn removed(found: &[Registration]) -> Vec<&'static str> {
+    let Some(first) = found.first() else {
+        return vec![];
+    };
+    found
+        .iter()
+        .filter(|r| r.file == first.file || same_config(r, first.config.as_deref()))
+        .map(|r| r.file)
+        .collect()
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn same_config(r: &Registration, config: Option<&Path>) -> bool {
+    let whole = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    match (r.config.as_deref(), config) {
+        (Some(a), Some(b)) => whole(a) == whole(b),
+        _ => false,
+    }
 }
 
 /// Splits a command line into words: double quotes group, and a backslash
@@ -374,6 +442,12 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
         .map_err(|e| AppError::Service(format!("cannot write {}: {e}", path.display())))
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+fn remove_file(path: &Path) -> Result<()> {
+    std::fs::remove_file(path)
+        .map_err(|e| AppError::Service(format!("cannot remove {}: {e}", path.display())))
+}
+
 /// The folder relative paths in the config are read from: the config's own,
 /// since a service starts in `/` or `System32`.
 #[cfg_attr(windows, allow(dead_code))]
@@ -392,17 +466,33 @@ fn work_dir(config: &Path) -> PathBuf {
 mod systemd {
     use super::*;
 
-    pub(super) fn unit_path(scope: Scope) -> Result<PathBuf> {
+    const UNIT: &str = "fs.daemon.service";
+    /// What `install-service` named it before.
+    const OWN_EARLIER: &str = "fsd.service";
+    /// The last is `ferry.sh install fs`'s.
+    const UNITS: [&str; 3] = [UNIT, OWN_EARLIER, "fs.service"];
+
+    fn unit_dir(scope: Scope) -> Result<PathBuf> {
         Ok(match scope {
-            Scope::System => PathBuf::from("/etc/systemd/system/fsd.service"),
+            Scope::System => PathBuf::from("/etc/systemd/system"),
             Scope::User => {
                 let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
                     Some(d) => PathBuf::from(d),
                     None => home()?.join(".config"),
                 };
-                base.join("systemd/user/fsd.service")
+                base.join("systemd/user")
             }
         })
+    }
+
+    /// The installed unit's file name, or the one an install would write.
+    fn unit_name(scope: Scope) -> Result<&'static str> {
+        let found = registrations(&unit_dir(scope)?, &UNITS, arguments);
+        Ok(found.first().map_or(UNIT, |r| r.file))
+    }
+
+    pub(super) fn unit_path(scope: Scope) -> Result<PathBuf> {
+        Ok(unit_dir(scope)?.join(unit_name(scope)?))
     }
 
     /// One word of `ExecStart=`: quoted, with systemd's specifier (`%`) and
@@ -449,7 +539,7 @@ mod systemd {
         // are up. TimeoutStopSec leaves time to flush the index on SIGTERM.
         format!(
             "[Unit]\n\
-             Description={DESCRIPTION}\n\
+             Description={DISPLAY_NAME}\n\
              After=local-fs.target\n\
              \n\
              [Service]\n\
@@ -501,7 +591,7 @@ mod systemd {
             scope,
             &[
                 "show",
-                "fsd.service",
+                unit_name(scope)?,
                 "-p",
                 "LoadState,ActiveState,SubState,MainPID,ExecStart,FragmentPath",
             ],
@@ -552,24 +642,54 @@ mod systemd {
         }
         // The unit file may have changed since systemd last read it.
         systemctl(scope, &["daemon-reload"])?;
-        systemctl(scope, &["restart", "fsd.service"])
+        systemctl(scope, &["restart", unit_name(scope)?])
     }
 
     pub(super) fn install(exe: &Path, config: &Path, scope: Scope) -> Result<Installed> {
-        let path = unit_path(scope)?;
+        let dir = unit_dir(scope)?;
+        let earlier = replaced(&registrations(&dir, &UNITS, arguments), OWN_EARLIER, config);
+        let path = dir.join(UNIT);
+        let was_there = path.exists();
         write_file(&path, &unit(exe, config, scope))?;
-        systemctl(scope, &["daemon-reload"])?;
-        systemctl(scope, &["enable", "fsd.service"])?;
-        // `restart`, not `start`: a reinstall must pick up the new unit.
-        systemctl(scope, &["restart", "fsd.service"])?;
+        let started = (|| {
+            // `disable --now` waits for it to save its index and let go of it.
+            for old in &earlier {
+                systemctl(scope, &["disable", "--now", old])?;
+            }
+            systemctl(scope, &["daemon-reload"])?;
+            systemctl(scope, &["enable", UNIT])?;
+            // `restart`, not `start`: a reinstall must pick up the new unit.
+            systemctl(scope, &["restart", UNIT])
+        })();
+        if let Err(e) = started {
+            // Someone whose fsd worked until now keeps the one they had.
+            if !earlier.is_empty() && !was_there {
+                let _ = systemctl(scope, &["disable", "--now", UNIT]);
+                let _ = remove_file(&path);
+                let _ = systemctl(scope, &["daemon-reload"]);
+                for old in &earlier {
+                    let _ = systemctl(scope, &["enable", "--now", old]);
+                }
+            }
+            return Err(e);
+        }
         let mut notes = vec![];
+        for old in &earlier {
+            remove_file(&dir.join(old))?;
+            notes.push(format!("Replaced the earlier service {old}."));
+        }
+        if !earlier.is_empty() {
+            systemctl(scope, &["daemon-reload"])?;
+        }
         match scope {
             Scope::User => {
                 notes.push("Runs while you are signed in. To keep it running after you sign out: `loginctl enable-linger`.".into());
-                notes.push("Logs: `journalctl --user -u fsd`.".into());
+                notes.push(format!("Logs: `journalctl --user -u {SERVICE_NAME}`."));
             }
             Scope::System => {
-                notes.push("Runs as root at boot. Logs: `journalctl -u fsd`.".into());
+                notes.push(format!(
+                    "Runs as root at boot. Logs: `journalctl -u {SERVICE_NAME}`."
+                ));
             }
         }
         Ok(Installed {
@@ -579,17 +699,19 @@ mod systemd {
     }
 
     pub(super) fn uninstall(scope: Scope) -> Result<()> {
-        let path = unit_path(scope)?;
-        if !path.exists() {
+        let dir = unit_dir(scope)?;
+        let units = removed(&registrations(&dir, &UNITS, arguments));
+        if units.is_empty() {
             return Err(AppError::Service(format!(
                 "no service installed at {}",
-                path.display()
+                dir.join(UNIT).display()
             )));
         }
-        // Not installed as running is fine; the unit still goes.
-        let _ = systemctl(scope, &["disable", "--now", "fsd.service"]);
-        std::fs::remove_file(&path)
-            .map_err(|e| AppError::Service(format!("cannot remove {}: {e}", path.display())))?;
+        for unit in units {
+            // Not installed as running is fine; the unit still goes.
+            let _ = systemctl(scope, &["disable", "--now", unit]);
+            remove_file(&dir.join(unit))?;
+        }
         systemctl(scope, &["daemon-reload"])
     }
 }
@@ -602,12 +724,46 @@ mod systemd {
 mod launchd {
     use super::*;
 
-    pub(super) fn plist_path(scope: Scope) -> Result<PathBuf> {
-        let name = format!("{SERVICE_NAME}.plist");
+    const LABEL: &str = "fs.daemon";
+    const PLIST: &str = "fs.daemon.plist";
+    /// What `install-service` named it before.
+    const OWN_EARLIER: &str = "fs.fsd.plist";
+    /// The last is `ferry.sh install fs`'s.
+    const PLISTS: [&str; 3] = [PLIST, OWN_EARLIER, "com.fs.daemon.plist"];
+
+    fn plist_dir(scope: Scope) -> Result<PathBuf> {
         Ok(match scope {
-            Scope::System => PathBuf::from("/Library/LaunchDaemons").join(name),
-            Scope::User => home()?.join("Library/LaunchAgents").join(name),
+            Scope::System => PathBuf::from("/Library/LaunchDaemons"),
+            Scope::User => home()?.join("Library/LaunchAgents"),
         })
+    }
+
+    /// The installed plist's file name, or the one an install would write.
+    fn plist_name(scope: Scope) -> Result<&'static str> {
+        let found = registrations(&plist_dir(scope)?, &PLISTS, arguments);
+        Ok(found.first().map_or(PLIST, |r| r.file))
+    }
+
+    pub(super) fn plist_path(scope: Scope) -> Result<PathBuf> {
+        Ok(plist_dir(scope)?.join(plist_name(scope)?))
+    }
+
+    /// The label of the job in a plist of ours, which is named after it.
+    fn label(plist: &'static str) -> &'static str {
+        plist.strip_suffix(".plist").unwrap_or(plist)
+    }
+
+    /// Stops a job, and waits until launchd has let go of it: it may still be
+    /// saving its index (ExitTimeOut is 60 s), which the next fsd needs.
+    fn bootout(domain: &str, label: &str) {
+        let target = format!("{domain}/{label}");
+        let _ = run("launchctl", &["bootout", &target]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(65);
+        while std::time::Instant::now() < deadline
+            && capture("launchctl", &["print", &target]).is_ok()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
     }
 
     fn log_path(scope: Scope) -> Result<PathBuf> {
@@ -669,7 +825,7 @@ mod launchd {
              \t<key>StandardErrorPath</key>{log}\n\
              </dict>\n\
              </plist>\n",
-            label = s(SERVICE_NAME),
+            label = s(LABEL),
             args = args.join("\n\t\t"),
             dir = s(&work_dir(config).to_string_lossy()),
             log = s(&log.to_string_lossy()),
@@ -695,25 +851,47 @@ mod launchd {
     }
 
     pub(super) fn install(exe: &Path, config: &Path, scope: Scope) -> Result<Installed> {
-        let path = plist_path(scope)?;
+        let dir = plist_dir(scope)?;
+        let path = dir.join(PLIST);
         let log = log_path(scope)?;
         let domain = domain(scope)?;
-        // A job already loaded refuses a second bootstrap.
-        let _ = run(
-            "launchctl",
-            &["bootout", &format!("{domain}/{SERVICE_NAME}")],
+        let earlier = replaced(
+            &registrations(&dir, &PLISTS, arguments),
+            OWN_EARLIER,
+            config,
         );
+        let was_there = path.exists();
         write_file(&path, &plist(exe, config, scope, &log))?;
-        bootstrap(&domain, &path)?;
-        Ok(Installed {
-            file: Some(path),
-            notes: vec![
-                format!("Errors before logging starts go to {}.", log.display()),
-                "macOS keeps background programs out of Desktop, Documents, Downloads, other \
+        // A job already loaded refuses a second bootstrap.
+        bootout(&domain, LABEL);
+        for old in &earlier {
+            bootout(&domain, label(old));
+        }
+        if let Err(e) = bootstrap(&domain, &path) {
+            // Someone whose fsd worked until now keeps the one they had.
+            if !earlier.is_empty() && !was_there {
+                let _ = remove_file(&path);
+                for old in &earlier {
+                    let _ = bootstrap(&domain, &dir.join(old));
+                }
+            }
+            return Err(e);
+        }
+        let mut notes = vec![];
+        for old in &earlier {
+            remove_file(&dir.join(old))?;
+            notes.push(format!("Replaced the earlier service {}.", label(old)));
+        }
+        notes.extend([
+            format!("Errors before logging starts go to {}.", log.display()),
+            "macOS keeps background programs out of Desktop, Documents, Downloads, other \
                  apps' data, the Photos and Music libraries and removable disks: to index \
                  them, add fsd under System Settings > Privacy & Security > Full Disk Access."
-                    .into(),
-            ],
+                .into(),
+        ]);
+        Ok(Installed {
+            file: Some(path),
+            notes,
         })
     }
 
@@ -760,8 +938,9 @@ mod launchd {
     pub(super) fn status(scope: Scope) -> Result<Status> {
         let path = plist_path(scope)?;
         let domain = domain(scope)?;
+        let label = label(plist_name(scope)?);
         let mut st = Status::default();
-        let Ok(text) = capture("launchctl", &["print", &format!("{domain}/{SERVICE_NAME}")]) else {
+        let Ok(text) = capture("launchctl", &["print", &format!("{domain}/{label}")]) else {
             if path.exists() {
                 st.fact("state", "not loaded");
                 st.fact("plist", path.to_string_lossy());
@@ -781,14 +960,14 @@ mod launchd {
         st.fact("plist", job.path.clone());
         if !path.exists() {
             st.warnings.push(format!(
-                "launchd runs {SERVICE_NAME} from {}, but {} isn't there: \
-                 `fsd uninstall-service` can't remove it; `launchctl bootout {domain}/{SERVICE_NAME}` does",
+                "launchd runs {label} from {}, but {} isn't there: \
+                 `fsd uninstall-service` can't remove it; `launchctl bootout {domain}/{label}` does",
                 job.path,
                 path.display()
             ));
         } else if !job.path.is_empty() && Path::new(&job.path) != path {
             st.warnings.push(format!(
-                "launchd runs another {SERVICE_NAME}, from {}, not the installed {}: \
+                "launchd runs another {label}, from {}, not the installed {}: \
                  `fsd restart-service` puts the installed one back",
                 job.path,
                 path.display()
@@ -808,10 +987,7 @@ mod launchd {
         let domain = domain(scope)?;
         // `kickstart -k` would restart whichever plist is loaded under the
         // label; bootout and bootstrap load the installed one.
-        let _ = run(
-            "launchctl",
-            &["bootout", &format!("{domain}/{SERVICE_NAME}")],
-        );
+        bootout(&domain, label(plist_name(scope)?));
         bootstrap(&domain, &path)
     }
 
@@ -830,20 +1006,20 @@ mod launchd {
     }
 
     pub(super) fn uninstall(scope: Scope) -> Result<()> {
-        let path = plist_path(scope)?;
-        if !path.exists() {
+        let dir = plist_dir(scope)?;
+        let plists = removed(&registrations(&dir, &PLISTS, arguments));
+        if plists.is_empty() {
             return Err(AppError::Service(format!(
                 "no service installed at {}",
-                path.display()
+                dir.join(PLIST).display()
             )));
         }
         let domain = domain(scope)?;
-        let _ = run(
-            "launchctl",
-            &["bootout", &format!("{domain}/{SERVICE_NAME}")],
-        );
-        std::fs::remove_file(&path)
-            .map_err(|e| AppError::Service(format!("cannot remove {}: {e}", path.display())))
+        for plist in plists {
+            bootout(&domain, label(plist));
+            remove_file(&dir.join(plist))?;
+        }
+        Ok(())
     }
 }
 
@@ -873,11 +1049,11 @@ pub mod windows {
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
 
-    use super::{DESCRIPTION, SERVICE_NAME, Scope, daemon_args};
+    use super::{DISPLAY_NAME, SERVICE_NAME, Scope, daemon_args};
     use crate::daemon::RunOptions;
     use crate::error::{AppError, Result};
 
-    pub const SERVICE_DISPLAY: &str = "Fs Daemon";
+    const DESCRIPTION: &str = "Keeps the index of files that Ferry's searches use up to date.";
 
     // Config path is stashed here before the SCM dispatcher hijacks the thread.
     static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -1013,7 +1189,7 @@ pub mod windows {
     fn service_info(exe_path: &std::path::Path, config_path: &std::path::Path) -> ServiceInfo {
         ServiceInfo {
             name: OsString::from(SERVICE_NAME),
-            display_name: OsString::from(SERVICE_DISPLAY),
+            display_name: OsString::from(DISPLAY_NAME),
             service_type: ServiceType::OWN_PROCESS,
             start_type: ServiceStartType::AutoStart,
             error_control: ServiceErrorControl::Normal,
@@ -1272,16 +1448,50 @@ mod tests {
         let p = systemd::unit_path(Scope::User).unwrap();
         // SAFETY: as above.
         unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
-        assert_eq!(p, PathBuf::from("/tmp/xdg/systemd/user/fsd.service"));
+        assert_eq!(p, PathBuf::from("/tmp/xdg/systemd/user/fs.daemon.service"));
         assert_eq!(
             systemd::unit_path(Scope::System).unwrap(),
-            PathBuf::from("/etc/systemd/system/fsd.service")
+            PathBuf::from("/etc/systemd/system/fs.daemon.service")
         );
     }
 
     #[test]
+    fn earlier_names_are_found_and_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["fs.daemon.service", "fsd.service", "fs.service"];
+        let find = || registrations(dir.path(), &files, systemd::arguments);
+        let put = |file: &str, config: &str| {
+            let text = format!("ExecStart=/bin/fsd --config {config} daemon\n");
+            std::fs::write(dir.path().join(file), text).unwrap();
+        };
+        assert!(find().is_empty());
+        assert!(removed(&find()).is_empty());
+
+        // Another program's fs.service isn't ours.
+        std::fs::write(dir.path().join("fs.service"), "ExecStart=/bin/other\n").unwrap();
+        assert!(find().is_empty());
+
+        // Installing replaces its own earlier name whatever the config, and
+        // the script's only for the same one.
+        put("fsd.service", "/a.toml");
+        put("fs.service", "/b.toml");
+        let own = files[1];
+        assert_eq!(replaced(&find(), own, Path::new("/c.toml")), [own]);
+        assert_eq!(
+            replaced(&find(), own, Path::new("/b.toml")),
+            [own, "fs.service"]
+        );
+        assert_eq!(removed(&find()), [own]);
+
+        put("fs.daemon.service", "/b.toml");
+        assert_eq!(find()[0].file, "fs.daemon.service");
+        assert_eq!(replaced(&find(), own, Path::new("/c.toml")), [own]);
+        assert_eq!(removed(&find()), ["fs.daemon.service", "fs.service"]);
+    }
+
+    #[test]
     fn launchctl_print_gives_the_loaded_plist_and_program() {
-        let text = "gui/501/fs.fsd = {\n\tactive count = 1\n\tpath = /x/fs.fsd.plist\n\
+        let text = "gui/501/fs.daemon = {\n\tactive count = 1\n\tpath = /x/fs.daemon.plist\n\
                     \tstate = running\n\n\tprogram = /x/fsd\n\targuments = {\n\
                     \t\t/x/fsd\n\t\t--config\n\t\t/x/config.toml\n\t\tdaemon\n\t}\n\n\
                     \tenvironment = {\n\t\tA => b\n\t}\n\tpid = 33934\n\
@@ -1289,7 +1499,7 @@ mod tests {
         assert_eq!(
             launchd::parse_print(text),
             launchd::Job {
-                path: "/x/fs.fsd.plist".into(),
+                path: "/x/fs.daemon.plist".into(),
                 state: "running".into(),
                 pid: "33934".into(),
                 arguments: ["/x/fsd", "--config", "/x/config.toml", "daemon"]

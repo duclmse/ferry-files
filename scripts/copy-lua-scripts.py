@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copies the example Lua scripts (scripts/lua/*.lua, and the modules in its lib folder) into Ferry Files' scripts folder.
+"""Copies the example Lua scripts (scripts/lua/*.lua, and the modules in its lib folder) into Ferry's scripts folder.
 
 The folder is the app's own (platform::scripts_dir in crates/ferry-core/src/platform.rs):
   Windows  %APPDATA%\\ferry-files\\scripts

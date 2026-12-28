@@ -588,7 +588,7 @@ mod tests {
         ));
     }
 
-    /// Clients built against an older fs-protocol (Ferry Files bundles one
+    /// Clients built against an older fs-protocol (Ferry bundles one
     /// fsd but talks to whichever is running) rely on these bytes; a change
     /// here must bump PROTOCOL_VERSION.
     #[test]

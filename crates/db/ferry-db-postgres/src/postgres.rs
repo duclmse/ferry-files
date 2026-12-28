@@ -247,7 +247,7 @@ impl PgSession {
         cfg.host(&s.host)
             .port(s.via.map_or(s.port, |v| v.port()))
             .user(&s.user)
-            .application_name("Ferry Files")
+            .application_name("Ferry")
             .connect_timeout(Duration::from_secs(15))
             .ssl_mode(match s.tls {
                 Tls::Verify | Tls::Require => tokio_postgres::config::SslMode::Require,

@@ -3526,6 +3526,7 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "windows-service",
+ "winresource",
  "zstd",
 ]
 

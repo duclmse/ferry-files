@@ -12,6 +12,10 @@ pub const CAMERA_HELPERS: [&str; 3] = ["ptpcamerad", "icdd", "mscamerad-xpc"];
 #[cfg(target_os = "macos")]
 pub const CAMERA_APPS: [&str; 2] = ["Image Capture", "Photos"];
 
+/// What this app's program is called: in its bundle, and run from cargo.
+#[cfg(target_os = "macos")]
+const OWN_NAMES: [&str; 2] = ["Ferry", "ferry-ui"];
+
 /// Which of `CAMERA_APPS` are running.
 #[cfg(target_os = "macos")]
 pub fn camera_apps_open() -> Vec<&'static str> {
@@ -41,9 +45,9 @@ pub fn held_message(h: &crate::devices::usb::Holder) -> String {
                 apps.join(" and ")
             ),
         }
-    } else if h.name == "ferry-files" {
+    } else if OWN_NAMES.contains(&h.name.as_str()) {
         format!(
-            "Another Ferry Files (pid {}) has the phone: disconnect it there, or quit it.",
+            "Another Ferry (pid {}) has the phone: disconnect it there, or quit it.",
             h.pid
         )
     } else {
@@ -117,4 +121,21 @@ pub fn why_not_open(bus: u32, address: u32, vendor: u16, product: u16) -> Option
 #[cfg(not(target_os = "macos"))]
 pub fn why_not_open(_bus: u32, _address: u32, _vendor: u16, _product: u16) -> Option<String> {
     None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_copy_of_the_app_is_named_as_one() {
+        let said = |name: &str| {
+            held_message(&crate::devices::usb::Holder {
+                pid: 42,
+                name: name.into(),
+            })
+        };
+        assert!(said("Ferry").starts_with("Another Ferry (pid 42)"));
+        assert!(said("Android File").starts_with("Android File (pid 42) is using"));
+    }
 }

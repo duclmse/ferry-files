@@ -411,24 +411,29 @@ put_fsd() {
 restart_service() {
   local exe="$1" scope domain sudo
   [ "$fsd_changed" = 1 ] || return 0
+  local name
   if [ "$os" = Darwin ]; then
-    for domain in "gui/$(id -u)" system; do
-      launchctl print "$domain/fs.fsd" 2>/dev/null | grep -F "program = $exe" >/dev/null || continue
-      sudo=""
-      [ "$domain" != system ] || sudo=sudo
-      echo "Ferry Service: restarting it on the new build"
-      $sudo launchctl kickstart -k "$domain/fs.fsd" ||
-        echo "Ferry Service wasn't restarted: it runs the build it had." >&2
+    for name in fs.daemon fs.fsd; do
+      for domain in "gui/$(id -u)" system; do
+        launchctl print "$domain/$name" 2>/dev/null | grep -F "program = $exe" >/dev/null || continue
+        sudo=""
+        [ "$domain" != system ] || sudo=sudo
+        echo "Ferry Service: restarting it on the new build"
+        $sudo launchctl kickstart -k "$domain/$name" ||
+          echo "Ferry Service wasn't restarted: it runs the build it had." >&2
+      done
     done
   elif command -v systemctl >/dev/null; then
-    for scope in --user --system; do
-      systemctl "$scope" is-active --quiet fsd.service 2>/dev/null || continue
-      systemctl "$scope" show -p ExecStart fsd.service | grep -F "path=$exe ;" >/dev/null || continue
-      sudo=""
-      [ "$scope" != --system ] || sudo=sudo
-      echo "Ferry Service: restarting it on the new build"
-      $sudo systemctl "$scope" restart fsd.service ||
-        echo "Ferry Service wasn't restarted: it runs the build it had." >&2
+    for name in fs.daemon fsd; do
+      for scope in --user --system; do
+        systemctl "$scope" is-active --quiet "$name.service" 2>/dev/null || continue
+        systemctl "$scope" show -p ExecStart "$name.service" | grep -F "path=$exe ;" >/dev/null || continue
+        sudo=""
+        [ "$scope" != --system ] || sudo=sudo
+        echo "Ferry Service: restarting it on the new build"
+        $sudo systemctl "$scope" restart "$name.service" ||
+          echo "Ferry Service wasn't restarted: it runs the build it had." >&2
+      done
     done
   fi
 }
@@ -1455,7 +1460,10 @@ fi
 
 # ── install ───────────────────────────────────────────────────────────────────
 
-# fs's programs, extensions, a config and a service: systemd's fs, or launchd's com.fs.daemon.
+# What fsd's service is called, by systemd and launchd: fs.daemon, and the names from before.
+fsd_services="fs.daemon fs.fsd com.fs.daemon fsd fs"
+
+# fs's programs, extensions, a config and the service that `fsd install-service` makes.
 cmd_install() (
 on_windows install "$@"
 case "${1:-}" in
@@ -1490,31 +1498,30 @@ fi
 ext_dir="$(fs_ext_dir "$system")"
 config="$config_dir/config.toml"
 
+# fsd's services in this scope, whatever they run.
+if [ "$os" = Darwin ]; then
+  if [ "$system" = 1 ]; then unit_dir="/Library/LaunchDaemons"; domain=system
+  else unit_dir="$HOME/Library/LaunchAgents"; domain="gui/$(id -u)"; fi
+  suffix=plist
+else
+  if [ "$system" = 1 ]; then unit_dir="/etc/systemd/system"; scope=--system
+  else unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; scope=--user; fi
+  suffix=service
+fi
+
 if [ "$uninstall" = 1 ]; then
-  case "$os" in
-    Linux)
-      if [ "$system" = 1 ]; then
-        $sudo systemctl disable --now fs 2>/dev/null || true
-        $sudo rm -f /etc/systemd/system/fs.service
-        $sudo systemctl daemon-reload
-      else
-        systemctl --user disable --now fs 2>/dev/null || true
-        rm -f "$HOME/.config/systemd/user/fs.service"
-        systemctl --user daemon-reload 2>/dev/null || true
-      fi
-      ;;
-    Darwin)
-      if [ "$system" = 1 ]; then
-        plist="/Library/LaunchDaemons/com.fs.daemon.plist"
-        domain=system
-      else
-        plist="$HOME/Library/LaunchAgents/com.fs.daemon.plist"
-        domain="gui/$(id -u)"
-      fi
-      $sudo launchctl bootout "$domain" "$plist" 2>/dev/null || true
-      $sudo rm -f "$plist"
-      ;;
-  esac
+  # Only a service on this config: Ferry's own has the same name.
+  for name in $fsd_services; do
+    unit="$unit_dir/$name.$suffix"
+    grep -qF -- "$config" "$unit" 2>/dev/null || continue
+    if [ "$os" = Darwin ]; then
+      $sudo launchctl bootout "$domain/$name" 2>/dev/null || true
+    else
+      $sudo systemctl "$scope" disable --now "$name.service" 2>/dev/null || true
+    fi
+    $sudo rm -f "$unit"
+    [ "$os" = Darwin ] || $sudo systemctl "$scope" daemon-reload 2>/dev/null || true
+  done
   $sudo rm -f "$bin_dir/fsd" "$bin_dir/fs"
   $sudo rm -rf "$ext_dir"
   echo "==> Removed $bin_dir/fsd, $bin_dir/fs, $ext_dir and the service."
@@ -1528,6 +1535,15 @@ if [ ! -x "$from/fsd" ] || [ ! -x "$from/fs" ]; then
   echo "There's no fsd and fs in $from. Run scripts/ferry.sh build fs first." >&2
   exit 1
 fi
+
+# install-service would take the place of a service with other settings, such as Ferry's.
+for name in fs.daemon fs.fsd fsd; do
+  unit="$unit_dir/$name.$suffix"
+  if [ -f "$unit" ] && ! grep -qF -- "$config" "$unit"; then
+    echo "fsd is already a service with other settings ($unit), perhaps Ferry's. Remove that one first (in Ferry: Settings > Search), or go on using it." >&2
+    exit 1
+  fi
+done
 
 echo "==> Installing fsd and fs to $bin_dir"
 $sudo mkdir -p "$bin_dir" "$config_dir" "$data_dir" "$log_dir"
@@ -1587,81 +1603,14 @@ else
   echo "==> Config already exists at $config, leaving it untouched"
 fi
 
-case "$os" in
-  Linux)
-    if ! command -v systemctl >/dev/null 2>&1; then
-      echo "==> systemctl not found; skipping the service. Start fsd with: $bin_dir/fsd --config $config daemon"
-    else
-      if [ "$system" = 1 ]; then
-        unit_dir="/etc/systemd/system"
-        systemctl="$sudo systemctl"
-        wanted_by=multi-user.target
-      else
-        unit_dir="$HOME/.config/systemd/user"
-        systemctl="systemctl --user"
-        wanted_by=default.target
-        mkdir -p "$unit_dir"
-      fi
-      echo "==> Writing systemd unit to $unit_dir/fs.service"
-      $sudo tee "$unit_dir/fs.service" > /dev/null <<EOF
-[Unit]
-Description=Fs Daemon
-After=network.target
-
-[Service]
-Type=notify
-ExecStart=$bin_dir/fsd --config $config daemon
-Restart=on-failure
-
-[Install]
-WantedBy=$wanted_by
-EOF
-      $systemctl daemon-reload
-      $systemctl enable --now fs
-      echo "==> Service started. Check with: $systemctl status fs"
-    fi
-    ;;
-  Darwin)
-    label="com.fs.daemon"
-    if [ "$system" = 1 ]; then
-      plist_dir="/Library/LaunchDaemons"
-      domain=system
-    else
-      plist_dir="$HOME/Library/LaunchAgents"
-      domain="gui/$(id -u)"
-      mkdir -p "$plist_dir"
-    fi
-    plist="$plist_dir/$label.plist"
-    echo "==> Writing launchd plist to $plist"
-    $sudo tee "$plist" > /dev/null <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>$label</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$bin_dir/fsd</string>
-        <string>--config</string>
-        <string>$config</string>
-        <string>daemon</string>
-    </array>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>$log_dir/stdout.log</string>
-    <key>StandardErrorPath</key><string>$log_dir/stderr.log</string>
-</dict>
-</plist>
-EOF
-    $sudo launchctl bootout "$domain" "$plist" 2>/dev/null || true
-    $sudo launchctl bootstrap "$domain" "$plist"
-    echo "==> Service loaded. Check with: launchctl list | grep $label"
-    ;;
-  *)
-    echo "==> Unrecognized platform '$os'; skipping the service. Start fsd with: $bin_dir/fsd --config $config daemon"
-    ;;
-esac
+if [ "$os" = Darwin ] || command -v systemctl >/dev/null 2>&1; then
+  flag=--user
+  [ "$system" = 0 ] || flag=--system
+  $sudo "$bin_dir/fsd" --config "$config" install-service "$flag"
+  echo "==> Service started. Check with: $bin_dir/fsd service-status $flag"
+else
+  echo "==> systemctl not found; skipping the service. Start fsd with: $bin_dir/fsd --config $config daemon"
+fi
 
 echo "==> Install complete. Edit $config, then validate with:"
 echo "      $bin_dir/fsd --config $config validate-config")
@@ -1674,14 +1623,14 @@ programs_in_use() {
   ps -axo comm= || true
   if command -v lsof >/dev/null; then lsof -w -d txt,mem -Fn | sed -n 's/^n//p' || true; fi
   if [ "$os" = Darwin ]; then
-    for name in fs.fsd com.fs.daemon; do
+    for name in $fsd_services; do
       launchctl print "gui/$(id -u)/$name" 2>/dev/null | grep 'program = ' || true
       launchctl print "system/$name" 2>/dev/null | grep 'program = ' || true
     done
   else
     for name in /proc/[0-9]*/exe; do readlink "$name" 2>/dev/null || true; done
     if command -v systemctl >/dev/null; then
-      for name in fsd fs; do
+      for name in $fsd_services; do
         systemctl --user show -p ExecStart "$name.service" 2>/dev/null || true
         systemctl --system show -p ExecStart "$name.service" 2>/dev/null || true
       done

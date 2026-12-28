@@ -91,18 +91,14 @@ mod win_guard {
             .chain(std::iter::once(0))
             .collect();
         unsafe {
-            let running = || {
-                AppError::Config(format!(
-                    "fs daemon is already running for {}",
-                    data_dir.display()
-                ))
-            };
+            let running =
+                || AppError::Config(format!("fsd is already running for {}", data_dir.display()));
             // Denied: another account's fsd holds it, as Ferry's service (SYSTEM) does for a
             // user's fsd started on the service's config.
             let handle = CreateMutexW(None, true, PCWSTR(name.as_ptr())).map_err(|e| {
                 if e.code() == E_ACCESSDENIED {
                     AppError::Config(format!(
-                        "fs daemon is already running for {}, as another account (a service?)",
+                        "fsd is already running for {}, as another account (a service?)",
                         data_dir.display()
                     ))
                 } else {
@@ -203,7 +199,7 @@ pub async fn run_with_options(
         .with(fmt::layer().with_writer(non_blocking).with_ansi(false))
         .try_init();
 
-    tracing::info!("fs daemon {} starting", crate::VERSION);
+    tracing::info!("fsd {} starting", crate::VERSION);
 
     let loaded_extensions = crate::extensions::load(&config_path)?;
     for problem in &loaded_extensions.problems {
@@ -680,7 +676,7 @@ pub async fn run_with_options(
         tracing::warn!("extensions did not stop within {EXTENSION_DRAIN:?}");
     }
 
-    tracing::info!("fs daemon stopped");
+    tracing::info!("fsd stopped");
     Ok(())
 }
 

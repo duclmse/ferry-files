@@ -185,32 +185,48 @@ struct Registered {
     user: bool,
 }
 
-/// Where fsd's `install-service` puts its registration: for this user first, then for the
-/// whole computer (`--system`).
+/// Where fsd's registration can be: for this user first, then for the whole computer
+/// (`--system`). `install-service` names it fs.daemon now; the other names are its own from
+/// before and `ferry.sh install fs`'s, which installing again replaces.
 #[cfg(not(windows))]
 fn service_files() -> Vec<(PathBuf, bool)> {
     let home = dirs::home_dir().unwrap_or_default();
     if cfg!(target_os = "macos") {
-        vec![
-            (home.join("Library/LaunchAgents/fs.fsd.plist"), true),
-            ("/Library/LaunchDaemons/fs.fsd.plist".into(), false),
-        ]
+        named(
+            &["fs.daemon.plist", "fs.fsd.plist", "com.fs.daemon.plist"],
+            &home.join("Library/LaunchAgents"),
+            Path::new("/Library/LaunchDaemons"),
+        )
     } else {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|d| !d.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config"));
-        vec![
-            (config.join("systemd/user/fsd.service"), true),
-            ("/etc/systemd/system/fsd.service".into(), false),
-        ]
+        named(
+            &["fs.daemon.service", "fsd.service", "fs.service"],
+            &config.join("systemd/user"),
+            Path::new("/etc/systemd/system"),
+        )
     }
+}
+
+/// Each of `names` in the user's folder, then in the computer's.
+#[cfg(not(windows))]
+fn named(names: &[&str], user: &Path, system: &Path) -> Vec<(PathBuf, bool)> {
+    [(user, true), (system, false)]
+        .iter()
+        .flat_map(|(dir, user)| names.iter().map(|n| (dir.join(n), *user)))
+        .collect()
 }
 
 #[cfg(not(windows))]
 fn registered() -> Option<Registered> {
     service_files().into_iter().find_map(|(file, user)| {
         let text = std::fs::read_to_string(&file).ok()?;
+        // Another program's could have a name as plain as fs.service.
+        if !text.contains("fsd") {
+            return None;
+        }
         Some(Registered {
             text,
             place: app_path(&file),
@@ -227,7 +243,7 @@ fn registered() -> Option<Registered> {
         .ok()?;
     out.status.success().then(|| Registered {
         text: String::from_utf8_lossy(&out.stdout).into_owned(),
-        place: "the FsDaemon service".into(),
+        place: "Ferry Service (FsDaemon)".into(),
         user: true,
     })
 }
@@ -364,19 +380,19 @@ fn usual_skip() -> Vec<&'static str> {
 fn config_text(roots: &[PathBuf], dir: &Path) -> String {
     let path = |p: &Path| toml_str(&p.to_string_lossy());
     format!(
-        "# fsd's settings, written by Ferry Files for its fsd service (Settings > Search).\n\
+        "# fsd's settings, written by Ferry for its fsd service (Settings > Search).\n\
          # After changing them, install the service again there to restart fsd with them.\n\
          \n\
          watch_paths = [{roots}]\n\
          data_dir = {data}\n\
          log_dir = {logs}\n\
-         # Ferry Files' script rules run in fsd as its extension (ferry-rules).\n\
+         # Ferry's script rules run in fsd as its extension (ferry-rules).\n\
          extensions_dir = {extensions}\n\
          \n\
          [exclusions]\n\
          path_patterns = [\n{skip}]\n\
          \n\
-         # Ferry Files searches by name, so fsd doesn't look inside zips.\n\
+         # Ferry searches by name, so fsd doesn't look inside zips.\n\
          [archive_index]\n\
          enabled = false\n\
          \n\
@@ -391,7 +407,7 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          [watcher]\n\
          live_folders = [{live}]\n\
          \n\
-         # Ferry Files asks over the local socket (a named pipe on Windows); the HTTP API is\n\
+         # Ferry asks over the local socket (a named pipe on Windows); the HTTP API is\n\
          # for other programs on this computer.\n\
          [api]\n\
          rest_enabled = true\n\
@@ -412,7 +428,7 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
 
 /// fsd's `[extensions.rules]`, for Ferry's script rules.
 const RULES_SECTION: &str = "\n\
-    # Ferry Files' script rules: the user's (Settings > Scripts) where fsd runs as\n\
+    # Ferry's script rules: the user's (Settings > Scripts) where fsd runs as\n\
     # them; run for the whole computer, the scripts in these folders instead, each\n\
     # only while nobody but an administrator may change it.\n\
     [extensions.rules]\n\
@@ -459,7 +475,7 @@ fn put_rules_extension(extensions: &Path) -> Result<(), String> {
             .map_err(cant)?;
     }
     let manifest = format!(
-        "# Written by Ferry Files when it installs Ferry Service.\n\
+        "# Written by Ferry when it installs Ferry Service.\n\
          name = {}\nversion = {}\nprotocol = {}\nexecutable = {}\n",
         toml_str(crate::scripts::service::NAME),
         toml_str(env!("CARGO_PKG_VERSION")),
@@ -1380,7 +1396,7 @@ pub fn install() -> Result<FsdStatus, String> {
         })?;
         if let Some(r) = registered().filter(|r| !ours(r)) {
             return Err(format!(
-                "Another search service already runs with its own settings ({}). Ferry Files leaves it alone and searches with it.",
+                "Another search service already runs with its own settings ({}). Ferry leaves it alone and searches with it.",
                 r.place
             ));
         }
@@ -1414,7 +1430,7 @@ pub fn uninstall() -> Result<FsdStatus, String> {
         };
         if !ours(&r) {
             return Err(format!(
-                "This search service ({}) wasn't installed by Ferry Files, so it's left as it is. Remove it with: fsd uninstall-service",
+                "This search service ({}) wasn't installed by Ferry, so it's left as it is. Remove it with: fsd uninstall-service",
                 r.place
             ));
         }
@@ -1445,7 +1461,7 @@ pub fn restart() -> Result<FsdStatus, String> {
     };
     if !ours(&r) {
         return Err(format!(
-            "This search service ({}) wasn't installed by Ferry Files, so it's left as it is. Restart it with: fsd restart-service",
+            "This search service ({}) wasn't installed by Ferry, so it's left as it is. Restart it with: fsd restart-service",
             r.place
         ));
     }
@@ -1541,7 +1557,7 @@ mod tests {
 
     #[test]
     fn a_launchd_service_s_program_is_its_first_argument() {
-        let plist = "<dict>\n\t<key>Label</key><string>fs.fsd</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/Applications/Ferry &amp; Co.app/Contents/MacOS/ferry-fsd</string>\n\t\t<string>--config</string>\n\t</array>\n</dict>";
+        let plist = "<dict>\n\t<key>Label</key><string>fs.daemon</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/Applications/Ferry &amp; Co.app/Contents/MacOS/ferry-fsd</string>\n\t\t<string>--config</string>\n\t</array>\n</dict>";
         assert_eq!(
             service_program(plist),
             Some(PathBuf::from(
@@ -1564,8 +1580,8 @@ mod tests {
     #[test]
     fn service_status_warnings_lose_their_label() {
         assert_eq!(
-            warnings_in("WARNING: launchd runs another fs.fsd\nnoise\nWARNING: b\n"),
-            ["launchd runs another fs.fsd", "b"]
+            warnings_in("WARNING: launchd runs another fs.daemon\nnoise\nWARNING: b\n"),
+            ["launchd runs another fs.daemon", "b"]
         );
         assert!(warnings_in("").is_empty());
     }
@@ -1713,8 +1729,8 @@ mod tests {
         .unwrap();
         assert!(!settings_in(&off).unwrap().tidy);
         // Comments and the other settings keep their place.
-        assert!(out.starts_with("# fsd's settings, written by Ferry Files"));
-        assert!(out.contains("# Ferry Files searches by name"));
+        assert!(out.starts_with("# fsd's settings, written by Ferry"));
+        assert!(out.contains("# Ferry searches by name"));
         assert!(out.contains("rest_enabled = true"));
         assert!(
             out.contains("watch_paths = [\n    \"/Users/me\",\n    \"/Volumes/Photos\",\n]"),

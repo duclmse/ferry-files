@@ -95,7 +95,7 @@ pub fn available() -> bool {
 }
 
 pub const NO_FFMPEG: &str =
-    "Can't play this kind of file: ffmpeg isn't there. Reinstall Ferry Files, or install ffmpeg.";
+    "Can't play this kind of file: ffmpeg isn't there. Reinstall Ferry, or install ffmpeg.";
 
 // ---- What's in the file ----
 

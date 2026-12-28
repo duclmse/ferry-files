@@ -227,7 +227,7 @@ jobs:
           fi
           ls -l /tmp/fs.sock || true
           if [ "$RUNNER_OS" = Linux ]; then
-            sudo journalctl -u fsd --no-pager | tail -30 || true
+            sudo journalctl -u fs.daemon --no-pager | tail -30 || true
           else
             sudo tail -30 /Library/Logs/fsd.log || true
           fi

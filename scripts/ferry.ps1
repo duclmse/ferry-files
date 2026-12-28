@@ -121,7 +121,7 @@ Installs the fsd, fs and extensions that build fs made, and writes a config that
 drive of the PC's own when there's none. In build fs's folder it installs the programs beside it.
   -System       for the whole computer, in Program Files (needs an administrator); default:
                 %LOCALAPPDATA%\fs
-  -Service      with -System: also register fsd as the Windows service FsDaemon and start it
+  -Service      with -System: also register fsd as a Windows service (Ferry Service, FsDaemon) and start it
   -Prefix DIR   install to this folder
   -Uninstall    remove the programs, extensions and their service; the config and data stay
 '@
@@ -1235,7 +1235,7 @@ grpc_port = 7701
     }
 
     if ($o.service) {
-        Write-Host "==> Registering the FsDaemon service"
+        Write-Host "==> Registering Ferry Service (FsDaemon)"
         Invoke-Checked 'Registering the service' { & $fsd --config $config install-service }
         Start-Service FsDaemon
         Write-Host "==> Service started. Check with: Get-Service FsDaemon"

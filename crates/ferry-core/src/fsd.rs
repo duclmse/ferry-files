@@ -162,7 +162,7 @@ fn said(e: IpcClientError) -> String {
             format!("Ferry Service: {message} ({code})")
         }
         IpcClientError::Decode(DecodeError::VersionMismatch(v)) => format!(
-            "Ferry Service speaks protocol version {v} and Ferry Files version {PROTOCOL_VERSION}; update the older one"
+            "Ferry Service speaks protocol version {v} and Ferry version {PROTOCOL_VERSION}; update the older one"
         ),
         IpcClientError::Decode(DecodeError::BadMagic(_)) => {
             "Something else answered on Ferry Service's socket.".into()
