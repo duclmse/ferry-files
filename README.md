@@ -197,6 +197,9 @@ GitHub's Windows runner. Every result, the computers and how to run them again:
 - **[docs/fs/BENCHMARKS.md](docs/fs/BENCHMARKS.md)**: fsd's indexing, searches and
   memory
 
+Why it's built this way, and what each choice costs:
+[docs/technical-choices.md](docs/technical-choices.md).
+
 ## Your files are safe
 
 Every write and delete, on any device, refuses if the file changed since it was
