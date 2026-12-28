@@ -37,7 +37,7 @@ An index's `files`:
 | `extension`                 | NULL when there's none                                                                                |
 | `kind`                      | `file`, `folder` or `link`                                                                            |
 | `size`                      | Bytes; 0 for a folder                                                                                 |
-| `modified`, `changed`       | UTC, `2026-12-16 03:46:33`; `changed` is the creation time on Windows; NULL when unknown              |
+| `modified`, `changed`       | UTC, `2026-12-16 03:46:33`; `changed` is the creation time (in an index an older fsd made on a Mac or Linux, when the details last changed); NULL when unknown |
 | `hidden`, `content_indexed` | 0 or 1                                                                                                |
 | `archive`                   | The archive an entry is inside, else NULL                                                             |
 | `attributes`                | fsd's attribute bits (`fs_protocol::attrib`)                                                          |

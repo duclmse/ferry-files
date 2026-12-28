@@ -109,25 +109,16 @@ pub(super) fn build_file_record(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
-    let ctime = {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            meta.ctime()
-        }
-        #[cfg(windows)]
-        {
-            meta.created()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(mtime)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            mtime
-        }
-    };
+    // The date created, not Unix's ctime, which is when the file's details
+    // last changed. Some file systems keep none (on Linux an error, on a Mac
+    // 1970), and the modification date is then the earliest one known.
+    let ctime = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .filter(|&t| t > 0)
+        .unwrap_or(mtime);
 
     let is_dir = meta.is_dir();
     let is_symlink = meta.file_type().is_symlink();

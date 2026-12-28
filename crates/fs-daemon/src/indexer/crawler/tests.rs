@@ -60,6 +60,48 @@ async fn full_crawl_indexes_all_files() {
     assert!(total >= 5, "expected ≥5 files, got {total}");
 }
 
+/// The date created, not Unix's ctime: a change of mode moves only that one.
+/// An index with the old dates is crawled whole once.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_crawl_keeps_the_date_created() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap().join("r");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("a.txt");
+    let made = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let f = std::fs::File::create(&file).unwrap();
+    // A Mac moves the date created back to an earlier date modified.
+    f.set_modified(made).unwrap();
+    f.set_modified(made + std::time::Duration::from_secs(500))
+        .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(file.metadata().unwrap().ctime() > 1_600_000_000);
+
+    let store = make_store(&dir);
+    assert!(!has_wrong_created_dates(&store), "nothing indexed yet");
+    // As an older fsd left it.
+    let mut old = build_file_record(&file, &file.metadata().unwrap(), false, 1);
+    old.ctime = 1_700_000_000;
+    store.upsert_file(&old).unwrap();
+    store.set_meta("last_crawl_time", "123").unwrap();
+    assert!(has_wrong_created_dates(&store));
+    full_crawl(
+        make_config(&root),
+        store.clone(),
+        make_tantivy(&dir),
+        IndexMetrics::new(),
+        Arc::new(ArchiveRegistry::disabled()),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(!has_wrong_created_dates(&store));
+    let r = store.get_by_path(&file.to_string_lossy()).unwrap().unwrap();
+    assert_eq!((r.ctime, r.mtime), (1_000_000_000, 1_000_000_500));
+}
+
 /// A crawl stopped by shutdown leaves the rows it did not reach, and is not
 /// recorded as finished, so the next start crawls again.
 #[tokio::test]

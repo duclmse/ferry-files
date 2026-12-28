@@ -295,6 +295,17 @@ pub async fn full_crawl(
     .await
 }
 
+const CREATED_DATES: &str = "created_dates";
+
+/// Whether the index was made when Mac and Linux crawls took the time a
+/// file's details last changed for the date it was created. Only a crawl of
+/// everything puts that right, as nothing else reads unchanged files again.
+pub fn has_wrong_created_dates(store: &FileStore) -> bool {
+    cfg!(unix)
+        && matches!(store.get_meta("last_crawl_time"), Ok(Some(_)))
+        && matches!(store.get_meta(CREATED_DATES), Ok(None))
+}
+
 /// What a crawl covers.
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
@@ -629,6 +640,10 @@ pub async fn crawl_roots(
         }
         if let Err(e) = tantivy.reload_reader() {
             tracing::error!("tantivy reload: {e}");
+        }
+        let first = matches!(store.get_meta("last_crawl_time"), Ok(None));
+        if whole || first {
+            let _ = store.set_meta(CREATED_DATES, "1");
         }
         let _ = store.set_meta("last_crawl_time", &now.to_string());
         let total = store.total_files().unwrap_or(0);

@@ -533,6 +533,7 @@ pub async fn run_with_options(
             .get_meta("last_crawl_time")
             .map(|v| v.is_none())
             .unwrap_or(true); // on error assume uncrawled
+        let wrong_dates = crate::indexer::crawler::has_wrong_created_dates(&store);
         let (roots, book) = {
             let c = shared_cfg.read().await;
             (c.watch_paths.clone(), crate::disk_book::book(&c.data_dir))
@@ -563,6 +564,9 @@ pub async fn run_with_options(
         tokio::spawn(async move {
             if needs_crawl {
                 tracing::info!("full crawl: index has never been built");
+                crawler.spawn(None, shutdown.clone());
+            } else if wrong_dates {
+                tracing::info!("full crawl, once: the index has wrong creation dates");
                 crawler.spawn(None, shutdown.clone());
             } else {
                 let present: Vec<PathBuf> = roots.into_iter().filter(|r| book.here(r)).collect();
