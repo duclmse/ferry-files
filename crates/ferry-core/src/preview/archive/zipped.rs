@@ -6,20 +6,182 @@
 //! A RAR, 7z or tar (`packed::is_packed`, by its name) is read the same way through `packed`:
 //! nothing in one is stored as it is, so each file is unpacked.
 
-use crate::device::Device;
+use crate::device::{Device, reader::RangeReader};
 use crate::preview::{
     archive::{self, packed},
     password,
 };
+use ferry_zip::Zip;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// The piece of a stored file copied at a time.
 const COPY: u64 = 4 * 1024 * 1024;
+/// The piece of a compressed file unpacked at a time.
+const UNPACK: usize = 256 * 1024;
+/// The most room made for a file before it's unpacked into memory.
+const ROOM: u64 = 16 << 20;
 
 fn key(dev: &Device, path: &str, size: u64, name: &str) -> String {
     let changes = crate::inside::changes();
     format!("{}\n{path}\n{size}\n{name}\n{changes}", dev.key())
+}
+
+/// A ZIP whose directory is read, to be read again through any reader (`Zip::again`).
+type Directory = Arc<Zip<()>>;
+
+/// The ZIPs whose directories are kept.
+const KEPT: usize = 4;
+
+/// A reader of the archive at `path`: the file itself when it's one on the computer.
+fn source<'a>(
+    dev: &'a Device,
+    path: &'a str,
+    size: u64,
+) -> Result<Box<dyn archive::ReadSeek + 'a>, String> {
+    // One in another archive is read through the device.
+    if dev.kind() == "pc" && !crate::inside::is_inside(path) {
+        let f = std::fs::File::open(crate::platform::native(path))
+            .map_err(|e| format!("Couldn't open {}: {e}", crate::device::basename(path)))?;
+        return Ok(Box::new(f));
+    }
+    Ok(Box::new(RangeReader::of(dev, path, size)))
+}
+
+/// Runs `f` on the ZIP at `path` (`size` bytes). Its directory is read once for all the files
+/// read from it, and kept for the last few ZIPs.
+fn with_zip<T>(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    f: impl FnOnce(&mut Zip<Box<dyn archive::ReadSeek + '_>>) -> Result<T, String>,
+) -> Result<T, String> {
+    static DIRS: Mutex<Vec<(String, Directory)>> = Mutex::new(Vec::new());
+    let on_disk = dev.kind() == "pc" && !crate::inside::is_inside(path);
+    // One of the computer's own may be replaced by another as big.
+    let when = on_disk
+        .then(|| {
+            std::fs::metadata(crate::platform::native(path))
+                .ok()?
+                .modified()
+                .ok()
+        })
+        .flatten();
+    let key = format!("{}\n{when:?}", key(dev, path, size, ""));
+    let src = source(dev, path, size)?;
+    let found = {
+        let mut dirs = DIRS.lock().unwrap_or_else(|e| e.into_inner());
+        dirs.iter().position(|d| d.0 == key).map(|i| {
+            let d = dirs.remove(i);
+            let dir = d.1.clone();
+            dirs.push(d);
+            dir
+        })
+    };
+    if let Some(dir) = found {
+        return f(&mut dir.again(src));
+    }
+    let mut zip = archive::opened(src)?;
+    let mut dirs = DIRS.lock().unwrap_or_else(|e| e.into_inner());
+    dirs.retain(|d| d.0 != key);
+    dirs.push((key, Arc::new(zip.again(()))));
+    let over = dirs.len().saturating_sub(KEPT);
+    dirs.drain(..over);
+    drop(dirs);
+    f(&mut zip)
+}
+
+/// The file `name` of the ZIP at `path` unpacked into `out` as it's read, and checked. `read` is
+/// told the size of each piece, and `stop` ends it between two.
+fn unpack_into(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    name: &str,
+    out: &mut dyn Write,
+    read: &mut dyn FnMut(u64),
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    with_zip(dev, path, size, |zip| {
+        let i = archive::find(zip, name)?;
+        let mut f = archive::reader(zip, i, name)?;
+        let mut piece = vec![0; UNPACK];
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Err("Stopped.".into());
+            }
+            // Its end is where the data is checked.
+            let n = f
+                .read(&mut piece)
+                .map_err(|e| archive::zip_error(name, e))?;
+            if n == 0 {
+                return Ok(());
+            }
+            out.write_all(&piece[..n]).map_err(msg)?;
+            read(n as u64);
+        }
+    })
+}
+
+/// The file `name` of the ZIP at `path` unpacked into memory, and checked; None when it's more
+/// than `max` bytes.
+fn unpacked(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    name: &str,
+    max: u64,
+) -> Result<Option<Vec<u8>>, String> {
+    with_zip(dev, path, size, |zip| {
+        let i = archive::find(zip, name)?;
+        let mut f = archive::reader(zip, i, name)?;
+        if f.size() > max {
+            return Ok(None);
+        }
+        // A damaged directory can say any size.
+        let mut out = Vec::with_capacity(f.size().min(ROOM) as usize);
+        f.read_to_end(&mut out)
+            .map_err(|e| archive::zip_error(name, e))?;
+        Ok(Some(out))
+    })
+}
+
+/// The whole file `name` of the archive at `path`, its checksum checked, one stored as it is
+/// too (`read_inner` shows that one as it lies). None when the archive isn't a ZIP.
+pub(crate) fn whole(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    name: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    if packed::reads(dev, path, size) {
+        return Ok(None);
+    }
+    password::with(dev, path, || unpacked(dev, path, size, name, u64::MAX))
+}
+
+/// The file `name` of the ZIP at `path` unpacked into the file `to`, made or replaced,
+/// with no scratch copy; `read` and `stop` as `Device::read_to` has them. False, with nothing
+/// done, when the archive isn't a ZIP.
+pub(crate) fn unpacked_to(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    name: &str,
+    to: &Path,
+    read: &mut dyn FnMut(u64),
+    stop: &AtomicBool,
+) -> Result<bool, String> {
+    if packed::reads(dev, path, size) {
+        return Ok(false);
+    }
+    password::with(dev, path, || {
+        let mut out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
+        unpack_into(dev, path, size, name, &mut out, read, stop)
+    })?;
+    Ok(true)
 }
 
 fn msg(e: impl ToString) -> String {
@@ -59,11 +221,7 @@ pub fn stored_span(
     {
         return Ok(*span);
     }
-    let span = archive::stored_span(
-        size,
-        &mut |at, len| dev.read_range(path, at, len).map_err(msg),
-        name,
-    )?;
+    let span = with_zip(dev, path, size, |zip| archive::span_in(zip, name))?;
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, span));
     Ok(span)
 }
@@ -98,12 +256,7 @@ fn read_inner_now(
             Ok(data)
         }
         None if packed::reads(dev, path, zip_size) => packed::read(dev, path, zip_size, name, max),
-        None => archive::unpack(
-            zip_size,
-            &mut |at, len| dev.read_range(path, at, len).map_err(msg),
-            name,
-            max,
-        ),
+        None => unpacked(dev, path, zip_size, name, max)?.ok_or_else(too_big),
     }
 }
 
@@ -161,7 +314,6 @@ fn extracted_now(
     let part = file.with_extension("part");
     let made = (|| {
         let mut out = std::fs::File::create(&part).map_err(msg)?;
-        use std::io::Write;
         match stored_span(dev, path, zip_size, name)? {
             Some((at, n)) => {
                 let mut done = 0;
@@ -182,12 +334,8 @@ fn extracted_now(
                 return std::fs::rename(&part, &file).map_err(msg);
             }
             None => {
-                archive::unpack_to(
-                    zip_size,
-                    &mut |at, len| dev.read_range(path, at, len).map_err(msg),
-                    name,
-                    &mut out,
-                )?;
+                let go = AtomicBool::new(false);
+                unpack_into(dev, path, zip_size, name, &mut out, &mut |_| {}, &go)?;
             }
         }
         out.flush().map_err(msg)?;

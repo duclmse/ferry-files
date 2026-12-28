@@ -229,13 +229,21 @@ impl std::io::Seek for Ranged<'_, '_> {
 
 /// The ZIP `read` reads, its directory read.
 fn open<'r, 'a>(size: u64, read: &'r mut Read<'a>) -> Result<Zip<Ranged<'r, 'a>>, String> {
-    Zip::open(Ranged {
+    opened(Ranged {
         read,
         size,
         at: 0,
         block: (0, Vec::new()),
     })
-    .map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))
+}
+
+/// What a ZIP is read from.
+trait ReadSeek: std::io::Read + std::io::Seek {}
+impl<T: std::io::Read + std::io::Seek> ReadSeek for T {}
+
+/// The ZIP `src` reads, its directory read.
+fn opened<R: ReadSeek>(src: R) -> Result<Zip<R>, String> {
+    Zip::open(src).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))
 }
 
 /// Which entry of `zip` is the file `name`.
@@ -247,8 +255,15 @@ fn find<R: std::io::Read + std::io::Seek>(zip: &Zip<R>, name: &str) -> Result<us
 /// Where the file `name` lies in the ZIP, as (offset, length), when it's packed without
 /// compression or encryption: it can then be read in place. Only the directory is read.
 pub fn stored_span(size: u64, read: &mut Read, name: &str) -> Result<Option<(u64, u64)>, String> {
-    let mut zip = open(size, read)?;
-    let i = find(&zip, name)?;
+    span_in(&mut open(size, read)?, name)
+}
+
+/// `stored_span` in a ZIP whose directory is read.
+fn span_in<R: std::io::Read + std::io::Seek>(
+    zip: &mut Zip<R>,
+    name: &str,
+) -> Result<Option<(u64, u64)>, String> {
+    let i = find(zip, name)?;
     if !zip.entries[i].plain() {
         return Ok(None);
     }

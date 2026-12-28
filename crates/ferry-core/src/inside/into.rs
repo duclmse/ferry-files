@@ -8,10 +8,10 @@ use super::merge::place;
 use super::split;
 use crate::device::reader::RangeReader;
 use crate::device::{DevError, Device, Result, basename, err};
-use crate::files::pack::zip_how;
+use crate::files::pack::{side, zip_how};
 use crate::preview::archive::packed;
 use crate::transfer::{Item, Spooled};
-use ferry_zip::{Directory, Zip};
+use ferry_zip::{Directory, How, Packer, Piece, Zip};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -48,7 +48,7 @@ pub(crate) struct Into<'a> {
 /// What a ZIP has: its folders, named or not, and its files with their sizes.
 pub(super) fn there(z: &Open) -> (HashSet<String>, HashMap<String, u64>) {
     let (mut dirs, mut files) = (HashSet::new(), HashMap::new());
-    for (n, e) in z.names.iter().zip(&z.zip.entries) {
+    for (n, e) in z.names.iter().zip(z.zip.entries.iter()) {
         if e.is_dir() {
             dirs.insert(n.clone());
         } else {
@@ -234,18 +234,55 @@ enum Failed {
     Midway(DevError),
 }
 
-/// Packs the file `it` of `a` as `to`.
-fn pack(z: &mut Open, a: &Device, it: &Item, to: &str) -> std::result::Result<(), Failed> {
+/// A small file of this computer read and packed whole, on one of several threads. Or why not:
+/// nothing of it was written.
+fn pack_small(
+    it: &Item,
+    stop: &AtomicBool,
+    p: &mut Packer,
+) -> std::result::Result<(How, Piece), String> {
+    if stop.load(Ordering::Relaxed) {
+        return Err("Stopped.".into());
+    }
+    let name = basename(&it.from);
+    let path = crate::platform::native(&it.from);
+    let text = |e: std::io::Error| e.to_string();
+    let was = std::fs::metadata(&path).map_err(text)?;
+    let data = std::fs::read(&path).map_err(text)?;
+    let is = std::fs::metadata(&path).map_err(text)?;
+    if data.len() as u64 != was.len()
+        || (is.len(), is.modified().ok()) != (was.len(), was.modified().ok())
+    {
+        return Err(changed(name));
+    }
+    let how = zip_how(name, was.len(), mtime(&was).unwrap_or(it.mtime));
+    let piece = p.whole(data, how.deflate).map_err(text)?;
+    Ok((how, piece))
+}
+
+fn changed(name: &str) -> String {
+    format!("{name} changed while it was being copied. Try again.")
+}
+
+fn mtime(m: &std::fs::Metadata) -> Option<i64> {
+    let since = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    Some(since.ok()?.as_secs() as i64)
+}
+
+/// Packs the file `it` of `a` as `to`, a block at a time on several threads.
+fn pack(
+    z: &mut Open,
+    crew: &side::Crew,
+    a: &Device,
+    it: &Item,
+    to: &str,
+) -> std::result::Result<(), Failed> {
     let name = basename(&it.from);
     let count = z.count;
     let before = |e: std::io::Error| Failed::Before(e.to_string());
     let data = Spooled::of(a, &it.from, z.stop, &mut |n| count(n)).map_err(Failed::Before)?;
     let mut file = std::fs::File::open(&data.path).map_err(before)?;
     let was = file.metadata().map_err(before)?;
-    let mtime = |m: &std::fs::Metadata| {
-        let since = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
-        Some(since.ok()?.as_secs() as i64)
-    };
     let when = if data.temp { None } else { mtime(&was) };
     let how = zip_how(name, was.len(), when.unwrap_or(it.mtime));
     let bad = |e: std::io::Error| Failed::Midway(DevError::Msg(format!("{name}: {e}")));
@@ -256,12 +293,15 @@ fn pack(z: &mut Open, a: &Device, it: &Item, to: &str) -> std::result::Result<()
         count: (!data.temp).then_some(count),
         stop: z.stop,
     };
-    let n = std::io::copy(&mut from, &mut z.out).map_err(bad)?;
+    let mut n = 0;
+    side::blocks(crew, &mut from, how.deflate, &mut |piece| {
+        n += piece.size;
+        z.out.write_piece(piece)
+    })
+    .map_err(bad)?;
     let is = std::fs::metadata(&data.path).map_err(bad)?;
     if n != was.len() || (is.len(), is.modified().ok()) != (was.len(), was.modified().ok()) {
-        return Err(Failed::Midway(DevError::Msg(format!(
-            "{name} changed while it was being copied. Try again."
-        ))));
+        return Err(Failed::Midway(DevError::Msg(changed(name))));
     }
     Ok(())
 }
@@ -295,120 +335,158 @@ pub(crate) fn put_all(
     let mut packed_in: Vec<&str> = vec![];
     let nothing = Cell::new(false);
     let more = items.iter().map(|i| i.size).sum();
-    let made = rewrite_whole(b, archive, more, how.stop, how.far, |z| {
-        let (dirs, files) = there(z);
-        if !into.is_empty() && !dirs.contains(into) {
-            return err(format!("Folder doesn't exist: {}", b.shown(to_dir)));
-        }
-        went = plan(items, &targets, &dirs, &files, how);
-        let done = |went: &[Went], i: usize| went[i] == Went::Done;
-        // Moved about in the ZIP: from where, to where.
-        let (mut moved, mut wanted) = (HashMap::new(), HashSet::new());
-        for (i, from) in own.iter().enumerate() {
-            match from {
-                Some(from) if done(&went, i) && items[i].dir => drop(wanted.insert(*from)),
-                Some(from) if done(&went, i) => drop(moved.insert(*from, i)),
-                _ => {}
+    let made = side::with(|crew| {
+        rewrite_whole(b, archive, more, how.stop, how.far, |z| {
+            let (dirs, files) = there(z);
+            if !into.is_empty() && !dirs.contains(into) {
+                return err(format!("Folder doesn't exist: {}", b.shown(to_dir)));
             }
-        }
-        wanted.extend(how.emptied);
-        let stays = files.keys().filter(|f| !moved.contains_key(f.as_str()));
-        let leaving = leaving(&dirs, stays, &wanted);
-        let over: HashSet<&str> = (0..items.len())
-            .filter(|&i| done(&went, i) && !items[i].dir)
-            .map(|i| targets[i].as_str())
-            .filter(|to| files.contains_key(*to))
-            .collect();
-        let mut kept = Folders {
-            had: dirs.clone(),
-            has: HashSet::new(),
-        };
-        let mut olds: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut seen = HashSet::new();
-        for i in 0..z.names.len() {
-            let name = z.names[i].clone();
-            if z.zip.entries[i].is_dir() {
-                if !leaving.contains(&name) {
-                    z.keep(i, None)?;
-                    kept.wrote(&name, true);
+            went = plan(items, &targets, &dirs, &files, how);
+            let done = |went: &[Went], i: usize| went[i] == Went::Done;
+            // Moved about in the ZIP: from where, to where.
+            let (mut moved, mut wanted) = (HashMap::new(), HashSet::new());
+            for (i, from) in own.iter().enumerate() {
+                match from {
+                    Some(from) if done(&went, i) && items[i].dir => drop(wanted.insert(*from)),
+                    Some(from) if done(&went, i) => drop(moved.insert(*from, i)),
+                    _ => {}
                 }
-            } else if let Some(&item) = moved.get(name.as_str()) {
-                // A name twice is read as the first, so the rest go.
-                if seen.insert(item) {
-                    (how.next)(item);
-                    z.keep(i, Some(&targets[item]))?;
-                    kept.wrote(&targets[item], false);
-                }
-            } else if over.contains(name.as_str()) {
-                olds.entry(name).or_default().push(i);
-            } else {
-                z.keep(i, None)?;
-                kept.wrote(&name, false);
             }
-        }
-        let mut zips: HashMap<&str, From> = HashMap::new();
-        let mut new_dirs: HashSet<&str> = HashSet::new();
-        for (i, it) in items.iter().enumerate() {
-            let to = targets[i].as_str();
-            if !done(&went, i) {
-                continue;
-            }
-            if it.dir {
-                // A folder that leaves for its own place under another is new there.
-                if !dirs.contains(to) && new_dirs.insert(to) {
-                    folder(z, to)?;
-                    kept.wrote(to, true);
-                }
-                continue;
-            }
-            if own[i].is_some() {
-                continue;
-            }
-            (how.next)(i);
-            let from = split(&it.from).filter(|x| !packed::only_read(x.0));
-            let added = match from {
-                Some((zip, inner)) => {
-                    let open = match zips.entry(zip) {
-                        std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            From::open(a, zip).map(|f| e.insert(f))
-                        }
-                    };
-                    match open {
-                        Ok(f) => match f.by_name.get(inner) {
-                            Some(&n) => z.add(&mut f.zip, &f.dir, n, to).map_err(Failed::Midway),
-                            None => Err(Failed::Before("It isn't there any more.".into())),
-                        },
-                        Err(e) => Err(Failed::Before(e.to_string())),
-                    }
-                }
-                None => pack(z, a, it, to).map(|()| packed_in.push(to)),
+            wanted.extend(how.emptied);
+            let stays = files.keys().filter(|f| !moved.contains_key(f.as_str()));
+            let leaving = leaving(&dirs, stays, &wanted);
+            let over: HashSet<&str> = (0..items.len())
+                .filter(|&i| done(&went, i) && !items[i].dir)
+                .map(|i| targets[i].as_str())
+                .filter(|to| files.contains_key(*to))
+                .collect();
+            let mut kept = Folders {
+                had: dirs.clone(),
+                has: HashSet::new(),
             };
-            match added {
-                Ok(()) => kept.wrote(to, false),
-                Err(Failed::Midway(e)) => return Err(e),
-                Err(Failed::Before(_)) if how.stop.load(Ordering::Relaxed) => {
-                    return err("Stopped.");
-                }
-                Err(Failed::Before(why)) => {
-                    went[i] = Went::Skipped(why);
-                    // What it was to replace stays.
-                    for i in olds.remove(to).unwrap_or_default() {
+            let mut olds: HashMap<String, Vec<usize>> = HashMap::new();
+            let mut seen = HashSet::new();
+            for i in 0..z.names.len() {
+                let name = z.names[i].clone();
+                if z.zip.entries[i].is_dir() {
+                    if !leaving.contains(&name) {
                         z.keep(i, None)?;
-                        kept.wrote(to, false);
+                        kept.wrote(&name, true);
+                    }
+                } else if let Some(&item) = moved.get(name.as_str()) {
+                    // A name twice is read as the first, so the rest go.
+                    if seen.insert(item) {
+                        (how.next)(item);
+                        z.keep(i, Some(&targets[item]))?;
+                        kept.wrote(&targets[item], false);
+                    }
+                } else if over.contains(name.as_str()) {
+                    olds.entry(name).or_default().push(i);
+                } else {
+                    z.keep(i, None)?;
+                    kept.wrote(&name, false);
+                }
+            }
+            // Small files of this computer are read and packed ahead of their turn.
+            let several = items.iter().find(|it| !it.dir);
+            let several = several.is_some_and(|it| side::takes_several(a, &it.from));
+            let small: Vec<bool> = (0..items.len())
+                .map(|i| {
+                    let it = &items[i];
+                    several
+                        && done(&went, i)
+                        && !it.dir
+                        && own[i].is_none()
+                        && side::is_small(a, &it.from, it.size)
+                })
+                .collect();
+            let stop = how.stop;
+            let jobs = items.iter().zip(&small).filter(|x| *x.1).map(|(it, _)| {
+                let job = move |p: &mut Packer| pack_small(it, stop, p);
+                (it.size, job)
+            });
+            let mut ahead = crew.ahead(jobs);
+            let mut zips: HashMap<&str, From> = HashMap::new();
+            let mut new_dirs: HashSet<&str> = HashSet::new();
+            for (i, it) in items.iter().enumerate() {
+                let to = targets[i].as_str();
+                if !done(&went, i) {
+                    continue;
+                }
+                if it.dir {
+                    // A folder that leaves for its own place under another is new there.
+                    if !dirs.contains(to) && new_dirs.insert(to) {
+                        folder(z, to)?;
+                        kept.wrote(to, true);
+                    }
+                    continue;
+                }
+                if own[i].is_some() {
+                    continue;
+                }
+                (how.next)(i);
+                let from = split(&it.from).filter(|x| !packed::only_read(x.0));
+                let added = match from {
+                    Some((zip, inner)) => {
+                        let open = match zips.entry(zip) {
+                            std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
+                            std::collections::hash_map::Entry::Vacant(e) => {
+                                From::open(a, zip).map(|f| e.insert(f))
+                            }
+                        };
+                        match open {
+                            Ok(f) => match f.by_name.get(inner) {
+                                Some(&n) => {
+                                    z.add(&mut f.zip, &f.dir, n, to).map_err(Failed::Midway)
+                                }
+                                None => Err(Failed::Before("It isn't there any more.".into())),
+                            },
+                            Err(e) => Err(Failed::Before(e.to_string())),
+                        }
+                    }
+                    None if small[i] => match ahead.next() {
+                        Ok((how, piece)) => {
+                            let size = piece.size;
+                            z.out
+                                .add_piece(to, how, piece)
+                                .map(|()| {
+                                    (z.count)(size);
+                                    packed_in.push(to);
+                                })
+                                .map_err(|e| {
+                                    Failed::Midway(DevError::Msg(format!("{}: {e}", basename(to))))
+                                })
+                        }
+                        Err(why) => Err(Failed::Before(why)),
+                    },
+                    None => pack(z, crew, a, it, to).map(|()| packed_in.push(to)),
+                };
+                match added {
+                    Ok(()) => kept.wrote(to, false),
+                    Err(Failed::Midway(e)) => return Err(e),
+                    Err(Failed::Before(_)) if how.stop.load(Ordering::Relaxed) => {
+                        return err("Stopped.");
+                    }
+                    Err(Failed::Before(why)) => {
+                        went[i] = Went::Skipped(why);
+                        // What it was to replace stays.
+                        for i in olds.remove(to).unwrap_or_default() {
+                            z.keep(i, None)?;
+                            kept.wrote(to, false);
+                        }
                     }
                 }
             }
-        }
-        let n = (0..items.len())
-            .filter(|&i| done(&went, i) && !items[i].dir)
-            .count();
-        if n == 0 && new_dirs.is_empty() && leaving.is_empty() {
-            nothing.set(true);
-            return err("Nothing to change.");
-        }
-        kept.finish(z, &leaving)?;
-        Ok(n)
+            let n = (0..items.len())
+                .filter(|&i| done(&went, i) && !items[i].dir)
+                .count();
+            if n == 0 && new_dirs.is_empty() && leaving.is_empty() {
+                nothing.set(true);
+                return err("Nothing to change.");
+            }
+            kept.finish(z, &leaving)?;
+            Ok(n)
+        })
     });
     let changed = match made {
         Err(_) if nothing.get() => return Ok((None, went)),

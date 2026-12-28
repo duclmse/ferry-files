@@ -318,6 +318,9 @@ isn't the user's own session.
   - A disc image's UDF is read with `libmkiso`, pinned as it's young; its ISO 9660
     with `iso/iso9660.rs`, as `libmkiso` refuses a whole disc for one odd record
     (libarchive's for an empty file, macOS's own).
+  - Several files copied out of a RAR, 7z or compressed tar come from one go through it
+    (`packed::each`, `transfer/packed.rs`), as `extract` starts again for each. Those that
+    don't come are then copied one at a time, which says what's wrong with each.
   - Convert to ZIP writes through `Device::write_from`, never over a file.
   - A locked ZIP, RAR or 7z (or PDF) asks for its password in a dialog
     (`ask/password.rs` in ferry-ui), kept for the run only, never saved (`preview::password`);

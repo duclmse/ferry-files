@@ -3,6 +3,7 @@
 //! (`settings::folder_size_indexed_or_stop`), else walked.
 
 use crate::platform;
+use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An item of the folder, and what it takes.
@@ -63,23 +64,34 @@ pub fn map(dir: &str, stop: &AtomicBool, emit: impl Fn(&Space)) -> Result<Space,
         });
     }
     emit(&Space::sorted(parts.clone()));
-    for i in 0..parts.len() {
-        if !parts[i].dir {
-            continue;
-        }
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        let at = platform::native(&parts[i].path);
-        if let Some((files, bytes)) =
-            crate::settings::folder_size_indexed_or_stop(&at, stop, |_| {})
-        {
+    // Several folders at once: 1,600 of a few files each took 0.6 s one after another, and 0.3 s
+    // together. This thread tells of each as it comes.
+    let dirs: Vec<(usize, std::path::PathBuf)> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.dir)
+        .map(|(i, p)| (i, platform::native(&p.path)))
+        .collect();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            dirs.into_par_iter().for_each_with(tell, |tell, (i, at)| {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let size = crate::settings::folder_size_indexed_or_stop(&at, stop, |_| {});
+                if let Some(size) = size {
+                    let _ = tell.send((i, size));
+                }
+            });
+        });
+        for (i, (files, bytes)) in told {
             parts[i].files = files;
             parts[i].bytes = bytes;
             parts[i].done = true;
             emit(&Space::sorted(parts.clone()));
         }
-    }
+    });
     Ok(Space::sorted(parts))
 }
 

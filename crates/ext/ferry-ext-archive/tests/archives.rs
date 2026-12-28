@@ -683,3 +683,93 @@ fn a_damaged_7z_says_so() {
     let e = list(&damaged("many.7z"), Format::SevenZ, 10).unwrap_err();
     assert!(e.starts_with("Couldn't read many.7z"), "{e}");
 }
+
+/// Keeps every file it's given, but those named in `skip`, and stops after `most`.
+#[derive(Default)]
+struct Kept {
+    files: Vec<(String, Vec<u8>)>,
+    skip: Option<&'static str>,
+    most: Option<usize>,
+    finished: usize,
+}
+
+impl ferry_ext_archive::Takes for Kept {
+    fn next(&mut self, name: &str, _: u64) -> Result<ferry_ext_archive::Next, String> {
+        use ferry_ext_archive::Next;
+        if self.most == Some(self.files.len()) {
+            return Ok(Next::Stop);
+        }
+        if self.skip == Some(name) {
+            return Ok(Next::Skip);
+        }
+        self.files.push((name.to_string(), vec![]));
+        Ok(Next::Take)
+    }
+    fn data(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.files.last_mut().unwrap().1.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn done(&mut self) -> Result<(), String> {
+        self.finished += 1;
+        Ok(())
+    }
+}
+
+#[test]
+fn one_go_gives_what_each_file_read_alone_does() {
+    use ferry_ext_archive::each;
+    let dir = tempfile::tempdir().unwrap();
+    let made = [
+        Format::Tar,
+        Format::TarGz,
+        Format::TarBz2,
+        Format::TarZst,
+        Format::SevenZ,
+    ];
+    let mut archives: Vec<(PathBuf, Format)> =
+        made.map(|f| (make(dir.path(), f), f)).into_iter().collect();
+    for (name, password, _) in UNRAR {
+        if password.is_none() {
+            archives.push((data("packed").join(name), Format::Rar));
+        }
+    }
+    for (p, format) in archives {
+        let mut all = Kept::default();
+        each(&p, format, &mut all).unwrap();
+        assert!(all.files.len() > 1, "{p:?}");
+        assert_eq!(all.finished, all.files.len(), "{p:?}");
+        for (name, data) in &all.files {
+            let alone = read(&p, format, name, 1 << 24).unwrap();
+            assert!(alone == *data, "{p:?} {name}");
+        }
+        // Without its first file, which the others may be compressed after.
+        let first: &'static str = all.files[0].0.clone().leak();
+        let mut some = Kept {
+            skip: Some(first),
+            ..Kept::default()
+        };
+        each(&p, format, &mut some).unwrap();
+        assert!(some.files == all.files[1..], "{p:?}");
+        let mut one = Kept {
+            most: Some(1),
+            ..Kept::default()
+        };
+        each(&p, format, &mut one).unwrap();
+        assert!(one.files == all.files[..1], "{p:?}");
+    }
+}
+
+#[test]
+fn one_go_through_a_cut_archive_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    for format in [Format::TarGz, Format::TarZst, Format::SevenZ] {
+        let p = make(dir.path(), format);
+        let whole = std::fs::read(&p).unwrap();
+        std::fs::write(&p, &whole[..whole.len() / 2]).unwrap();
+        let mut got = Kept::default();
+        assert!(
+            ferry_ext_archive::each(&p, format, &mut got).is_err(),
+            "{format:?}"
+        );
+    }
+}

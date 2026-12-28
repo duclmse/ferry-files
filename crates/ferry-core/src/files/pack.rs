@@ -1,8 +1,11 @@
 //! Files and folders packed into a new archive: Archive in the pane's menu (`archive`), and
 //! scripts' `ferry.pack`. A ZIP, or a tar (plain, gzip, bzip2 or zstd) when the name asks for one.
 
+pub(crate) mod side;
+
 use crate::device::{self, Device, Entry};
 use crate::preview::archive::packed::untaken;
+use crate::transfer::Spooled;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -213,16 +216,8 @@ pub(crate) fn made<T>(
         let finish = |e: std::io::Error| format!("Can't finish the {what}: {e}");
         let n = match kind {
             Kind::Zip => {
-                let mut z = ferry_zip::Writer::new(file).map_err(finish)?;
-                let mut n = 0;
-                for (e, name) in &all {
-                    add_to_zip(&mut z, d, e, name, stop, &mut count)?;
-                    n += u32::from(!e.dir);
-                }
-                z.finish()
-                    .map_err(|e| format!("Can't finish the ZIP: {e}"))?
-                    .flush()
-                    .map_err(finish)?;
+                let (mut w, n) = zip_of(file, &all, d, stop, &mut count)?;
+                w.flush().map_err(finish)?;
                 n
             }
             Kind::Tar => {
@@ -230,12 +225,12 @@ pub(crate) fn made<T>(
                 w.into_inner().map_err(|e| finish(e.into_error()))?;
                 n
             }
-            Kind::TarGz => {
-                let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            Kind::TarGz => side::with(|crew| {
+                let gz = side::Gzip::new(crew, file).map_err(finish)?;
                 let (gz, n) = tar_of(gz, &all, d, stop, &mut count)?;
                 gz.finish().map_err(finish)?.flush().map_err(finish)?;
-                n
-            }
+                Ok::<_, String>(n)
+            })?,
             Kind::TarBz2 => {
                 let bz = bzip2::write::BzEncoder::new(file, bzip2::Compression::default());
                 let (bz, n) = tar_of(bz, &all, d, stop, &mut count)?;
@@ -247,6 +242,7 @@ pub(crate) fn made<T>(
                 // damaged archive be told.
                 let mut zst = zstd::stream::write::Encoder::new(file, 0).map_err(finish)?;
                 zst.include_checksum(true).map_err(finish)?;
+                zst.multithread(side::threads() as u32).map_err(finish)?;
                 let (zst, n) = tar_of(zst, &all, d, stop, &mut count)?;
                 zst.finish().map_err(finish)?.flush().map_err(finish)?;
                 n
@@ -269,6 +265,7 @@ fn tar_of<W: std::io::Write>(
     stop: &AtomicBool,
     count: &mut dyn FnMut(u64),
 ) -> Result<(W, u32), String> {
+    use std::io::Read;
     let mut b = tar::Builder::new(w);
     let mut n = 0;
     for (e, name) in all {
@@ -284,27 +281,33 @@ fn tar_of<W: std::io::Write>(
                 .map_err(|err| bad(&err))?;
             continue;
         }
-        let piece = pack_tmp("file");
-        let r = (|| {
-            d.read_to(&e.path, &piece, count, stop)
-                .map_err(|err| bad(&err))?;
-            let f = std::fs::File::open(&piece).map_err(|err| bad(&err))?;
-            // The size of the copy read, which a file still being written may have changed.
-            let size = f.metadata().map_err(|err| bad(&err))?.len();
-            h.set_entry_type(tar::EntryType::Regular);
-            h.set_mode(0o644);
-            h.set_size(size);
-            b.append_data(&mut h, name, Stoppable { r: f, stop })
-                .map_err(|err| {
-                    if stop.load(Ordering::Relaxed) {
-                        "Stopped.".to_string()
-                    } else {
-                        bad(&err)
-                    }
-                })
-        })();
-        let _ = std::fs::remove_file(&piece);
-        r?;
+        let data = Spooled::of(d, &e.path, stop, count).map_err(|err| bad(&err))?;
+        let f = std::fs::File::open(&data.path).map_err(|err| bad(&err))?;
+        let size = f.metadata().map_err(|err| bad(&err))?.len();
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_mode(0o644);
+        h.set_size(size);
+        // Exactly the size its header says, which a file still being written may have passed.
+        let mut read = Told {
+            r: Stoppable { r: f, stop }.take(size),
+            n: 0,
+            count: |n| {
+                // One brought here first was counted then.
+                if !data.temp {
+                    count(n);
+                }
+            },
+        };
+        b.append_data(&mut h, name, &mut read).map_err(|err| {
+            if stop.load(Ordering::Relaxed) {
+                "Stopped.".to_string()
+            } else {
+                bad(&err)
+            }
+        })?;
+        if read.n < size {
+            return Err(bad(&"it got shorter while it was read. Try again."));
+        }
         n += 1;
     }
     let w = b
@@ -325,6 +328,22 @@ impl<R: std::io::Read> std::io::Read for Stoppable<'_, R> {
             return Err(std::io::Error::other("Stopped."));
         }
         self.r.read(buf)
+    }
+}
+
+/// A reader that counts what's read, and tells it to `count`.
+struct Told<R, F> {
+    r: R,
+    n: u64,
+    count: F,
+}
+
+impl<R: std::io::Read, F: FnMut(u64)> std::io::Read for Told<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.r.read(buf)?;
+        self.n += n as u64;
+        (self.count)(n as u64);
+        Ok(n)
     }
 }
 
@@ -388,41 +407,71 @@ pub(crate) fn pack_tmp(what: &str) -> std::path::PathBuf {
     ))
 }
 
-/// Adds `e` to the ZIP as `name`: a folder alone, or a file read through a file on this computer,
-/// so it needn't fit in memory. `count` is told the size of each piece read.
-fn add_to_zip<W: std::io::Write + std::io::Seek>(
-    z: &mut ferry_zip::Writer<W>,
+/// `all` (each under the name beside it) as a ZIP written to `out`, and how many files went in.
+/// Small files on this computer are read and packed whole on several threads; any other is read
+/// here, and packed a block at a time on them. `count` is told the bytes that are done.
+fn zip_of<W: std::io::Write + std::io::Seek>(
+    out: W,
+    all: &[(Entry, String)],
     d: &Device,
-    e: &Entry,
-    name: &str,
     stop: &AtomicBool,
     count: &mut dyn FnMut(u64),
-) -> Result<(), String> {
-    use std::io::{Read, Write};
-    stopped(stop)?;
-    let bad = |e: &dyn std::fmt::Display| format!("Can't add {name} to the ZIP: {e}");
-    if e.dir {
-        return z.folder(name, Some(e.mtime)).map_err(|e| bad(&e));
-    }
-    let piece = pack_tmp("file");
-    let r = (|| {
-        d.read_to(&e.path, &piece, count, stop)
-            .map_err(|e| bad(&e))?;
-        z.start(name, zip_how(&e.name, e.size, e.mtime))
-            .map_err(|e| bad(&e))?;
-        let mut f = std::fs::File::open(&piece).map_err(|e| bad(&e))?;
-        let mut buf = vec![0; 256 * 1024];
-        loop {
+) -> Result<(W, u32), String> {
+    let finish = |e: std::io::Error| format!("Can't finish the ZIP: {e}");
+    let bad = |name: &str, e: &dyn std::fmt::Display| format!("Can't add {name} to the ZIP: {e}");
+    let mut z = ferry_zip::Writer::new(out).map_err(finish)?;
+    // A disk that several reads at once slow down has its files read one after another.
+    let several = all
+        .first()
+        .is_some_and(|(e, _)| side::takes_several(d, &e.path));
+    let small = |e: &Entry| several && side::is_small(d, &e.path, e.size);
+    let mut n = 0;
+    side::with(|crew| {
+        let mut ahead = crew.ahead(all.iter().filter(|(e, _)| !e.dir && small(e)).map(
+            |(e, name)| {
+                let job = move |p: &mut ferry_zip::Packer| {
+                    stopped(stop)?;
+                    let how = zip_how(&e.name, e.size, e.mtime);
+                    std::fs::read(crate::platform::native(&e.path))
+                        .and_then(|data| p.whole(data, how.deflate))
+                        .map(|piece| (how, piece))
+                        .map_err(|e| bad(name, &e))
+                };
+                (e.size, job)
+            },
+        ));
+        for (e, name) in all {
             stopped(stop)?;
-            let n = f.read(&mut buf).map_err(|e| bad(&e))?;
-            if n == 0 {
-                return Ok(());
+            if e.dir {
+                z.folder(name, Some(e.mtime)).map_err(|e| bad(name, &e))?;
+                continue;
             }
-            z.write_all(&buf[..n]).map_err(|e| bad(&e))?;
+            n += 1;
+            if small(e) {
+                let (how, piece) = ahead.next()?;
+                let size = piece.size;
+                z.add_piece(name, how, piece).map_err(|e| bad(name, &e))?;
+                count(size);
+                continue;
+            }
+            let data = Spooled::of(d, &e.path, stop, count).map_err(|e| bad(name, &e))?;
+            let f = std::fs::File::open(&data.path).map_err(|e| bad(name, &e))?;
+            let size = f.metadata().map_err(|e| bad(name, &e))?.len();
+            let how = zip_how(&e.name, size, e.mtime);
+            z.start(name, how).map_err(|e| bad(name, &e))?;
+            let r = side::blocks(crew, Stoppable { r: f, stop }, how.deflate, &mut |piece| {
+                // One brought here first was counted then.
+                if !data.temp {
+                    count(piece.size);
+                }
+                z.write_piece(piece)
+            });
+            stopped(stop)?;
+            r.map_err(|e| bad(name, &e))?;
         }
-    })();
-    let _ = std::fs::remove_file(&piece);
-    r
+        Ok::<_, String>(())
+    })?;
+    Ok((z.finish().map_err(finish)?, n))
 }
 
 #[cfg(test)]
@@ -493,6 +542,102 @@ mod tests {
         assert_eq!(one.modified(), Some(mtime / 2 * 2));
         let got = z.read_name("v1.2/one.txt", 100).unwrap().unwrap();
         assert_eq!(got, b"one one one");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Many small files, one of several blocks and one that ends with a block, as text and as
+    /// noise, come out of each kind of archive as they went in.
+    #[test]
+    fn what_several_threads_pack_reads_back() {
+        use std::io::Read;
+        let (dir, dev, path) = scratch("side");
+        let noise = |n: usize| {
+            let mut x = 7u64;
+            let next = |_| {
+                x = x
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (x >> 33) as u8
+            };
+            (0..n).map(next).collect::<Vec<u8>>()
+        };
+        let text = |n: usize| {
+            let lines = (0..).map(|i| format!("line {} of {i}\n", i % 977));
+            let mut t: String = lines.take(n / 12).collect();
+            t.truncate(n);
+            t.into_bytes()
+        };
+        let top = dir.join("v1.2");
+        for i in 0..300 {
+            std::fs::write(top.join(format!("sub/{i}.txt")), text(i * 37)).unwrap();
+        }
+        std::fs::write(top.join("big.txt"), text(9 << 20)).unwrap();
+        std::fs::write(top.join("even.txt"), noise(5 << 20)).unwrap();
+        std::fs::write(top.join("big.jpg"), noise((4 << 20) + 12345)).unwrap();
+        let read = |at: &str| std::fs::read(dir.join(at)).unwrap();
+
+        for name in ["a.zip", "a.tar", "a.tar.gz", "a.tar.zst"] {
+            let far = std::cell::RefCell::new(vec![]);
+            let paths = std::slice::from_ref(&path);
+            let never = AtomicBool::new(false);
+            let (_, n) = archive(&dev, paths, name, &never, &|f| far.borrow_mut().push(f)).unwrap();
+            assert_eq!(n, 305, "{name}");
+            let far = far.into_inner();
+            assert!(far.is_sorted() && far.last() == Some(&1.0), "{name}");
+            let file = std::fs::File::open(dir.join(name)).unwrap();
+            let mut seen = 0;
+            if name == "a.zip" {
+                let mut z = ferry_zip::Zip::open(file).unwrap();
+                for i in 0..z.entries.len() {
+                    let e = z.entries[i].clone();
+                    if !e.is_dir() {
+                        let mut got = vec![];
+                        z.reader(i, None).unwrap().read_to_end(&mut got).unwrap();
+                        assert!(got == read(&e.name), "{}", e.name);
+                        seen += 1;
+                    }
+                }
+                let packed = |n: &str| z.entries[z.find(n).unwrap()].packed;
+                assert!(packed("v1.2/big.txt") < 3 << 20);
+                assert_eq!(packed("v1.2/big.jpg"), (4 << 20) + 12345);
+            } else {
+                let from: Box<dyn Read> = match name {
+                    "a.tar.gz" => Box::new(flate2::read::GzDecoder::new(file)),
+                    "a.tar.zst" => Box::new(zstd::stream::read::Decoder::new(file).unwrap()),
+                    _ => Box::new(file),
+                };
+                let mut tar = tar::Archive::new(from);
+                for e in tar.entries().unwrap() {
+                    let mut e = e.unwrap();
+                    if e.header().entry_type().is_file() {
+                        let at = e.path().unwrap().to_string_lossy().into_owned();
+                        let mut got = vec![];
+                        e.read_to_end(&mut got).unwrap();
+                        assert!(got == read(&at), "{name}: {at}");
+                        seen += 1;
+                    }
+                }
+            }
+            assert_eq!(seen, 305, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that can't be read ends it with its name, and leaves no archive.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cant_be_read_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, dev, path) = scratch("unread");
+        let locked = dir.join("v1.2/sub/locked.txt");
+        std::fs::write(&locked, "x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o0)).unwrap();
+        for name in ["a.zip", "a.tar.gz"] {
+            let paths = std::slice::from_ref(&path);
+            let e = archive(&dev, paths, name, &AtomicBool::new(false), &|_| {}).unwrap_err();
+            assert!(e.contains("locked.txt"), "{e}");
+            assert!(!dir.join(name).exists());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

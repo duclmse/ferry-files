@@ -4,6 +4,7 @@
 use super::*;
 use crate::platform::native;
 use std::collections::HashSet;
+use std::sync::mpsc::{Receiver, Sender};
 
 /// Copies a file between the phone and the Mac (or within one) into folder `to_dir`, keeping its
 /// name. Refuses if a file of that name is already there. Returns the new file's path.
@@ -101,10 +102,34 @@ pub fn walk(dev: &Device, from: &str, to_dir: &str, out: &mut Vec<Item>) -> Resu
         replace: false,
     });
     if st.dir {
-        let mut kids = dev.listdir(from).map_err(msg)?;
-        kids.sort_by(|a, b| a.name.cmp(&b.name));
-        for k in kids {
-            walk(dev, &k.path, &to, out)?;
+        let mut ahead = ahead::Ahead::under(dev, from);
+        walk_in(dev, from, &to, &mut ahead, out)?;
+    }
+    Ok(())
+}
+
+/// `walk` for what's in the folder `from`, which goes to `to`.
+fn walk_in(
+    dev: &Device,
+    from: &str,
+    to: &str,
+    ahead: &mut ahead::Ahead,
+    out: &mut Vec<Item>,
+) -> Result<(), String> {
+    let mut kids = ahead.listdir(dev, from).map_err(msg)?;
+    kids.sort_by(|a, b| a.name.cmp(&b.name));
+    for k in kids {
+        let to = device::join(to, &k.name);
+        out.push(Item {
+            from: k.path.clone(),
+            to: to.clone(),
+            dir: k.dir,
+            size: k.size,
+            mtime: k.mtime,
+            replace: false,
+        });
+        if k.dir {
+            walk_in(dev, &k.path, &to, ahead, out)?;
         }
     }
     Ok(())
@@ -670,6 +695,10 @@ fn run_items_on(
     let mut new_folders: Vec<usize> = vec![];
     // With several at once, the folders are made first, and the files wait for them.
     let (mut small, mut rest) = (vec![], vec![]);
+    // Those of an archive gone through once wait for the folders too.
+    let passes = packed::passes(a, items);
+    let in_pass: HashSet<usize> = passes.iter().flat_map(|p| &p.which).copied().collect();
+    let mut waiting: HashSet<usize> = HashSet::new();
     for (i, it) in items.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
             report.cancelled = true;
@@ -680,7 +709,9 @@ fn run_items_on(
             continue;
         }
         if !it.dir {
-            if at_once > 1 && is_small(it) {
+            if in_pass.contains(&i) {
+                waiting.insert(i);
+            } else if at_once > 1 && is_small(it) {
                 small.push(i);
             } else if at_once > 1 {
                 rest.push(i);
@@ -723,7 +754,38 @@ fn run_items_on(
     }
     if !report.cancelled && !small.is_empty() {
         let small = spread(items, &small);
-        run.together(at_once, items, &small, &mut t, &mut report, &emit);
+        let at = std::sync::atomic::AtomicUsize::new(0);
+        let next = || {
+            let i = *small.get(at.fetch_add(1, Ordering::Relaxed))?;
+            Some((i, None))
+        };
+        let threads = at_once.min(small.len());
+        let tell = std::sync::mpsc::channel();
+        run.together(threads, items, &next, tell, &mut t, &mut report, &emit);
+    }
+    for pass in passes {
+        // Those there already, resuming, are only counted.
+        let there = |i: &usize| {
+            let it = &items[*i];
+            let same = |e: &Entry| !e.dir && e.size == it.size;
+            opts.resume && matches!(b.stat(&it.to), Ok(Some(e)) if same(&e))
+        };
+        let (mut left, which): (Vec<usize>, Vec<usize>) = pass
+            .which
+            .iter()
+            .copied()
+            .filter(|i| waiting.contains(i))
+            .partition(there);
+        if !report.cancelled && !which.is_empty() {
+            let threads = match opts.at_once {
+                _ if !(a.writes_together() && b.writes_together()) => 1,
+                Some(n) => n.max(1),
+                None => crate::platform::copy_threads(&[device::dirname(&items[which[0]].to)]),
+            };
+            let threads = threads.min(which.len());
+            left.extend(run.pass(&pass, &which, threads, items, &mut t, &mut report, &emit));
+        }
+        rest.extend(left);
     }
     for i in rest {
         if report.cancelled || stop.load(Ordering::Relaxed) {
@@ -762,10 +824,14 @@ fn run_items_on(
     Ok(report)
 }
 
-/// Whether the file may be copied beside others: held in memory whole, and not in an archive,
-/// which would be read from its start for each.
+/// Whether the file may be copied beside others: held in memory whole, and in no archive but a
+/// ZIP on the disk, where each file is unpacked on its own (another archive would be read from
+/// its start for each).
 fn is_small(it: &Item) -> bool {
-    it.size < PIECE && !crate::inside::is_inside(&it.from)
+    use crate::{inside, preview::archive::packed};
+    it.size < PIECE
+        && inside::split(&it.from)
+            .is_none_or(|(zip, _)| !packed::only_read(zip) && !inside::is_inside(zip))
 }
 
 /// How many small files to copy at once: more than one only when both ends are this computer's
@@ -913,7 +979,7 @@ impl Run<'_> {
         t.p.current = device::basename(&it.from).to_string();
         emit(t.p.clone());
         let (mut backups, mut counted) = (vec![], 0);
-        let done = self.file(it, &mut backups, &mut |n| {
+        let done = self.file(it, None, &mut backups, &mut |n| {
             counted += n;
             t.p.bytes_done += n;
             emit(t.p.clone());
@@ -921,44 +987,49 @@ impl Run<'_> {
         t.finished(i, it, done, backups, counted, report);
     }
 
-    /// Copies the files at `which` on `threads` threads. They only copy: this thread counts and
-    /// calls `emit`.
+    /// Copies the files that `next` gives, until there are no more, on `threads` threads: each
+    /// by its place in the list, unpacked already when it comes from an archive gone through
+    /// once. They only copy: this thread counts and calls `emit`.
+    #[allow(clippy::too_many_arguments)]
     fn together(
         &self,
         threads: usize,
         items: &[Item],
-        which: &[usize],
+        next: &(impl Fn() -> Option<(usize, Option<packed::Given>)> + Sync),
+        (tell, told): (Sender<Told>, Receiver<Told>),
         t: &mut Tally,
         report: &mut TransferReport,
         emit: &impl Fn(Progress),
     ) {
-        let next = std::sync::atomic::AtomicUsize::new(0);
+        let over = std::sync::atomic::AtomicBool::new(false);
         // A number asked for is kept to.
         let pace = pace::Pace::new(threads, self.opts.at_once.is_none());
-        let (tell, told) = std::sync::mpsc::channel();
         std::thread::scope(|s| {
-            for n in 0..threads.min(which.len()) {
-                let (tell, next, pace) = (tell.clone(), &next, &pace);
+            for n in 0..threads {
+                let (tell, over, pace) = (tell.clone(), &over, &pace);
                 s.spawn(move || {
                     loop {
                         // One too many for now waits, unless there's nothing left to wait for.
                         while !pace.lets(n) {
-                            let over = next.load(Ordering::Relaxed) >= which.len();
-                            if over || self.stop.load(Ordering::Relaxed) {
+                            if over.load(Ordering::Relaxed) || self.stop.load(Ordering::Relaxed) {
                                 return;
                             }
                             std::thread::sleep(std::time::Duration::from_millis(20));
                         }
-                        let Some(&i) = which.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        let Some((i, given)) = next() else {
+                            over.store(true, Ordering::Relaxed);
                             return;
                         };
                         if self.stop.load(Ordering::Relaxed) {
                             let _ = tell.send(Told::Stopped);
+                            // Whoever hands them on isn't left waiting for them to be taken.
+                            while next().is_some() {}
                             return;
                         }
                         let _ = tell.send(Told::Started(i));
-                        let (mut backups, mut counted) = (vec![], 0);
-                        let done = self.file(&items[i], &mut backups, &mut |n| {
+                        let before = given.as_ref().map_or(0, |g| g.counted);
+                        let (mut backups, mut counted) = (vec![], before);
+                        let done = self.file(&items[i], given, &mut backups, &mut |n| {
                             counted += n;
                             let _ = tell.send(Told::Read(n));
                         });
@@ -989,8 +1060,14 @@ impl Run<'_> {
     }
 
     /// Copies (or moves) one file; `moved` is told of the bytes as they're read. A backup made is
-    /// added to `backups` even when the copy then fails.
-    fn file(&self, it: &Item, backups: &mut Vec<String>, moved: &mut dyn FnMut(u64)) -> Done {
+    /// added to `backups` even when the copy then fails. `given`: its contents, unpacked already.
+    fn file(
+        &self,
+        it: &Item,
+        given: Option<packed::Given>,
+        backups: &mut Vec<String>,
+        moved: &mut dyn FnMut(u64),
+    ) -> Done {
         let b = self.b;
         if self.opts.resume
             && let Ok(Some(e)) = b.stat(&it.to)
@@ -1009,7 +1086,7 @@ impl Run<'_> {
         if let Some(max) = max.filter(|m| it.size > *m) {
             return Done::Skipped(too_big(it.size, max));
         }
-        match self.copy(it, backups, moved) {
+        match self.copy(it, given, backups, moved) {
             Ok(()) => Done::Copied,
             Err(e) => Done::Skipped(e),
         }
@@ -1018,6 +1095,7 @@ impl Run<'_> {
     fn copy(
         &self,
         it: &Item,
+        given: Option<packed::Given>,
         backups: &mut Vec<String>,
         mut moved: &mut dyn FnMut(u64),
     ) -> Result<(), String> {
@@ -1037,7 +1115,16 @@ impl Run<'_> {
             _ => None,
         };
         // A big file goes through a file on this computer rather than memory.
-        let (w, copied) = if let Some(w) = fetched {
+        let (w, copied) = if let Some(packed::Given { copied, counted }) = given {
+            let w = match &copied {
+                Copied::File(f) => b.write_from(&it.to, &f.path, None, !replace),
+                Copied::Bytes(data) => b.write(&it.to, data, None, !replace),
+                _ => return Err("It wasn't unpacked.".into()),
+            }
+            .map_err(conflict)?;
+            moved(it.size.saturating_sub(counted));
+            (w, copied)
+        } else if let Some(w) = fetched {
             moved(it.size);
             (w, Copied::Fetched(it.from.clone()))
         } else if self.here && !crate::inside::is_inside(&it.from) {
@@ -1125,14 +1212,32 @@ pub fn compare_dirs(
     out: &mut Comparison,
 ) -> Result<(), String> {
     let shown = |e: &device::Entry| hidden || !e.is_hidden();
-    let mine: Vec<_> = a
-        .listdir(a_dir)
+    let mut ahead = ahead::Ahead::of_both(a, a_dir, b, b_dir, shown);
+    compare_in(a, a_dir, b, b_dir, rel, hidden, &mut ahead, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare_in(
+    a: &Device,
+    a_dir: &str,
+    b: &Device,
+    b_dir: &str,
+    rel: &str,
+    hidden: bool,
+    ahead: &mut (ahead::Ahead, ahead::Ahead),
+    out: &mut Comparison,
+) -> Result<(), String> {
+    let shown = |e: &device::Entry| hidden || !e.is_hidden();
+    let mine: Vec<_> = ahead
+        .0
+        .listdir(a, a_dir)
         .map_err(msg)?
         .into_iter()
         .filter(shown)
         .collect();
-    let theirs: HashMap<String, device::Entry> = b
-        .listdir(b_dir)
+    let theirs: HashMap<String, device::Entry> = ahead
+        .1
+        .listdir(b, b_dir)
         .map_err(msg)?
         .into_iter()
         .filter(shown)
@@ -1149,7 +1254,7 @@ pub fn compare_dirs(
         match theirs.get(&e.name) {
             None => walk(a, &e.path, b_dir, &mut out.missing)?,
             Some(t) if t.dir && e.dir => {
-                compare_dirs(a, &e.path, b, &t.path, &r(&e.name), hidden, out)?
+                compare_in(a, &e.path, b, &t.path, &r(&e.name), hidden, ahead, out)?
             }
             Some(t) if !t.dir && !e.dir && t.size == e.size => out.same += 1,
             Some(t) => {
@@ -1375,6 +1480,10 @@ pub fn compare_report(
 #[cfg(test)]
 mod tests;
 
+mod ahead;
 mod pace;
+// Without `archive` no archive is gone through once, so what does it is never used.
+#[cfg_attr(not(feature = "archive"), allow(dead_code))]
+mod packed;
 mod stream;
 mod zips;

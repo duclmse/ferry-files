@@ -14,6 +14,8 @@ mod crc;
 mod crypt;
 mod date;
 mod entry;
+#[cfg(feature = "fast")]
+mod packer;
 mod pieces;
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,8 @@ pub use copy::Directory;
 pub use crc::crc32;
 pub use date::{dos_time, unix_time};
 pub use entry::EntryReader;
+#[cfg(feature = "fast")]
+pub use packer::{Packer, Piece, WINDOW};
 pub use pieces::{Need, Pieces, Shared};
 pub use write::{How, Writer, write};
 
@@ -31,6 +35,7 @@ use flate2::{Decompress, FlushDecompress, Status};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::Arc;
 
 const LOCAL: u32 = 0x0403_4b50;
 const CENTRAL: u32 = 0x0201_4b50;
@@ -169,8 +174,8 @@ impl Entry {
 pub struct Zip<R> {
     src: R,
     len: u64,
-    pub entries: Vec<Entry>,
-    by_name: HashMap<String, usize>,
+    pub entries: Arc<Vec<Entry>>,
+    by_name: Arc<HashMap<String, usize>>,
     /// Where the directory is, and how long.
     dir: (u64, u64),
     comment: Vec<u8>,
@@ -194,6 +199,22 @@ fn read_at(src: &mut (impl Read + Seek), start: u64, len: u64) -> Result<Vec<u8>
     let mut out = vec![0; len as usize];
     src.read_exact(&mut out)?;
     Ok(out)
+}
+
+impl<R> Zip<R> {
+    /// The same zip read from `src`, its directory not read again: for several files unpacked
+    /// side by side, or one after another, each with a reader of its own. `src` must be the same
+    /// file, unchanged; an entry of another one fails its checks as a damaged one does.
+    pub fn again<S>(&self, src: S) -> Zip<S> {
+        Zip {
+            src,
+            len: self.len,
+            entries: self.entries.clone(),
+            by_name: self.by_name.clone(),
+            dir: self.dir,
+            comment: self.comment.clone(),
+        }
+    }
 }
 
 impl<R: Read + Seek> Zip<R> {
@@ -285,8 +306,8 @@ impl<R: Read + Seek> Zip<R> {
         Ok(Zip {
             src,
             len,
-            entries,
-            by_name,
+            entries: Arc::new(entries),
+            by_name: Arc::new(by_name),
             dir: (at, size),
             comment,
         })

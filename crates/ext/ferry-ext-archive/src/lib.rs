@@ -26,10 +26,12 @@
 
 mod convert;
 mod iso;
+mod pass;
 pub mod rar;
 mod unpack;
 
 pub use convert::{rar_to_zip, to_zip, to_zip_in, zip_name};
+pub use pass::{Next, Takes, each, each_in};
 pub use rar::ReadSeek;
 
 use sevenz_rust2::EntryDecision;

@@ -51,6 +51,8 @@ $env:TMP = "D:\scratch"    # an existing folder; leave out for the system's disk
 cargo run --release -p ferry-core --example ops_bench -- --compare 5
 ```
 
+Settings > Files > Test the speed does a shorter one in the app, and copies its results.
+
 ## Duplicates and pictures
 
 `ops_bench`, one run.
@@ -79,6 +81,41 @@ runs.
 - These runs are from before `sort_listing` was changed: its 134–152 ms is now about
   16 ms ([below](#beside-rustyfiles-on-one-mac)). The rest hasn't been timed again
   with `list_bench`.
+
+## Archives
+
+The commit after `b7bfd044`, 28 December 2026, on the same Mac, busy (load 11
+to 77). Medians, the programs taking turns; rustyfiles is its own archive crate at
+`fc23e843`, and `ditto` is the system's tool.
+
+| Work                                    | Ferry before |       Ferry | rustyfiles | `ditto` |
+| --------------------------------------- | -----------: | ----------: | ---------: | ------: |
+| Make a ZIP of 10,000 text files of 8 KB |        6.6 s |      0.60 s | **0.55 s** |  10.0 s |
+| Unpack it                               |       30.7 s |   2.6–2.8 s | **0.74 s** |  12.2 s |
+| Make a ZIP of 4 files of 50 MB          |        2.4 s |  **0.45 s** |     0.66 s |   4.8 s |
+| Unpack it                               |       0.68 s | 0.32–0.39 s | **0.086 s** | 0.29 s |
+
+A ZIP, `.tar.gz` and `.tar.zst` are compressed on every core. A `.tar.bz2` isn't: that
+takes several bzip2 streams in one file, and some programs read only the first.
+
+Copying text files of 8 KB out of a `.tar.gz` used to unpack it from its start for each
+file, so the time grew with the square of their number. Now it's gone through once:
+
+| Files | Before |        Now |
+| ----: | -----: | ---------: |
+|   250 | 0.84 s | **0.04 s** |
+|   500 | 2.82 s | **0.06 s** |
+| 1,000 | 10.6 s | **0.11 s** |
+
+## Going through folders
+
+The same work and Mac, on Ferry's own `target` (about 170,000 items), medians of 5. The two
+columns were timed in different runs, at different loads.
+
+| Work                                       | One folder at a time |     Several |
+| ------------------------------------------ | -------------------: | ----------: |
+| Find by name, without the index            |               1.25 s | 0.46–0.93 s |
+| List everything for a copy                 |               2.06 s | 0.57–0.61 s |
 
 ## Beside rustyfiles, on one Mac
 

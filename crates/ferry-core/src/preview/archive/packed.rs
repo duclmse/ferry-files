@@ -466,6 +466,90 @@ pub fn extract(dev: &Device, path: &str, size: u64, name: &str, to: &Path) -> Re
         Err(NOT_BUILT.into())
     }
 }
+
+/// Takes the files of an archive that `each` goes through.
+#[cfg_attr(not(feature = "archive"), allow(dead_code))]
+pub(crate) trait Takes {
+    /// Whether to unpack the file `name` of `size` bytes; None to end there.
+    fn next(&mut self, name: &str, size: u64) -> Result<Option<bool>, String>;
+    fn data(&mut self, bytes: &[u8]) -> Result<(), String>;
+    /// The file taken is whole.
+    fn done(&mut self) -> Result<(), String>;
+}
+
+/// Whether several files of the archive are better unpacked with `each`: any whose files are
+/// compressed together, or that `extract` would go through from its start for each.
+pub(crate) fn in_one_go(dev: &Device, path: &str, size: u64) -> bool {
+    #[cfg(feature = "archive")]
+    {
+        use ferry_ext_archive::Format;
+        match format_of(path) {
+            Ok(Format::SevenZ | Format::TarGz | Format::TarBz2 | Format::TarZst) => true,
+            // One on another device is copied here first, which one held as it is doesn't need.
+            Ok(Format::Rar) => crate::preview::password::with(dev, path, || {
+                listing(dev, path, size)
+                    .is_ok_and(|l| l.items.iter().any(|i| !i.dir && i.at.is_none()))
+            }),
+            _ => false,
+        }
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size);
+        false
+    }
+}
+
+/// The archive's files given to `to` as they're unpacked, going through it once.
+pub(crate) fn each(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    to: &mut (impl Takes + ?Sized),
+) -> Result<(), String> {
+    #[cfg(feature = "archive")]
+    {
+        use ferry_ext_archive::{Format, Next};
+        struct To<'a, T: ?Sized>(&'a mut T);
+        impl<T: Takes + ?Sized> ferry_ext_archive::Takes for To<'_, T> {
+            fn next(&mut self, name: &str, size: u64) -> Result<Next, String> {
+                Ok(match self.0.next(name, size)? {
+                    Some(true) => Next::Take,
+                    Some(false) => Next::Skip,
+                    None => Next::Stop,
+                })
+            }
+            fn data(&mut self, bytes: &[u8]) -> Result<(), String> {
+                self.0.data(bytes)
+            }
+            fn done(&mut self) -> Result<(), String> {
+                self.0.done()
+            }
+        }
+        let mut to = To(to);
+        crate::preview::password::with(dev, path, || {
+            let format = format_of(path)?;
+            if format == Format::Rar {
+                return ferry_ext_archive::each(&local(dev, path, size)?, format, &mut to);
+            }
+            if let Some(file) = on_computer(dev, path) {
+                return ferry_ext_archive::each(&file, format, &mut to);
+            }
+            ferry_ext_archive::each_in(
+                &mut ranges(dev, path, size, format),
+                device::basename(path),
+                format,
+                &mut to,
+            )
+        })
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size, to);
+        Err(NOT_BUILT.into())
+    }
+}
+
 /// The name of the ZIP made of the archive `name`: `x.rar` makes `x.zip`, a comic book's
 /// `x.cbr` makes `x.cbz`.
 pub fn zip_name(name: &str) -> String {

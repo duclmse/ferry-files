@@ -7,8 +7,9 @@
 //!
 //! Nothing is unpacked to list an archive: its directory is read (`zipped::list`) and kept for
 //! the last few archives. A file stored as it is is read in place, a range at a time; a
-//! compressed one is unpacked as it's read into a scratch file (`zipped::extracted`), so no
-//! size of it is held in memory, and that copy serves the ranges asked of it after.
+//! compressed one is unpacked as it's read: straight to where it's copied (`read_to`), or for
+//! ranges of it into a scratch file (`zipped::extracted`), so no size of it is held in memory,
+//! and that copy serves the ranges asked of it after.
 
 mod change;
 mod into;
@@ -197,7 +198,7 @@ struct Item {
 }
 
 /// The path in an archive of the item it calls `name`: "" for none ("./"), or one outside it.
-fn clean(name: &str) -> &str {
+pub(crate) fn clean(name: &str) -> &str {
     let name = name.trim_start_matches("./").trim_matches('/');
     if name.split('/').any(|s| s.is_empty() || s == "..") {
         return "";
@@ -483,8 +484,14 @@ pub(crate) fn read(
     archive: &str,
     inner: &str,
 ) -> crate::device::Result<(Vec<u8>, String)> {
-    let (_, item) = file(dev, archive, inner)?;
-    let data = read_range(dev, archive, inner, 0, item.size)?;
+    let (st, item) = file(dev, archive, inner)?;
+    // A ZIP's is unpacked straight into memory; another archive's through its scratch copy.
+    let data = match zipped::whole(dev, archive, st.size, &item.packed_as)
+        .map_err(crate::device::DevError::Msg)?
+    {
+        Some(data) => data,
+        None => read_range(dev, archive, inner, 0, item.size)?,
+    };
     let v = dev.version(archive)?.unwrap_or_default();
     Ok((data, version_of(&item, &v, inner)))
 }
@@ -501,8 +508,13 @@ pub(crate) fn read_to(
 ) -> crate::device::Result<String> {
     let (st, item) = file(dev, archive, inner)?;
     let io = |e: std::io::Error| crate::device::DevError::Msg(format!("{}: {e}", to.display()));
-    let span = zipped::stored_span(dev, archive, st.size, &item.packed_as)
+    let unzipped = zipped::unpacked_to(dev, archive, st.size, &item.packed_as, to, read, stop)
         .map_err(crate::device::DevError::Msg)?;
+    let span = match unzipped {
+        true => None,
+        false => zipped::stored_span(dev, archive, st.size, &item.packed_as)
+            .map_err(crate::device::DevError::Msg)?,
+    };
     if let Some((at, n)) = span {
         use std::io::Write;
         const PIECE: u64 = 4 << 20;
@@ -524,7 +536,7 @@ pub(crate) fn read_to(
             read(piece.len() as u64);
         }
         out.flush().map_err(io)?;
-    } else {
+    } else if !unzipped {
         let copy = unpacked(dev, &st, &item)?;
         let n = std::fs::copy(&copy, to).map_err(io)?;
         read(n);

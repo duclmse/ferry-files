@@ -639,3 +639,70 @@ fn a_signed_archive_is_told_and_those_its_in() {
     assert!(signed(&lab.dev, &format!("{plain}!/a")).unwrap().is_empty());
     assert!(signed(&lab.dev, &plain).unwrap().is_empty());
 }
+
+/// The directory kept of a ZIP isn't used for another put in its place, and a ZIP in a ZIP and
+/// a big file out of one are read whole, with no scratch copy made of them.
+#[test]
+fn a_zip_replaced_or_in_another_is_read_as_it_is_now() {
+    let lab = Lab::new();
+    let zip = lab.zip("a.zip", &[("a.txt", "one"), ("b.txt", "two")]);
+    assert_eq!(lab.text(&format!("{zip}!/a.txt")), "one");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let zip = lab.zip("a.zip", &[("b.txt", "TWO"), ("a.txt", "ONE")]);
+    assert_eq!(lab.text(&format!("{zip}!/a.txt")), "ONE");
+
+    let big = "all work and no play ".repeat(200_000);
+    let inner = ferry_zip::write([("big.txt", big.as_bytes(), true)]).unwrap();
+    let outer = lab.tmp.path().join("outer.zip");
+    let made = ferry_zip::write([("in.zip", &inner[..], true)]).unwrap();
+    std::fs::write(&outer, made).unwrap();
+    let path = format!("{}!/in.zip!/big.txt", crate::platform::app_path(&outer));
+    assert_eq!(lab.text(&path), big);
+    let to = lab.tmp.path().join("big.txt");
+    let mut told = 0;
+    lab.dev
+        .read_to(&path, &to, &mut |n| told += n, &go())
+        .unwrap();
+    assert_eq!(told, big.len() as u64);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), big);
+    // Stopped: nothing is left.
+    let stop = AtomicBool::new(true);
+    assert!(lab.dev.read_to(&path, &to, &mut |_| {}, &stop).is_err());
+    assert!(!to.exists());
+}
+
+/// Each thread unpacking a locked ZIP's files has its password.
+#[test]
+fn a_locked_zips_files_are_unpacked_side_by_side() {
+    let lab = Lab::new();
+    let made = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferry-zip/tests/data/aes256.zip");
+    let at = lab.tmp.path().join("locked.zip");
+    std::fs::copy(made, &at).unwrap();
+    let zip = crate::platform::app_path(&at);
+    let to = lab.tmp.path().join("out");
+    std::fs::create_dir(&to).unwrap();
+    let paths = lab.dev.listdir(&folder_of(&zip)).unwrap();
+    let paths: Vec<String> = paths.into_iter().map(|e| e.path).collect();
+    crate::preview::password::remember(&lab.dev, &zip, "sesame");
+    let opts = crate::transfer::Opts {
+        at_once: Some(4),
+        ..Default::default()
+    };
+    let to = crate::platform::app_path(&to);
+    let r = crate::transfer::run_transfer(
+        &lab.dev,
+        &lab.dev,
+        true,
+        1,
+        &paths,
+        &to,
+        opts,
+        &go(),
+        |_| {},
+    );
+    crate::preview::password::forget(&lab.dev, &zip);
+    let r = r.unwrap();
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    let words = std::fs::read_to_string(lab.tmp.path().join("out/docs/words.txt")).unwrap();
+    assert_eq!(words.lines().count(), 400);
+}

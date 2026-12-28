@@ -685,14 +685,38 @@ fn walk(
     stop: &AtomicBool,
     emit: &impl Fn(String),
 ) -> (Vec<Entry>, bool) {
+    use rayon::prelude::*;
     let mut out = Vec::new();
     let mut queue = std::collections::VecDeque::from([dir.to_string()]);
     let mut told = 0;
-    while let Some(d) = queue.pop_front() {
+    // The computer's folders are listed several at once, and looked at in their order; another
+    // device takes one thing at a time.
+    let together = dev.kind() == "pc" && !crate::inside::is_inside(dir);
+    let list = |d: &String| match stop.load(Ordering::Relaxed) {
+        true => None,
+        false => dev.listdir(d).ok(),
+    };
+    let mut listed = std::collections::VecDeque::new();
+    loop {
         if stop.load(Ordering::Relaxed) || out.len() >= max {
-            return (out, false);
+            // Nothing left to look in: that was all of them.
+            let all = listed.is_empty() && queue.is_empty();
+            return (out, all);
         }
-        let Ok(items) = dev.listdir(&d) else { continue };
+        if listed.is_empty() {
+            let some = if together { queue.len().min(64) } else { 1 };
+            let next: Vec<String> = queue.drain(..some.min(queue.len())).collect();
+            if next.is_empty() {
+                break;
+            }
+            listed.extend(match next.len() {
+                1 => next.iter().map(list).collect::<Vec<_>>(),
+                _ => next.par_iter().map(list).collect(),
+            });
+        }
+        let Some(Some(items)) = listed.pop_front() else {
+            continue;
+        };
         for e in items {
             if !hidden && e.is_hidden() {
                 continue;

@@ -1263,3 +1263,273 @@ fn a_disk_that_fills_up_leaves_no_half_files() {
     assert_eq!(contents(&root.join("src")), want);
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Unpacks `x.zip!/src` made of `files` with several at once, and gives what came of it.
+fn unzip_many(
+    name: &str,
+    zip: impl FnOnce(&std::path::Path) -> Vec<u8>,
+    emit: impl Fn(super::Progress, &std::sync::atomic::AtomicBool),
+) -> (std::path::PathBuf, super::TransferReport) {
+    let (root, _, dst) = many(name);
+    let at = root.join("x.zip");
+    std::fs::write(&at, zip(&root.join("src"))).unwrap();
+    let from = format!("{}!/src", crate::platform::app_path(&at));
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let r = go(&dev, &from, &dst, at_once(4), emit);
+    (root, r)
+}
+
+/// `dir`'s files zipped under `src/`, deflated.
+fn zipped(dir: &std::path::Path) -> Vec<u8> {
+    let files = contents(dir);
+    let files = files
+        .iter()
+        .map(|(n, d)| (format!("src/{n}"), &d[..], true))
+        .collect::<Vec<_>>();
+    ferry_zip::write(files.iter().map(|(n, d, z)| (n.as_str(), *d, *z))).unwrap()
+}
+
+#[test]
+fn a_zips_files_are_unpacked_side_by_side() {
+    let (root, r) = unzip_many("unzip-many", zipped, |_, _| {});
+    assert_eq!((r.copied, r.skipped.len()), (121, 0));
+    assert_eq!(contents(&root.join("dst/src")), contents(&root.join("src")));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_damaged_file_among_a_zips_is_the_only_one_left_out() {
+    let damage = |dir: &std::path::Path| {
+        let mut zip = zipped(dir);
+        // The checksum in the directory of `d2/f07.txt`: 30 bytes before its name there.
+        let name = b"src/d2/f07.txt";
+        let at = zip.windows(name.len()).rposition(|w| w == name).unwrap();
+        zip[at - 30] ^= 1;
+        zip
+    };
+    let (root, r) = unzip_many("unzip-damaged", damage, |_, _| {});
+    assert_eq!(r.copied, 120);
+    assert_eq!(r.skipped.len(), 1);
+    assert_eq!(r.skipped[0].0, "f07.txt");
+    assert!(r.skipped[0].1.contains("checksum"), "{}", r.skipped[0].1);
+    assert!(!root.join("dst/src/d2/f07.txt").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stop_ends_unpacking_a_zip_with_no_half_files() {
+    let stop_soon = |p: super::Progress, stop: &std::sync::atomic::AtomicBool| {
+        if p.files_done >= 10 {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
+    let (root, r) = unzip_many("unzip-stop", zipped, stop_soon);
+    assert!(r.cancelled);
+    let (all, there) = (contents(&root.join("src")), contents(&root.join("dst/src")));
+    assert_eq!(r.copied as usize, there.len());
+    assert!(there.len() < 121);
+    assert!(there.iter().all(|(n, d)| all[n] == *d), "each whole");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A folder with `a.tar.gz` in it of these files, and one to copy to.
+#[cfg(feature = "archive")]
+fn gzipped(name: &str, files: &[(&str, &[u8])]) -> (std::path::PathBuf, String, String) {
+    use std::io::Write;
+    let root = std::env::temp_dir().join(format!("ferry-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("dst")).unwrap();
+    let f = std::fs::File::create(root.join("a.tar.gz")).unwrap();
+    let mut gz = flate2::write::GzEncoder::new(f, flate2::Compression::fast());
+    let tar = crate::preview::archive::packed::tests::tar_of(files);
+    gz.write_all(&tar).unwrap();
+    gz.finish().unwrap();
+    let s = |p: std::path::PathBuf| crate::platform::app_path(&p);
+    let (archive, dst) = (s(root.join("a.tar.gz")), s(root.join("dst")));
+    (root, archive, dst)
+}
+
+/// 60 small files and one bigger than is kept in memory.
+#[cfg(feature = "archive")]
+fn sixty() -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = (0..60)
+        .map(|n| (format!("t/d{}/f{n:02}.txt", n % 4), vec![n as u8; n * 100]))
+        .collect();
+    let big = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    files.insert(30, ("t/big.bin".into(), big));
+    files
+}
+
+#[cfg(feature = "archive")]
+fn by_ref(files: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
+    files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect()
+}
+
+#[cfg(feature = "archive")]
+#[test]
+fn a_compressed_archives_files_come_out_in_one_go() {
+    let files = sixty();
+    for n in [1, 4] {
+        let (root, archive, dst) = gzipped(&format!("one-go-{n}"), &by_ref(&files));
+        let dev = crate::Device::new(Box::new(crate::local::Local));
+        // One is there already, and is kept.
+        std::fs::create_dir_all(root.join("dst/t/d1")).unwrap();
+        std::fs::write(root.join("dst/t/d1/f01.txt"), "mine").unwrap();
+        let last = std::cell::RefCell::new(None);
+        let from = format!("{archive}!/t");
+        let r = go(&dev, &from, &dst, at_once(n), |p, _| {
+            *last.borrow_mut() = Some(p)
+        });
+        assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+        assert!(!r.cancelled);
+        let mut want: std::collections::BTreeMap<String, Vec<u8>> = files
+            .iter()
+            .map(|(n, d)| (std::path::PathBuf::from(n), d.clone()))
+            .map(|(n, d)| (n.to_string_lossy().into_owned(), d))
+            .collect();
+        let kept = std::path::Path::new("t").join("d1").join("f01.txt");
+        want.insert(kept.to_string_lossy().into_owned(), b"mine".to_vec());
+        let got = contents(&root.join("dst"));
+        let got: std::collections::BTreeMap<_, _> = got
+            .into_iter()
+            .map(|(n, d)| (n.replace('\\', "/"), d))
+            .collect();
+        assert!(got == want, "at once: {n}");
+        let last = last.into_inner().unwrap();
+        assert_eq!(last.bytes_done, last.bytes_total);
+
+        // Again, resuming: all are there but the one that differs.
+        let r = go(
+            &dev,
+            &from,
+            &dst,
+            super::Opts {
+                resume: true,
+                ..at_once(n)
+            },
+            |_, _| {},
+        );
+        assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(feature = "archive")]
+#[test]
+fn copying_out_in_one_go_stops_when_asked() {
+    use std::sync::atomic::Ordering;
+    let files = sixty();
+    let (root, archive, dst) = gzipped("one-go-stop", &by_ref(&files));
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let r = go(
+        &dev,
+        &format!("{archive}!/t"),
+        &dst,
+        at_once(4),
+        |p, stop| {
+            if p.bytes_done > 0 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        },
+    );
+    assert!(r.cancelled);
+    // What's there is whole.
+    for (name, data) in contents(&root.join("dst")) {
+        let name = name.replace('\\', "/");
+        let want = &files.iter().find(|f| f.0 == name).unwrap().1;
+        assert!(data == *want, "{name}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(feature = "archive")]
+#[test]
+fn a_damaged_archive_gives_what_came_before_the_damage() {
+    // Bytes that don't compress, so that cutting the archive cuts among them.
+    let mut x = 1u32;
+    let mut noise = |n: usize| -> Vec<u8> {
+        let mut next = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        };
+        (0..n).map(|_| next()).collect()
+    };
+    let files: Vec<(String, Vec<u8>)> = (0..10)
+        .map(|n| (format!("t/f{n}.bin"), noise(100_000)))
+        .collect();
+    let (root, archive, dst) = gzipped("one-go-cut", &by_ref(&files));
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    // Its folder as it was listed whole, and then the archive cut in its middle.
+    let mut items = vec![];
+    super::walk(&dev, &format!("{archive}!/t"), &dst, &mut items).unwrap();
+    let p = root.join("a.tar.gz");
+    let whole = std::fs::read(&p).unwrap();
+    std::fs::write(&p, &whole[..whole.len() / 2]).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let report = super::TransferReport::default();
+    let r = super::run_items(&dev, &dev, 1, &items, at_once(4), &stop, |_| {}, report);
+    if let Ok(r) = r {
+        assert!(!r.skipped.is_empty());
+        assert!(r.skipped.len() < 10, "{:?}", r.skipped);
+    }
+    for (name, data) in contents(&root.join("dst")) {
+        let name = name.replace('\\', "/");
+        let want = &files.iter().find(|f| f.0 == name).unwrap().1;
+        assert!(data == *want, "{name}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(feature = "archive")]
+#[test]
+fn a_name_twice_in_an_archive_comes_out_as_its_folder_shows_it() {
+    let files: [(&str, &[u8]); 3] = [
+        ("t/a.txt", b"first"),
+        ("t/b.txt", b"b"),
+        ("t/a.txt", b"2nd"),
+    ];
+    let (root, archive, dst) = gzipped("one-go-twice", &files);
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let from = format!("{archive}!/t");
+    let shown = dev.read(&format!("{from}/a.txt"));
+    go(&dev, &from, &dst, at_once(4), |_, _| {});
+    let got = std::fs::read(root.join("dst/t/a.txt")).unwrap();
+    assert_eq!(got, shown.unwrap().0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Folders listed ahead give the same list, in the same order, as one at a time, and a link to a
+/// folder above doesn't lead round.
+#[cfg(unix)]
+#[test]
+fn folders_listed_ahead_are_as_listed_one_at_a_time() {
+    fn plainly(dev: &crate::Device, dir: &str, out: &mut Vec<String>) {
+        let mut kids = dev.listdir(dir).unwrap();
+        kids.sort_by(|a, b| a.name.cmp(&b.name));
+        for k in kids {
+            out.push(k.path.clone());
+            if k.dir {
+                plainly(dev, &k.path, out);
+            }
+        }
+    }
+    let (root, src, dst) = many("ahead");
+    std::fs::create_dir_all(root.join("src/d2/x/y/z")).unwrap();
+    std::fs::write(root.join("src/d2/x/y/z/deep.txt"), "deep").unwrap();
+    std::fs::create_dir_all(root.join("other/in")).unwrap();
+    std::os::unix::fs::symlink(root.join("other"), root.join("src/d3/link")).unwrap();
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let mut want = vec![src.clone()];
+    plainly(&dev, &src, &mut want);
+    let mut got = vec![];
+    super::walk(&dev, &src, &dst, &mut got).unwrap();
+    let got: Vec<String> = got.into_iter().map(|i| i.from).collect();
+    assert_eq!(got, want);
+    // Nothing listed ahead goes through a link.
+    std::os::unix::fs::symlink(root.join("src"), root.join("src/d3/round")).unwrap();
+    super::ahead::Ahead::under(&dev, &src);
+    std::fs::remove_dir_all(&root).unwrap();
+}

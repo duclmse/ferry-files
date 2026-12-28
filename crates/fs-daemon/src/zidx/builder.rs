@@ -240,7 +240,7 @@ impl ZidxBuilder {
         // ── Step 2: build tree ─────────────────────────────────────────────
         let mut root = make_dir_node("/");
 
-        for entry in &archive.entries {
+        for entry in archive.entries.iter() {
             // Normalise path: replace backslashes used by some ZIP writers.
             let raw_name = entry.name.replace('\\', "/");
             let parts = split_path(&raw_name);

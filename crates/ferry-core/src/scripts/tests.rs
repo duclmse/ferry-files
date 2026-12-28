@@ -1485,7 +1485,7 @@ fn scripts_ask_and_confirm_and_wait_for_the_answer() {
 fn zip_names(path: &str) -> Vec<String> {
     let f = std::fs::File::open(crate::platform::native(path)).unwrap();
     let z = ferry_zip::Zip::open(f).unwrap();
-    let mut names: Vec<String> = z.entries.into_iter().map(|e| e.name).collect();
+    let mut names: Vec<String> = z.entries.iter().map(|e| e.name.clone()).collect();
     names.sort();
     names
 }

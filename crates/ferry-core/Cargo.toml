@@ -75,8 +75,9 @@ ferry-zip = { path = "../ferry-zip", features = ["aes", "fast"] }
 # Archives made as tar, tar.gz, tar.bz2 and tar.zst (`files::pack`); zstd is C, compiled in.
 tar = "0.4"
 flate2 = "1"
+crc32fast = "1.5"
 bzip2 = "0.6"
-zstd = "0.14"
+zstd = { version = "0.14", features = ["zstdmt"] }
 # Photos shrunk for previews and thumbnails: SIMD on every core, 10–25× `image`'s resize.
 fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
 # A folder's size, its entries looked at on every core.

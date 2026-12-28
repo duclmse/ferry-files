@@ -17,8 +17,8 @@ pub(crate) struct Rar {
     a: Archive,
 }
 
-/// What to do with a file of the RAR.
-pub(crate) enum Next {
+/// What to do with a file of an archive read in one go.
+pub enum Next {
     Skip,
     Take,
     /// Nothing more is wanted: the rest isn't unpacked.

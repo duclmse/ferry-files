@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
 
 /// Deflate's usual level, between fast (1) and small (9).
-const LEVEL: Compression = Compression::new(6);
+pub(crate) const LEVEL: Compression = Compression::new(6);
 /// A 32-bit field at this says its number is in the zip64 extra field.
 pub(crate) const IN_64: u32 = u32::MAX;
 
@@ -143,6 +143,9 @@ struct Now {
     head: Head,
     crc: Hasher,
     deflated: bool,
+    /// Its data comes as pieces packed already.
+    #[cfg(feature = "fast")]
+    pieces: bool,
 }
 
 impl<W: Write + Seek> Writer<W> {
@@ -194,6 +197,8 @@ impl<W: Write + Seek> Writer<W> {
             head,
             crc: Hasher::new(),
             deflated: how.deflate,
+            #[cfg(feature = "fast")]
+            pieces: false,
         });
         Ok(())
     }
@@ -334,11 +339,68 @@ impl<W: Write + Seek> Writer<W> {
     }
 }
 
+/// Files whose data was packed elsewhere (`Packer`).
+#[cfg(feature = "fast")]
+impl<W: Write + Seek> Writer<W> {
+    /// Adds the file `name`, all of whose data is `piece`, which says whether it's deflated.
+    pub fn add_piece(&mut self, name: &str, how: How, piece: crate::Piece) -> io::Result<()> {
+        self.end_entry()?;
+        if !self.names.insert(name.to_owned()) {
+            return Err(invalid(format!("{name} is in the zip already")));
+        }
+        let (time, date) = dos_time(how.modified.unwrap_or(0));
+        let packed = piece.packed.len() as u64;
+        let head = Head {
+            name: name.to_owned(),
+            method: if piece.deflated { 8 } else { 0 },
+            time,
+            date,
+            crc: piece.crc.finalize(),
+            packed,
+            size: piece.size,
+            offset: self.at,
+            big: how.big || piece.size.max(packed) >= IN_64 as u64,
+            attributes: how.attributes,
+        };
+        self.put_head(&head)?;
+        self.out.write_all(&piece.packed)?;
+        self.at += packed;
+        head.central(&mut self.dir);
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Adds the next piece of the file last started, packed as `How::deflate` said there. All of
+    /// its data comes this way, and a deflated one's ends with a `last` piece.
+    pub fn write_piece(&mut self, piece: &crate::Piece) -> io::Result<()> {
+        let now = self
+            .now
+            .as_mut()
+            .ok_or_else(|| invalid("no file was started in the zip"))?;
+        if piece.deflated != (now.head.method == 8) || !now.pieces && now.head.size > 0 {
+            return Err(invalid("a piece isn't packed as its file is"));
+        }
+        now.pieces = true;
+        // Nothing is left for the writer to deflate.
+        now.deflated = false;
+        self.out.write_all(&piece.packed)?;
+        self.at += piece.packed.len() as u64;
+        now.head.packed += piece.packed.len() as u64;
+        now.head.size += piece.size;
+        now.crc.combine(&piece.crc);
+        Ok(())
+    }
+}
+
 /// The data of the file last started.
 impl<W: Write + Seek> Write for Writer<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         if data.is_empty() {
             return Ok(0);
+        }
+        #[cfg(feature = "fast")]
+        if self.now.as_ref().is_some_and(|now| now.pieces) {
+            return Err(invalid("a file is written whole or in pieces, not both"));
         }
         let Some(mut now) = self.now.take() else {
             return Err(invalid("no file was started in the zip"));

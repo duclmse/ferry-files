@@ -375,7 +375,7 @@ fn attributes_and_comments_stay() {
     w.write_all(b"echo 2").unwrap();
     let made = w.finish().unwrap().into_inner();
     let mut z = Zip::open(Cursor::new(&made)).unwrap();
-    for e in &z.entries {
+    for e in z.entries.iter() {
         assert_eq!(e.attributes.external >> 16, 0o100_755, "{}", e.name);
     }
     assert_eq!(z.entries[0].name, "ü.sh");
@@ -384,4 +384,55 @@ fn attributes_and_comments_stay() {
     let at = 46 + "ü.sh".len();
     assert_eq!(&rec[at..at + 2], "é".as_bytes());
     assert_eq!(z.read(0, 10).unwrap(), b"echo");
+}
+
+/// Pieces packed apart, each knowing only the end of the one before, are one file.
+#[cfg(feature = "fast")]
+#[test]
+fn pieces_packed_apart_are_one_file() {
+    let text: String = (0..60_000)
+        .map(|i| format!("{} and {i}\n", i % 911))
+        .collect();
+    let text = text.as_bytes();
+    let pieces: Vec<&[u8]> = text.chunks(100_000).collect();
+    let mut w = Writer::new(Cursor::new(vec![])).unwrap();
+    let how = How {
+        deflate: true,
+        ..How::default()
+    };
+    w.start("pieces.txt", how).unwrap();
+    let mut packed = 0;
+    for (i, piece) in pieces.iter().enumerate() {
+        // As another thread would have it, with a packer of its own.
+        let before = i.checked_sub(1).map_or(&[][..], |i| pieces[i]);
+        let last = i + 1 == pieces.len();
+        let piece = Packer::default().piece(piece, before, last).unwrap();
+        packed += piece.packed.len();
+        w.write_piece(&piece).unwrap();
+    }
+    assert!(io::Write::write(&mut w, b"more").is_err());
+    let mut p = Packer::default();
+    let whole = p.whole(text.to_vec(), true).unwrap();
+    // Cutting it up costs little.
+    assert!(packed < whole.packed.len() * 101 / 100);
+    w.add_piece("whole.txt", how, whole).unwrap();
+    // One that doesn't get smaller is stored, and so is an empty one.
+    let tiny = p.whole(b"ab".to_vec(), true).unwrap();
+    assert!(!tiny.deflated);
+    w.add_piece("tiny.txt", how, tiny).unwrap();
+    let empty = p.whole(vec![], true).unwrap();
+    w.add_piece("empty.txt", how, empty).unwrap();
+    w.start("none.txt", how).unwrap();
+    w.write_piece(&p.piece(&[], &[], true).unwrap()).unwrap();
+    // A piece packed otherwise than its file is refused.
+    w.start("bad.txt", how).unwrap();
+    assert!(w.write_piece(&Piece::stored(b"x".to_vec())).is_err());
+    w.write_piece(&p.piece(b"x", &[], true).unwrap()).unwrap();
+    let made = w.finish().unwrap().into_inner();
+    let mut z = Zip::open(Cursor::new(made)).unwrap();
+    let mut read = |n: &str| z.read_name(n, 1 << 24).unwrap().unwrap();
+    assert!(read("pieces.txt") == text && read("whole.txt") == text);
+    assert_eq!(read("tiny.txt"), b"ab");
+    assert_eq!((read("empty.txt"), read("none.txt")), (vec![], vec![]));
+    assert_eq!(read("bad.txt"), b"x");
 }

@@ -2973,6 +2973,7 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "chrono",
+ "crc32fast",
  "dirs 7.0.0",
  "fast_image_resize",
  "ferry-db-protocol",
