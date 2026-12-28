@@ -110,7 +110,6 @@ impl Ferry {
                     Some((to_src, to_dir.clone())),
                     *moving,
                     false,
-                    false,
                     cx,
                 );
             }
@@ -140,7 +139,7 @@ impl Ferry {
                     .map(|(_, p)| p.clone())
                 {
                     let src = pane.read(cx).src.clone();
-                    self.transfer_with(src, paths.clone(), other, None, false, true, false, cx);
+                    self.transfer_with(src, paths.clone(), other, None, false, true, cx);
                 }
             }
             PaneEvent::DbClosed => {
@@ -269,7 +268,7 @@ impl Ferry {
                 match taken(&held, &self.wrote, self.clip.is_some()) {
                     Some(Taken::Files) => {
                         let files = held.files;
-                        self.transfer_with("pc".into(), files, pane, into, false, false, false, cx);
+                        self.transfer_with("pc".into(), files, pane, into, false, false, cx);
                         return;
                     }
                     Some(Taken::Picture | Taken::Text) => {
@@ -302,7 +301,7 @@ impl Ferry {
                 let (src, paths, moving) = (clip.src.clone(), clip.paths.clone(), clip.moving);
                 // A cut is used up once its move has started; a refused one stays for another try.
                 let before = self.next_job;
-                self.transfer_with(src, paths, pane, into, moving, false, false, cx);
+                self.transfer_with(src, paths, pane, into, moving, false, cx);
                 if moving && self.next_job != before {
                     self.clip = None;
                     self.share_clip(cx);

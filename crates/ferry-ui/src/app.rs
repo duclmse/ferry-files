@@ -856,16 +856,7 @@ impl Ferry {
             let a = ev.1.clone();
             // Its tab closed since: told about in the active one.
             let pane = ev.0.upgrade().unwrap_or_else(|| this.active_pane());
-            this.transfer_with(
-                a.src,
-                a.paths,
-                pane,
-                Some(a.to),
-                a.moving,
-                a.replace,
-                true,
-                cx,
-            );
+            this.run_again(a, pane, cx);
         });
         // The folders left last time, unless one was asked for. Whether they're still there is
         // looked at off the UI thread (`skip_gone`): a network path that's gone can take a

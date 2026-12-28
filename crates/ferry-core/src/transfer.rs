@@ -313,7 +313,7 @@ pub fn run_transfer(
 }
 
 /// What's done with a file whose name is taken where it goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Choice {
     /// The one coming goes over the one there, which is backed up first.
     Replace,
@@ -397,12 +397,7 @@ pub fn clashes(
 
 /// A name in `dir` on `b` free for a file called `name`: "name (2).ext", "name (3).ext"...
 pub fn free_name(b: &Device, dir: &str, name: &str) -> Result<String, String> {
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
-    for n in 2..10_000 {
-        let candidate = format!("{stem} ({n}){ext}");
+    for candidate in numbered(name) {
         if b.stat(&device::join(dir, &candidate))
             .map_err(msg)?
             .is_none()
@@ -411,6 +406,49 @@ pub fn free_name(b: &Device, dir: &str, name: &str) -> Result<String, String> {
         }
     }
     Err(format!("No free name for {name} in {}.", b.shown(dir)))
+}
+
+/// "name (2).ext", "name (3).ext"...
+fn numbered(name: &str) -> impl Iterator<Item = String> {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    (2..10_000).map(move |n| format!("{stem} ({n}){ext}"))
+}
+
+/// Where `it` goes when it's kept beside the file there, and whether that's free: under the name
+/// `given`, or else the first free one numbered. When `resume`, one of those that this copy made
+/// before it was stopped, so it isn't made twice.
+fn beside(
+    a: &Device,
+    b: &Device,
+    it: &Item,
+    given: Option<&str>,
+    resume: bool,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<(String, bool), String> {
+    let dir = device::dirname(&it.to);
+    let name = given.unwrap_or(device::basename(&it.to));
+    for name in given.map(String::from).into_iter().chain(numbered(name)) {
+        let to = device::join(&dir, &name);
+        let Some(there) = b.stat(&to).map_err(msg)? else {
+            return Ok((to, true));
+        };
+        if !resume || there.dir || there.size > it.size {
+            continue;
+        }
+        let made = if crate::inside::is_inside(&it.from) && it.size <= AT_ONCE {
+            let whole = a.read(&it.from).map_err(msg)?.0;
+            There::of(&b.read(&to).map_err(msg)?.0, &whole) != There::Other
+        } else {
+            there.size == it.size && same_bytes(a, &it.from, b, &to, it.size, Some(stop))?
+        };
+        if made {
+            return Ok((to, false));
+        }
+    }
+    Err(format!("No free name for {name} in {}.", b.shown(&dir)))
 }
 
 /// `run_transfer`, with `choices` saying what's done with each file whose name is taken.
@@ -534,24 +572,23 @@ fn transfer_all(
             }
             match choices.get(&it.from) {
                 Some(Choice::Replace) => it.replace = true,
-                Some(Choice::KeepBoth) => {
-                    let dir = device::dirname(&it.to);
-                    let name = free_name(b, &dir, device::basename(&it.to))?;
-                    it.to = device::join(&dir, &name);
-                    if k == from {
-                        new.push(it.to.clone());
-                    }
-                }
-                Some(Choice::Named(n)) => {
-                    let dir = device::dirname(&it.to);
-                    let taken = b.stat(&device::join(&dir, n)).map_err(msg)?.is_some();
-                    let name = if taken {
-                        free_name(b, &dir, n)?
-                    } else {
-                        n.clone()
+                Some(c @ (Choice::KeepBoth | Choice::Named(_))) => {
+                    let given = match c {
+                        Choice::Named(n) => Some(n.as_str()),
+                        _ => None,
                     };
-                    it.to = device::join(&dir, &name);
-                    if k == from {
+                    let (to, free) = match beside(a, b, it, given, opts.resume, stop) {
+                        Ok(found) => found,
+                        Err(_) if stop.load(Ordering::Relaxed) => {
+                            // Nothing's copied yet; some may have moved whole.
+                            report.cancelled = true;
+                            report.made = there_now(b, new);
+                            return Ok(report);
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    it.to = to;
+                    if k == from && free {
                         new.push(it.to.clone());
                     }
                 }
@@ -588,11 +625,14 @@ fn transfer_all(
             &mut undone,
         )?
     };
-    report.made = new
-        .into_iter()
-        .filter(|t| b.stat(t).ok().flatten().is_some())
-        .collect();
+    report.made = there_now(b, new);
     Ok(report)
+}
+
+/// Those of `paths` that are on `b`.
+fn there_now(b: &Device, paths: Vec<String>) -> Vec<String> {
+    let there = |t: &String| b.stat(t).ok().flatten().is_some();
+    paths.into_iter().filter(there).collect()
 }
 
 /// Files at least this big are copied through a file on this computer instead of memory.
@@ -616,7 +656,8 @@ fn too_big(size: u64, max: u64) -> String {
 /// nothing is there yet. In turn, but for many small files between this computer's own disks
 /// (`at_once`). With `resume` (running a stopped or failed job again), a file
 /// already at the target with the same size counts as done instead of skipped (a small one out of
-/// a ZIP, with the same contents: one a crash cut short is written again, with a backup); when moving, its
+/// a ZIP, with the same contents: one a crash cut short is written again, with a backup; one to be replaced, too, only when its
+/// contents are the same); when moving, its
 /// original is kept, since it isn't known that this copy is the one made from it. With `verify`,
 /// a copy that reads back different is removed and reported, and its original is kept.
 #[allow(clippy::too_many_arguments)]
@@ -1132,10 +1173,23 @@ impl Run<'_> {
                 })),
                 _ => Some(There::Other),
             };
+            let replace = self.opts.replace || it.replace;
             match found {
+                // One to be replaced can be as long as the one coming: only the same bytes say
+                // it was done.
+                Some(There::Whole) if replace && it.size > 0 => {
+                    let stop = Some(self.stop);
+                    match same_bytes(self.a, &it.from, b, &it.to, it.size, stop) {
+                        Ok(true) => return Done::Already,
+                        Err(_) if self.stop.load(Ordering::Relaxed) => {
+                            return Done::Skipped(STOPPED.into());
+                        }
+                        _ => {}
+                    }
+                }
                 Some(There::Whole) => return Done::Already,
                 Some(There::Cut) => again = true,
-                Some(There::Other) if !(self.opts.replace || it.replace) => {
+                Some(There::Other) if !replace => {
                     let why = "A different file with this name is already there.";
                     return Done::Skipped(why.into());
                 }
@@ -1431,17 +1485,22 @@ pub struct Marks {
     pub b: HashMap<String, &'static str>,
 }
 
-/// Whether two files of the same size hold the same bytes, read in parts.
+/// Whether two files of the same size hold the same bytes, read in parts. An error when `stop`
+/// is set before that's known.
 fn same_bytes(
     a: &Device,
     a_path: &str,
     b: &Device,
     b_path: &str,
     size: u64,
+    stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<bool, String> {
     const PART: u64 = 4 << 20;
     let mut at = 0;
     while at < size {
+        if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+            return Err(STOPPED.into());
+        }
         let len = PART.min(size - at);
         if a.read_range(a_path, at, len).map_err(msg)?
             != b.read_range(b_path, at, len).map_err(msg)?
@@ -1497,7 +1556,9 @@ pub fn mark_dirs(
                 }
             }
             (false, false) if e.size != t.size => by_date(),
-            (false, false) if content && !same_bytes(a, &e.path, b, &t.path, e.size)? => by_date(),
+            (false, false) if content && !same_bytes(a, &e.path, b, &t.path, e.size, None)? => {
+                by_date()
+            }
             (false, false) => ("same", "same"),
             _ => ("differs", "differs"),
         };

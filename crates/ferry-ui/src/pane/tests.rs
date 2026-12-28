@@ -625,6 +625,7 @@ fn a_pane_hands_over_what_it_says(cx: &mut gpui::TestAppContext) {
             to: ("pc".into(), "/b".into()),
             moving: false,
             replace: false,
+            choices: Default::default(),
         };
         p.tell_again("Stopped.".into(), true, Some(again.clone()), cx);
         assert_eq!(p.take_said().unwrap().again, Some(again));

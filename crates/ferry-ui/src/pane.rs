@@ -327,6 +327,9 @@ pub struct Again {
     pub to: (String, String),
     pub moving: bool,
     pub replace: bool,
+    /// What was chosen for the files whose names were taken.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub choices: ferry_core::transfer::Choices,
 }
 
 /// How far work on several items has got, and whether it was asked to stop: shared with the

@@ -258,6 +258,7 @@ pub fn save_now(saved: Saved) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferry_core::transfer::Choice;
 
     #[test]
     fn what_was_left_comes_back() {
@@ -298,11 +299,25 @@ mod tests {
                 to: ("pc".into(), "/D:/Backup".into()),
                 moving: false,
                 replace: true,
+                choices: [
+                    ("/C:/Users/me/Photos/a.jpg".into(), Choice::KeepBoth),
+                    ("/b".into(), Choice::Named("b copy".into())),
+                ]
+                .into(),
             }],
             warning: None,
         };
         save(&at, &saved).unwrap();
         assert_eq!(load(&at), saved);
+        // As it was before the choices were kept.
+        let mut old = serde_json::to_value(&saved).unwrap();
+        let again = old["unfinished"][0].as_object_mut().unwrap();
+        assert!(again.remove("choices").is_some());
+        std::fs::write(&at, old.to_string()).unwrap();
+        let got = load(&at);
+        assert_eq!(got.warning, None);
+        assert!(got.unfinished[0].choices.is_empty());
+        assert_eq!(got.unfinished[0].paths, saved.unfinished[0].paths);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

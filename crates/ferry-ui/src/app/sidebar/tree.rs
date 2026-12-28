@@ -277,7 +277,6 @@ impl Ferry {
             Some((src, dir)),
             moving,
             false,
-            false,
             cx,
         );
     }

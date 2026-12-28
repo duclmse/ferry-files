@@ -18,12 +18,11 @@ impl Ferry {
         moving: bool,
         cx: &mut Context<Self>,
     ) {
-        self.transfer_with(src, paths, to, None, moving, false, false, cx)
+        self.transfer_with(src, paths, to, None, moving, false, cx)
     }
 
-    /// A copy or move; with `replace`, files already there are written over (backed up first);
-    /// with `resume` (Retry), files already there with the same size count as done. Otherwise,
-    /// files whose names are taken where they go are asked about first (`ask::clash`).
+    /// A copy or move; with `replace`, files already there are written over (backed up first).
+    /// Otherwise, files whose names are taken where they go are asked about first (`ask::clash`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn transfer_with(
         &mut self,
@@ -33,7 +32,6 @@ impl Ferry {
         into: Option<(String, String)>,
         moving: bool,
         replace: bool,
-        resume: bool,
         cx: &mut Context<Self>,
     ) {
         let go = Go {
@@ -42,8 +40,29 @@ impl Ferry {
             into,
             moving,
             replace,
-            resume,
+            resume: false,
             choices: None,
+            then_remove: None,
+        };
+        self.transfer_go(go, to, cx)
+    }
+
+    /// Runs a copy that stopped or failed again (Retry, Resume), told about in the pane `to`:
+    /// what it did already counts as done, and the names taken go as was chosen then.
+    pub(super) fn run_again(
+        &mut self,
+        a: crate::pane::Again,
+        to: Entity<Pane>,
+        cx: &mut Context<Self>,
+    ) {
+        let go = Go {
+            src: a.src,
+            paths: a.paths,
+            into: Some(a.to),
+            moving: a.moving,
+            replace: a.replace,
+            resume: true,
+            choices: Some(a.choices),
             then_remove: None,
         };
         self.transfer_go(go, to, cx)
@@ -125,7 +144,7 @@ impl Ferry {
             });
             return;
         }
-        if choices.is_none() {
+        if choices.is_none() || resume {
             let mut changed = vec![(b.clone(), to_dir.clone())];
             if moving {
                 changed.extend(paths.iter().map(|p| (a.clone(), p.clone())));
@@ -138,7 +157,7 @@ impl Ferry {
                 moving,
                 replace,
                 resume,
-                choices: None,
+                choices: choices.clone(),
                 then_remove: then_remove.clone(),
             };
             let pane = to.clone();
@@ -152,7 +171,7 @@ impl Ferry {
             }
         }
         // Names taken where they go: asked about first, then it starts again with the answers.
-        let Some(choices) = choices.or((replace || resume).then(Default::default)) else {
+        let Some(choices) = choices.or(replace.then(Default::default)) else {
             // Counted as started (a cut is used up), whatever's answered.
             self.next_job += 1;
             let me = cx.entity().downgrade();
@@ -268,11 +287,12 @@ impl Ferry {
                 to: (to_src.clone(), to_dir.clone()),
                 moving,
                 replace,
+                choices: choices.clone(),
             }),
         });
         self.remember(cx);
         let from_dirs: Vec<String> = paths.iter().map(|p| dirname(p)).collect();
-        let again_paths = paths.clone();
+        let (again_paths, chosen) = (paths.clone(), choices.clone());
         let opts = Opts {
             moving,
             replace,
@@ -383,6 +403,7 @@ impl Ferry {
                     to: (to_src.clone(), to_dir.clone()),
                     moving,
                     replace,
+                    choices: chosen,
                 });
                 to.update(cx, |p, cx| p.tell_again(words, error, again, cx));
                 // The folders ZIPs changed are in: the ZIPs' sizes and dates there.
@@ -515,16 +536,7 @@ impl Ferry {
         }
         let a = self.paused.remove(i);
         let pane = self.active_pane();
-        self.transfer_with(
-            a.src,
-            a.paths,
-            pane,
-            Some(a.to),
-            a.moving,
-            a.replace,
-            true,
-            cx,
-        );
+        self.run_again(a, pane, cx);
         self.remember(cx);
         cx.notify();
     }

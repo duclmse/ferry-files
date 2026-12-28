@@ -964,6 +964,200 @@ fn taken_names_are_listed_and_done_as_chosen() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A copy run again goes as was chosen the first time: what was done isn't done twice, and what
+/// wasn't is, though the file there is as long as the one coming.
+#[test]
+fn a_copy_run_again_goes_as_was_chosen() {
+    use super::{Choice, Choices};
+    use std::fs;
+    for zip in [false, true] {
+        let root =
+            std::env::temp_dir().join(format!("ferry-choose-again-{}-{zip}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(dst.join("src")).unwrap();
+        let names = [
+            "both1", "both2", "both3", "over1", "over2", "skip", "named", "new",
+        ];
+        for n in names {
+            fs::write(src.join(n), format!("new {n}")).unwrap();
+            if n != "new" {
+                fs::write(dst.join("src").join(n), format!("old {n}")).unwrap();
+            }
+        }
+        let s = |p: &std::path::Path| crate::platform::app_path(p);
+        let from = if zip {
+            fs::write(root.join("x.zip"), zipped(&src)).unwrap();
+            format!("{}!/src", s(&root.join("x.zip")))
+        } else {
+            s(&src)
+        };
+        // Done before it stopped: one kept beside, one replaced and the one given a name. The
+        // name the second would take is another file's.
+        let there = dst.join("src");
+        fs::write(there.join("both1 (2)"), "new both1").unwrap();
+        fs::write(there.join("over1"), "new over1").unwrap();
+        fs::write(there.join("copy"), "new named").unwrap();
+        fs::write(there.join("both2 (2)"), "old_both2").unwrap();
+        let mut choices = Choices::new();
+        for (n, c) in [
+            ("both1", Choice::KeepBoth),
+            ("both2", Choice::KeepBoth),
+            ("both3", Choice::KeepBoth),
+            ("over1", Choice::Replace),
+            ("over2", Choice::Replace),
+            ("skip", Choice::Skip),
+            ("named", Choice::Named("copy".into())),
+        ] {
+            choices.insert(format!("{from}/{n}"), c);
+        }
+        let dev = crate::Device::new(Box::new(crate::local::Local));
+        let again = |stopped: bool| {
+            let opts = super::Opts {
+                resume: true,
+                ..Default::default()
+            };
+            let stop = std::sync::atomic::AtomicBool::new(stopped);
+            let (paths, to) = ([from.clone()], s(&dst));
+            super::run_transfer_choosing(
+                &dev,
+                &dev,
+                true,
+                1,
+                &paths,
+                &to,
+                opts,
+                &choices,
+                &stop,
+                |_| {},
+            )
+            .unwrap()
+        };
+        let before = contents(&there);
+        assert!(again(true).cancelled);
+        assert_eq!(contents(&there), before);
+        let mut want = before;
+        for (n, d) in [
+            ("both2 (3)", "new both2"),
+            ("both3 (2)", "new both3"),
+            ("over2", "new over2"),
+            ("new", "new new"),
+        ] {
+            want.insert(n.into(), d.into());
+        }
+        let r = again(false);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        assert_eq!((r.copied, r.already, r.left), (4, 3, 1), "in a ZIP: {zip}");
+        assert_eq!(r.backups.len(), 1);
+        assert_eq!(contents(&there), want);
+        // Once more: nothing is left to do.
+        let r = again(false);
+        assert_eq!((r.copied, r.already, r.left), (0, 7, 1), "in a ZIP: {zip}");
+        assert_eq!(contents(&there), want);
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// A big file to replace, as long as the one there, is told from it by its last bytes.
+#[test]
+fn a_big_file_run_again_replaces_what_was_chosen() {
+    use super::{Choice, Choices};
+    use std::fs;
+    for zip in [false, true] {
+        let root =
+            std::env::temp_dir().join(format!("ferry-big-again-{}-{zip}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(dst.join("src")).unwrap();
+        let new: Vec<u8> = (0..9u32 << 20).map(|i| (i % 251) as u8).collect();
+        let mut old = new.clone();
+        *old.last_mut().unwrap() ^= 1;
+        for (n, there) in [("done", &new), ("not", &old)] {
+            fs::write(src.join(n), &new).unwrap();
+            fs::write(dst.join("src").join(n), there).unwrap();
+        }
+        let s = |p: &std::path::Path| crate::platform::app_path(p);
+        let from = if zip {
+            fs::write(root.join("x.zip"), zipped(&src)).unwrap();
+            format!("{}!/src", s(&root.join("x.zip")))
+        } else {
+            s(&src)
+        };
+        let choices: Choices = ["done", "not"]
+            .map(|n| (format!("{from}/{n}"), Choice::Replace))
+            .into();
+        let dev = crate::Device::new(Box::new(crate::local::Local));
+        let opts = super::Opts {
+            resume: true,
+            ..Default::default()
+        };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let r = super::run_transfer_choosing(
+            &dev,
+            &dev,
+            true,
+            1,
+            &[from],
+            &s(&dst),
+            opts,
+            &choices,
+            &stop,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            (r.copied, r.already),
+            (1, 1),
+            "in a ZIP: {zip}, {:?}",
+            r.skipped
+        );
+        assert_eq!(r.backups.len(), 1);
+        assert!(fs::read(dst.join("src/not")).unwrap() == new);
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// Into a ZIP, which is written once at the end, a file to replace is replaced when it's run
+/// again, though the one there is as long.
+#[test]
+fn a_copy_into_a_zip_run_again_replaces_what_was_chosen() {
+    use super::{Choice, Choices};
+    let root = std::env::temp_dir().join(format!("ferry-choose-zip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "new a").unwrap();
+    let old = ferry_zip::write([("a.txt", &b"old a"[..], true)]).unwrap();
+    std::fs::write(root.join("x.zip"), old).unwrap();
+    let from = crate::platform::app_path(&root.join("a.txt"));
+    let to = format!("{}!/", crate::platform::app_path(&root.join("x.zip")));
+    let choices = Choices::from([(from.clone(), Choice::Replace)]);
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let opts = super::Opts {
+        resume: true,
+        ..Default::default()
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let r = super::run_transfer_choosing(
+        &dev,
+        &dev,
+        true,
+        1,
+        &[from],
+        &to,
+        opts,
+        &choices,
+        &stop,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!((r.copied, r.already), (1, 0), "{:?}", r.skipped);
+    let at = to.replace("!/", "!/a.txt");
+    assert_eq!(dev.read(&at).unwrap().0, b"new a");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The computer's files, on a disk that goes wrong: writes named in `refuses` fail, and a file
 /// written to a path holding `garbles` reads back changed.
 #[derive(Default)]

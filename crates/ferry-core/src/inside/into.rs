@@ -100,7 +100,8 @@ fn plan(
         } else {
             let replace = how.replace || it.replace;
             match size {
-                Some(n) if how.resume && *n == it.size => Went::Already,
+                // The ZIP is written once, at the end: stopped before that, nothing was replaced.
+                Some(n) if how.resume && *n == it.size && !replace => Went::Already,
                 Some(_) if how.resume && !replace => {
                     skipped("A different file with this name is already there.")
                 }
