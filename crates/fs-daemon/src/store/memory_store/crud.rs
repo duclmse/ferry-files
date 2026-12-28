@@ -171,8 +171,8 @@ impl MemoryStore {
                 return Err(AppError::Index("corrupt snapshot: header too short".into()));
             }
             let usn_checkpoint = le_u64(&header[8..16]);
-            let (snap, wides) = blocks::read(&mut file, &header).map_err(decode)?;
-            return IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt);
+            let (snap, beside) = blocks::read(&mut file, &header).map_err(decode)?;
+            return IndexState::from_snapshot(snap, beside, usn_checkpoint).map_err(corrupt);
         }
         if version != V5 {
             return Err(AppError::Index(format!(
@@ -190,8 +190,8 @@ impl MemoryStore {
         }
         file.seek(SeekFrom::Start(V5_HEADER as u64))
             .map_err(AppError::Io)?;
-        let (snap, wides) = read_compressed(file.take(data_len), raw_len).map_err(decode)?;
-        IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt)
+        let (snap, beside) = read_compressed(file.take(data_len), raw_len).map_err(decode)?;
+        IndexState::from_snapshot(snap, beside, usn_checkpoint).map_err(corrupt)
     }
 
     /// Serialize the index to `data_dir/index.fsid` in version 6.
@@ -280,8 +280,10 @@ impl MemoryStore {
         self.write_state().remove(path)
     }
 
-    fn remove_where(&self, pred: impl Fn(&super::state::EntryRef<'_>) -> bool) -> usize {
-        let mut state = self.write_state();
+    fn remove_where(
+        state: &mut IndexState,
+        pred: impl Fn(&super::state::EntryRef<'_>) -> bool,
+    ) -> usize {
         let hits: Vec<u32> = state
             .iter()
             .filter(|e| pred(e))
@@ -332,10 +334,11 @@ impl MemoryStore {
     /// entries right after the walk that just inserted them finishes.
     pub fn upsert_archive_batch(&self, records: &[FileRecord], tag: Option<(&str, i64)>) {
         let mut state = self.write_state();
+        let generation = tag.map(|(_, g)| state.short_generation(g));
         for r in records {
             let i = state.upsert(r);
-            if let Some((_, generation)) = tag {
-                state.set_generation(i, generation_u32(generation));
+            if let Some(generation) = generation {
+                state.set_generation(i, generation);
             }
         }
     }
@@ -346,15 +349,14 @@ impl MemoryStore {
 
     pub fn begin_crawl_generation(&self) -> i64 {
         let mut state = self.write_state();
-        state.crawl_gen += 1;
-        state.crawl_gen
+        state.begin_generation()
     }
 
     /// The watch root is not stored per entry: stale removal selects entries
     /// by path prefix, so only the generation is needed.
     pub fn batch_upsert_crawl(&self, batch: &[(FileRecord, String)], generation: i64) {
         let mut state = self.write_state();
-        let generation = generation_u32(generation);
+        let generation = state.short_generation(generation);
         let mut hint = super::state::ParentHint::default();
         for (record, _watch_root) in batch {
             let i = state.upsert_with(record, &mut hint);
@@ -364,8 +366,8 @@ impl MemoryStore {
 
     /// The memory store sweeps by path, so only the generation changes.
     pub fn retag_under(&self, dir: &str, generation: i64) -> usize {
-        let generation = generation_u32(generation);
         let mut state = self.write_state();
+        let generation = state.short_generation(generation);
         let hits: Vec<u32> = state
             .iter()
             .filter(|e| e.under(dir).is_some() || e.path_is(dir))
@@ -378,8 +380,11 @@ impl MemoryStore {
     }
 
     pub fn remove_stale_for_root(&self, watch_root: &str, generation: i64) -> usize {
-        let generation = generation_u32(generation);
-        self.remove_where(|e| {
+        // One lock for both: a crawl beginning in between can change what the
+        // entries' generations count from.
+        let mut state = self.write_state();
+        let generation = state.short_generation(generation);
+        Self::remove_where(&mut state, |e| {
             (e.generation() == 0 || e.generation() < generation)
                 && (e.under(watch_root).is_some() || e.path_is(watch_root))
         })
@@ -442,12 +447,6 @@ impl MemoryStore {
             .meta
             .insert(key.to_owned(), value.to_owned());
     }
-}
-
-/// Generations count crawls; 4 billion crawls do not happen, so saturating
-/// keeps ordering without widening every entry to 8 bytes.
-fn generation_u32(generation: i64) -> u32 {
-    generation.clamp(0, i64::from(u32::MAX)) as u32
 }
 
 /// Decompresses on a second thread while this one decodes: each took about

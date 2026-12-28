@@ -19,15 +19,20 @@ use std::io::{self, Read};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::sparse::Sparse;
 #[cfg(test)]
 use super::state::NO_PARENT;
-use super::state::{Entry, Extra, Wide, WireEntry};
+use super::state::{Beside, Entry, Extra, WireEntry};
+use super::tails::Tails;
 
 pub(super) struct SnapshotRef<'a> {
-    pub(super) arena: &'a str,
+    pub(super) arena: &'a Tails,
     pub(super) entries: &'a [Entry],
     /// Every entry's `Extra`, for the values its entry is too narrow for.
     pub(super) extras: &'a HashMap<u32, Extra>,
+    pub(super) created: &'a Sparse,
+    /// What the entries' generations count from.
+    pub(super) first_gen: i64,
     /// Each entry's number in the file, `NO_PARENT` if it is dropped.
     pub(super) renumber: Vec<u32>,
     /// The entries kept, in the order they are written.
@@ -100,20 +105,20 @@ fn write_varint(w: &mut impl Write, mut v: u64) -> io::Result<()> {
 /// numbers are rewritten to match.
 pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
     let mut w = Counting { inner: w, n: 0 };
-    let arena = s.arena.as_bytes();
     let renumber = |i: u32| s.renumber[i as usize];
     let kept = || {
         s.order
             .iter()
             .map(|&i| (i as usize, &s.entries[i as usize]))
     };
-    let live: u64 = kept().map(|(_, e)| e.tail_range().len() as u64).sum();
+    let live: u64 = kept().map(|(_, e)| s.arena.len_of(e) as u64).sum();
     write_varint(&mut w, live)?;
     for (_, e) in kept() {
         w.write_all(
-            arena
-                .get(e.tail_range())
-                .ok_or_else(|| invalid("entry outside arena"))?,
+            s.arena
+                .get(e)
+                .ok_or_else(|| invalid("entry outside arena"))?
+                .as_bytes(),
         )?;
     }
     write_varint(&mut w, kept().count() as u64)?;
@@ -124,13 +129,10 @@ pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
             NO_PARENT => NO_PARENT,
             p => renumber(p),
         };
-        let extra = s.extras.get(&(i as u32));
-        let tail = s
-            .arena
-            .get(e.tail_range())
+        let moved = s
+            .wire(i as u32, off, parent)
             .ok_or_else(|| invalid("entry outside arena"))?;
-        let moved = e.moved(off, parent).to_wire(extra, tail);
-        off += e.tail_range().len() as u64;
+        off += s.arena.len_of(e) as u64;
         let used = postcard::to_slice(&moved, &mut buf).map_err(|e| invalid(e.to_string()))?;
         w.write_all(used)?;
     }
@@ -164,23 +166,19 @@ impl<W: Write> Write for Counting<W> {
     }
 }
 
-/// A snapshot of packed entries, with the values too wide for them by entry.
-pub(super) type Packed = (Snapshot<Entry>, Vec<(u32, Wide)>);
+/// A snapshot of packed entries, with the values that don't fit in them.
+pub(super) type Packed = (Snapshot<Entry>, Beside);
 
 /// Reads a body of exactly `len` bytes, packing each entry as it
 /// comes, so the wider stored entries are never all in memory. Also returns
 /// the values entries are too narrow for, by entry.
 pub(super) fn read_packed(r: impl Read, len: u64) -> io::Result<Packed> {
-    let mut wides = Vec::new();
+    let mut beside = Beside::default();
     let s = read(r, len, |i, w: WireEntry, arena| {
-        let (e, wide) =
-            Entry::from_wire(&w, arena).ok_or_else(|| invalid("entry outside arena"))?;
-        if !wide.is_empty() {
-            wides.push((i, wide));
-        }
-        Ok(e)
+        let p = Entry::from_wire(&w, arena).ok_or_else(|| invalid("entry outside arena"))?;
+        Ok(beside.keep(i, &w, p))
     })?;
-    Ok((s, wides))
+    Ok((s, beside))
 }
 
 /// Reads a body of exactly `len` bytes, turning each entry into an `E` with
@@ -334,11 +332,11 @@ mod tests {
         let entries = (0..s.entries.len() as u32)
             .map(|i| {
                 let e = &s.entries[i as usize];
-                e.to_wire(s.extras.get(&i), &s.arena[e.tail_range()])
+                s.wire(i, e.tail_off(), e.parent()).unwrap()
             })
             .collect();
         postcard::to_allocvec(&Whole {
-            arena: s.arena,
+            arena: s.arena.text(),
             entries,
             exts: s.exts,
             extra: &s.extra,

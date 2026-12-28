@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::name_filter::{self, Bloom, FILTER_BLOCK, NameFilters, Need};
 use super::snapshot::{Snapshot, SnapshotRef};
 use super::sort::SortIndexes;
+use super::sparse::Sparse;
+use super::tails::{self, Tails};
 use super::{FileRecord, RecordView, SortKey};
 
 // ---------------------------------------------------------------------------
@@ -41,11 +43,15 @@ pub(super) const NO_PARENT: u32 = u32::MAX;
 const COMPACT_MIN_DEAD: usize = 4096;
 const COMPACT_DEAD_DIVISOR: usize = 4;
 
-/// One entry in memory: 36 bytes. The fields `index.fsid` keeps at full
+/// One entry in memory: 28 bytes. The fields `index.fsid` keeps at full
 /// width ([`WireEntry`]) are narrowed to what nearly every file needs, and a
 /// value that does not fit (`WIDE16`/`WIDE32`) is kept in the entry's
 /// [`Extra`] instead. At 72 bytes, entries were 280 of the 406 MB an index of
 /// 4.07M entries held; at 48, 316 of the 588 MB of 6.58M.
+///
+/// Kept beside the entries, for those that need it: a creation date that is
+/// not the modification date (`IndexState::created`), and the length of a
+/// tail too long for `tail_len` (`Tails`).
 ///
 /// Not kept: where the name starts in the tail, which is nearly always right
 /// after its last separator (`name_start`), else in the `Extra`; and when the
@@ -53,7 +59,6 @@ const COMPACT_DEAD_DIVISOR: usize = 4;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Entry {
     tail_off: u32,
-    tail_len: u32,
     /// Entry whose path this one extends; `NO_PARENT` means the tail is the
     /// whole path. Always lower than the entry's own number, so walks end.
     parent: u32,
@@ -61,9 +66,11 @@ pub(super) struct Entry {
     size: u32,
     /// Unix seconds, 1970 to 2106.
     mtime: u32,
-    ctime: u32,
-    /// Crawl generation that last saw this entry; 0 = never tagged by a crawl.
-    pub(super) generation: u32,
+    tail_len: u16,
+    /// The crawl that last saw this entry, counted from
+    /// `IndexState::first_gen`; 0 = never tagged by a crawl, or by one so
+    /// long ago that any crawl still running is later.
+    generation: u16,
     /// Bits 32-39 of the tail's offset.
     tail_hi: u8,
     flags: u8,
@@ -75,7 +82,7 @@ pub(super) struct Entry {
     ext: u16,
 }
 
-const _: () = assert!(std::mem::size_of::<Entry>() == 36);
+const _: () = assert!(std::mem::size_of::<Entry>() == 28);
 
 /// Where the name starts in a tail extending `parent`, unless the entry's
 /// `Extra` says otherwise: after the separator a child's tail starts with
@@ -176,6 +183,31 @@ fn widen_time(v: u32, wide: Option<i64>) -> i64 {
     }
 }
 
+/// What [`Entry::from_wire`] could not fit in the entries of a file.
+#[derive(Default)]
+pub(super) struct Beside {
+    wides: Vec<(u32, Wide)>,
+    created: Sparse,
+    /// Where each tail too long for `Entry::tail_len` starts, and its length.
+    long: Vec<(u64, u32)>,
+}
+
+impl Beside {
+    /// Takes entry `i`, read as `w`, and keeps the rest.
+    pub(super) fn keep(&mut self, i: u32, w: &WireEntry, p: Packed) -> Entry {
+        if !p.wide.is_empty() {
+            self.wides.push((i, p.wide));
+        }
+        if p.created.is_some() {
+            self.created.set(i, p.created);
+        }
+        if p.entry.tail_len == tails::LONG {
+            self.long.push((w.tail_off, w.tail_len));
+        }
+        p.entry
+    }
+}
+
 /// An entry's fields that are not about where its tail is, at full width.
 #[derive(Clone, Copy)]
 struct Fields {
@@ -187,13 +219,20 @@ struct Fields {
     ctime: i64,
     attrib: u32,
     flags: u8,
-    generation: u32,
+}
+
+/// An entry just packed, and what doesn't fit in it.
+pub(super) struct Packed {
+    pub(super) entry: Entry,
+    /// Kept in its `Extra` unless empty.
+    pub(super) wide: Wide,
+    /// For `IndexState::created`.
+    pub(super) created: Option<u32>,
 }
 
 impl Entry {
-    /// Packs `f` around `tail`, stored at `tail_off`; the values too wide for
-    /// the entry come back, to be kept in its `Extra`.
-    fn new(tail_off: u64, tail: &str, parent: u32, f: Fields) -> (Self, Wide) {
+    /// Packs `f` around `tail`, stored at `tail_off`.
+    fn pack(tail_off: u64, tail: &str, parent: u32, f: Fields) -> Packed {
         let mut w = Wide::default();
         if f.name_off != name_start(tail, parent) {
             w.name_off = Some(f.name_off);
@@ -205,49 +244,55 @@ impl Entry {
                 WIDE16
             }
         };
-        let e = Self {
+        let entry = Self {
             tail_off: tail_off as u32,
-            tail_len: tail.len() as u32,
+            tail_len: tails::narrow(tail.len()),
             parent,
             size: narrow_size(f.size, &mut w.size),
             mtime: narrow_time(f.mtime, &mut w.mtime),
-            ctime: narrow_time(f.ctime, &mut w.ctime),
-            generation: f.generation,
+            generation: 0,
             tail_hi: (tail_off >> 32) as u8,
             flags: f.flags,
             archive_len: narrow16(f.archive_len, &mut w.archive_len),
             attrib: narrow16(f.attrib, &mut w.attrib),
             ext,
         };
-        (e, w)
+        let created = (f.ctime != f.mtime).then(|| narrow_time(f.ctime, &mut w.ctime));
+        Packed {
+            entry,
+            wide: w,
+            created,
+        }
     }
 
-    /// At full width, given the entry's own `tail`.
-    fn fields(&self, w: &Wide, tail: &str) -> Fields {
+    /// At full width, given the entry's own `tail` and its creation date if
+    /// that is kept apart.
+    fn fields(&self, w: &Wide, tail: &str, created: Option<u32>) -> Fields {
+        let mtime = widen_time(self.mtime, w.mtime);
         Fields {
             name_off: w.name_off.unwrap_or_else(|| name_start(tail, self.parent)),
             archive_len: widen16(self.archive_len, w.archive_len),
             ext: widen16(self.ext, w.ext),
             size: widen_size(self.size, w.size),
-            mtime: widen_time(self.mtime, w.mtime),
-            ctime: widen_time(self.ctime, w.ctime),
+            mtime,
+            ctime: created.map_or(mtime, |c| widen_time(c, w.ctime)),
             attrib: widen16(self.attrib, w.attrib),
             flags: self.flags,
-            generation: self.generation,
         }
     }
 
-    /// The entry as `index.fsid` stores it, given its own `tail` and its
-    /// `Extra` if it has one.
-    pub(super) fn to_wire(self, extra: Option<&Extra>, tail: &str) -> WireEntry {
-        let f = self.fields(&extra.map(|x| x.wide).unwrap_or_default(), tail);
+    /// The entry as `index.fsid` stores it, but for its generation, given its
+    /// own `tail`, its `Extra` if it has one, and its creation date if that is
+    /// kept apart.
+    fn to_wire(self, extra: Option<&Extra>, tail: &str, created: Option<u32>) -> WireEntry {
+        let f = self.fields(&extra.map(|x| x.wide).unwrap_or_default(), tail, created);
         let mut flags = f.flags & !F_EXTRA;
         if extra.is_some_and(Extra::on_wire) {
             flags |= F_EXTRA;
         }
         WireEntry {
             tail_off: self.tail_off(),
-            tail_len: self.tail_len,
+            tail_len: tail.len() as u32,
             parent: self.parent,
             name_off: f.name_off,
             archive_len: f.archive_len,
@@ -258,17 +303,17 @@ impl Entry {
             indexed_at: 0,
             attrib: f.attrib,
             flags,
-            generation: f.generation,
+            generation: 0,
         }
     }
 
     /// Unpacks a stored entry, its tail in `arena`; a `Wide` that is not
     /// empty goes in its `Extra`, and the entry is then flagged `F_EXTRA`.
     /// None when its tail is not in `arena`.
-    pub(super) fn from_wire(w: &WireEntry, arena: &str) -> Option<(Self, Wide)> {
+    pub(super) fn from_wire(w: &WireEntry, arena: &str) -> Option<Packed> {
         let start = usize::try_from(w.tail_off).ok()?;
         let tail = arena.get(start..start.checked_add(w.tail_len as usize)?)?;
-        let (mut e, wide) = Self::new(
+        let mut p = Self::pack(
             w.tail_off,
             tail,
             w.parent,
@@ -281,22 +326,22 @@ impl Entry {
                 ctime: w.ctime,
                 attrib: w.attrib,
                 flags: w.flags,
-                generation: w.generation,
             },
         );
-        if !wide.is_empty() {
-            e.flags |= F_EXTRA;
+        if !p.wide.is_empty() {
+            p.entry.flags |= F_EXTRA;
         }
-        Some((e, wide))
+        p.entry.generation = u16::try_from(w.generation).unwrap_or(u16::MAX);
+        Some(p)
     }
 
-    fn tail_off(&self) -> u64 {
+    pub(super) fn tail_off(&self) -> u64 {
         u64::from(self.tail_off) | u64::from(self.tail_hi) << 32
     }
 
-    pub(super) fn tail_range(&self) -> std::ops::Range<usize> {
-        let start = self.tail_off() as usize;
-        start..start + self.tail_len as usize
+    /// `Tails::len_of` knows the whole length.
+    pub(super) fn tail_len(&self) -> u16 {
+        self.tail_len
     }
 
     pub(super) fn parent(&self) -> u32 {
@@ -350,7 +395,7 @@ pub struct MemoryPart {
 }
 
 pub(super) struct IndexState {
-    tails: String,
+    tails: Tails,
     entries: Vec<Entry>,
     /// Entries flagged `F_DEAD`.
     dead: usize,
@@ -363,8 +408,13 @@ pub(super) struct IndexState {
     exts: Vec<String>,
     ext_ids: HashMap<String, u32>,
     extra: HashMap<u32, Extra>,
+    /// The creation dates that are not the modification date, as `Entry`
+    /// would keep them: a tenth of a Mac's files, more on Windows.
+    created: Sparse,
     pub(super) meta: HashMap<String, String>,
     pub(super) crawl_gen: i64,
+    /// The crawl that the entries' generations count from.
+    first_gen: i64,
     /// USN/inotify journal position recorded at last clean shutdown.
     /// Used for dirty-shutdown recovery: replay events from this position.
     pub(super) usn_checkpoint: u64,
@@ -372,11 +422,11 @@ pub(super) struct IndexState {
     names: NameFilters,
     /// Bumped whenever an entry changes.
     revision: u64,
-    /// Each entry's first child: an entry whose `parent` it is, or
-    /// `NO_PARENT`. With `next_sibling`, a folder's entries are found by
+    /// The first child of each entry that has any: an entry whose `parent`
+    /// it is. A tenth of the entries have one. With `next_sibling`, a folder's entries are found by
     /// following links instead of reading every entry, which took seconds a
     /// pass with the index paged out under memory pressure.
-    first_child: Vec<u32>,
+    first_child: Sparse,
     /// The next entry with the same parent, or `NO_PARENT`.
     next_sibling: Vec<u32>,
     /// Entries with no parent, by the path of the folder they are in: the
@@ -390,13 +440,15 @@ pub(super) struct IndexState {
 /// A copy of the parts of an [`IndexState`] that are saved, as they were at
 /// one moment.
 pub(super) struct Saved {
-    tails: String,
+    tails: Tails,
     entries: Vec<Entry>,
     any_dead: bool,
     exts: Vec<String>,
     extra: HashMap<u32, Extra>,
+    created: Sparse,
     meta: HashMap<String, String>,
     crawl_gen: i64,
+    first_gen: i64,
 }
 
 impl Saved {
@@ -416,6 +468,8 @@ impl Saved {
             arena: &self.tails,
             entries: &self.entries,
             extras: &self.extra,
+            created: &self.created,
+            first_gen: self.first_gen,
             renumber: map,
             order,
             exts: &self.exts,
@@ -423,6 +477,23 @@ impl Saved {
             meta,
             crawl_gen: self.crawl_gen,
         }
+    }
+}
+
+impl SnapshotRef<'_> {
+    /// Entry `i` as the file stores it, its tail at `off` there and its
+    /// parent's number `parent`. None if its tail is out of bounds.
+    pub(super) fn wire(&self, i: u32, off: u64, parent: u32) -> Option<WireEntry> {
+        let e = &self.entries[i as usize];
+        let tail = self.arena.get(e)?;
+        let mut w = e
+            .moved(off, parent)
+            .to_wire(self.extras.get(&i), tail, self.created.get(i));
+        if e.generation != 0 {
+            let whole = self.first_gen + i64::from(e.generation);
+            w.generation = u32::try_from(whole).unwrap_or(u32::MAX);
+        }
+        Some(w)
     }
 }
 
@@ -640,8 +711,8 @@ fn trim_spare(len: usize) -> usize {
     (len / 64).max(4096)
 }
 
-fn tail_in<'a>(tails: &'a str, e: &Entry) -> &'a str {
-    &tails[e.tail_range()]
+fn tail_in<'a>(tails: &'a Tails, e: &Entry) -> &'a str {
+    tails.of(e)
 }
 
 /// Calls `f` with the entry numbers from `i` up to its root, leaf first.
@@ -669,7 +740,7 @@ fn with_chain<T>(entries: &[Entry], i: u32, f: impl FnOnce(&[u32]) -> T) -> T {
     }
 }
 
-fn write_path(entries: &[Entry], tails: &str, i: u32, buf: &mut String) {
+fn write_path(entries: &[Entry], tails: &Tails, i: u32, buf: &mut String) {
     with_chain(entries, i, |chain| {
         for &j in chain.iter().rev() {
             buf.push_str(tail_in(tails, &entries[j as usize]));
@@ -678,7 +749,7 @@ fn write_path(entries: &[Entry], tails: &str, i: u32, buf: &mut String) {
 }
 
 /// Compares without rebuilding: strips each tail off the end of `path`.
-fn path_eq(entries: &[Entry], tails: &str, i: u32, path: &str) -> bool {
+fn path_eq(entries: &[Entry], tails: &Tails, i: u32, path: &str) -> bool {
     let mut rest = path;
     let mut j = i;
     loop {
@@ -696,7 +767,7 @@ fn path_eq(entries: &[Entry], tails: &str, i: u32, path: &str) -> bool {
 
 /// [`path_eq`] with ASCII case ignored. Bytes
 /// outside ASCII compare exactly, so a match never ends inside a character.
-fn path_eq_ignore_case(entries: &[Entry], tails: &str, i: u32, path: &str) -> bool {
+fn path_eq_ignore_case(entries: &[Entry], tails: &Tails, i: u32, path: &str) -> bool {
     let mut rest = path.as_bytes();
     let mut j = i;
     loop {
@@ -716,7 +787,7 @@ fn path_eq_ignore_case(entries: &[Entry], tails: &str, i: u32, path: &str) -> bo
     }
 }
 
-fn hash_entry(entries: &[Entry], tails: &str, hasher: &DefaultHashBuilder, i: u32) -> u64 {
+fn hash_entry(entries: &[Entry], tails: &Tails, hasher: &DefaultHashBuilder, i: u32) -> u64 {
     with_path_buf(|buf| {
         write_path(entries, tails, i, buf);
         hasher.hash_one(buf.as_str())
@@ -726,7 +797,7 @@ fn hash_entry(entries: &[Entry], tails: &str, hasher: &DefaultHashBuilder, i: u3
 /// `crate::store::is_under(path, dir)`, plus whether the path is a direct
 /// child, streamed root-first over the tails so most entries are rejected
 /// within their first segment.
-fn under(entries: &[Entry], tails: &str, i: u32, dir: &str) -> Option<bool> {
+fn under(entries: &[Entry], tails: &Tails, i: u32, dir: &str) -> Option<bool> {
     let d = dir.as_bytes();
     // The prefix to match is `dir` followed by '/', or '\' as Windows
     // paths continue.
@@ -785,7 +856,7 @@ impl Default for ParentHint {
 impl IndexState {
     pub(super) fn empty() -> Self {
         Self {
-            tails: String::new(),
+            tails: Tails::default(),
             entries: Vec::new(),
             dead: 0,
             pinned: 0,
@@ -794,13 +865,15 @@ impl IndexState {
             exts: Vec::new(),
             ext_ids: HashMap::new(),
             extra: HashMap::new(),
+            created: Sparse::default(),
             meta: HashMap::new(),
             crawl_gen: 0,
+            first_gen: 0,
             usn_checkpoint: 0,
             sorted: SortIndexes::default(),
             names: NameFilters::default(),
             revision: 0,
-            first_child: Vec::new(),
+            first_child: Sparse::default(),
             next_sibling: Vec::new(),
             orphans: std::collections::BTreeMap::new(),
         }
@@ -842,16 +915,16 @@ impl IndexState {
 
     /// Links entry `i`, just added, into its parent's children.
     fn link(&mut self, i: u32) {
-        debug_assert_eq!(self.first_child.len(), i as usize);
-        self.first_child.push(NO_PARENT);
+        debug_assert_eq!(self.next_sibling.len(), i as usize);
         match self.entries[i as usize].parent {
             NO_PARENT => {
                 self.next_sibling.push(NO_PARENT);
                 self.add_orphan(i);
             }
             p => {
-                self.next_sibling.push(self.first_child[p as usize]);
-                self.first_child[p as usize] = i;
+                let first = self.first_child.get(p).unwrap_or(NO_PARENT);
+                self.next_sibling.push(first);
+                self.first_child.set(p, Some(i));
             }
         }
     }
@@ -859,7 +932,7 @@ impl IndexState {
     /// Links every entry anew, after entries were loaded or renumbered.
     fn link_all(&mut self) {
         let n = self.entries.len();
-        self.first_child = vec![NO_PARENT; n];
+        let mut first = vec![NO_PARENT; n];
         self.next_sibling = vec![NO_PARENT; n];
         self.orphans.clear();
         // Backwards, so each folder's children are listed in order.
@@ -867,10 +940,14 @@ impl IndexState {
             match self.entries[i].parent {
                 NO_PARENT => {}
                 p => {
-                    self.next_sibling[i] = self.first_child[p as usize];
-                    self.first_child[p as usize] = i as u32;
+                    self.next_sibling[i] = first[p as usize];
+                    first[p as usize] = i as u32;
                 }
             }
+        }
+        self.first_child = Sparse::default();
+        for (i, &c) in first.iter().enumerate().filter(|(_, c)| **c != NO_PARENT) {
+            self.first_child.set(i as u32, Some(c));
         }
         for i in 0..n {
             if self.entries[i].parent == NO_PARENT {
@@ -881,7 +958,7 @@ impl IndexState {
 
     /// The entries whose `parent` is `i`, removed ones included.
     fn linked(&self, i: u32) -> impl Iterator<Item = u32> + '_ {
-        let mut next = self.first_child[i as usize];
+        let mut next = self.first_child.get(i).unwrap_or(NO_PARENT);
         std::iter::from_fn(move || {
             (next != NO_PARENT).then(|| {
                 let at = next;
@@ -1108,11 +1185,16 @@ impl IndexState {
                     .iter()
                     .map(|(k, v)| k.capacity() + v.capacity() * 4 + 48)
                     .sum();
+                let (used, held) = self.first_child.bytes();
                 part(
                     "child links",
-                    (self.first_child.len() + self.next_sibling.len()) * 4 + orphans,
-                    (self.first_child.capacity() + self.next_sibling.capacity()) * 4 + orphans,
+                    used + self.next_sibling.len() * 4 + orphans,
+                    held + self.next_sibling.capacity() * 4 + orphans,
                 )
+            },
+            {
+                let (used, held) = self.created.bytes();
+                part("creation dates", used, held)
             },
             part("path index", self.index.len() * slot, buckets * slot),
             part("sort orders", sorted, sorted),
@@ -1149,7 +1231,6 @@ impl IndexState {
         let spare = |cap: usize, len: usize| cap.saturating_sub(len);
         let unused = spare(self.entries.capacity(), self.entries.len());
         self.entries.reserve_exact(unused + entries);
-        self.first_child.reserve_exact(unused + entries);
         self.next_sibling.reserve_exact(unused + entries);
         let more_tails = spare(self.tails.capacity(), self.tails.len()) + tail_bytes;
         self.tails.reserve_exact(more_tails);
@@ -1167,12 +1248,13 @@ impl IndexState {
         let keep = |len: usize| len + trim_spare(len);
         if self.entries.capacity() > keep(self.entries.len()) {
             self.entries.shrink_to(keep(self.entries.len()));
-            self.first_child.shrink_to(keep(self.entries.len()));
             self.next_sibling.shrink_to(keep(self.entries.len()));
         }
         if self.tails.capacity() > keep(self.tails.len()) {
             self.tails.shrink_to(keep(self.tails.len()));
         }
+        self.first_child.trim();
+        self.created.trim();
     }
 
     #[cfg(test)]
@@ -1327,7 +1409,13 @@ impl IndexState {
     /// Packs `r` around a tail that is `r.path[cut..]`, already stored at
     /// `tail_off`; anything that is not a slice of the path goes to the
     /// returned `Extra`.
-    fn pack(&mut self, r: &FileRecord, tail_off: u64, cut: usize, parent: u32) -> (Entry, Extra) {
+    fn pack(
+        &mut self,
+        r: &FileRecord,
+        tail_off: u64,
+        cut: usize,
+        parent: u32,
+    ) -> (Entry, Extra, Option<u32>) {
         let path = r.path.as_str();
         let tail_len = path.len() - cut;
         let mut extra = Extra {
@@ -1383,14 +1471,17 @@ impl IndexState {
             ctime: r.ctime,
             attrib: r.attrib_bitmask,
             flags,
-            generation: 0,
         };
-        let (mut entry, wide) = Entry::new(tail_off, &path[cut..], parent, fields);
+        let Packed {
+            mut entry,
+            wide,
+            created,
+        } = Entry::pack(tail_off, &path[cut..], parent, fields);
         extra.wide = wide;
         if !extra.is_empty() {
             entry.flags |= F_EXTRA;
         }
-        (entry, extra)
+        (entry, extra, created)
     }
 
     fn set_extra(&mut self, i: u32, extra: Extra) {
@@ -1415,12 +1506,12 @@ impl IndexState {
         let h = self.hash(&r.path);
         if let Some(i) = self.find_hashed(h, &r.path) {
             let old = self.entries[i as usize];
-            let cut = r.path.len() - old.tail_len as usize;
+            let cut = r.path.len() - self.tails.len_of(&old);
             // A filter built while the entry was dead left its name out.
             if old.dead() || self.view(i).name_str() != r.name {
                 self.names.changed(i);
             }
-            let (mut entry, extra) = self.pack(r, old.tail_range().start as u64, cut, old.parent);
+            let (mut entry, extra, created) = self.pack(r, old.tail_off(), cut, old.parent);
             if old.dead() {
                 self.dead -= 1;
                 self.pinned = self.pinned.min(self.dead);
@@ -1429,26 +1520,26 @@ impl IndexState {
             }
             self.entries[i as usize] = entry;
             self.set_extra(i, extra);
+            self.created.set(i, created);
             self.touched(i);
             return i;
         }
         let (parent, cut) = self.parent_of(&r.path, hint);
-        let tail_off = self.tails.len() as u64;
         let tail = &r.path[cut..];
         if let Some(n) = growth(self.tails.len(), self.tails.capacity(), tail.len()) {
             self.tails.reserve_exact(n);
         }
-        self.tails.push_str(tail);
-        let (entry, extra) = self.pack(r, tail_off, cut, parent);
+        let tail_off = self.tails.push(tail);
+        let (entry, extra, created) = self.pack(r, tail_off, cut, parent);
         let i = self.entries.len() as u32;
         if let Some(n) = growth(self.entries.len(), self.entries.capacity(), 1) {
             self.entries.reserve_exact(n);
-            self.first_child.reserve_exact(n);
             self.next_sibling.reserve_exact(n);
         }
         self.entries.push(entry);
         self.link(i);
         self.set_extra(i, extra);
+        self.created.set(i, created);
         self.names.changed(i);
         self.touched(i);
         let (entries, tails, hasher) = (&self.entries, &self.tails, &self.hasher);
@@ -1457,7 +1548,28 @@ impl IndexState {
         i
     }
 
-    pub(super) fn set_generation(&mut self, i: u32, generation: u32) {
+    /// The next crawl's number.
+    pub(super) fn begin_generation(&mut self) -> i64 {
+        self.crawl_gen += 1;
+        if self.crawl_gen - self.first_gen > i64::from(u16::MAX) {
+            // Halfway, so the crawls still running keep their numbers. An
+            // entry last seen before that counts as never seen, and either
+            // way the next crawl of its root sweeps it unless it finds it.
+            const SHIFT: u16 = 1 << 15;
+            self.first_gen += i64::from(SHIFT);
+            for e in &mut self.entries {
+                e.generation = e.generation.saturating_sub(SHIFT);
+            }
+        }
+        self.crawl_gen
+    }
+
+    /// Crawl `generation` as entries keep it.
+    pub(super) fn short_generation(&self, generation: i64) -> u16 {
+        (generation - self.first_gen).clamp(0, i64::from(u16::MAX)) as u16
+    }
+
+    pub(super) fn set_generation(&mut self, i: u32, generation: u16) {
         self.entries[i as usize].generation = generation;
     }
 
@@ -1479,6 +1591,7 @@ impl IndexState {
         e.flags = F_DEAD;
         e.generation = 0;
         self.extra.remove(&i);
+        self.created.set(i, None);
         self.dead += 1;
         self.touched(i);
     }
@@ -1541,9 +1654,11 @@ impl IndexState {
         }
         for &(i, parent, cut) in &found {
             let e = &mut self.entries[i as usize];
+            let len = self.tails.len_of(e) - cut;
             let off = e.tail_off() + cut as u64;
             *e = e.moved(off, parent);
-            e.tail_len -= cut as u32;
+            e.tail_len = tails::narrow(len);
+            self.tails.note(off, len);
         }
         let (map, order) = saving_order(&self.entries, true);
         self.renumber(map, order);
@@ -1553,17 +1668,18 @@ impl IndexState {
     /// Puts the entries in `order`, each at its number in `map`, and drops
     /// those `map` has none for, with their tails.
     fn renumber(&mut self, map: Vec<u32>, order: Vec<u32>) {
-        let mut tails = String::with_capacity(
+        let mut tails = Tails::with_capacity(
             order
                 .iter()
-                .map(|&i| self.entries[i as usize].tail_len as usize)
+                .map(|&i| self.tails.len_of(&self.entries[i as usize]))
                 .sum(),
         );
         let mut entries = Vec::with_capacity(order.len());
+        let mut created = Sparse::default();
         for &i in &order {
             let e = &self.entries[i as usize];
-            let off = tails.len() as u64;
-            tails.push_str(tail_in(&self.tails, e));
+            let off = tails.push(tail_in(&self.tails, e));
+            created.set(entries.len() as u32, self.created.get(i));
             entries.push(e.moved(off, Self::remapped_parent(&map, e.parent)));
         }
         self.index.retain(|i| match map[*i as usize] {
@@ -1583,6 +1699,7 @@ impl IndexState {
         drop((map, order));
         self.tails = tails;
         self.entries = entries;
+        self.created = created;
         self.link_all();
         self.dead = self.entries.iter().filter(|e| e.dead()).count();
         self.pinned = self.dead;
@@ -1599,31 +1716,41 @@ impl IndexState {
             any_dead: self.dead > 0,
             exts: self.exts.clone(),
             extra: self.extra.clone(),
+            created: self.created.clone(),
             meta: self.meta.clone(),
             crawl_gen: self.crawl_gen,
+            first_gen: self.first_gen,
         }
     }
 
-    /// `wides` are the values [`Entry::from_wire`] could not fit, by entry.
+    /// `beside` has the values [`Entry::from_wire`] could not fit.
     pub(super) fn from_snapshot(
         s: Snapshot<Entry>,
-        wides: Vec<(u32, Wide)>,
+        beside: Beside,
         usn_checkpoint: u64,
     ) -> Result<Self, String> {
         if s.extra.iter().any(|(k, _)| *k as usize >= s.entries.len()) {
             return Err("side-table key out of bounds".into());
         }
         let mut extra: HashMap<u32, Extra> = s.extra.into_iter().collect();
-        for (i, w) in wides {
+        for (i, w) in beside.wides {
             extra.entry(i).or_default().wide = w;
+        }
+        let mut tails = Tails::of_text(s.arena);
+        for (at, len) in beside.long {
+            tails.note(at, len as usize);
         }
         let none = Wide::default();
         for (i, e) in s.entries.iter().enumerate() {
-            let Some(tail) = s.arena.get(e.tail_range()) else {
+            let Some(tail) = tails.get(e) else {
                 return Err("entry out of bounds".into());
             };
-            let f = e.fields(extra.get(&(i as u32)).map_or(&none, |x| &x.wide), tail);
-            let ok = f.name_off <= e.tail_len
+            let f = e.fields(
+                extra.get(&(i as u32)).map_or(&none, |x| &x.wide),
+                tail,
+                None,
+            );
+            let ok = f.name_off as usize <= tail.len()
                 && tail.is_char_boundary(f.name_off as usize)
                 && (e.parent == NO_PARENT || (e.parent as usize) < i)
                 && f.ext as usize <= s.exts.len();
@@ -1632,7 +1759,8 @@ impl IndexState {
             }
         }
         let mut st = Self::empty();
-        st.tails = s.arena;
+        st.tails = tails;
+        st.created = beside.created;
         st.entries = s.entries;
         st.dead = st.entries.iter().filter(|e| e.dead()).count();
         st.pinned = st.dead;
@@ -1646,6 +1774,12 @@ impl IndexState {
         st.extra = extra;
         st.meta = s.meta.into_iter().collect();
         st.crawl_gen = s.crawl_gen;
+        if st.crawl_gen > i64::from(u16::MAX / 2) {
+            // No crawl is running, so all that a generation says is that the
+            // next crawl is later.
+            st.first_gen = st.crawl_gen;
+            st.entries.iter_mut().for_each(|e| e.generation = 0);
+        }
         st.usn_checkpoint = usn_checkpoint;
         st.index = Self::build_index(&st.entries, &st.tails, &st.hasher)?;
         st.names = NameFilters::new(st.entries.len());
@@ -1661,7 +1795,7 @@ impl IndexState {
     /// inserts, which share the table, run in order.
     fn build_index(
         entries: &[Entry],
-        tails: &str,
+        tails: &Tails,
         hasher: &DefaultHashBuilder,
     ) -> Result<HashTable<u32>, String> {
         use rayon::prelude::*;
@@ -1767,9 +1901,10 @@ impl<'a> EntryRef<'a> {
 
     /// The entry's fields at full width.
     fn fields(&self) -> Fields {
+        let created = self.st.created.get(self.i);
         match self.extra() {
-            Some(x) => self.e.fields(&x.wide, self.tail()),
-            None => self.e.fields(&Wide::default(), self.tail()),
+            Some(x) => self.e.fields(&x.wide, self.tail(), created),
+            None => self.e.fields(&Wide::default(), self.tail(), created),
         }
     }
 
@@ -1794,7 +1929,7 @@ impl<'a> EntryRef<'a> {
         self.e.archive_len > 0 || self.extra().is_some_and(|x| x.archive_path.is_some())
     }
 
-    pub(super) fn generation(&self) -> u32 {
+    pub(super) fn generation(&self) -> u16 {
         self.e.generation
     }
 
@@ -1871,9 +2006,10 @@ impl RecordView for EntryRef<'_> {
         }
     }
     fn ctime(&self) -> i64 {
-        match self.e.ctime {
-            WIDE32 => self.fields().ctime,
-            t => i64::from(t),
+        match self.st.created.get(self.i) {
+            None => self.mtime(),
+            Some(WIDE32) => self.fields().ctime,
+            Some(t) => i64::from(t),
         }
     }
     fn is_dir(&self) -> bool {

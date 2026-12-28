@@ -2076,3 +2076,117 @@ fn entries_added_before_their_folder_extend_it_after_a_crawl() {
     store.flush_to_disk(dir.path()).unwrap();
     assert_eq!(all(&MemoryStore::new(dir.path()).unwrap()), all(&store));
 }
+
+#[test]
+fn creation_dates_kept_apart_survive_changes_and_reload() {
+    let dir = TempDir::new().unwrap();
+    let rec = |i: usize, ctime: i64| {
+        let mut r = sample(&format!("/a/f{i:05}.rs"));
+        r.mtime = 2_000_000;
+        r.ctime = ctime;
+        r
+    };
+    // The same as modified, earlier, unknown, and before 1970.
+    let date = |i: usize| [2_000_000, 1_500_000 + i as i64, 0, -5][i % 4];
+    let store = MemoryStore::new(dir.path()).unwrap();
+    let mut want: Vec<FileRecord> = (0..9_000).map(|i| rec(i, date(i))).collect();
+    for r in &want {
+        store.upsert_file(r);
+    }
+    // Each changes to the next kind, and a third go, which renumbers the rest.
+    want = (0..9_000).map(|i| rec(i, date(i + 1))).collect();
+    for r in &want {
+        store.upsert_file(r);
+    }
+    for r in want.iter().step_by(3) {
+        store.remove_file(&r.path);
+    }
+    store.write_state().compact();
+    let check = |store: &MemoryStore| {
+        for (i, r) in want.iter().enumerate() {
+            let got = store.get_by_path(&r.path).unwrap();
+            match i % 3 {
+                0 => assert!(got.is_none()),
+                _ => assert_same(got, r),
+            }
+        }
+    };
+    check(&store);
+    store.flush_to_disk(dir.path()).unwrap();
+    check(&MemoryStore::new(dir.path()).unwrap());
+}
+
+#[test]
+fn a_crawl_past_the_generations_an_entry_holds_sweeps_the_same() {
+    let store = MemoryStore::empty();
+    let crawl = |paths: &[&str], generation| {
+        let batch: Vec<_> = paths.iter().map(|p| (sample(p), "/w".into())).collect();
+        store.batch_upsert_crawl(&batch, generation);
+    };
+    for round in 0..200_000u32 {
+        let generation = store.begin_crawl_generation();
+        // Around where the count starts over, and now and then.
+        if generation % 9_973 != 0 && !(65_530..65_545).contains(&(generation % 65_536)) {
+            continue;
+        }
+        crawl(&["/w/kept.rs", "/w/gone.rs"], generation);
+        // Begun before the next one, and still running after it.
+        let running = store.begin_crawl_generation();
+        store.batch_upsert_crawl(&[(sample("/v/a.rs"), "/v".into())], running);
+        let next = store.begin_crawl_generation();
+        crawl(&["/w/kept.rs"], next);
+        assert_eq!(store.remove_stale_for_root("/v", running), 0, "{round}");
+        assert_eq!(store.remove_stale_for_root("/w", next), 1, "{round}");
+        assert!(store.get_by_path("/w/kept.rs").unwrap().is_some());
+    }
+}
+
+#[test]
+fn generations_after_many_crawls_and_a_reload_still_sweep() {
+    let dir = TempDir::new().unwrap();
+    {
+        let store = MemoryStore::new(dir.path()).unwrap();
+        let mut generation = 0;
+        for _ in 0..100_000 {
+            generation = store.begin_crawl_generation();
+        }
+        let batch = [
+            (sample("/w/a.rs"), "/w".into()),
+            (sample("/w/b.rs"), "/w".into()),
+        ];
+        store.batch_upsert_crawl(&batch, generation);
+        store.flush_to_disk(dir.path()).unwrap();
+    }
+    let store = MemoryStore::new(dir.path()).unwrap();
+    let generation = store.begin_crawl_generation();
+    assert_eq!(generation, 100_001);
+    store.batch_upsert_crawl(&[(sample("/w/a.rs"), "/w".into())], generation);
+    assert_eq!(store.remove_stale_for_root("/w", generation), 1);
+    assert!(store.get_by_path("/w/a.rs").unwrap().is_some());
+}
+
+#[test]
+fn a_name_longer_than_an_entry_can_say_is_kept_whole() {
+    // At the longest an entry holds, one past it, and well past.
+    for len in [65_533usize, 65_534, 65_535, 70_000] {
+        let dir = TempDir::new().unwrap();
+        let store = MemoryStore::new(dir.path()).unwrap();
+        let archive = sample("/a/z.zip");
+        let mut long = sample(&format!("/a/z.zip!/{}", "n".repeat(len)));
+        long.archive_path = Some("/a/z.zip".into());
+        // Before its archive, so it keeps its whole path until adopted.
+        store.upsert_file(&long);
+        store.upsert_file(&archive);
+        assert_eq!(store.write_state().adopt_orphans(), 1);
+        long.size_bytes = 9;
+        store.upsert_file(&long);
+        store.upsert_file(&sample("/a/after.rs"));
+        store.write_state().compact();
+        store.flush_to_disk(dir.path()).unwrap();
+        let loaded = MemoryStore::new(dir.path()).unwrap();
+        for s in [&store, &loaded] {
+            assert_same(s.get_by_path(&long.path).unwrap(), &long);
+            assert!(s.get_by_path("/a/after.rs").unwrap().is_some());
+        }
+    }
+}

@@ -314,7 +314,12 @@ fn store_spare(store: &FileStore) -> usize {
     let (parts, ..) = store.0.memory_report();
     parts
         .iter()
-        .filter(|p| matches!(p.name, "records" | "names" | "child links"))
+        .filter(|p| {
+            matches!(
+                p.name,
+                "records" | "names" | "child links" | "creation dates"
+            )
+        })
         .map(|p| p.held - p.used)
         .sum()
 }

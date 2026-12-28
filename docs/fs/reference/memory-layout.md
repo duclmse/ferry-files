@@ -6,19 +6,20 @@ taken and given back. The same index saved to disk is
 [index-fsid-format.md](index-fsid-format.md).
 
 Source of truth: `crates/fs-daemon/src/store/memory_store/`: `state.rs` (the
-entries, links and path index), `name_filter.rs`, `sort.rs`, and `crud.rs`
+entries, links and path index), `tails.rs`, `sparse.rs`, `name_filter.rs`, `sort.rs`, and `crud.rs`
 (loading, saving, compacting). Nothing outside fsd reads this layout, so it can
-change without a version; a compile-time check holds an entry to 36 bytes.
+change without a version; a compile-time check holds an entry to 28 bytes.
 
 ## Overview
 
 ```
 MemoryStore
   state: RwLock<IndexState>
-    entries       Vec<Entry>            36 bytes each; an entry's number is its place
-    tails         String                every entry's own part of its path
-    first_child   Vec<u32>              by entry number
+    entries       Vec<Entry>            28 bytes each; an entry's number is its place
+    tails         Tails                 every entry's own part of its path
+    first_child   Sparse                by entry number, only for those with children
     next_sibling  Vec<u32>              by entry number
+    created       Sparse                creation dates that differ from the modification date
     orphans       BTreeMap<String, Vec<u32>>   entries with no parent, by folder
     index         HashTable<u32>        full path -> entry number
     extra         HashMap<u32, Extra>   side rows, for the few entries that need one
@@ -26,6 +27,7 @@ MemoryStore
     names         NameFilters           a Bloom filter for each 4,096 entries
     sorted        SortIndexes           an order for each sort key asked for
     meta, crawl_gen, usn_checkpoint     saved with the index
+    first_gen                           what the entries' generations count from
     dead, pinned, revision              counts
   saved_revision, saving                what the last save held; one save at a time
 ```
@@ -39,17 +41,16 @@ until the index is [compacted](#removing-and-compacting) or loaded again.
 | Offset\* | Size | Field         | Meaning                                                                    |
 | -------: | ---: | ------------- | -------------------------------------------------------------------------- |
 |        0 |    4 | `tail_off`    | Where the tail starts in `tails`, bits 0-31                                |
-|        4 |    4 | `tail_len`    | The tail's length in bytes                                                 |
-|        8 |    4 | `parent`      | The entry this path extends, or `NO_PARENT`; always a lower number         |
-|       12 |    4 | `size`        | Bytes                                                                      |
-|       16 |    4 | `mtime`       | Unix seconds, unsigned: 1970 to 2106                                       |
-|       20 |    4 | `ctime`       | The same                                                                   |
-|       24 |    4 | `generation`  | The crawl that last saw the entry; 0 = none                                |
-|       28 |    1 | `tail_hi`     | Bits 32-39 of the tail's start                                             |
-|       29 |    1 | `flags`       | [The file's flags](index-fsid-format.md#flags)                             |
-|       30 |    2 | `archive_len` | Length of the archive's path at the start of the full path; 0 = not in one |
-|       32 |    2 | `attrib`      | `ATTRIB_*` bits                                                            |
-|       34 |    2 | `ext`         | 1-based number in `exts`; 0 = none                                         |
+|        4 |    4 | `parent`      | The entry this path extends, or `NO_PARENT`; always a lower number         |
+|        8 |    4 | `size`        | Bytes                                                                      |
+|       12 |    4 | `mtime`       | Unix seconds, unsigned: 1970 to 2106                                       |
+|       16 |    2 | `tail_len`    | The tail's length in bytes; all ones = 65,535 or more, kept in `tails.long` |
+|       18 |    2 | `generation`  | The crawl that last saw the entry, counted from `first_gen`; 0 = none      |
+|       20 |    2 | `archive_len` | Length of the archive's path at the start of the full path; 0 = not in one |
+|       22 |    2 | `attrib`      | `ATTRIB_*` bits                                                            |
+|       24 |    2 | `ext`         | 1-based number in `exts`; 0 = none                                         |
+|       26 |    1 | `tail_hi`     | Bits 32-39 of the tail's start                                             |
+|       27 |    1 | `flags`       | [The file's flags](index-fsid-format.md#flags)                             |
 
 \* In the order declared. The struct isn't `repr(C)`, so Rust may order the
 fields differently; only the size is certain.
@@ -71,16 +72,33 @@ entry's name starts elsewhere, its side row says where.
 
 ### Values that don't fit
 
-`size`, `mtime`, `ctime`, `archive_len`, `attrib` and `ext` are narrower than
+`size`, `mtime`, `archive_len`, `attrib` and `ext` are narrower than
 the values they stand for. A value that doesn't fit is kept at full width in the
 entry's [side row](#side-rows), and the field holds all ones (`WIDE16`,
 `WIDE32`) to say so: a file of 4 GiB or more, or a date before 1970. The file
 keeps every value at full width in the entry instead, so a side row made only
 for this isn't saved.
 
+### Creation dates
+
+Most files were created when they were last modified, so an entry has no
+creation date of its own: `created` holds one only where the two differ. It is a
+`Sparse` column: for each 4,096 entries, a bit an entry saying whether it has a
+value, and the values in order. That's about 1.3 bits an entry and 4 bytes a
+value, so it never takes much more than a field would, even if every date
+differs, where a hash table would take 9 bytes or more a value. `first_child` is
+one too.
+
+### Generations
+
+A crawl's number only has to be told from those before it, so an entry has 16
+bits of it. When the count passes 65,535, every generation is lowered by 32,768;
+those older than that become 0, which every crawl counts as older. A load with a
+count past 32,767 starts from 0 as well.
+
 ## Side rows
 
-`extra` has a row for each entry with something its 36 bytes can't say, flagged
+`extra` has a row for each entry with something its 28 bytes can't say, flagged
 `F_EXTRA`: a value that doesn't fit, a record or full-text id, a name that isn't
 the end of its path, or an archive path that isn't the start of it. A row takes
 177 bytes in the hash table and the text it holds, so it pays only while few
@@ -200,7 +218,11 @@ That was before entries were given their parents after a crawl, and before a loa
 made room for just the names it reads. On a copy of another Mac's index of
 1,298,355 entries, of which 106,785 had no parent (6,701 after), those two took
 the names from 67 to 34 MB allocated, the child links from 15 to 10 MB, and the
-whole index from about 143 to 105 MB.
+whole index from about 143 to 105 MB. Entries of 28 bytes instead of 36, with
+creation dates and child links kept only where needed, took the same Mac's index
+a day later (1,300,756 entries, just loaded) from 99.9 to 87.3 MB: records 34.7
+MB, names 32.5, path index 10.0, child links 5.8, name filters 2.1, creation
+dates 1.5 and extensions 0.6.
 
 Names vary most from one disk to another: a Windows runner's whole volume, in
 [BENCHMARKS.md](../BENCHMARKS.md), had 36 MB of them where its records took 66

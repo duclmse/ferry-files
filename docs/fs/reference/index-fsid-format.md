@@ -135,7 +135,7 @@ One entry per indexed file, directory, archive member or ghost. An entry's
 |   6 | `ext`         | u32  | 1-based index into `exts`; 0 = no extension                              |
 |   7 | `size`        | u64  | Size in bytes                                                            |
 |   8 | `mtime`       | i64  | Modification time, Unix seconds                                          |
-|   9 | `ctime`       | i64  | Unix seconds: inode change time on Unix, creation time on Windows        |
+|   9 | `ctime`       | i64  | Unix seconds: creation time, or `mtime` where the file system has none   |
 |  10 | `indexed_at`  | i64  | When the entry was indexed, Unix seconds                                 |
 |  11 | `attrib`      | u32  | `ATTRIB_*` bitmask (`store/mod.rs`)                                      |
 |  12 | `flags`       | u8   | See below                                                                |
@@ -285,7 +285,7 @@ must bounds-check it.
 
 ## Writing
 
-1. Copy the index's arrays in memory (36 bytes an entry, its tail and any side
+1. Copy the index's arrays in memory (28 bytes an entry, its tail and any side
    row: about 120 bytes an entry for one Mac's index, freed after the write), so
    searches and changes wait only for the copy.
 2. Number the entries to save: every ghost that no live entry extends is left

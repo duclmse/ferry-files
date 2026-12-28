@@ -75,8 +75,16 @@ right in two stores.
 | Growing by a fraction, not doubling (`ed655ec3`)    | 1.43M entries: 203 → 156 MB                                   | More, smaller copies as it grows                                         |
 | 36-byte entries, rare values beside them (`0fbeeead`) | 89 → 70 bytes a file                                        | An entry that needs a side row takes 177 bytes more                      |
 | Entries added before their folder get it as their parent after a crawl or a load, and a load makes room for just its names | 1.30M entries: about 143 → 105 MB; `parent:` 0.85 → 0.02 ms | The first load of an older file takes 117 → 160 ms (later ones 90); all of a big folder by the start of its path 43 → 53 ms, its first 1,000 1.5 → 8.5 ms |
+| 28-byte entries: a creation date only where it differs from the modification date, and a link to children only for entries that have any | 1.30M entries: 100 → 87 MB | A load takes 160 → 190 ms, the first sort by date created 24 → 46 ms, a search by date or size about 0.2 to 1 ms more |
 
-- **Memory grows with the disk**: about 80 bytes an entry on one Mac, more where
+- **File names aren't kept once each** (a string pool). Tried on one Mac's index
+  of 1.30M entries, 813,000 of them with a name of their own: 5 MB less of 87. It
+  finds every match of a common word faster (4.9 → 3.6 ms), but the first 1,000,
+  which is what a search shows, slower: 1.4 → 2.9 ms for `json`, 0.2 → 5 ms for
+  `a`, as all names are searched before any entry. A disk with far more repeated
+  names, as a Windows system disk may be, would save more; not measured.
+
+- **Memory grows with the disk**: about 70 bytes an entry on one Mac, more where
   names are longer or many entries have a side row.
   That's the price of a search that never waits for a disk. A computer short of
   memory pages the index out, and the first search after is slower; event

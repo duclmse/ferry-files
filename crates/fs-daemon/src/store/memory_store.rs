@@ -25,7 +25,9 @@ mod name_filter;
 mod search;
 mod snapshot;
 mod sort;
+mod sparse;
 mod state;
+mod tails;
 #[cfg(test)]
 mod tests;
 mod totals;

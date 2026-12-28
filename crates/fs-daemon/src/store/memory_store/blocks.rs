@@ -15,7 +15,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use rayon::prelude::*;
 
 use super::snapshot::{Packed, Snapshot, SnapshotRef, Tail, TailRef};
-use super::state::{Entry, NO_PARENT, Wide, WireEntry};
+use super::state::{Beside, Entry, NO_PARENT, Packed as PackedEntry, WireEntry};
 
 pub(super) const VERSION: u16 = 6;
 pub(super) const HEADER: usize = 64;
@@ -237,9 +237,6 @@ pub(super) fn pack(w: &WireEntry, next: u32) -> [u8; RECORD] {
     b
 }
 
-/// A block's entries, and the values of theirs that didn't fit (by entry number).
-type Unpacked = (Vec<Entry>, Vec<(u32, Wide)>);
-
 fn unpack(b: &[u8]) -> WireEntry {
     let mut v = [0u64; 4];
     for (to, from) in v.iter_mut().zip(b[..32].as_chunks::<8>().0) {
@@ -277,11 +274,7 @@ pub(super) fn write<W: Write>(w: &mut W, s: &SnapshotRef<'_>) -> io::Result<[u64
             .iter()
             .map(|&i| (i as usize, &s.entries[i as usize]))
     };
-    let tail = |e: &Entry| {
-        s.arena
-            .get(e.tail_range())
-            .ok_or_else(|| invalid("entry outside arena"))
-    };
+    let tail = |e: &Entry| s.arena.get(e).ok_or_else(|| invalid("entry outside arena"));
     let parents: Vec<u32> = kept()
         .map(|(_, e)| match e.parent() {
             NO_PARENT => NO_PARENT,
@@ -310,7 +303,7 @@ pub(super) fn write<W: Write>(w: &mut W, s: &SnapshotRef<'_>) -> io::Result<[u64
     let (mut offs, mut off, mut live) = (Vec::with_capacity(n), 0u64, 0u64);
     for (_, e) in kept() {
         offs.push(off);
-        off += e.tail_range().len() as u64;
+        off += s.arena.len_of(e) as u64;
         live += u64::from(!e.dead());
     }
     let per = b.block / RECORD;
@@ -318,10 +311,9 @@ pub(super) fn write<W: Write>(w: &mut W, s: &SnapshotRef<'_>) -> io::Result<[u64
         let mut raw = Vec::with_capacity(per * RECORD);
         for j in k * per..((k + 1) * per).min(n) {
             let i = s.order[j];
-            let e = &s.entries[i as usize];
-            let wire = e
-                .moved(offs[j], parents[j])
-                .to_wire(s.extras.get(&i), tail(e)?);
+            let wire = s
+                .wire(i, offs[j], parents[j])
+                .ok_or_else(|| invalid("entry outside arena"))?;
             raw.extend_from_slice(&pack(&wire, next[j]));
         }
         Ok(raw)
@@ -496,31 +488,28 @@ pub(super) fn read(file: &mut File, head: &[u8; HEADER]) -> io::Result<Packed> {
     let arena = String::from_utf8(arena).map_err(|_| invalid("arena is not UTF-8"))?;
 
     let mut entries = Vec::with_capacity(count as usize);
-    let mut wides = vec![];
+    let mut beside = Beside::default();
     each_batch(file, records, |raw| {
-        let first = entries.len() as u32;
-        let per = records.block as usize / RECORD;
-        let done: Vec<io::Result<Unpacked>> = raw
+        let done: Vec<io::Result<Vec<(WireEntry, PackedEntry)>>> = raw
             .par_iter()
-            .enumerate()
-            .map(|(k, b)| {
-                let mut es = Vec::with_capacity(b.len() / RECORD);
-                let mut ws = vec![];
-                for (j, r) in b.as_chunks::<RECORD>().0.iter().enumerate() {
-                    let (e, wide) = Entry::from_wire(&unpack(r), &arena)
-                        .ok_or_else(|| invalid("entry outside arena"))?;
-                    if !wide.is_empty() {
-                        ws.push((first + (k * per + j) as u32, wide));
-                    }
-                    es.push(e);
-                }
-                Ok((es, ws))
+            .map(|b| {
+                b.as_chunks::<RECORD>()
+                    .0
+                    .iter()
+                    .map(|r| {
+                        let w = unpack(r);
+                        let p = Entry::from_wire(&w, &arena)
+                            .ok_or_else(|| invalid("entry outside arena"))?;
+                        Ok((w, p))
+                    })
+                    .collect()
             })
             .collect();
         for d in done {
-            let (es, ws) = d?;
-            entries.extend(es);
-            wides.extend(ws);
+            for (w, p) in d? {
+                let e = beside.keep(entries.len() as u32, &w, p);
+                entries.push(e);
+            }
         }
         Ok(())
     })?;
@@ -540,7 +529,7 @@ pub(super) fn read(file: &mut File, head: &[u8; HEADER]) -> io::Result<Packed> {
             meta: t.meta,
             crawl_gen: t.crawl_gen,
         },
-        wides,
+        beside,
     ))
 }
 
