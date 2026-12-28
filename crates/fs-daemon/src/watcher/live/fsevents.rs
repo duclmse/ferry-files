@@ -7,6 +7,9 @@
 //! is read from disk when its event arrives, as the history replay does
 //! (`journal::plan`). A dropped or rescan-everything event is reported as
 //! lost changes; the recovery replays the history from before it.
+//!
+//! A watch path with a folder left out inside is followed in parts
+//! (`parts`), so what happens in that folder can't make FSEvents drop events.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -14,13 +17,14 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use objc2_core_foundation::{CFMutableArray, CFRunLoop, CFString};
 use objc2_core_services as fse;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{Batch, Msg, unix_now, wait_for};
+use super::parts::{EVERY, Parts};
+use super::{Batch, Following, Msg, unix_now, wait_for};
 use crate::indexer::crawler::IndexEvent;
 
 /// How long FSEvents holds events back to coalesce them; the batch window
@@ -70,6 +74,9 @@ impl State {
     }
 
     fn add(&mut self, path: &Path, flags: u32) {
+        if flags & fse::kFSEventStreamEventFlagHistoryDone != 0 {
+            return;
+        }
         let lost = fse::kFSEventStreamEventFlagMustScanSubDirs
             | fse::kFSEventStreamEventFlagUserDropped
             | fse::kFSEventStreamEventFlagKernelDropped
@@ -133,12 +140,16 @@ pub(super) fn start(
     window: Duration,
     tx: UnboundedSender<Msg>,
     stop: Arc<AtomicBool>,
+    following: Arc<Following>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
     std::thread::Builder::new()
         .name("fs-fsevents".into())
         .spawn(move || {
-            if let Err(e) = run(&paths, window, &tx, &stop) {
+            if let Err(e) = run(&paths, window, &tx, &stop, &following) {
                 tracing::warn!("FSEvents watcher: {e}");
+                // Nothing reads the split folders now, so the recovery must
+                // look at the watch paths whole.
+                following.set_followed(Vec::new());
                 let _ = tx.send(Msg::Lost {
                     since: unix_now(),
                     reason: format!("FSEvents watcher stopped: {e}"),
@@ -148,11 +159,81 @@ pub(super) fn start(
         .map_err(|e| format!("watcher thread: {e}"))
 }
 
+/// A started stream on this thread's run loop.
+struct Stream(fse::FSEventStreamRef);
+
+impl Stream {
+    /// Follows `paths` from event `since` on.
+    ///
+    /// # Safety
+    /// `ctx.info` must be a `State` that outlives the stream and that nothing
+    /// touches while the run loop runs.
+    #[allow(deprecated)] // the dispatch queue API needs a queue; a run loop is simpler here
+    unsafe fn open(
+        paths: &[PathBuf],
+        since: u64,
+        ctx: &mut fse::FSEventStreamContext,
+        run_loop: &CFRunLoop,
+        mode: &CFString,
+    ) -> Result<Self, String> {
+        let array = CFMutableArray::<CFString>::empty();
+        for p in paths {
+            let p = p
+                .to_str()
+                .ok_or_else(|| format!("not UTF-8: {}", p.display()))?;
+            array.append(&CFString::from_str(p));
+        }
+        // SAFETY: `ctx` and `array` are valid for the call, which keeps its
+        // own copies; the caller answers for `ctx.info`.
+        unsafe {
+            let stream = fse::FSEventStreamCreate(
+                None,
+                Some(callback),
+                &raw mut *ctx,
+                array.as_opaque(),
+                since,
+                LATENCY_SECS,
+                fse::kFSEventStreamCreateFlagFileEvents
+                    | fse::kFSEventStreamCreateFlagNoDefer
+                    | fse::kFSEventStreamCreateFlagWatchRoot,
+            );
+            if stream.is_null() {
+                return Err("FSEventStreamCreate failed".into());
+            }
+            fse::FSEventStreamScheduleWithRunLoop(stream, run_loop, mode);
+            if !fse::FSEventStreamStart(stream) {
+                fse::FSEventStreamInvalidate(stream);
+                fse::FSEventStreamRelease(stream);
+                return Err("FSEventStreamStart failed".into());
+            }
+            Ok(Self(stream))
+        }
+    }
+
+    /// The last event it delivered, or the one it was opened from.
+    fn reached(&self) -> u64 {
+        // SAFETY: the stream is valid until dropped.
+        unsafe { fse::FSEventStreamGetLatestEventId(self.0.cast_const()) }
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // SAFETY: a started stream, stopped once, on the thread it runs on.
+        unsafe {
+            fse::FSEventStreamStop(self.0);
+            fse::FSEventStreamInvalidate(self.0);
+            fse::FSEventStreamRelease(self.0);
+        }
+    }
+}
+
 fn run(
     paths: &[PathBuf],
     window: Duration,
     tx: &UnboundedSender<Msg>,
     stop: &AtomicBool,
+    following: &Following,
 ) -> Result<(), String> {
     let mut state = Box::new(State {
         prefixes: paths
@@ -162,13 +243,6 @@ fn run(
         batch: Batch::default(),
         lost: None,
     });
-    let array = CFMutableArray::<CFString>::empty();
-    for p in paths {
-        let p = p
-            .to_str()
-            .ok_or_else(|| format!("not UTF-8: {}", p.display()))?;
-        array.append(&CFString::from_str(p));
-    }
     let state_ptr: *mut State = &mut *state;
     let mut ctx = fse::FSEventStreamContext {
         version: 0,
@@ -181,66 +255,95 @@ fn run(
     // SAFETY: a plain static the framework defines.
     let mode = unsafe { objc2_core_foundation::kCFRunLoopDefaultMode }
         .ok_or("no default run loop mode")?;
-    tracing::info!("watcher: following {} paths with FSEvents", paths.len());
 
-    // SAFETY: the stream lives on this thread's run loop and is stopped,
-    // invalidated and released before `state` and `ctx` are dropped, so the
-    // callback never sees a dangling pointer. `state` is reached through
-    // `state_ptr` alone while the stream exists: the callback runs only
-    // inside `run_in_mode`, never while this loop reads it.
-    #[allow(deprecated)] // the dispatch queue API needs a queue; a run loop is simpler here
-    unsafe {
-        let stream = fse::FSEventStreamCreate(
-            None,
-            Some(callback),
-            &raw mut ctx,
-            array.as_opaque(),
+    let mut left_out = following.left_out();
+    let mut parts = Parts::of(paths, &left_out);
+    // Read before the stream starts, so a stream opened later from here
+    // misses nothing.
+    let mut reached = crate::watcher::journal::current_event_id();
+    // SAFETY: the streams live on this thread's run loop and are dropped
+    // before `state` and `ctx`, so the callback never sees a dangling
+    // pointer. `state` is reached through `state_ptr` alone while one
+    // exists: the callback runs only inside `run_in_mode`, never while this
+    // loop reads it.
+    let mut stream = unsafe {
+        Stream::open(
+            &parts.followed(),
             fse::kFSEventStreamEventIdSinceNow,
-            LATENCY_SECS,
-            fse::kFSEventStreamCreateFlagFileEvents
-                | fse::kFSEventStreamCreateFlagNoDefer
-                | fse::kFSEventStreamCreateFlagWatchRoot,
+            &mut ctx,
+            &run_loop,
+            mode,
+        )?
+    };
+    let tell = |parts: &Parts| {
+        following.set_followed(parts.followed());
+        tracing::info!(
+            "watcher: following {} paths with FSEvents, in {} folders ({} split around folders left out)",
+            paths.len(),
+            parts.followed().len(),
+            parts.split_count()
         );
-        if stream.is_null() {
-            return Err("FSEventStreamCreate failed".into());
+    };
+    tell(&parts);
+    let mut read = Instant::now();
+    // Changes before this are in the index; a loss is from after it.
+    let mut since = unix_now();
+    while !stop.load(Ordering::Relaxed) {
+        // SAFETY: as above.
+        let wait = wait_for(unsafe { &(*state_ptr).batch }, window);
+        CFRunLoop::run_in_mode(Some(mode), wait.as_secs_f64(), true);
+        if read.elapsed() >= EVERY {
+            let listed = following.left_out();
+            let next = Parts::of(paths, &listed);
+            let changes = parts.changes(&next);
+            if changes.follow {
+                let last = stream.reached();
+                if last != fse::kFSEventStreamEventIdSinceNow && last != 0 {
+                    reached = last;
+                }
+                // SAFETY: as above.
+                stream =
+                    unsafe { Stream::open(&next.followed(), reached, &mut ctx, &run_loop, mode)? };
+                tell(&next);
+            }
+            // SAFETY: as above.
+            let state = unsafe { &mut *state_ptr };
+            // After the stream is open: a new folder is walked when its
+            // event is applied, and what changes there from then on is seen.
+            for event in changes.events {
+                state.batch.push(event);
+            }
+            if changes.split || listed != left_out {
+                state
+                    .lost
+                    .get_or_insert_with(|| "the folders left out changed".into());
+            }
+            (parts, left_out, read) = (next, listed, Instant::now());
         }
-        fse::FSEventStreamScheduleWithRunLoop(stream, &run_loop, mode);
-        if !fse::FSEventStreamStart(stream) {
-            fse::FSEventStreamInvalidate(stream);
-            fse::FSEventStreamRelease(stream);
-            return Err("FSEventStreamStart failed".into());
+        // SAFETY: as above.
+        let state = unsafe { &mut *state_ptr };
+        if let Some(reason) = state.lost.take()
+            && tx
+                .send(Msg::Lost {
+                    since: since.saturating_sub(LOST_MARGIN_SECS),
+                    reason,
+                })
+                .is_err()
+        {
+            break;
         }
-        // Changes before this are in the index; a loss is from after it.
-        let mut since = unix_now();
-        while !stop.load(Ordering::Relaxed) {
-            let wait = wait_for(&(*state_ptr).batch, window);
-            CFRunLoop::run_in_mode(Some(mode), wait.as_secs_f64(), true);
-            let state = &mut *state_ptr;
-            if let Some(reason) = state.lost.take()
-                && tx
-                    .send(Msg::Lost {
-                        since: since.saturating_sub(LOST_MARGIN_SECS),
-                        reason,
-                    })
-                    .is_err()
-            {
+        if state
+            .batch
+            .deadline(window)
+            .is_some_and(|d| d <= Instant::now())
+        {
+            since = unix_now();
+            if tx.send(Msg::Events(state.batch.take())).is_err() {
                 break;
             }
-            if state
-                .batch
-                .deadline(window)
-                .is_some_and(|d| d <= std::time::Instant::now())
-            {
-                since = unix_now();
-                if tx.send(Msg::Events(state.batch.take())).is_err() {
-                    break;
-                }
-            }
         }
-        fse::FSEventStreamStop(stream);
-        fse::FSEventStreamInvalidate(stream);
-        fse::FSEventStreamRelease(stream);
     }
+    drop(stream);
     drop(state);
     Ok(())
 }
@@ -294,6 +397,7 @@ mod tests {
             Duration::from_millis(50),
             tx,
             Arc::clone(&stop),
+            Arc::default(),
         )
         .unwrap();
         // The stream starts after the thread does.
@@ -316,5 +420,108 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
         assert!(seen, "no event for the new file");
+    }
+
+    /// Waits until each of `want` was reported, saying how many losses were.
+    fn wait_for_paths(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>,
+        want: &[PathBuf],
+    ) -> (Vec<PathBuf>, Vec<String>) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut missing = want.to_vec();
+        let mut lost = Vec::new();
+        while !missing.is_empty() && Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(Msg::Events(evs)) => {
+                    for e in evs {
+                        if let IndexEvent::Created(p) | IndexEvent::Modified(p) = e {
+                            missing.retain(|m| *m != p);
+                        }
+                    }
+                }
+                Ok(Msg::Lost { reason, .. }) => lost.push(reason),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        (missing, lost)
+    }
+
+    #[test]
+    fn follows_the_parts_around_a_folder_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for d in ["noise", "a", "b"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let following = Arc::<Following>::default();
+        following.set_left_out(vec![root.join("noise")]);
+        let t = start(
+            vec![root.clone()],
+            Duration::from_millis(50),
+            tx,
+            Arc::clone(&stop),
+            Arc::clone(&following),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(following.followed(), [root.join("a"), root.join("b")]);
+
+        std::fs::write(root.join("noise/unseen"), b"x").unwrap();
+        std::fs::write(root.join("a/in"), b"x").unwrap();
+        std::fs::write(root.join("direct"), b"x").unwrap();
+        std::fs::create_dir(root.join("later")).unwrap();
+        let want = [root.join("a/in"), root.join("direct"), root.join("later")];
+        assert_eq!(wait_for_paths(&mut rx, &want), (vec![], vec![]));
+
+        // Followed since it was found, and the others still are.
+        std::fs::write(root.join("later/in"), b"x").unwrap();
+        std::fs::write(root.join("b/in"), b"x").unwrap();
+        let want = [root.join("later/in"), root.join("b/in")];
+        assert_eq!(wait_for_paths(&mut rx, &want), (vec![], vec![]));
+
+        // Let in again: followed whole, and what happened there meanwhile is
+        // looked for.
+        following.set_left_out(Vec::new());
+        std::thread::sleep(EVERY + Duration::from_millis(500));
+        assert_eq!(following.followed(), std::slice::from_ref(&root));
+        std::fs::write(root.join("noise/seen"), b"x").unwrap();
+        let (missing, lost) = wait_for_paths(&mut rx, &[root.join("noise/seen")]);
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(lost, ["the folders left out changed"]);
+    }
+
+    #[test]
+    fn a_stream_takes_as_many_folders_as_parts_may_ask_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for i in 0..499 {
+            std::fs::create_dir(root.join(format!("d{i}"))).unwrap();
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let following = Arc::<Following>::default();
+        following.set_left_out(vec![root.join("noise")]);
+        let t = start(
+            vec![root.clone()],
+            Duration::from_millis(50),
+            tx,
+            Arc::clone(&stop),
+            Arc::clone(&following),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(following.followed().len(), 499);
+        let want = [root.join("d0/x"), root.join("d498/x")];
+        for w in &want {
+            std::fs::write(w, b"x").unwrap();
+        }
+        let got = wait_for_paths(&mut rx, &want);
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
+        assert_eq!(got, (vec![], vec![]));
     }
 }

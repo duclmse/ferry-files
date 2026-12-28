@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
 use crate::indexer::crawler::IndexEvent;
-use crate::indexer::exclusions::ExclusionEngine;
+use crate::indexer::exclusions::{ExclusionEngine, folders_left_out};
 use crate::store::FileStore;
 
 use super::journal::{self, CatchUp};
@@ -33,6 +33,8 @@ mod fanotify;
 mod fsevents;
 #[cfg(target_os = "linux")]
 mod inotify;
+#[cfg(target_os = "macos")]
+mod parts;
 mod rdcw;
 mod usn;
 
@@ -44,6 +46,40 @@ pub(super) enum Msg {
         since: u64,
         reason: String,
     },
+}
+
+/// What the FSEvents source follows, shared with the task that knows the
+/// settings and with the recovery. Unused elsewhere.
+#[derive(Default)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) struct Following {
+    left_out: std::sync::Mutex<Vec<PathBuf>>,
+    followed: std::sync::Mutex<Vec<PathBuf>>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Following {
+    /// The folders the settings leave out whole.
+    fn left_out(&self) -> Vec<PathBuf> {
+        self.left_out.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    fn set_left_out(&self, folders: Vec<PathBuf>) {
+        if let Ok(mut l) = self.left_out.lock() {
+            *l = folders;
+        }
+    }
+
+    /// The folders followed, empty before that is known.
+    fn followed(&self) -> Vec<PathBuf> {
+        self.followed.lock().map(|f| f.clone()).unwrap_or_default()
+    }
+
+    fn set_followed(&self, folders: Vec<PathBuf>) {
+        if let Ok(mut f) = self.followed.lock() {
+            *f = folders;
+        }
+    }
 }
 
 /// Changes collected over one debounce window, in arrival order. A path
@@ -144,6 +180,7 @@ pub(super) struct Recovery {
     tx: mpsc::UnboundedSender<Request>,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     marks: Marks,
+    following: Arc<Following>,
 }
 
 /// A scan asked for: of the watch paths `roots` (all of them when `None`)
@@ -197,9 +234,11 @@ impl Recovery {
     ) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<Request>();
         let marks = Marks::default();
+        let following = Arc::<Following>::default();
         let this = Self {
             tx,
             marks: Arc::clone(&marks),
+            following: Arc::clone(&following),
         };
         this.mark();
         tokio::spawn(async move {
@@ -244,6 +283,12 @@ impl Recovery {
                 } else {
                     tracing::debug!("{reason}{more}: scanning for changes since {since}");
                 }
+                // The folders left out are left out of the history too: a
+                // burst there would leave a gap in it as well.
+                let replayed: Vec<PathBuf> = match &scope {
+                    None => following.followed(),
+                    Some(_) => Vec::new(),
+                };
                 let roots = scope.unwrap_or_else(|| roots.clone());
                 let (formats, exclusions) = {
                     let c = config.read().await;
@@ -258,10 +303,15 @@ impl Recovery {
                 let plan = tokio::task::spawn_blocking(move || {
                     // Only a Mac takes marks, so elsewhere there is no history to replay.
                     #[cfg(not(target_os = "macos"))]
-                    let _ = (from_event, start);
+                    let _ = (from_event, start, replayed);
                     #[cfg(target_os = "macos")]
                     if let Some(id) = from_event {
-                        match journal::replay_since(&roots, id, &formats, &*index) {
+                        let replayed = if replayed.is_empty() {
+                            &roots
+                        } else {
+                            &replayed
+                        };
+                        match journal::replay_since(replayed, id, &formats, &*index) {
                             CatchUp::FullCrawl(why) => tracing::info!(
                                 "recovery: FSEvents history since event {id} won't do ({why}); scanning instead"
                             ),
@@ -364,7 +414,11 @@ pub(super) async fn run(
     let settings = config.read().await.watcher.clone();
     let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Msg>();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let Sources { threads, scanned } = start(&roots, &settings, msg_tx, &stop)?;
+    let following = Arc::clone(&recovery.following);
+    if cfg!(target_os = "macos") {
+        following.set_left_out(folders_left_out(&*config.read().await));
+    }
+    let Sources { threads, scanned } = start(&roots, &settings, msg_tx, &stop, &following)?;
     tracing::info!(
         "filesystem watcher started ({} ms window{})",
         settings.debounce_ms,
@@ -386,6 +440,7 @@ pub(super) async fn run(
     // a scan ran in may share with what it already saw.
     let mut scanned_from = unix_now().saturating_sub(2);
 
+    let mut settings_read = tokio::time::interval(Duration::from_secs(1));
     'run: loop {
         let tick = async {
             match scans.as_mut() {
@@ -399,6 +454,9 @@ pub(super) async fn run(
                 let next = unix_now().saturating_sub(2);
                 recovery.scan(scanned_from, scanned.clone());
                 scanned_from = next;
+            }
+            _ = settings_read.tick(), if cfg!(target_os = "macos") => {
+                following.set_left_out(folders_left_out(&*config.read().await));
             }
             msg = msg_rx.recv() => match msg {
                 Some(Msg::Events(events)) => {
@@ -473,6 +531,7 @@ fn start(
     settings: &crate::config::WatcherConfig,
     tx: mpsc::UnboundedSender<Msg>,
     stop: &Arc<std::sync::atomic::AtomicBool>,
+    _following: &Arc<Following>,
 ) -> std::result::Result<Sources, String> {
     use crate::config::WatcherBackend;
 
@@ -504,6 +563,7 @@ fn start(
     settings: &crate::config::WatcherConfig,
     tx: mpsc::UnboundedSender<Msg>,
     stop: &Arc<std::sync::atomic::AtomicBool>,
+    _following: &Arc<Following>,
 ) -> std::result::Result<Sources, String> {
     use crate::config::WatcherBackend;
 
@@ -531,6 +591,7 @@ fn start(
     settings: &crate::config::WatcherConfig,
     tx: mpsc::UnboundedSender<Msg>,
     stop: &Arc<std::sync::atomic::AtomicBool>,
+    following: &Arc<Following>,
 ) -> std::result::Result<Sources, String> {
     let (mut paths, rest): (Vec<PathBuf>, Vec<PathBuf>) =
         roots.iter().cloned().partition(|r| fsevents::is_local(r));
@@ -543,6 +604,7 @@ fn start(
             window(settings),
             tx,
             Arc::clone(stop),
+            Arc::clone(following),
         )?);
     }
     Ok(Sources { threads, scanned })
@@ -554,6 +616,7 @@ fn start(
     settings: &crate::config::WatcherConfig,
     _tx: mpsc::UnboundedSender<Msg>,
     _stop: &Arc<std::sync::atomic::AtomicBool>,
+    _following: &Arc<Following>,
 ) -> std::result::Result<Sources, String> {
     let _ = window(settings);
     tracing::warn!("no live watcher on this system: the watch paths are scanned instead");

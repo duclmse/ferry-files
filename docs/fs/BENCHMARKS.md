@@ -101,6 +101,29 @@ expected count.
   load average of 6 to 58, the 40,000 files took from 1.9 to 44 s: FSEvents can
   deliver nothing for over 10 s, and only then report what it dropped.
 
+### A burst in a folder left out
+
+Changed after the table above, which has no left-out folder in it. fsd used to
+follow the whole watch path, so 30,000 files made and deleted in a folder its
+settings leave out filled FSEvents' buffer, and fsd scanned for what was lost.
+It now follows the folders around that one. Two rounds each on 28 December 2026,
+the two builds with the same settings, 101 other changes made during the burst;
+a pair is the two rounds.
+
+| Watching                          | Build  | Losses | Scans | fsd's CPU    | All 101 seen after |
+| --------------------------------- | ------ | -----: | ----: | -----------: | -----------------: |
+| The whole disk, load 64 to 72     | before |   5, 1 |  4, 1 | 74.3, 19.7 s |         7.4, 6.3 s |
+|                                   | now    |   0, 0 |  0, 0 |   0.4, 0.2 s |        23.6, 7.0 s |
+| One folder tree, load 50          | before |   7, 7 |  6, 7 |   2.4, 3.1 s |         1.3, 0.6 s |
+|                                   | now    |   0, 0 |  0, 0 |   0.1, 0.2 s |       10.8, 28.8 s |
+
+- Nothing was missed, but the last changes came later: macOS delivers late
+  under load, and the scans used to find those changes before it did.
+- Only a folder left out by its full path is kept out so. A burst under
+  `**/target/**` still ends in a scan.
+- An idle Mac wasn't measured. Why it's done this way:
+  [technical-choices.md](../technical-choices.md#the-mac-and-bursts).
+
 ### What changed the searches
 
 Measured back to back on the same Mac on 14 December 2026, the code before the

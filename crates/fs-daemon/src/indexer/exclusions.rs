@@ -309,6 +309,39 @@ pub fn aliases_under(roots: &[PathBuf], links: &[(PathBuf, PathBuf)]) -> Vec<Pat
         .collect()
 }
 
+/// The folders `cfg` leaves out whole wherever they are named by their full
+/// path (`/private/var/folders/**`), and macOS's second names (`aliases_under`).
+/// Patterns with a wildcard elsewhere have no one place, and aren't here.
+pub fn folders_left_out(cfg: &Config) -> Vec<PathBuf> {
+    let named = |pattern: &String| -> Option<PathBuf> {
+        let folder = pattern.strip_suffix("/**").unwrap_or(pattern);
+        let path = Path::new(folder);
+        let plain = !folder.contains(['*', '?', '[', ']', '{', '}', '\\'])
+            && path.is_absolute()
+            && path.parent().is_some()
+            && !path.components().any(|c| c.as_os_str() == "..");
+        plain.then(|| path.to_path_buf())
+    };
+    let mut out: Vec<PathBuf> = cfg
+        .exclusions
+        .path_patterns
+        .iter()
+        .filter_map(named)
+        .collect();
+    for w in &cfg.watch {
+        out.extend(
+            w.exclude
+                .iter()
+                .filter_map(named)
+                .filter(|p| p.starts_with(&w.path)),
+        );
+    }
+    out.extend(aliases_under(&cfg.watch_paths, firmlinks()));
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The folders under home that macOS asks the user about before a program
 /// reads in them: Desktop, Documents and Downloads, other apps' data
 /// (containers), and the Photos and Music libraries.
@@ -489,6 +522,34 @@ mod tests {
 
     const FIRMLINKS: &str =
         "/AppleInternal\tAppleInternal\n/Users\tUsers\n/usr/local\tusr/local\n\nbad line\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_left_out_whole_are_the_ones_named_by_their_path() {
+        let patterns = [
+            "/w/tmp/**",
+            "/w/bare",
+            "**/target/**",
+            "/w/*/x/**",
+            "/w/a/../b/**",
+            "/**",
+            "rel/**",
+            "/w/{a,b}/**",
+        ];
+        let mut cfg = config(&patterns, "/data");
+        cfg.watch_paths = vec![PathBuf::from("/w")];
+        cfg.watch.push(crate::config::RootConfig {
+            path: PathBuf::from("/w"),
+            mode: Default::default(),
+            poll_secs: 900,
+            content: true,
+            exclude: vec!["/w/own/**".into(), "/elsewhere/**".into()],
+        });
+        assert_eq!(
+            folders_left_out(&cfg),
+            ["/w/bare", "/w/own", "/w/tmp"].map(PathBuf::from)
+        );
+    }
 
     #[test]
     fn a_firmlinked_folder_is_one_folder_by_either_name() {

@@ -213,6 +213,11 @@ daemon's `fs.lock` or mutex ensures.
 - Live watcher backends (`watcher.backend`, `watcher/live/`) must report lost
   changes (`Msg::Lost`) rather than drop them; recovery runs the timestamp scan
   (FSEvents marks on macOS).
+- On macOS the stream doesn't follow the watch paths themselves when a folder
+  under them is left out by its full path (`watcher/live/parts.rs`): it follows
+  the folders around it, and reads what lies directly above it each second.
+  FSEvents' own exclusion list is no substitute: it's applied after its buffer
+  overflows.
 - Watcher events are applied by one consumer in arrival order
   (`process_events`), in batches of `indexer.event_batch_size`; do not
   reintroduce concurrent per-event tasks, which reorder a path's events.

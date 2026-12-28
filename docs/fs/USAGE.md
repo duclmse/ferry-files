@@ -901,6 +901,14 @@ folder. `backend = "folders"` follows every disk that way; `"native"` is the
 default (`"usn"`, `"auto"` and `"notify"`, from older versions, mean it).
 Whenever a backend loses changes, a timestamp scan finds them.
 
+On macOS, a burst of changes (a build, a big unpack) can make FSEvents drop events,
+and fsd then has to look for them, sometimes over the whole watch path. A
+folder left out by its full path, as `/private/var/folders/**`, can't cause that:
+fsd follows the folders around it instead. A pattern such as `**/target/**` leaves
+the files out of the index, but a burst there still counts. Changes to files
+directly in a folder above such a left-out one show within about a second,
+and after a heavy burst macOS can deliver the last changes many seconds late.
+
 | Key            | Default | Meaning                                                                                                                                                                                                                  |
 | -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `live_folders` | `[]`    | Folders followed as they change on a disk without a change log; the rest of its watch paths is checked every `scan_secs`. Empty: all of them are followed live                                                              |
