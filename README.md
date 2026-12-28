@@ -1,9 +1,51 @@
-# Ferry
+<p align="center">
+  <img alt="Ferry's icon" src="crates/ferry-ui/assets/icon.png" width="128">
+</p>
 
-A fast desktop file manager for macOS, Windows and Linux, written in Rust and
-drawn with [GPUI](https://gpui.rs). It browses the computer, its disks, Android
-phones, iPhones and servers in one window, moves files between any two of them,
-and finds any file on the computer as you type.
+<h1 align="center">Ferry</h1>
+
+<p align="center">
+  <b>One window for every file: computer, phones and servers.</b><br>
+  A fast desktop file manager for macOS, Windows and Linux,<br>
+  written in Rust and drawn with <a href="https://gpui.rs">GPUI</a>.
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><h3>2.4×</h3>faster copying of 10,000 small files<br><sub>1.2 s, <code>cp -R</code>: 2.9 s</sub></td>
+    <td align="center" width="33%"><h3>3.9 s</h3>to index 456,895 files and folders<br><sub>79 MB of memory after</sub></td>
+    <td align="center" width="33%"><h3>1.3 ms</h3>to search 1.44 million names<br><sub>a word with no match; Everything 1.4: 95 ms</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <a href="#browse">Browse</a> ·
+  <a href="#transfer">Transfer</a> ·
+  <a href="#search">Search</a> ·
+  <a href="#more">More</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#build-and-run">Build and run</a>
+</p>
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <b>Everything in one place</b><br>
+      Disks, Android phones, iPhones, SFTP, SMB, S3 and more, in tabs and two
+      panes. Archives open as folders. Files move between any two of them.
+    </td>
+    <td width="33%" valign="top">
+      <b>Finds files as you type</b><br>
+      Ferry carries its own search daemon, fsd, which speaks Everything's syntax
+      and can search the words inside text files.
+    </td>
+    <td width="33%" valign="top">
+      <b>Careful with your files</b><br>
+      Replaced files are backed up first, copies never replace a file, and
+      actions can be undone.
+    </td>
+  </tr>
+</table>
 
 ## Browse
 
@@ -84,9 +126,6 @@ and finds any file on the computer as you type.
 - **Undo** takes an action back, and **Redo** does it again, after checking
   nothing changed since.
 
-On an M1 Pro: listing 100,000 items takes 195 ms; copying 5,000 small and 4
-large files 1.16 s (`cp -R`: 1.75 s).
-
 ## Search
 
 - **Filter the open folder** (⌘F) as you type: by name, pattern or regular
@@ -137,6 +176,24 @@ large files 1.16 s (`cp -R`: 1.75 s).
 Press ? for every keyboard shortcut. The main window works with a screen reader,
 and ⌘F6 (Ctrl+F6) goes to its buttons: Tab goes on, Space presses, Esc returns to
 the files.
+
+## Benchmarks
+
+| Work                                         |      Ferry |    Compared with |
+| -------------------------------------------- | ---------: | ---------------: |
+| Copy 10,000 files of 4 KB                    | **1.21 s** | `cp -R`: 2.92 s  |
+| Copy 5,000 small files and 4 of 64 MB        | **0.78 s** | `cp -R`: 1.59 s  |
+| Index `/System/Library`, 456,895 entries     |  **3.9 s** |                - |
+| Search 1.44M entries for a word not there    | **1.3 ms** | Everything: 95 ms |
+
+The first three are from an M1 Pro (the copies with some background work), the last from
+GitHub's Windows runner. Every result, the computers and how to run them again:
+
+- **[docs/benchmarks.md](docs/benchmarks.md)**: copying, listing, duplicates and
+  thumbnails, and
+  [beside rustyfiles on one Mac](docs/benchmarks.md#beside-rustyfiles-on-one-mac)
+- **[docs/fs/BENCHMARKS.md](docs/fs/BENCHMARKS.md)**: fsd's indexing, searches and
+  memory
 
 ## Your files are safe
 
