@@ -881,6 +881,13 @@ mod values {
         );
         let t = local(2024, 1, 1, 10, 0, 0);
         assert_eq!(mtime("dm:2024-01-01T10:00:00"), (t, t));
+        assert_eq!(mtime("dm:2024-01-01T10:00"), (t, t + 59));
+        assert_eq!(
+            mtime("dm:2024-01-01T10:00..2024-01-01T10:05"),
+            (t, t + 5 * 60 + 59)
+        );
+        assert_eq!(mtime("dm:>=2024-01-01T10:00").0, t);
+        assert_eq!(mtime("dm:>2024-01-01T10:00").0, t + 60);
     }
 
     #[test]

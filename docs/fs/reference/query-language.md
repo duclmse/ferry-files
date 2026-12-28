@@ -251,12 +251,13 @@ Size constants:
 
 #### Date Values
 
-Absolute: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `YYYY-MM-DDThh:mm:ss`, `YYYYMMDD`, in
-local time. Each value is a period (a year, month, day or second), and
-comparisons and ranges use the whole period:
+Absolute: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `YYYY-MM-DDThh:mm`,
+`YYYY-MM-DDThh:mm:ss`, `YYYYMMDD`, in local time. Each value is a period (a year,
+month, day, minute or second), and comparisons and ranges use the whole period:
 
 - `dm:2024-01-01` is that whole day; `dm:<=2024-01-01` includes all of it,
   `dm:>2024-01-01` starts on Jan 2.
+- `dm:2024-01-01T10:00` is that whole minute.
 - `dm:2024-01-01..2024-12-31`, `dm:2024-01-01-2024-12-31` and `dm:2024` are all
   of 2024.
 - Comparisons and ranges also take constants: `dm:>=lastweek`,

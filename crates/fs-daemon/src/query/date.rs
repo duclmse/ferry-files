@@ -236,13 +236,17 @@ fn until(next: NaiveDate) -> i64 {
     day_start(next) - 1
 }
 
-/// The whole period implied by the format: an exact second, a day, a month
-/// or a year, as an inclusive `(lo, hi)` in Unix seconds.
+/// The whole period implied by the format: an exact second, a minute, a
+/// day, a month or a year, as an inclusive `(lo, hi)` in Unix seconds.
 fn parse_absolute_date_range(s: &str) -> Result<(i64, i64)> {
     let invalid = || AppError::Query(format!("invalid date: '{s}'"));
     if let Ok(dt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S") {
         let t = local_ts(dt);
         return Ok((t, t));
+    }
+    if let Ok(dt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M") {
+        let t = local_ts(dt);
+        return Ok((t, t + 59));
     }
     for fmt in ["%Y-%m-%d", "%Y%m%d"] {
         if s.len() == if fmt == "%Y%m%d" { 8 } else { 10 }
