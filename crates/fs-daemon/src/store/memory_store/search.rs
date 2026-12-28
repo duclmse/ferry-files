@@ -143,29 +143,108 @@ const SUBTREE_SHARE: usize = 8;
 /// to a folder (`parent:`, a `path:` prefix, a hidden home folder's
 /// `ParentPath`), in entry order; `None` for a scan of every entry.
 fn scope(conds: &[Condition], state: &IndexState) -> Option<Vec<u32>> {
-    let cap = state.slots() / SUBTREE_SHARE;
-    let folder = |c: &Condition| -> Option<(String, Reach)> {
-        let (dir, reach) = match c {
-            Condition::ParentIs(dir) => (dir.clone(), Reach::Children),
-            Condition::ParentPath(dir) => (dir.clone(), Reach::Descendants),
-            Condition::PathLike(p) => {
-                let Like::Prefix(literal) = Like::new(p) else {
-                    return None;
-                };
-                let literal = std::str::from_utf8(&literal).ok()?;
-                // What follows the last separator only starts a name.
-                let cut = literal.rfind(['/', '\\'])?;
-                (literal[..cut].to_owned(), Reach::Descendants)
-            }
-            _ => return None,
-        };
+    match scope_within(conds, state, state.slots() / SUBTREE_SHARE) {
+        Scope::Entries(within) => Some(within),
+        Scope::Big | Scope::Everything => None,
+    }
+}
+
+enum Scope {
+    Entries(Vec<u32>),
+    /// Confined to a folder, but more than the cap would be read.
+    Big,
+    Everything,
+}
+
+fn scope_within(conds: &[Condition], state: &IndexState, cap: usize) -> Scope {
+    let mut big = false;
+    let mut subtree = |dir: &str, reach: Reach<'_>| {
         // Archive members hang off their archive's entry, not a folder's.
-        (!dir.is_empty() && !dir.contains('!')).then_some((dir, reach))
+        if dir.is_empty() || dir.contains('!') {
+            return None;
+        }
+        let found = state.subtree(dir, reach, cap);
+        big |= found.is_none();
+        found
     };
-    conds
-        .iter()
-        .filter_map(folder)
-        .find_map(|(dir, reach)| state.subtree(&dir, reach, cap))
+    let found = conds.iter().find_map(|c| match c {
+        Condition::ParentIs(dir) => subtree(dir, Reach::Children),
+        Condition::ParentPath(dir) => subtree(dir, Reach::Descendants),
+        Condition::PathLike(p) => {
+            let Like::Prefix(literal) = Like::new(p) else {
+                return None;
+            };
+            let literal = std::str::from_utf8(&literal).ok()?;
+            let cut = literal.rfind(['/', '\\'])?;
+            // What follows the last separator only starts a name, which ends
+            // at a `!` where an archive's members begin.
+            let start = literal[cut + 1..].split('!').next().unwrap_or_default();
+            subtree(&literal[..cut], Reach::Named(start))
+        }
+        _ => None,
+    });
+    match found {
+        Some(within) => Scope::Entries(within),
+        None if big => Scope::Big,
+        None => Scope::Everything,
+    }
+}
+
+/// The first `limit` matches of `conds` in entry order, as
+/// [`matching_entries`] finds them in what [`scope`] gives. A folder of more
+/// than a block's entries is gathered only when the index's first block
+/// doesn't fill the limit: gathering 100,000 entries to list 100 took 4.8 ms
+/// where that block takes 0.08.
+fn first_matches(
+    state: &IndexState,
+    conds: &[Condition],
+    limit: usize,
+    need: Option<&Need>,
+    pred: impl Fn(&EntryRef<'_>, &mut PathMemo) -> bool + Sync,
+) -> Vec<u32> {
+    let within = match scope_within(conds, state, FILTER_BLOCK) {
+        Scope::Entries(within) => Some(within),
+        Scope::Everything => None,
+        Scope::Big => {
+            let first = 0..FILTER_BLOCK.min(state.slots());
+            let hits = matches_in(state, first, limit, need, &pred);
+            if hits.len() >= limit {
+                return hits;
+            }
+            scope(conds, state)
+        }
+    };
+    matching_entries(state, within.as_deref(), limit, need, pred)
+}
+
+/// The first `limit` matches among entries `range`, which starts a filter
+/// block.
+fn matches_in(
+    state: &IndexState,
+    range: std::ops::Range<usize>,
+    limit: usize,
+    need: Option<&Need>,
+    pred: impl Fn(&EntryRef<'_>, &mut PathMemo) -> bool,
+) -> Vec<u32> {
+    let mut memo = PathMemo::new();
+    let mut hits = Vec::new();
+    for start in range.clone().step_by(FILTER_BLOCK) {
+        if need.is_some_and(|n| !state.block_may_match(start / FILTER_BLOCK, n)) {
+            continue;
+        }
+        let end = (start + FILTER_BLOCK).min(range.end);
+        hits.extend(
+            state
+                .iter_range(start..end)
+                .filter(|e| pred(e, &mut memo))
+                .take(limit - hits.len())
+                .map(|e| e.index()),
+        );
+        if hits.len() >= limit {
+            break;
+        }
+    }
+    hits
 }
 
 /// The first `limit` matching entry numbers, in entry order. `need` is what
@@ -191,25 +270,7 @@ fn matching_entries(
         });
     }
     scan_in_blocks(state.slots(), limit, |range| {
-        let mut memo = PathMemo::new();
-        let mut hits = Vec::new();
-        for start in range.clone().step_by(FILTER_BLOCK) {
-            if need.is_some_and(|n| !state.block_may_match(start / FILTER_BLOCK, n)) {
-                continue;
-            }
-            let end = (start + FILTER_BLOCK).min(range.end);
-            hits.extend(
-                state
-                    .iter_range(start..end)
-                    .filter(|e| pred(e, &mut memo))
-                    .take(limit - hits.len())
-                    .map(|e| e.index()),
-            );
-            if hits.len() >= limit {
-                break;
-            }
-        }
-        hits
+        matches_in(state, range, limit, need, &pred)
     })
 }
 
@@ -499,17 +560,14 @@ impl MemoryStore {
             return Ok(Vec::new());
         }
         let need = Need::of(&compiled);
-        let within = scope(conds, &state);
-        Ok(matching_entries(
-            &state,
-            within.as_deref(),
-            limit,
-            need.as_ref(),
-            |e, memo| all_match(&compiled, e, memo),
+        Ok(
+            first_matches(&state, conds, limit, need.as_ref(), |e, memo| {
+                all_match(&compiled, e, memo)
+            })
+            .into_iter()
+            .map(|i| state.view(i).to_record())
+            .collect(),
         )
-        .into_iter()
-        .map(|i| state.view(i).to_record())
-        .collect())
     }
 
     /// Up to `limit` entries that match `conds` and that `keep` passes, in
@@ -614,11 +672,12 @@ impl MemoryStore {
         let pred = |e: &EntryRef<'_>, memo: &mut PathMemo| {
             all_match(&compiled, e, memo) && keep(&e.to_record())
         };
-        let within = scope(conds, &state);
-        let within = within.as_deref();
         let hits = match sort {
-            Some(sort) => sorted_entries(&state, within, sort, limit, need.as_ref(), pred),
-            None => matching_entries(&state, within, limit, need.as_ref(), pred),
+            Some(sort) => {
+                let within = scope(conds, &state);
+                sorted_entries(&state, within.as_deref(), sort, limit, need.as_ref(), pred)
+            }
+            None => first_matches(&state, conds, limit, need.as_ref(), pred),
         };
         Ok(hits
             .into_iter()
@@ -641,9 +700,8 @@ impl MemoryStore {
             return Ok(Vec::new());
         }
         let need = Need::of(&compiled);
-        let within = scope(conds, &state);
         let candidates: Vec<EntryRef<'_>> =
-            matching_entries(&state, within.as_deref(), cap, need.as_ref(), |e, memo| {
+            first_matches(&state, conds, cap, need.as_ref(), |e, memo| {
                 keep(e.name_str()) && all_match(&compiled, e, memo)
             })
             .into_iter()

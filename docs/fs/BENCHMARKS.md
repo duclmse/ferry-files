@@ -58,15 +58,20 @@ The three runs' medians of 15 searches each over `/search`, 100 results asked:
 | `parent:/System/Library/Frameworks`    |   0.2–0.3 |
 | `under:` one framework, `zzqx`         |       0.2 |
 | `path: zzqx` (no match)                |   6.4–6.6 |
-| `path:/System/Library/zzqx` (no match) | 17.8–18.0 |
+| `path:/System/Library/zzqx` (no match) |       0.3 |
 | `depth:99` (no match)                  | 16.8–17.7 |
 | `fuzzy:main`                           | 20.1–20.3 |
 | `dupe: count:10`                       | 13.6–14.0 |
 | `sizedupe: count:10`                   |   4.7–4.8 |
 
-`path:/System/Library/zzqx` took 9.3–9.7 ms on 14 December. Why it's slower now
-hasn't been looked into. The searches a second can't be compared with
-[that day's](#what-changed-the-searches), which used another mix of queries.
+`path:/System/Library/zzqx` was measured later the same day, after a fix: it took
+18 ms in the build above. A `path:` prefix gathered the folder's entries up to an
+eighth of the index, threw them away when there were more, and then read every
+entry. It now gathers only the folder's children whose names start as the prefix
+does, and what's under them.
+
+The searches a second can't be compared with
+[14 December's](#what-changed-the-searches), which used another mix of queries.
 
 ### Live changes on the Mac
 
@@ -88,6 +93,13 @@ expected count.
   a run. Every search still came to the right count. On 14 December, with one
   recovery in the run, 40,000 files in one folder took 3.5 s and their deletion
   4.2 s.
+- fsd itself isn't what got slower: that day's build (`4d03bebc`), run again on
+  28 December, needed 13 recoveries and stopped at 39,972 of the 40,000 files.
+  macOS dropped as many events for a small test program that did nothing with
+  them, and its `fseventsd` was at about 190% CPU.
+- The times depend on what else the Mac does. In five more runs that day, at a
+  load average of 6 to 58, the 40,000 files took from 1.9 to 44 s: FSEvents can
+  deliver nothing for over 10 s, and only then report what it dropped.
 
 ### What changed the searches
 
@@ -355,7 +367,7 @@ on `29e870f`.
 | `"zzqx.txt"` (whole name)              |            101 µs |             9.1 ms |
 | `ext:zzq`                              |             13 µs |             6.0 ms |
 | `path:/zzqx` (prefix, no match)        |            6.4 ms |            11.0 ms |
-| `path:/bench/report` (prefix, common)  |            1.9 ms |              73 µs |
+| `path:/bench/report` (prefix, common)  |             78 µs |              73 µs |
 | `path: zzqx` (path contains)           |            7.4 ms |             9.0 ms |
 | `parent:` (shared prefix / one folder) | 0.75 ms / 0.77 ms |    7.5 ms / 8.0 ms |
 | `depth:` (no match)                    |            7.4 ms |             9.1 ms |
@@ -371,8 +383,9 @@ on `29e870f`.
   entries keeps a filter of what its names hold and is skipped without being
   read (`name_filter.rs`). These names are made of 20 words, which suits the
   filter; the [real tree](#mac) took 0.3 ms for 457,000 entries.
-- `path:/bench/report` is slower than the older build's 73 µs. Why hasn't been
-  looked into.
+- `path:/bench/report` was measured after the fix [above](#mac): it took 1.9 ms
+  before. An unsorted search of a big folder now reads the index's first 4,096
+  entries, and gathers the folder only when those don't fill the page.
 - What still reads every entry takes 6–8 ms, under the 50 ms target.
 - REST adds about 0.1 ms for 100 hits, and IPC 0.07 ms. The no-match row of
   the three is too noisy to order them.

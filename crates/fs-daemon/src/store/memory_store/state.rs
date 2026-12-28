@@ -531,9 +531,11 @@ fn growth(len: usize, capacity: usize, more: usize) -> Option<usize> {
 
 /// How much of a folder [`IndexState::subtree`] takes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Reach {
+pub(super) enum Reach<'a> {
     Children,
     Descendants,
+    /// The children whose names start so, and everything under them.
+    Named(&'a str),
 }
 
 fn eq_ignore_case(a: &str, b: &str) -> bool {
@@ -548,20 +550,32 @@ fn under_ignore_case(path: &str, dir: &str) -> bool {
         && matches!(p[dir.len()], b'/' | b'\\')
 }
 
+/// `path` is below `dir`, in something whose name starts with `start`.
+fn named_ignore_case(path: &str, dir: &str, start: &str) -> bool {
+    under_ignore_case(path, dir) && starts_ignore_case(&path.as_bytes()[dir.len() + 1..], start)
+}
+
+fn starts_ignore_case(text: &[u8], start: &str) -> bool {
+    text.get(..start.len())
+        .is_some_and(|t| t.eq_ignore_ascii_case(start.as_bytes()))
+}
+
 struct SubtreeWalk<'a> {
     st: &'a IndexState,
-    reach: Reach,
+    reach: Reach<'a>,
     cap: usize,
     seen: usize,
     out: Vec<u32>,
 }
 
 impl SubtreeWalk<'_> {
-    fn take(&mut self, i: u32) -> Option<()> {
+    fn count(&mut self) -> Option<()> {
         self.seen += 1;
-        if self.seen > self.cap {
-            return None;
-        }
+        (self.seen <= self.cap).then_some(())
+    }
+
+    fn take(&mut self, i: u32) -> Option<()> {
+        self.count()?;
         if self.st.is_live(i) {
             self.out.push(i);
         }
@@ -582,8 +596,15 @@ impl SubtreeWalk<'_> {
     fn contents(&mut self, d: u32) -> Option<()> {
         let st = self.st;
         for c in st.linked(d).filter(|&c| st.tail_starts_folder(c)) {
+            if let Reach::Named(start) = self.reach {
+                let tail = tail_in(&st.tails, &st.entries[c as usize]);
+                if !starts_ignore_case(&tail.as_bytes()[1..], start) {
+                    self.count()?;
+                    continue;
+                }
+            }
             self.take(c)?;
-            if self.reach == Reach::Descendants {
+            if self.reach != Reach::Children {
                 self.below(c)?;
             }
         }
@@ -944,13 +965,12 @@ impl IndexState {
         out
     }
 
-    /// The live entries in folder `dir` (`Reach::Children`) or anywhere under
-    /// it (`Reach::Descendants`), in entry order: all a scan for `parent:` or
-    /// a `path:` prefix needs to read. `dir` is matched regardless of ASCII
+    /// The live entries `reach` takes of folder `dir`, in entry order: all a
+    /// scan for `parent:` or a `path:` prefix needs to read. `dir` is matched regardless of ASCII
     /// case, as those conditions are, so every folder spelled that way
     /// counts. `None` once more than `cap` entries would be read, where a
     /// scan of every entry in memory order is as quick.
-    pub(super) fn subtree(&self, dir: &str, reach: Reach, cap: usize) -> Option<Vec<u32>> {
+    pub(super) fn subtree(&self, dir: &str, reach: Reach<'_>, cap: usize) -> Option<Vec<u32>> {
         let mut walk = SubtreeWalk {
             st: self,
             reach,
@@ -959,15 +979,19 @@ impl IndexState {
             out: Vec::new(),
         };
         for (folder, list) in &self.orphans {
-            let inside = match reach {
-                Reach::Children => eq_ignore_case(folder, dir),
-                Reach::Descendants => eq_ignore_case(folder, dir) || under_ignore_case(folder, dir),
-            };
+            let within = eq_ignore_case(folder, dir)
+                || (reach != Reach::Children && under_ignore_case(folder, dir));
             for &o in list {
                 let path = tail_in(&self.tails, &self.entries[o as usize]);
-                if inside {
+                if within {
+                    if let Reach::Named(start) = reach
+                        && !named_ignore_case(path, dir, start)
+                    {
+                        walk.count()?;
+                        continue;
+                    }
                     walk.take(o)?;
-                    if reach == Reach::Descendants {
+                    if reach != Reach::Children {
                         walk.below(o)?;
                     }
                 } else if eq_ignore_case(path, dir) {

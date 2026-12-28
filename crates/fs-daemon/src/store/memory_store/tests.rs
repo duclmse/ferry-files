@@ -1177,6 +1177,49 @@ fn a_folder_with_many_matches_sorts_as_a_scan_does() {
 }
 
 #[test]
+fn a_big_folder_lists_its_first_entries_wherever_it_lies() {
+    let store = make_store();
+    // One folder at the start of the index and one past its first block,
+    // each more than a block and less than an eighth.
+    for i in 0..5000 {
+        store.upsert_file(&sample(&format!("/top/early_{}/f{i:05}", i % 7)));
+    }
+    for i in 0..50_000 {
+        store.upsert_file(&sample(&format!("/pad/g{i:05}")));
+    }
+    for i in 0..5000 {
+        store.upsert_file(&sample(&format!("/top/late_{}/h{i:05}", i % 7)));
+    }
+    for (prefix, limit) in [
+        ("/top/early", 3),
+        ("/top/early", 4500),
+        ("/top/early", 9000),
+        ("/top/late", 3),
+        ("/top/late", 9000),
+        ("/top/", 9000),
+        ("/pad/g", 100),
+    ] {
+        let want: Vec<String> = store
+            .read_state()
+            .iter()
+            .map(|e| e.path_string())
+            .filter(|p| p.starts_with(prefix))
+            .take(limit)
+            .collect();
+        let conds = [Condition::PathLike(format!("{prefix}%"))];
+        let paths =
+            |found: Vec<FileRecord>| -> Vec<String> { found.into_iter().map(|r| r.path).collect() };
+        assert_eq!(
+            paths(store.search_conditions(&conds, limit).unwrap()),
+            want,
+            "{prefix} {limit}"
+        );
+        let kept = store.search_where(&conds, None, limit, &|_| true).unwrap();
+        assert_eq!(paths(kept), want, "{prefix} {limit}");
+    }
+}
+
+#[test]
 fn path_contains_reaches_below_a_root_that_ends_in_a_separator() {
     let store = make_store();
     for p in ["/", "/usr", "/usr/lib", "/usr/lib/x.so", "/opt/y.txt"] {
@@ -1223,6 +1266,9 @@ fn parent_and_depth_scans_agree_with_the_per_record_check() {
         "/u/A",
         "/u/A/c.txt",
         "/u/ab.txt",
+        // In a folder that isn't in the index.
+        "/lost/in/bed.txt",
+        "/lost/in/c.txt",
     ] {
         records.push(sample(p));
     }
@@ -1262,6 +1308,15 @@ fn parent_and_depth_scans_agree_with_the_per_record_check() {
         vec![Condition::PathLike("/U/A/%".into())],
         vec![Condition::PathLike(r"c:\\W\\%".into())],
         vec![Condition::PathLike(r"C:\\w\\a.zip!%".into())],
+        vec![Condition::PathLike(r"C:\\w\\a.zip!/T%".into())],
+        vec![Condition::PathLike(r"c:\\w\\S%".into())],
+        vec![Condition::PathLike(r"C:\\w\\la%".into())],
+        vec![Condition::PathLike(r"C:\\w\\late\\EAR%".into())],
+        vec![Condition::PathLike(r"C:\\w\\go%".into())],
+        vec![Condition::PathLike("/pad/f39%".into())],
+        vec![Condition::PathLike("/pad/zzq%".into())],
+        vec![Condition::PathLike("/lost/in/B%".into())],
+        vec![Condition::PathLike("/lost/i%".into())],
         // Contains, answered folder by folder; the ghost's name still counts.
         vec![Condition::PathLike("%SRC%".into())],
         vec![Condition::PathLike("%gone%".into())],
@@ -1287,6 +1342,12 @@ fn parent_and_depth_scans_agree_with_the_per_record_check() {
         assert_eq!(reads(r"c:\w\SRC", Reach::Descendants), Some(3));
         assert_eq!(reads(r"C:\w\late", Reach::Children), Some(1));
         assert_eq!(reads("/pad", Reach::Children), None);
+        assert_eq!(reads("/u", Reach::Named("A")), Some(5));
+        assert_eq!(reads("/u", Reach::Named("ab")), Some(1));
+        assert_eq!(reads("/lost", Reach::Named("in")), Some(2));
+        assert_eq!(reads("/lost/in", Reach::Named("b")), Some(1));
+        // Names passed over count as read.
+        assert_eq!(reads("/pad", Reach::Named("zzq")), None);
     }
     for conds in cases {
         let mut got: Vec<String> = store
