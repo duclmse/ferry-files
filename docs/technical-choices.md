@@ -74,11 +74,19 @@ right in two stores.
 | A path is its parent and its own name (`cd2bfdc0`)  | 2.49M: 527 → 249 MB, saved file 401 → 169 MB                  | Reading every path 2–5 times slower (`parent:` 14 → 77 ms, since fixed)  |
 | Growing by a fraction, not doubling (`ed655ec3`)    | 1.43M entries: 203 → 156 MB                                   | More, smaller copies as it grows                                         |
 | 36-byte entries, rare values beside them (`0fbeeead`) | 89 → 70 bytes a file                                        | An entry that needs a side row takes 177 bytes more                      |
+| Entries added before their folder get it as their parent after a crawl or a load, and a load makes room for just its names | 1.30M entries: about 143 → 105 MB; `parent:` 0.85 → 0.02 ms | The first load of an older file takes 117 → 160 ms (later ones 90); all of a big folder by the start of its path 43 → 53 ms, its first 1,000 1.5 → 8.5 ms |
 
-- **Memory grows with the disk**: about 150 bytes an entry with everything counted.
+- **Memory grows with the disk**: about 80 bytes an entry on one Mac, more where
+  names are longer or many entries have a side row.
   That's the price of a search that never waits for a disk. A computer short of
   memory pages the index out, and the first search after is slower; event
   batches were changed to touch few pages for that reason (`4e6b09b0`).
+- **Ferry lists folders from the disk, not from fsd.** Measured on a busy Mac,
+  3,000 ordinary folders took 180 ms from the disk and 260–280 ms from fsd. A
+  folder of 100,000 items took 386 against 73 ms, and 1,173 against 76 ms the
+  first time. But fsd leaves out excluded folders (`node_modules`, `.git`) and
+  ones it may not read, and can be behind the disk, so its list could only be
+  shown until the disk's is there.
 - **One lock for all of it.** Searches share it and a change waits for them.
   What holds it long was shortened: saving
   copies the arrays under the lock and encodes after letting go (`4332587f`), so

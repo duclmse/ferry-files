@@ -80,8 +80,14 @@ impl MemoryStore {
         self.write_state().reserve(entries, tail_bytes);
     }
 
+    /// Done when a crawl ends: `adopt_orphans` and `trim`.
     pub fn trim(&self) {
-        self.write_state().trim();
+        let mut st = self.write_state();
+        let adopted = st.adopt_orphans();
+        if adopted > 0 {
+            tracing::debug!("memory store: {adopted} entries now extend their folder");
+        }
+        st.trim();
     }
 
     /// `FileStore::compact_now`.

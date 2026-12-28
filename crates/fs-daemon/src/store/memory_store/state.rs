@@ -467,18 +467,20 @@ fn saving_order(entries: &[Entry], any_dead: bool) -> (Vec<u32>, Vec<u32>) {
 }
 
 /// For each entry, its number after dropping dead entries that no live
-/// entry extends, or `NO_PARENT` if it is dropped. Parents stay below
-/// children because the order is kept.
+/// entry extends, or `NO_PARENT` if it is dropped. The order is kept, so
+/// parents that were below their children stay so.
 fn renumbering(entries: &[Entry]) -> Vec<u32> {
-    let n = entries.len();
-    let mut keep = vec![false; n];
-    for i in (0..n).rev() {
-        let e = &entries[i];
-        if !e.dead() {
-            keep[i] = true;
+    let mut keep = vec![false; entries.len()];
+    for (i, e) in entries.iter().enumerate() {
+        if e.dead() {
+            continue;
         }
-        if keep[i] && e.parent != NO_PARENT {
-            keep[e.parent as usize] = true;
+        // Up from each live entry, as `adopt_orphans` can leave a parent
+        // above its child for a moment.
+        let mut at = i as u32;
+        while at != NO_PARENT && !keep[at as usize] {
+            keep[at as usize] = true;
+            at = entries[at as usize].parent;
         }
     }
     let mut next = 0u32;
@@ -629,6 +631,9 @@ impl SubtreeWalk<'_> {
         Some(())
     }
 }
+
+/// `adopt_orphans`: worth renumbering every entry past one in this many.
+const ADOPT_SHARE: usize = 50;
 
 /// Room kept free by `IndexState::trim`: a sixty-fourth, at least 4096.
 fn trim_spare(len: usize) -> usize {
@@ -1495,20 +1500,68 @@ impl IndexState {
     /// Drops dead entries that nothing extends, and their tails.
     pub(super) fn compact(&mut self) {
         let map = renumbering(&self.entries);
-        let kept = map.iter().filter(|&&m| m != NO_PARENT).count();
+        let order = (0..map.len() as u32)
+            .filter(|&i| map[i as usize] != NO_PARENT)
+            .collect();
+        self.renumber(map, order);
+    }
+
+    /// Entries added before the folder they are in, as a walk on several
+    /// threads adds some, keep their whole path: those whose folder is
+    /// indexed by now, with that folder and where their own tail starts.
+    fn adoptable(&self) -> Vec<(u32, u32, usize)> {
+        let mut hint = ParentHint::default();
+        self.orphans
+            .values()
+            .flatten()
+            .filter_map(|&i| {
+                let named_apart = self
+                    .extra
+                    .get(&i)
+                    .is_some_and(|x| x.name.is_some() || x.wide.name_off.is_some());
+                if named_apart || !self.is_live(i) {
+                    return None;
+                }
+                let path = tail_in(&self.tails, &self.entries[i as usize]);
+                let (parent, cut) = self.parent_of(path, &mut hint);
+                (parent != NO_PARENT && self.is_live(parent)).then_some((i, parent, cut))
+            })
+            .collect()
+    }
+
+    /// Has entries that keep their whole path extend their folder instead,
+    /// once they are more than one in `ADOPT_SHARE`; returns how many did.
+    /// On a Mac's whole disk 100,000 of 1.3 million did not, which cost 10 MB
+    /// of paths and 4 MB of `orphans`. Renumbers every entry, folder by
+    /// folder, as a parent must come before its children.
+    pub(super) fn adopt_orphans(&mut self) -> usize {
+        let found = self.adoptable();
+        if found.is_empty() || found.len() * ADOPT_SHARE < self.entries.len() {
+            return 0;
+        }
+        for &(i, parent, cut) in &found {
+            let e = &mut self.entries[i as usize];
+            let off = e.tail_off() + cut as u64;
+            *e = e.moved(off, parent);
+            e.tail_len -= cut as u32;
+        }
+        let (map, order) = saving_order(&self.entries, true);
+        self.renumber(map, order);
+        found.len()
+    }
+
+    /// Puts the entries in `order`, each at its number in `map`, and drops
+    /// those `map` has none for, with their tails.
+    fn renumber(&mut self, map: Vec<u32>, order: Vec<u32>) {
         let mut tails = String::with_capacity(
-            self.entries
+            order
                 .iter()
-                .zip(&map)
-                .filter(|&(_, &m)| m != NO_PARENT)
-                .map(|(e, _)| e.tail_len as usize)
+                .map(|&i| self.entries[i as usize].tail_len as usize)
                 .sum(),
         );
-        let mut entries = Vec::with_capacity(kept);
-        for (e, &m) in self.entries.iter().zip(&map) {
-            if m == NO_PARENT {
-                continue;
-            }
+        let mut entries = Vec::with_capacity(order.len());
+        for &i in &order {
+            let e = &self.entries[i as usize];
             let off = tails.len() as u64;
             tails.push_str(tail_in(&self.tails, e));
             entries.push(e.moved(off, Self::remapped_parent(&map, e.parent)));
@@ -1527,6 +1580,7 @@ impl IndexState {
                 m => Some((m, x)),
             })
             .collect();
+        drop((map, order));
         self.tails = tails;
         self.entries = entries;
         self.link_all();
@@ -1596,6 +1650,8 @@ impl IndexState {
         st.index = Self::build_index(&st.entries, &st.tails, &st.hasher)?;
         st.names = NameFilters::new(st.entries.len());
         st.link_all();
+        st.adopt_orphans();
+        st.trim();
         Ok(st)
     }
 

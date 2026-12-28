@@ -98,7 +98,14 @@ Entries with no parent are in `orphans` under the path of the folder they're in:
 the top of each tree, and entries added before their folder was, as a crawl's
 walkers write in parallel. Such an entry keeps its whole path as its tail even
 once the folder is indexed, so many of them make both the tails and `orphans`
-larger. The map is ordered, so those anywhere under a folder are together.
+larger, and slow a folder's listing, which looks through all of `orphans`. The
+map is ordered, so those anywhere under a folder are together.
+
+So at the end of a crawl and at a load, when more than one entry in 50 has no
+parent though its folder is indexed (`adopt_orphans`), each gets its folder as
+its parent and only its own name as its tail, and all entries are renumbered
+folder by folder, as a parent's number must be below its children's. Entries with
+a name or a wide name offset in their side row are left as they are.
 
 ## Path index
 
@@ -188,6 +195,12 @@ The process took 286 MB. "Names" are the tails, and "child links" include
 `orphans`: the links alone are 8 bytes an entry, so over half of that part here
 is entries with no parent. 84,181 entries had a side row. Each sort order would
 add 4 bytes an entry.
+
+That was before entries were given their parents after a crawl, and before a load
+made room for just the names it reads. On a copy of another Mac's index of
+1,298,355 entries, of which 106,785 had no parent (6,701 after), those two took
+the names from 67 to 34 MB allocated, the child links from 15 to 10 MB, and the
+whole index from about 143 to 105 MB.
 
 Names vary most from one disk to another: a Windows runner's whole volume, in
 [BENCHMARKS.md](../BENCHMARKS.md), had 36 MB of them where its records took 66

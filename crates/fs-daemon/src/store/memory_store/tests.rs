@@ -1994,3 +1994,85 @@ fn a_real_index_saves_as_version_6() {
         std::fs::metadata(&from).unwrap().len()
     );
 }
+
+#[test]
+fn entries_added_before_their_folder_extend_it_after_a_crawl() {
+    let store = make_store();
+    // Children first, deepest first, as walkers on several threads may send.
+    let paths = [
+        "/r/a/b/deep.rs",
+        "/r/a/one.rs",
+        "/r/a/gone.rs",
+        "/r/a/b",
+        "/r/z.zip!/top.rs",
+        "/r/z.zip",
+        "/r/a",
+        "/elsewhere/kept.rs",
+        "/r",
+    ];
+    for p in paths {
+        store.upsert_file(&sample(p));
+    }
+    // A name that isn't the path's end stays as it was given.
+    let odd = FileRecord {
+        name: "odd name".into(),
+        ..sample("/r/a/b/odd.rs2")
+    };
+    let early = make_store();
+    early.upsert_file(&odd);
+    early.upsert_file(&sample("/r/a/b"));
+    early.trim();
+    assert_eq!(
+        early.get_by_path("/r/a/b/odd.rs2").unwrap().unwrap().name,
+        "odd name"
+    );
+
+    store.remove_file("/r/a/gone.rs");
+    let before = store.read_state().memory_parts()[1].used;
+    let all = |s: &MemoryStore| {
+        let mut v: Vec<(String, String)> = s
+            .read_state()
+            .iter()
+            .map(|e| e.to_record())
+            .map(|r| (r.path, r.name))
+            .collect();
+        v.sort();
+        v
+    };
+    let want = all(&store);
+    store.trim();
+    assert_eq!(all(&store), want);
+    {
+        let st = store.read_state();
+        assert!(st.memory_parts()[1].used < before);
+        // Only `/r`, which nothing holds, and the one whose folder isn't
+        // indexed have no parent; every other comes after its parent.
+        let whole: Vec<String> = st
+            .iter()
+            .filter(|e| e.parent_entry().is_none())
+            .map(|e| e.to_record().path)
+            .collect();
+        assert_eq!(whole.len(), 2, "{whole:?}");
+        assert!(
+            st.iter()
+                .all(|e| e.parent_entry().is_none() || e.parent_index() < e.index())
+        );
+        let mut kids: Vec<String> = st
+            .children("/r/a")
+            .into_iter()
+            .map(|i| st.view(i).to_record().path)
+            .collect();
+        kids.sort();
+        assert_eq!(kids, ["/r/a/b", "/r/a/one.rs"]);
+        assert_eq!(st.descendants("/r").len(), 6);
+    }
+    for (path, _) in &want {
+        assert!(store.get_by_path(path).unwrap().is_some(), "{path}");
+    }
+    // Later changes, a save and a load find the same entries.
+    store.upsert_file(&sample("/r/a/b/new.rs"));
+    store.remove_file("/r/a/one.rs");
+    let dir = TempDir::new().unwrap();
+    store.flush_to_disk(dir.path()).unwrap();
+    assert_eq!(all(&MemoryStore::new(dir.path()).unwrap()), all(&store));
+}

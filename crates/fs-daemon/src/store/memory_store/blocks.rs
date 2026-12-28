@@ -483,7 +483,12 @@ pub(super) fn read(file: &mut File, head: &[u8; HEADER]) -> io::Result<Packed> {
         return Err(invalid("entry count does not match its records"));
     }
 
+    // Growing by doubling left up to as much room again unused, held until
+    // a crawl's end.
     let mut arena = Vec::new();
+    arena
+        .try_reserve_exact(tails.raw_len as usize)
+        .map_err(|_| invalid("tails too long"))?;
     each_batch(file, tails, |raw| {
         raw.iter().for_each(|b| arena.extend_from_slice(b));
         Ok(())
