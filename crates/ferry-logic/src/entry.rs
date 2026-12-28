@@ -88,9 +88,3 @@ pub fn join(dir: &str, name: &str) -> String {
         format!("{dir}/{name}")
     }
 }
-
-/// The order `Device::listdir` gives: folders first, then by name (`name_order`: ignoring
-/// case, numbers by value).
-pub fn sort_listing(entries: &mut [Entry]) {
-    entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| name_order(&a.name, &b.name)));
-}

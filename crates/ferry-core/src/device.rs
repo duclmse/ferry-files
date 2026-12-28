@@ -8,9 +8,7 @@ use crate::files::web;
 use serde::Serialize;
 use std::fmt;
 
-pub use ferry_logic::entry::{
-    Entry, basename, dirname, join, name_order, natural_lower, sort_listing,
-};
+pub use ferry_logic::entry::{Entry, basename, dirname, join, name_order, natural_lower};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -31,6 +29,41 @@ impl fmt::Display for DevError {
 }
 
 pub type Result<T> = std::result::Result<T, DevError>;
+
+/// From this many items, a folder is sorted on every core.
+const SORT_TOGETHER: usize = 10_000;
+
+/// The order `Device::listdir` gives: folders first, then by name (`name_order`: ignoring
+/// case, numbers by value). Each name is lowercased once, not at every comparison, which was
+/// most of the time a big folder took to sort.
+pub fn sort_listing(entries: &mut [Entry]) {
+    use rayon::prelude::*;
+    let together = entries.len() >= SORT_TOGETHER;
+    let lower: Vec<String> = if together {
+        entries.par_iter().map(|e| e.name.to_lowercase()).collect()
+    } else {
+        entries.iter().map(|e| e.name.to_lowercase()).collect()
+    };
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    let es = &*entries;
+    let compare = |&i: &usize, &j: &usize| {
+        es[j]
+            .dir
+            .cmp(&es[i].dir)
+            .then_with(|| natural_lower(&lower[i], &lower[j]))
+            .then_with(|| es[i].name.cmp(&es[j].name))
+    };
+    if together {
+        order.par_sort_by(compare);
+    } else {
+        order.sort_by(compare);
+    }
+    // Put the items in that order, moving each once.
+    let mut taken: Vec<Entry> = entries.iter_mut().map(std::mem::take).collect();
+    for (slot, i) in entries.iter_mut().zip(order) {
+        *slot = std::mem::take(&mut taken[i]);
+    }
+}
 
 /// Whether a transport (`Transport::kind`) is a phone's: adb, MTP or an iPhone.
 pub fn is_phone(kind: &str) -> bool {
@@ -1526,6 +1559,30 @@ mod tests {
             ["1", "2", "10", "A1", "a02", "b", "file 9", "File 10"]
         );
         assert_eq!(name_order("a", "A"), "a".cmp("A"));
+    }
+
+    /// On one core or on all, a folder sorts as comparing its names two at a time does, and items
+    /// of the same name (an archive can have them) stay in the order they came in.
+    #[test]
+    fn a_folder_sorts_the_same_however_big_it_is() {
+        for n in [0, 1, 2, 500, SORT_TOGETHER + 500] {
+            let es: Vec<Entry> = (0..n)
+                .map(|i| {
+                    let k = i * 7919 % n;
+                    Entry {
+                        name: format!("{}{}.txt", ["a", "A", "Ü", "ü 0"][k % 4], k / 8),
+                        dir: k % 11 < 2,
+                        size: i as u64,
+                        ..Entry::default()
+                    }
+                })
+                .collect();
+            let mut want = es.clone();
+            want.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| name_order(&a.name, &b.name)));
+            let mut got = es;
+            sort_listing(&mut got);
+            assert!(got == want, "{n} items");
+        }
     }
 
     #[test]
