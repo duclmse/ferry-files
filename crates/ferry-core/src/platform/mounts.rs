@@ -303,8 +303,10 @@ pub(super) fn fs_type(dir: &str) -> Option<String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let out = command("mount").output().ok()?;
-        fs_in_mount(&String::from_utf8_lossy(&out.stdout), dir)
+        // A folder not made yet is on the disk its nearest parent is on.
+        let s = native(dir).ancestors().find_map(super::speed::statfs)?;
+        let name = unsafe { std::ffi::CStr::from_ptr(s.f_fstypename.as_ptr()) };
+        Some(name.to_str().ok()?.to_string())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -318,28 +320,10 @@ pub(super) fn fs_type(dir: &str) -> Option<String> {
 }
 
 /// Whether mount point `at` holds `dir`.
-#[cfg(any(unix, test))]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(super) fn holds(at: &str, dir: &str) -> bool {
     let at = at.trim_end_matches('/');
     at.is_empty() || dir == at || dir.starts_with(&format!("{at}/"))
-}
-
-/// The file system type of the mount holding `dir`, from macOS's `mount` output:
-/// "/dev/disk4s1 on /Volumes/STICK (msdos, local, nodev, nosuid, noowners)".
-#[cfg(any(target_os = "macos", test))]
-pub(super) fn fs_in_mount(out: &str, dir: &str) -> Option<String> {
-    out.lines()
-        .filter_map(|l| {
-            let (_, rest) = l.split_once(" on ")?;
-            let (at, opts) = rest.rsplit_once(" (")?;
-            Some((
-                at.to_string(),
-                opts.split([',', ')']).next()?.trim().to_string(),
-            ))
-        })
-        .filter(|(at, _)| holds(at, dir))
-        .max_by_key(|(at, _)| at.len())
-        .map(|(_, t)| t)
 }
 
 #[cfg(target_os = "macos")]

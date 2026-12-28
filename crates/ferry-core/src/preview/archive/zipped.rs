@@ -93,6 +93,15 @@ fn with_zip<T>(
     f(&mut zip)
 }
 
+/// The ZIP at `path` on this computer opened to keep reading from; None when it isn't one.
+pub(crate) fn held(dev: &Device, path: &str, size: u64) -> Option<Zip<std::fs::File>> {
+    if packed::reads(dev, path, size) {
+        return None;
+    }
+    let file = std::fs::File::open(crate::platform::native(path)).ok()?;
+    with_zip(dev, path, size, |zip| Ok(zip.again(file))).ok()
+}
+
 /// The file `name` of the ZIP at `path` unpacked into `out` as it's read, and checked. `read` is
 /// told the size of each piece, and `stop` ends it between two.
 fn unpack_into(

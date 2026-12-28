@@ -254,7 +254,12 @@ isn't the user's own session.
   Files copied or moved in, about or out (`inside/into.rs`, `transfer/zips.rs`)
   change the ZIP once for all of them, and originals go only after the copies read
   back right, with a backup. Every other archive is only read
-  (`inside::can_change`, `inside::fixed`). A UI action that changes a ZIP calls
+  (`inside::can_change`, `inside::fixed`). Copying out of a ZIP keeps it open
+  between files (`inside/held.rs`), and streams its big files (`transfer/unzip.rs`);
+  a new file of 1 MB or less from it is written under its own name
+  (`Device::write_copy`), never over one there, as a temporary name and a rename for
+  each took about half as long again. A crash can leave one cut short, so resuming
+  compares those with the ZIP's (`There` in `transfer.rs`). A UI action that changes a ZIP calls
   `ask::signed::first` before, which warns when `inside::signed` finds a
   signature. Code
   that opens one of the computer's files by its native path must check

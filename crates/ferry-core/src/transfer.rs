@@ -1,7 +1,9 @@
 //! Copying and moving between devices (folders too, never replacing a file), comparing two
 //! folders and syncing them, with progress and cancel.
 
+use self::packed::STOPPED;
 use super::*;
+use crate::inside::Held;
 use crate::platform::native;
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender};
@@ -164,8 +166,9 @@ pub struct Opts {
 enum Copied {
     Bytes(Vec<u8>),
     File(Spooled),
-    /// Passed straight from one device to the other (`stream`): the hash of what went.
-    Streamed(blake3::Hash),
+    /// Passed straight from one device to the other (`stream`), or out of a ZIP (`unzip`): the hash
+    /// of what went, None when it isn't to be checked.
+    Streamed(Option<blake3::Hash>),
     /// Fetched by the device copied to itself (`direct`), from this file on the other.
     Fetched(String),
 }
@@ -199,7 +202,7 @@ impl Copied {
                 let mut back = stream::HashOut(blake3::Hasher::new());
                 b.read_into(path, &mut back, &mut |_| {}, stop)
                     .map_err(msg)?;
-                Ok(back.0.finalize() == *hash)
+                Ok(Some(back.0.finalize()) == *hash)
             }
             Copied::Fetched(from) => {
                 let (mut there, mut here) = (
@@ -612,7 +615,8 @@ fn too_big(size: u64, max: u64) -> String {
 /// Copies (or moves) each item: folders are made (or merged into), files are written only where
 /// nothing is there yet. In turn, but for many small files between this computer's own disks
 /// (`at_once`). With `resume` (running a stopped or failed job again), a file
-/// already at the target with the same size counts as done instead of skipped; when moving, its
+/// already at the target with the same size counts as done instead of skipped (a small one out of
+/// a ZIP, with the same contents: one a crash cut short is written again, with a backup); when moving, its
 /// original is kept, since it isn't known that this copy is the one made from it. With `verify`,
 /// a copy that reads back different is removed and reported, and its original is kept.
 #[allow(clippy::too_many_arguments)]
@@ -672,6 +676,8 @@ fn run_items_on(
             .filter(|r| b.fetches(r)),
         here: a.kind() == "pc" && b.kind() == "pc",
         limit: Default::default(),
+        // A move changes the ZIP, which can't be open then.
+        held: (!moving).then(Held::default),
         stop,
     };
     let at_once = at_once(a, b, items, opts);
@@ -711,7 +717,7 @@ fn run_items_on(
         if !it.dir {
             if in_pass.contains(&i) {
                 waiting.insert(i);
-            } else if at_once > 1 && is_small(it) {
+            } else if at_once > 1 && (is_small(it) || run.held(it).is_some()) {
                 small.push(i);
             } else if at_once > 1 {
                 rest.push(i);
@@ -794,6 +800,8 @@ fn run_items_on(
         }
         run.one_by_one(i, &items[i], &mut t, &mut report, &emit);
     }
+    // Those being copied when it was stopped, with none left to start after them.
+    report.cancelled |= stop.load(Ordering::Relaxed) && t.skipped.iter().any(|s| s.2 == STOPPED);
     // What the folders made have besides, once their files are in (deepest first): permissions
     // may forbid writing there, and each file changed the date.
     for &i in new_folders.iter().rev() {
@@ -824,6 +832,43 @@ fn run_items_on(
     Ok(report)
 }
 
+/// The most bytes a new file out of a ZIP has to be written under its own name at once.
+const AT_ONCE: u64 = 1 << 20;
+
+/// What's at a file's place when a stopped copy is run again.
+#[derive(Debug, PartialEq)]
+enum There {
+    Whole,
+    /// The copy, as a crash or a power cut leaves it: it ends early, or parts are still zeros.
+    Cut,
+    /// Another file, which isn't the copy's to write over.
+    Other,
+}
+
+impl There {
+    fn of(there: &[u8], whole: &[u8]) -> There {
+        /// What disks write at a time.
+        const BLOCK: usize = 4096;
+        if there == whole {
+            return There::Whole;
+        }
+        let cut = there.len() <= whole.len()
+            && there.chunks(BLOCK).zip(whole.chunks(BLOCK)).all(|(t, w)| {
+                let same = t.iter().zip(w).take_while(|(t, w)| t == w).count();
+                t[same..].iter().all(|b| *b == 0)
+            });
+        if cut { There::Cut } else { There::Other }
+    }
+}
+
+/// Why a file wasn't written.
+fn conflict(e: DevError) -> String {
+    match e {
+        DevError::Conflict(_) => "Already there.".to_string(),
+        e => e.to_string(),
+    }
+}
+
 /// Whether the file may be copied beside others: held in memory whole, and in no archive but a
 /// ZIP on the disk, where each file is unpacked on its own (another archive would be read from
 /// its start for each).
@@ -844,7 +889,10 @@ fn at_once(a: &Device, b: &Device, items: &[Item], opts: Opts) -> usize {
     if let Some(n) = opts.at_once {
         return n.max(1);
     }
-    if items.iter().filter(|i| !i.dir && is_small(i)).count() < WORTH_IT {
+    let small = items.iter().filter(|i| !i.dir && is_small(i)).count();
+    // Big files unpacked keep a processor busy each, so two are enough.
+    let big = |i: &&Item| !i.dir && i.size >= PIECE && Held::takes(a, &i.from);
+    if small < WORTH_IT && (opts.moving || items.iter().filter(big).take(2).count() < 2) {
         return 1;
     }
     // The folders the items were picked in and go to; what's inside those is on the same disks.
@@ -959,6 +1007,8 @@ struct Run<'a> {
     here: bool,
     /// The biggest file the disk copied to takes (FAT's 4 GB), asked once, for the first file.
     limit: std::sync::OnceLock<Option<u64>>,
+    /// The ZIPs copied out of, open until the run ends.
+    held: Option<Held>,
     stop: &'a std::sync::atomic::AtomicBool,
 }
 
@@ -1069,17 +1119,39 @@ impl Run<'_> {
         moved: &mut dyn FnMut(u64),
     ) -> Done {
         let b = self.b;
+        let mut again = false;
         if self.opts.resume
             && let Ok(Some(e)) = b.stat(&it.to)
         {
             // Replacing: a different file there is what's to be replaced, so it goes on.
-            if !e.dir && e.size == it.size {
-                return Done::Already;
-            }
-            if !e.dir && !(self.opts.replace || it.replace) {
-                return Done::Skipped("A different file with this name is already there.".into());
+            let found = match e.size == it.size {
+                _ if e.dir => None,
+                same if same || e.size < it.size => self.left_by_a_crash(it).or(Some(match same {
+                    true => There::Whole,
+                    false => There::Other,
+                })),
+                _ => Some(There::Other),
+            };
+            match found {
+                Some(There::Whole) => return Done::Already,
+                Some(There::Cut) => again = true,
+                Some(There::Other) if !(self.opts.replace || it.replace) => {
+                    let why = "A different file with this name is already there.";
+                    return Done::Skipped(why.into());
+                }
+                _ => {}
             }
         }
+        let cut;
+        let it = if again {
+            cut = Item {
+                replace: true,
+                ..Item::file(it.from.clone(), it.to.clone(), it.size)
+            };
+            &cut
+        } else {
+            it
+        };
         let max = *self
             .limit
             .get_or_init(|| b.max_file_size(&device::dirname(&it.to)));
@@ -1090,6 +1162,53 @@ impl Run<'_> {
             Ok(()) => Done::Copied,
             Err(e) => Done::Skipped(e),
         }
+    }
+
+    /// The ZIPs held open, when the file is copied out of one to a disk of this computer's.
+    fn held(&self, it: &Item) -> Option<&Held> {
+        let held = self.held.as_ref()?;
+        (self.here && Held::takes(self.a, &it.from) && !crate::inside::is_inside(&it.to))
+            .then_some(held)
+    }
+
+    /// What the file at `it.to` is, by its contents: only for those written under their own name
+    /// at once (`Device::write_copy`), which a crash can leave cut short. None for the others, or
+    /// when either can't be read.
+    fn left_by_a_crash(&self, it: &Item) -> Option<There> {
+        if it.size > AT_ONCE {
+            return None;
+        }
+        let whole = self.held(it)?.read(self.a, &it.from, AT_ONCE)?;
+        let there = self.b.read(&it.to).ok()?.0;
+        Some(There::of(&there, &whole))
+    }
+
+    /// Unpacks a big file in a ZIP straight to its place; None, with nothing done, when it can't
+    /// be read that way.
+    fn unzip(
+        &self,
+        it: &Item,
+        create: bool,
+        moved: &mut dyn FnMut(u64),
+    ) -> Option<Result<(device::WriteResult, Copied), String>> {
+        self.held(it)?.unpack(self.a, &it.from, |from| {
+            let mut from = unzip::Watched {
+                from,
+                name: device::basename(&it.from),
+                stop: self.stop,
+                moved,
+                hash: self.opts.verify.then(blake3::Hasher::new),
+                failed: None,
+            };
+            let w = self
+                .b
+                .write_reader(&it.to, &mut from, it.size, None, create);
+            if let Some(why) = from.failed {
+                return Err(why);
+            }
+            let hash = from.hash.map(|h| h.finalize());
+            Ok((w.map_err(conflict)?, Copied::Streamed(hash)))
+        })
     }
 
     fn copy(
@@ -1104,10 +1223,6 @@ impl Run<'_> {
         } = *self;
         let Opts { moving, verify, .. } = self.opts;
         let replace = self.opts.replace || it.replace;
-        let conflict = |e: DevError| match e {
-            DevError::Conflict(_) => "Already there.".to_string(),
-            e => e.to_string(),
-        };
         let fetched = match &self.reach {
             Some(r) if !crate::inside::is_inside(&it.from) => b
                 .write_fetched(&it.to, r, &it.from, it.size, None, !replace)
@@ -1138,15 +1253,25 @@ impl Run<'_> {
             moved(it.size);
             (w, Copied::File(from))
         } else if it.size < PIECE {
-            let (data, _) = a.read(&it.from).map_err(msg)?;
+            // Small enough to be written in one go, before anything could stop it half way.
+            let held = self.held(it).and_then(|h| h.read(a, &it.from, PIECE));
+            let straight = held.as_ref().is_some_and(|d| d.len() as u64 <= AT_ONCE) && !replace;
+            let data = match held {
+                Some(data) => data,
+                None => a.read(&it.from).map_err(msg)?.0,
+            };
             moved(data.len() as u64);
-            (
-                b.write(&it.to, &data, None, !replace).map_err(conflict)?,
-                Copied::Bytes(data),
-            )
+            let w = if straight {
+                b.write_copy(&it.to, &data)
+            } else {
+                b.write(&it.to, &data, None, !replace)
+            };
+            (w.map_err(conflict)?, Copied::Bytes(data))
         } else if self.streams && !crate::inside::is_inside(&it.from) {
             let (w, hash) = stream::copy(a, b, it, !replace, stop, &mut moved).map_err(conflict)?;
-            (w, Copied::Streamed(hash))
+            (w, Copied::Streamed(Some(hash)))
+        } else if let Some(done) = self.unzip(it, !replace, moved) {
+            done?
         } else {
             let from = Spooled::of(a, &it.from, stop, &mut moved)?;
             (
@@ -1486,4 +1611,5 @@ mod pace;
 #[cfg_attr(not(feature = "archive"), allow(dead_code))]
 mod packed;
 mod stream;
+mod unzip;
 mod zips;

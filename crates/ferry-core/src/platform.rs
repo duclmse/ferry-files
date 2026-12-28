@@ -406,6 +406,18 @@ pub fn app_path(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// Puts `from`, a file just made in the temporary folder, at `to`, a name nothing has: moved there
+/// on a Mac, when that's on the same disk, and copied otherwise. The system makes a copy there
+/// without copying anything, but then nothing of it is in memory, and whoever opens it next waits
+/// for the disk. Elsewhere it's always copied: a file moved out of the temporary folder keeps that
+/// folder's permissions on Windows, and can keep its SELinux label on Linux.
+pub(crate) fn move_made(from: &Path, to: &Path) -> std::io::Result<()> {
+    if cfg!(target_os = "macos") && std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to).map(|_| ())
+}
+
 /// Moves `from` to `to` on one disk, never over something already at `to`: the system refuses
 /// (AlreadyExists), however late it came. On a macOS or Linux disk that can't refuse, `to` is
 /// looked at just before, which another program's file could still slip past; this program's

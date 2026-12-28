@@ -74,7 +74,7 @@ pub(super) struct Given {
     pub(super) counted: u64,
 }
 
-const STOPPED: &str = "Stopped.";
+pub(super) const STOPPED: &str = "Stopped.";
 
 impl Takes for Hand<'_> {
     fn next(&mut self, name: &str, size: u64) -> Result<Option<bool>, String> {

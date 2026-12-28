@@ -293,7 +293,7 @@ pub fn unpack_to(
 
 /// Entry `i` of `zip`, the file `name`, with the password given for the archive
 /// (`password::with`).
-fn reader<'z, R: std::io::Read + std::io::Seek>(
+pub(crate) fn reader<'z, R: std::io::Read + std::io::Seek>(
     zip: &'z mut Zip<R>,
     i: usize,
     name: &str,
@@ -305,7 +305,7 @@ fn reader<'z, R: std::io::Read + std::io::Seek>(
 
 /// A ZIP error about the file `name`: a locked one in the words `password::asks` knows. Reading
 /// can say the password is wrong too, not only opening.
-fn zip_error(name: &str, e: impl Into<Error>) -> String {
+pub(crate) fn zip_error(name: &str, e: impl Into<Error>) -> String {
     match e.into() {
         Error::Encrypted | Error::WrongPassword => crate::preview::password::locked(name),
         e => format!("{name}: {e}"),

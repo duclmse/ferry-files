@@ -278,6 +278,16 @@ pub trait Transport: Send + Sync {
         let _ = through;
         self.replace_from(path, from, exists)
     }
+    /// A new small file, never over one that's there. This computer's is written under its own
+    /// name at once, so the app being killed just then can leave it cut short: only for a file
+    /// that's still where it came from.
+    fn put_new(&self, path: &str, data: &[u8]) -> Result<String> {
+        self.replace(path, data, false)
+    }
+    /// As `replace_from`, with file `from` no longer needed: it may be moved there.
+    fn replace_made(&self, path: &str, from: &Path, exists: bool) -> Result<String> {
+        self.replace_from(path, from, exists)
+    }
     /// As `replace`, with the `size` bytes `from` gives, whose read fails (rather than ends) when
     /// they can't all come: a file cut short is never taken for the whole one. By default they're
     /// put in a file on this computer first, for `replace_from`.
@@ -867,7 +877,7 @@ impl Device {
             }
             return got;
         }
-        let _g = self.lock();
+        let _g = self.read_lock();
         let got = self.t.read_to(&path, to, read, stop);
         if got.is_err() {
             let _ = std::fs::remove_file(to);
@@ -887,7 +897,7 @@ impl Device {
         if crate::inside::is_inside(&path) {
             return err("A file inside an archive is copied through this computer.");
         }
-        let _g = self.lock();
+        let _g = self.read_lock();
         self.t.read_into(&path, out, read, stop)
     }
 
@@ -974,6 +984,31 @@ impl Device {
         }
         self.write_with(path, base_version, create, |t, p, exists| {
             t.replace_from(p, from, exists)
+        })
+    }
+
+    /// As `write` of a new file, for a small copy whose original stays (`Transport::put_new`).
+    /// What can't be written that way goes the usual way, which says what's wrong.
+    pub(crate) fn write_copy(&self, path: &str, data: &[u8]) -> Result<WriteResult> {
+        let at = norm(path)?;
+        if self.t.writes_together() && !crate::inside::is_inside(&at) {
+            let _shared = self.op.read().unwrap_or_else(|e| e.into_inner());
+            if let Ok(version) = self.t.put_new(&at, data) {
+                crate::inside::written(&at);
+                return Ok(WriteResult {
+                    version,
+                    backup: None,
+                });
+            }
+        }
+        self.write(path, data, None, true)
+    }
+
+    /// A new file at `path`, not in an archive: `from`, just made on this computer for it, which
+    /// may be moved there rather than copied.
+    pub fn write_made(&self, path: &str, from: &Path) -> Result<WriteResult> {
+        self.write_with(path, None, true, |t, p, exists| {
+            t.replace_made(p, from, exists)
         })
     }
 
@@ -1324,7 +1359,7 @@ impl Device {
         if let Some((archive, inner)) = crate::inside::split(&path) {
             return crate::inside::version(self, archive, inner);
         }
-        let _g = self.lock();
+        let _g = self.read_lock();
         self.t.version(&path)
     }
 

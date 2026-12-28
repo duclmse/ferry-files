@@ -116,15 +116,20 @@ pub fn memory_used() -> Option<u32> {
     Some(m.dwMemoryLoad)
 }
 
+/// What the system says of the disk `p` is on.
+#[cfg(target_os = "macos")]
+pub(super) fn statfs(p: &Path) -> Option<libc::statfs> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a plain struct for the call to fill in, used only when it did.
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statfs(c.as_ptr(), &mut s) } == 0).then_some(s)
+}
+
 /// The disk's device ("/dev/disk3s5"); None for a network one.
 #[cfg(target_os = "macos")]
 fn disk_of(p: &Path) -> Option<String> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
-    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 || s.f_flags & libc::MNT_LOCAL as u32 == 0 {
-        return None;
-    }
+    let s = statfs(p).filter(|s| s.f_flags & libc::MNT_LOCAL as u32 != 0)?;
     let name = unsafe { std::ffi::CStr::from_ptr(s.f_mntfromname.as_ptr()) };
     let name = name.to_str().ok()?;
     name.starts_with("/dev/").then(|| name.to_string())

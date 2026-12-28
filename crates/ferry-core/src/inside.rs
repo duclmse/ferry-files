@@ -12,6 +12,7 @@
 //! and that copy serves the ranges asked of it after.
 
 mod change;
+mod held;
 mod into;
 mod merge;
 mod signed;
@@ -20,6 +21,7 @@ mod tests;
 
 pub use change::{Changed, remove_all};
 pub(crate) use change::{mkdir, put, remove, rename};
+pub(crate) use held::Held;
 pub(crate) use into::{Into, Went, put_all, take_moved};
 pub use merge::{Pick, Picks, State, merge, picks};
 pub use signed::signed;

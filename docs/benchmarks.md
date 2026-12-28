@@ -84,16 +84,19 @@ runs.
 
 ## Archives
 
-The commit after `b7bfd044`, 28 December 2026, on the same Mac, busy (load 11
-to 77). Medians, the programs taking turns; rustyfiles is its own archive crate at
-`fc23e843`, and `ditto` is the system's tool.
+After `9060824d`, 28 December 2026, on the same Mac, busy (load 46 to 66). Medians
+of two runs, 13 rounds each, the programs taking turns; rustyfiles is its own archive
+crate at `fc23e843`. "Ferry before" is `b7bfd044`, and `ditto`, the system's tool, was
+timed earlier the same day.
 
-| Work                                    | Ferry before |       Ferry | rustyfiles | `ditto` |
-| --------------------------------------- | -----------: | ----------: | ---------: | ------: |
-| Make a ZIP of 10,000 text files of 8 KB |        6.6 s |      0.60 s | **0.55 s** |  10.0 s |
-| Unpack it                               |       30.7 s |   2.6–2.8 s | **0.74 s** |  12.2 s |
-| Make a ZIP of 4 files of 50 MB          |        2.4 s |  **0.45 s** |     0.66 s |   4.8 s |
-| Unpack it                               |       0.68 s | 0.32–0.39 s | **0.086 s** | 0.29 s |
+| Work                                    | Ferry before |         Ferry |    rustyfiles | `ditto` |
+| --------------------------------------- | -----------: | ------------: | ------------: | ------: |
+| Make a ZIP of 10,000 text files of 8 KB |        6.6 s | **0.27–0.33 s** |        0.41 s |  10.9 s |
+| Unpack it                               |       30.7 s |   0.64–0.80 s |   0.71–0.78 s |  13.0 s |
+| Make a ZIP of 4 files of 50 MB          |        2.4 s | **0.44–0.46 s** | 0.72–0.73 s |   5.6 s |
+| Unpack it                               |       0.68 s | **0.086–0.087 s** | 0.098–0.100 s | 0.36 s |
+
+Unpacking many small files is a tie: each program was ahead in one of the two runs.
 
 A ZIP, `.tar.gz` and `.tar.zst` are compressed on every core. A `.tar.bz2` isn't: that
 takes several bzip2 streams in one file, and some programs read only the first.

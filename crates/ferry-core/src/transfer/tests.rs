@@ -1332,6 +1332,179 @@ fn stop_ends_unpacking_a_zip_with_no_half_files() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn resuming_mends_what_a_crash_cut_short_and_no_other_file() {
+    let (root, r) = unzip_many("unzip-crash", zipped, |_, _| {});
+    assert_eq!(r.copied, 121);
+    let (src, dst) = (root.join("src"), root.join("dst/src"));
+    let want = contents(&src);
+    let whole = |n: &str| want[n].clone();
+    let cut = whole("d2/f07.txt");
+    std::fs::write(dst.join("d2/f07.txt"), &cut[..cut.len() / 2]).unwrap();
+    std::fs::write(dst.join("d2/f08.txt"), vec![0; whole("d2/f08.txt").len()]).unwrap();
+    std::fs::write(dst.join("d2/f09.txt"), "").unwrap();
+    // Not the copy's: one as long, one shorter and one longer.
+    let mine = [
+        ("d3/f07.txt", vec![b'#'; whole("d3/f07.txt").len()]),
+        ("d3/f08.txt", b"#".to_vec()),
+        ("d3/f09.txt", [whole("d3/f09.txt"), b"#".to_vec()].concat()),
+    ];
+    for (n, d) in &mine {
+        std::fs::write(dst.join(n), d).unwrap();
+    }
+    let from = format!("{}!/src", crate::platform::app_path(&root.join("x.zip")));
+    let to = crate::platform::app_path(&root.join("dst"));
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let opts = super::Opts {
+        resume: true,
+        ..at_once(4)
+    };
+    let r = go(&dev, &from, &to, opts, |_, _| {});
+    assert_eq!((r.copied, r.already), (3, 115), "{:?}", r.skipped);
+    assert_eq!(r.backups.len(), 3);
+    let left: Vec<_> = r.skipped.iter().map(|s| s.0.as_str()).collect();
+    assert_eq!(left, ["f07.txt", "f08.txt", "f09.txt"]);
+    assert!(r.skipped.iter().all(|s| s.1.contains("already there")));
+    let mut want = want;
+    want.extend(mine.map(|(n, d)| (n.to_string(), d)));
+    assert_eq!(contents(&dst), want);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_copy_cut_short_is_told_from_another_file() {
+    use super::There;
+    let whole: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8 + 1).collect();
+    let mut hole = whole.clone();
+    hole[4096..8192].fill(0);
+    let mut changed = whole.clone();
+    changed[5000] = 0;
+    assert_eq!(There::of(&whole, &whole), There::Whole);
+    assert_eq!(There::of(&whole[..9000], &whole), There::Cut);
+    assert_eq!(There::of(&hole, &whole), There::Cut);
+    assert_eq!(There::of(&changed, &whole), There::Other);
+    assert_eq!(
+        There::of(&[&whole[..], &[0]].concat(), &whole),
+        There::Other
+    );
+}
+
+/// `x.zip` with three files of 9 to 11 MB and a small one under `src/`, unpacked as the app does
+/// it: how many at once is left to it. `spoil` changes the ZIP first.
+fn unzip_big(
+    name: &str,
+    opts: super::Opts,
+    spoil: impl FnOnce(&mut Vec<u8>),
+    emit: impl Fn(super::Progress, &std::sync::atomic::AtomicBool),
+) -> (std::path::PathBuf, super::TransferReport) {
+    let root = std::env::temp_dir().join(format!("ferry-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("dst")).unwrap();
+    let files: Vec<(String, Vec<u8>)> = big_files();
+    let mut zip = ferry_zip::write(files.iter().map(|(n, d)| (n.as_str(), &d[..], true))).unwrap();
+    spoil(&mut zip);
+    std::fs::write(root.join("x.zip"), zip).unwrap();
+    let from = format!("{}!/src", crate::platform::app_path(&root.join("x.zip")));
+    let dst = crate::platform::app_path(&root.join("dst"));
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let r = go(&dev, &from, &dst, opts, emit);
+    (root, r)
+}
+
+fn big_files() -> Vec<(String, Vec<u8>)> {
+    let data = |seed: u32, size: usize| -> Vec<u8> {
+        let words = (0..size as u32 / 4).map(|i| i.wrapping_mul(seed) >> 9);
+        words.flat_map(u32::to_le_bytes).collect()
+    };
+    let sizes = [("a", 9 << 20), ("b", 10 << 20), ("c", 11 << 20), ("d", 100)];
+    let named = |(n, size): (&str, usize)| (format!("src/{n}.bin"), data(size as u32 | 1, size));
+    sizes.map(named).into()
+}
+
+#[test]
+fn a_zips_big_files_are_unpacked_straight_to_their_place() {
+    let want: std::collections::BTreeMap<_, _> = big_files()
+        .into_iter()
+        .map(|(n, d)| (n.trim_start_matches("src/").to_string(), d))
+        .collect();
+    let all: u64 = want.values().map(|d| d.len() as u64).sum();
+    for verify in [false, true] {
+        let opts = super::Opts {
+            verify,
+            ..Default::default()
+        };
+        let far = std::cell::Cell::new(0);
+        let tell = |p: super::Progress, _: &_| far.set(p.bytes_done);
+        let (root, r) = unzip_big("unzip-big", opts, |_| {}, tell);
+        assert_eq!((r.copied, &r.skipped[..]), (4, &[][..]));
+        assert_eq!(far.get(), all, "each byte is counted once");
+        assert!(contents(&root.join("dst/src")) == want);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn a_damaged_big_file_in_a_zip_leaves_nothing_behind() {
+    let spoil = |zip: &mut Vec<u8>| {
+        let name = b"src/b.bin";
+        let at = zip.windows(name.len()).rposition(|w| w == name).unwrap();
+        zip[at - 30] ^= 1;
+    };
+    let (root, r) = unzip_big("unzip-big-damaged", Default::default(), spoil, |_, _| {});
+    assert_eq!(r.copied, 3);
+    assert_eq!(r.skipped.len(), 1);
+    assert_eq!(r.skipped[0].0, "b.bin");
+    assert!(r.skipped[0].1.contains("checksum"), "{}", r.skipped[0].1);
+    let there: Vec<String> = contents(&root.join("dst/src")).into_keys().collect();
+    assert_eq!(there, ["a.bin", "c.bin", "d.bin"]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stop_ends_unpacking_a_zips_big_files_part_way() {
+    let stop_soon = |p: super::Progress, stop: &std::sync::atomic::AtomicBool| {
+        if p.bytes_done > 3 << 20 {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
+    let (root, r) = unzip_big("unzip-big-stop", Default::default(), |_| {}, stop_soon);
+    assert!(r.cancelled);
+    let want = big_files();
+    let there = contents(&root.join("dst/src"));
+    assert_eq!(there.len(), r.copied as usize);
+    let whole = |(n, d): (&String, &Vec<u8>)| want.iter().any(|(w, e)| w[4..] == **n && e == d);
+    assert!(there.iter().all(whole), "nothing half made is left");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn files_out_of_a_zip_never_go_over_one_there() {
+    use crate::device::DevError;
+    let (root, _, dst) = many("unzip-there");
+    let dev = crate::Device::new(Box::new(crate::local::Local));
+    let (at, to) = (root.join("dst/x"), format!("{dst}/x"));
+    std::fs::write(&at, b"mine").unwrap();
+    let is_there = |e| matches!(e, DevError::Conflict(_));
+    assert!(is_there(dev.write_copy(&to, b"new").err().unwrap()));
+    assert_eq!(std::fs::read(&at).unwrap(), b"mine");
+    let made = root.join("made");
+    std::fs::write(&made, b"new").unwrap();
+    assert!(is_there(dev.write_made(&to, &made).err().unwrap()));
+    assert_eq!(std::fs::read(&at).unwrap(), b"mine");
+    std::fs::remove_file(&at).unwrap();
+    dev.write_made(&to, &made).unwrap();
+    assert_eq!(std::fs::read(&at).unwrap(), b"new");
+    let w = dev.write_copy(&format!("{dst}/y"), b"new").unwrap();
+    assert_eq!(dev.version(&format!("{dst}/y")).unwrap(), Some(w.version));
+    // A folder that isn't there is told as any write tells it.
+    let e = dev
+        .write_copy(&format!("{dst}/no/y"), b"new")
+        .err()
+        .unwrap();
+    assert!(e.to_string().starts_with("Folder doesn't exist"), "{e}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A folder with `a.tar.gz` in it of these files, and one to copy to.
 #[cfg(feature = "archive")]
 fn gzipped(name: &str, files: &[(&str, &[u8])]) -> (std::path::PathBuf, String, String) {

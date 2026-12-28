@@ -16,26 +16,16 @@ fn app_paths_are_the_computers() {
 
 #[test]
 fn finds_the_file_system_holding_a_folder() {
-    let mount = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
-                     /dev/disk4s1 on /Volumes/STICK (msdos, local, nodev, nosuid, noowners)\n\
-                     /dev/disk5s1 on /Volumes/STICK 2 (exfat, local, nodev, nosuid, noowners)\n";
-    assert_eq!(
-        fs_in_mount(mount, "/Volumes/STICK/DCIM").as_deref(),
-        Some("msdos")
-    );
-    assert_eq!(
-        fs_in_mount(mount, "/Volumes/STICK").as_deref(),
-        Some("msdos")
-    );
-    assert_eq!(
-        fs_in_mount(mount, "/Volumes/STICK 2/a").as_deref(),
-        Some("exfat")
-    );
-    assert_eq!(
-        fs_in_mount(mount, "/Volumes/STICKS").as_deref(),
-        Some("apfs")
-    );
-    assert_eq!(fs_in_mount(mount, "/Users/me").as_deref(), Some("apfs"));
+    assert!(holds("/Volumes/STICK", "/Volumes/STICK/DCIM"));
+    assert!(holds("/Volumes/STICK", "/Volumes/STICK"));
+    assert!(!holds("/Volumes/STICK", "/Volumes/STICK 2/a"));
+    assert!(holds("/", "/Users/me"));
+    // A folder that isn't there yet is on its parent's disk.
+    let here = app_path(&std::env::temp_dir());
+    let fs = fs_type(&here);
+    #[cfg(target_os = "macos")]
+    assert!(fs.is_some());
+    assert_eq!(fs_type(&format!("{here}/not/there")), fs);
 }
 
 #[cfg(windows)]

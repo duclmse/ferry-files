@@ -138,6 +138,49 @@ fn entry(path: &str, m: &fs::Metadata) -> Entry {
     }
 }
 
+/// Writes what `from` gives into `to`. A big file is written on a thread of its own while more of
+/// it is read, as unpacking it takes about as long again; a few pieces of it are in memory.
+fn pour(from: &mut dyn std::io::Read, mut to: fs::File, size: u64) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    use std::sync::mpsc::{channel, sync_channel};
+    const PIECE: u64 = 1 << 20;
+    if size <= PIECE {
+        return std::io::copy(from, &mut to).map(|_| ());
+    }
+    std::thread::scope(|s| {
+        let (full, pieces) = sync_channel::<Vec<u8>>(2);
+        let (used, empty) = channel::<Vec<u8>>();
+        let writer = s.spawn(move || {
+            for mut piece in pieces {
+                to.write_all(&piece)?;
+                piece.clear();
+                let _ = used.send(piece);
+            }
+            Ok(())
+        });
+        let mut read = Ok(());
+        loop {
+            let mut piece = empty.try_recv().unwrap_or_default();
+            piece.reserve_exact(PIECE as usize);
+            match from.take(PIECE).read_to_end(&mut piece) {
+                Ok(0) => break,
+                // It only stops taking them when a write failed, which it then tells.
+                Ok(_) if full.send(piece).is_err() => break,
+                Ok(_) => {}
+                Err(e) => {
+                    read = Err(e);
+                    break;
+                }
+            }
+        }
+        drop(full);
+        let wrote = writer
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the writing stopped.")));
+        read.and(wrote)
+    })
+}
+
 impl Transport for Local {
     fn kind(&self) -> &'static str {
         "pc"
@@ -303,6 +346,50 @@ impl Transport for Local {
             } else {
                 fs::copy(from, tmp).map(|_| ())
             }
+        })
+    }
+
+    fn put_new(&self, path: &str, data: &[u8]) -> Result<String> {
+        let to = native(path);
+        // Refused when anything has the name, a link too.
+        let mut f = fs::File::create_new(&to).map_err(|e| io(path, e))?;
+        let put = std::io::Write::write_all(&mut f, data);
+        drop(f);
+        let put = put.and_then(|()| fs::metadata(&to)).and_then(|m| {
+            if m.len() == data.len() as u64 {
+                return Ok(version_of(&m));
+            }
+            Err(std::io::Error::other("it wasn't all written."))
+        });
+        put.map_err(|e| {
+            let _ = fs::remove_file(&to);
+            io(path, e)
+        })
+    }
+
+    fn replace_made(&self, path: &str, from: &Path, exists: bool) -> Result<String> {
+        if exists {
+            return self.replace_from(path, from, exists);
+        }
+        swap_in(path, size_of(from)?, exists, Kept::There, true, |tmp| {
+            crate::platform::move_made(from, tmp)
+        })
+    }
+
+    fn replace_reader(
+        &self,
+        path: &str,
+        from: &mut dyn std::io::Read,
+        size: u64,
+        exists: bool,
+    ) -> Result<String> {
+        swap_in(path, size, exists, Kept::There, true, |tmp| {
+            let f = if exists {
+                crate::platform::create_private(tmp)?
+            } else {
+                fs::File::create(tmp)?
+            };
+            pour(from, f, size)
         })
     }
 
@@ -730,6 +817,42 @@ mod tests {
 
     /// What a crash left behind is never in the way of a write, nor taken for one; and a name as
     /// long as the disk allows is written.
+    #[test]
+    fn a_file_whose_reading_fails_is_not_left_there() {
+        use super::{Local, fs};
+        use crate::device::Transport;
+        /// So many bytes, then an error, or the end.
+        struct Cut(usize, bool);
+        impl std::io::Read for Cut {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 && self.1 {
+                    return Err(std::io::Error::other("it broke"));
+                }
+                let n = buf.len().min(self.0).min(70_000);
+                buf[..n].fill(7);
+                self.0 -= n;
+                Ok(n)
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("ferry-cut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let to = crate::platform::app_path(&dir.join("f"));
+        let size = 5 << 20;
+        for (from, why) in [(Cut(3 << 20, true), "it broke"), (Cut(3 << 20, false), "")] {
+            let mut from = from;
+            let e = Local.replace_reader(&to, &mut from, size, false);
+            assert!(e.unwrap_err().to_string().contains(why));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        }
+        let whole = size as usize;
+        Local
+            .replace_reader(&to, &mut Cut(whole, false), size, false)
+            .unwrap();
+        assert!(fs::read(dir.join("f")).unwrap() == vec![7; whole]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_leftover_temporary_file_is_not_in_the_way() {
         let dir = tempfile::tempdir().unwrap();

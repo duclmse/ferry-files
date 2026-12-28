@@ -169,8 +169,12 @@ pub fn archive(
         items.push((e, name));
     }
     made(dev, &items, Kind::of(name), stop, far, |tmp| {
-        dev.write_from(&to, tmp, None, true)
-            .map_err(|e| format!("Couldn't save {name}: {e}"))?;
+        let saved = if crate::inside::is_inside(&to) {
+            dev.write_from(&to, tmp, None, true)
+        } else {
+            dev.write_made(&to, tmp)
+        };
+        saved.map_err(|e| format!("Couldn't save {name}: {e}"))?;
         Ok(to.clone())
     })
 }
@@ -212,7 +216,7 @@ pub(crate) fn made<T>(
     let r = (|| {
         let file = std::fs::File::create(&tmp)
             .map_err(|e| format!("Can't make the {what} on this computer: {e}"))?;
-        let file = std::io::BufWriter::new(file);
+        let file = std::io::BufWriter::with_capacity(1 << 20, file);
         let finish = |e: std::io::Error| format!("Can't finish the {what}: {e}");
         let n = match kind {
             Kind::Zip => {

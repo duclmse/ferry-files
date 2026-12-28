@@ -20,7 +20,11 @@ const BLOCK: usize = 1 << 20;
 const SMALL: u64 = 4 << 20;
 /// How much of small files is read ahead, and how many of them.
 const AHEAD: u64 = 64 << 20;
-const AHEAD_FILES: usize = 256;
+const AHEAD_FILES: usize = 512;
+/// A thread takes this many files at once, unless they come to so many bytes before that: handing
+/// each over takes about as long as packing a very small one.
+const TOGETHER: usize = 16;
+const TOGETHER_BYTES: u64 = 256 << 10;
 
 type Job<'e> = Box<dyn FnOnce(&mut Packer) + Send + 'e>;
 
@@ -80,17 +84,26 @@ impl<'e> Crew<'e> {
             crew: self,
             jobs,
             waiting: VecDeque::new(),
+            files: 0,
             held: 0,
+            made: VecDeque::new(),
         }
     }
 }
 
+/// What came of the files a thread took together.
+type Made<T> = Vec<Result<T, String>>;
+
 pub(crate) struct Ahead<'c, 'e, T, I> {
     crew: &'c Crew<'e>,
     jobs: I,
-    waiting: VecDeque<(u64, Receiver<Result<T, String>>)>,
-    /// The bytes those waiting read.
+    /// Those done together, with how many bytes they read.
+    waiting: VecDeque<(u64, Receiver<Made<T>>)>,
+    /// How many files, and bytes, those waiting read.
+    files: usize,
     held: u64,
+    /// What came of the last ones taken.
+    made: VecDeque<Result<T, String>>,
 }
 
 impl<'e, T, J, I> Ahead<'_, 'e, T, I>
@@ -101,17 +114,32 @@ where
 {
     /// What the next job made. Called once for each, no more.
     pub(crate) fn next(&mut self) -> Result<T, String> {
-        while self.waiting.len() < AHEAD_FILES && self.held < AHEAD {
-            let Some((size, job)) = self.jobs.next() else {
+        if let Some(made) = self.made.pop_front() {
+            return made;
+        }
+        while self.files < AHEAD_FILES && self.held < AHEAD {
+            let (mut some, mut bytes) = (vec![], 0);
+            while some.len() < TOGETHER && bytes < TOGETHER_BYTES {
+                let Some((size, job)) = self.jobs.next() else {
+                    break;
+                };
+                bytes += size;
+                some.push(job);
+            }
+            if some.is_empty() {
                 break;
-            };
-            self.held += size;
-            self.waiting.push_back((size, self.crew.ask(job)));
+            }
+            self.files += some.len();
+            self.held += bytes;
+            let all = move |p: &mut Packer| some.into_iter().map(|job| job(p)).collect();
+            self.waiting.push_back((bytes, self.crew.ask(all)));
         }
         let gone = || "a thread packing it ended".to_string();
-        let (size, told) = self.waiting.pop_front().ok_or_else(gone)?;
-        self.held -= size;
-        told.recv().map_err(|_| gone())?
+        let (bytes, told) = self.waiting.pop_front().ok_or_else(gone)?;
+        self.made = told.recv().map_err(|_| gone())?.into();
+        self.files -= self.made.len();
+        self.held -= bytes;
+        self.made.pop_front().ok_or_else(gone)?
     }
 }
 
