@@ -467,7 +467,11 @@ impl SettingsView {
                 this.search.busy = false;
                 match done {
                     Ok(s) => {
+                        let starting = matches!(what, "install" | "restart") && s.daemon.is_none();
                         this.search.status = Some(s);
+                        if starting {
+                            this.wait_for_fsd(cx);
+                        }
                         this.note = Some((
                             match what {
                                 "install" => {
@@ -488,6 +492,33 @@ impl SettingsView {
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Asks a starting fsd each second until it answers, for up to 20 s: only it knows whether
+    /// it has Full Disk Access.
+    fn wait_for_fsd(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..20 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let status = cx
+                    .background_executor()
+                    .spawn(async { svc::status() })
+                    .await;
+                let answered = status.daemon.is_some();
+                let shown = this.update(cx, |this, cx| {
+                    if answered && !this.search.busy {
+                        this.search.status = Some(status);
+                        cx.notify();
+                    }
+                });
+                if answered || shown.is_err() {
+                    return;
+                }
+            }
         })
         .detach();
     }
@@ -998,22 +1029,44 @@ impl SettingsView {
                     )),
             )
             .when(self.search.info, |d| d.child(self.info_box(st, cx)))
-            .when_some(mac_hint(st), |d, h| {
+            .when_some(disk_access(st), |d, need| {
                 d.child(
                     div()
                         .flex()
                         .flex_row()
                         .items_start()
                         .gap_2()
-                        .child(div().flex_1().text_xs().text_color(t.muted).child(h))
-                        .child(word_button(
-                            "fsd-allow",
-                            Some(Icon::Lock),
-                            "Open Full Disk Access",
-                            false,
-                            t,
-                            cx.listener(|this, _, _, cx| this.allow_fsd(cx)),
-                        )),
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(t.warn)
+                                .child(need.words(st)),
+                        )
+                        .child(match need {
+                            DiskAccess::Ask => word_button(
+                                "fsd-allow",
+                                Some(Icon::Lock),
+                                "Open Full Disk Access",
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| this.allow_fsd(cx)),
+                            )
+.into_any_element(),
+                            DiskAccess::Restart => word_button(
+                                "fsd-allowed",
+                                Some(Icon::Restore),
+                                "Restart Ferry Service",
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    if !this.search.busy {
+                                        this.service("restart", cx)
+                                    }
+                                }),
+                            )
+.into_any_element(),
+                        }),
                 )
             })
             .when(self.search.busy, |d| {
@@ -1612,17 +1665,42 @@ fn service_words(st: &FsdStatus) -> String {
     }
 }
 
-fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
-    if !cfg!(target_os = "macos") || !st.ours {
-        return None;
+/// What Ferry's service needs before it can index the folders macOS keeps it out of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DiskAccess {
+    /// Full Disk Access, which only the user can give.
+    Ask,
+    /// A restart: it has been given access since it started.
+    Restart,
+}
+
+/// As the fsd answering says; None before it answers, and for another fsd's service, which is
+/// left as it is.
+fn disk_access(st: &FsdStatus) -> Option<DiskAccess> {
+    let d = st.daemon.as_ref().filter(|_| st.ours)?;
+    match (d.full_disk_access?, d.kept_out.is_empty()) {
+        (_, true) => None,
+        (false, _) => Some(DiskAccess::Ask),
+        (true, _) => Some(DiskAccess::Restart),
     }
-    // Whether fsd sees them is its answer: no hint before it comes.
-    (st.state != "asking" && st.sees_protected != Some(true)).then_some(
-        "Ferry Service stays out of Desktop, Documents, Downloads, other apps' data and the Photos and \
-         Music libraries until it has Full Disk Access, so macOS doesn't ask about them. To \
-         search them: open Full Disk Access, turn on ferry-fsd or drag it in from Finder, then \
-         restart Ferry Service.",
-    )
+}
+
+impl DiskAccess {
+    fn words(self, st: &FsdStatus) -> String {
+        let folders = st.daemon.iter().flat_map(|d| &d.kept_out);
+        let names: Vec<&str> = folders.map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
+        let names = names.join(", ");
+        match self {
+            Self::Ask => format!(
+                "Ferry Service doesn't have Full Disk Access, so searches leave out {names}. Open \
+                 Full Disk Access, turn on ferry-fsd or drag it in from Finder, then restart Ferry \
+                 Service."
+            ),
+            Self::Restart => {
+                format!("Ferry Service has Full Disk Access now. Restart it to index {names}.")
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1660,7 +1738,7 @@ mod tests {
     }
 
     #[test]
-    fn the_full_disk_access_hint_goes_once_fsd_can_look() {
+    fn full_disk_access_is_asked_for_as_fsd_says() {
         let mut s = FsdStatus {
             exe: None,
             service: Some("x".into()),
@@ -1669,27 +1747,32 @@ mod tests {
             state: "ready",
             roots: vec![],
             entries: 0,
-            sees_protected: Some(false),
             problem: None,
             daemon: None,
             warnings: vec![],
             logs: None,
         };
-        let on_mac = cfg!(target_os = "macos");
-        assert_eq!(
-            mac_hint(&s).is_some_and(|h| h.contains("Full Disk Access")),
-            on_mac
-        );
-        s.sees_protected = Some(true);
-        assert!(mac_hint(&s).is_none());
-        // Nothing while fsd hasn't answered.
-        s.sees_protected = Some(false);
-        s.state = "asking";
-        assert!(mac_hint(&s).is_none());
-        s.state = "ready";
-        // Another fsd service is left as it is.
-        s.sees_protected = None;
-        s.ours = false;
-        assert!(mac_hint(&s).is_none());
+        assert_eq!(disk_access(&s), None, "nothing before fsd answers");
+        let mut says = |access, kept_out: &[&str], ours| {
+            s.ours = ours;
+            s.daemon = Some(svc::FsdDaemon {
+                full_disk_access: access,
+                kept_out: kept_out.iter().map(|p| p.to_string()).collect(),
+                ..Default::default()
+            });
+            disk_access(&s).map(|n| (n, n.words(&s)))
+        };
+        let out = ["/Users/me/Desktop", "/Users/me/Library/Containers"];
+        let (need, words) = says(Some(false), &out, true).unwrap();
+        assert_eq!(need, DiskAccess::Ask);
+        assert!(words.contains("leave out Desktop, Containers."));
+        let (need, words) = says(Some(true), &out, true).unwrap();
+        assert_eq!(need, DiskAccess::Restart);
+        assert!(words.contains("Restart it to index Desktop, Containers."));
+        assert_eq!(says(Some(true), &[], true), None);
+        // It indexes none of those folders.
+        assert_eq!(says(Some(false), &[], true), None);
+        assert_eq!(says(None, &[], true), None);
+        assert_eq!(says(Some(false), &out, false), None);
     }
 }

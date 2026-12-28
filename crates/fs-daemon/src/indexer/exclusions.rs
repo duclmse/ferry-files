@@ -371,42 +371,69 @@ pub fn kept_out() -> &'static [PathBuf] {
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
             return Vec::new();
         };
-        if full_disk_access(&home) {
+        if full_disk_access(&home) != Some(false) {
             return Vec::new();
         }
         resolve_own(&ASKED_ABOUT.map(|d| home.join(d)))
     })
 }
 
-/// Whether fsd may read the user's TCC database, which only a program with
-/// Full Disk Access may: refused, macOS shows no prompt, so this tells
-/// without asking. Any answer but "not permitted" counts as access, since
-/// it tells nothing about it.
-fn full_disk_access(home: &Path) -> bool {
-    let db = home.join("Library/Application Support/com.apple.TCC/TCC.db");
-    match std::fs::File::open(db) {
-        Ok(_) => true,
-        Err(e) => e.kind() != std::io::ErrorKind::PermissionDenied,
+/// Whether fsd may read a TCC database, which only a program with Full Disk
+/// Access may: refused, macOS shows no prompt, so this tells without asking.
+/// The user's, then the computer's: macOS 27 may have no database for the
+/// user. None when neither tells.
+fn full_disk_access(home: &Path) -> Option<bool> {
+    let db = "Library/Application Support/com.apple.TCC/TCC.db";
+    may_read(&home.join(db)).or_else(|| may_read(&Path::new("/").join(db)))
+}
+
+/// Whether `file` can be read; None when that fails for another reason than
+/// being refused.
+fn may_read(file: &Path) -> Option<bool> {
+    match std::fs::File::open(file) {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Some(false),
+        Err(_) => None,
     }
+}
+
+/// `full_disk_access` for the user fsd runs as, asked anew each time:
+/// `kept_out` keeps what was true at the start.
+pub fn has_full_disk_access() -> Option<bool> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    full_disk_access(&PathBuf::from(std::env::var_os("HOME")?))
+}
+
+/// The folders of `kept_out` that are there and that `cfg` would index.
+pub fn kept_out_under(cfg: &Config) -> Vec<PathBuf> {
+    under_watch_paths(kept_out(), cfg)
+}
+
+fn under_watch_paths(dirs: &[PathBuf], cfg: &Config) -> Vec<PathBuf> {
+    dirs.iter()
+        .filter(|d| {
+            cfg.watch_paths
+                .iter()
+                .any(|r| d.starts_with(r) || r.starts_with(d))
+        })
+        .filter(|d| d.exists())
+        .cloned()
+        .collect()
 }
 
 /// Logs each of fsd's own folders that lies under a watch path, once per
 /// start: it is left out of the index. So is each folder macOS keeps fsd
 /// out of (`kept_out`).
 pub fn log_own_dirs_under(cfg: &Config) {
-    for dir in kept_out().iter().filter(|d| d.exists()) {
-        if cfg
-            .watch_paths
-            .iter()
-            .any(|r| dir.starts_with(r) || r.starts_with(dir))
-        {
-            tracing::warn!(
-                "fsd has no Full Disk Access, so {} is not indexed: give it \
-                 Full Disk Access in System Settings > Privacy & Security, \
-                 then restart it",
-                dir.display()
-            );
-        }
+    for dir in kept_out_under(cfg) {
+        tracing::warn!(
+            "fsd has no Full Disk Access, so {} is not indexed: give it \
+             Full Disk Access in System Settings > Privacy & Security, \
+             then restart it",
+            dir.display()
+        );
     }
     for dir in resolve_own(&own_dirs(cfg)) {
         if let Some(root) = cfg.watch_paths.iter().find(|r| dir.starts_with(r)) {
@@ -650,7 +677,39 @@ mod tests {
     #[test]
     fn full_disk_access_counts_only_a_refusal_as_none() {
         let home = tempfile::TempDir::new().unwrap();
-        assert!(full_disk_access(home.path()), "no database tells nothing");
+        let db = home.path().join("TCC.db");
+        assert_eq!(may_read(&db), None, "no database tells nothing");
+        std::fs::write(&db, "").unwrap();
+        assert_eq!(may_read(&db), Some(true));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // Root reads it whatever its mode says.
+            if std::fs::File::open(&db).is_err() {
+                assert_eq!(may_read(&db), Some(false));
+            }
+        }
+    }
+
+    #[test]
+    fn folders_kept_out_are_told_only_where_they_would_be_indexed() {
+        let home = tempfile::TempDir::new().unwrap();
+        let docs = home.path().join("Documents");
+        std::fs::create_dir_all(docs.join("a")).unwrap();
+        let dirs = [docs.clone(), home.path().join("Downloads")];
+        let mut cfg = config(&[], "/d");
+        let mut told = |root: &Path| {
+            cfg.watch_paths = vec![root.to_path_buf()];
+            under_watch_paths(&dirs, &cfg)
+        };
+        assert_eq!(
+            told(home.path()),
+            std::slice::from_ref(&docs),
+            "Downloads isn't there"
+        );
+        assert_eq!(told(&docs.join("a")), std::slice::from_ref(&docs));
+        assert!(told(&home.path().join("projects")).is_empty());
     }
 
     fn config(patterns: &[&str], data_dir: &str) -> Config {

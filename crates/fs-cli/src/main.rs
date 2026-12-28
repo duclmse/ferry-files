@@ -765,6 +765,17 @@ fn info_lines(i: &fs_protocol::ipc_protocol::DaemonInfo, now: u64) -> String {
     for p in &i.extension_problems {
         out.push_str(&format!("not loaded:  {p}\n"));
     }
+    if let Some(yes) = i.full_disk_access {
+        let words = match (yes, i.kept_out.is_empty()) {
+            (true, true) => "yes",
+            (true, false) => "yes, since it started: restart it to index what it left out",
+            (false, _) => "no: give it in System Settings > Privacy & Security, then restart it",
+        };
+        out.push_str(&format!("full disk:   {words}\n"));
+    }
+    for p in &i.kept_out {
+        out.push_str(&format!("left out:    {p}\n"));
+    }
     out
 }
 
@@ -1156,12 +1167,16 @@ mod tests {
             system_service: false,
             extensions: vec![],
             extension_problems: vec!["x: no manifest".into()],
+            full_disk_access: Some(false),
+            kept_out: vec!["/Users/me/Documents".into()],
         };
         let text = info_lines(&i, 1_000 + 3_660);
         assert!(text.starts_with("pid:         7\nversion:     0.1.0 (abc), protocol 10\n"));
         assert!(text.contains("running for: 1h 1m\n"));
         assert!(text.contains("config:      /c/config.toml\n"));
         assert!(text.contains("extensions:  none\nnot loaded:  x: no manifest\n"));
+        assert!(text.contains("full disk:   no: "));
+        assert!(text.ends_with("left out:    /Users/me/Documents\n"));
     }
 
     #[test]

@@ -783,11 +783,6 @@ pub struct Index {
     pub roots: Vec<String>,
     /// Files and folders in the index.
     pub entries: u64,
-    /// Whether fsd can look inside the folders the system keeps it out of until it's let in
-    /// (`platform::protected_dirs`): true when it has found something in one, or indexes none
-    /// of them; false when it has crawled them and found nothing; None while it's still
-    /// crawling and hasn't found anything yet.
-    pub sees_protected: Option<bool>,
 }
 
 /// What fsd says about its index; None when it isn't running.
@@ -805,12 +800,10 @@ pub fn index() -> Result<Option<Index>, String> {
                 Response::Roots(r) => r,
                 _ => return Err("Ferry Service answered something else.".to_string()),
             };
-            let seen = sees_inside(&mut fsd, &r.roots).await?;
             Ok(Some(Index {
                 crawled: r.crawled,
                 roots: r.roots.iter().map(|p| app_path(Path::new(p))).collect(),
                 entries: r.status.iter().map(|s| s.entries).sum(),
-                sees_protected: if seen || r.crawled { Some(seen) } else { None },
             }))
         };
         match tokio::time::timeout(Duration::from_secs(3), ask).await {
@@ -818,29 +811,6 @@ pub fn index() -> Result<Option<Index>, String> {
             Err(_) => Err("Ferry Service took too long to answer.".into()),
         }
     })
-}
-
-/// Whether fsd has anything inside one of the protected folders it indexes (under `roots`),
-/// or indexes none of them.
-async fn sees_inside(fsd: &mut Client, roots: &[String]) -> Result<bool, String> {
-    let sep = std::path::MAIN_SEPARATOR;
-    let mut covered = 0;
-    for dir in crate::platform::protected_dirs() {
-        let dir = dir.to_string_lossy().into_owned();
-        if !roots.iter().any(|r| covers(r, &dir)) {
-            continue;
-        }
-        covered += 1;
-        let Some(scope) = scope_term(&dir) else {
-            continue;
-        };
-        let inside = format!("{dir}{sep}");
-        let (hits, _) = page(fsd, &scope, 0, 20).await?;
-        if hits.iter().any(|h| starts_with(&h.path, &inside)) {
-            return Ok(true);
-        }
-    }
-    Ok(covered == 0)
 }
 
 /// When fsd last finished crawling its folders, in seconds since 1970: 0 before its first. None

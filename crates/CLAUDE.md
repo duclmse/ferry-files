@@ -217,7 +217,8 @@ daemon's `fs.lock` or mutex ensures.
   under them is left out by its full path (`watcher/live/parts.rs`): it follows
   the folders around it, and reads what lies directly above it each second.
   FSEvents' own exclusion list is no substitute: it's applied after its buffer
-  overflows.
+  overflows. Keep `WatchRoot` off: it opens every folder followed, past the 256
+  files launchd gives a service. Test watcher changes under `ulimit -Sn 256`.
 - Watcher events are applied by one consumer in arrival order
   (`process_events`), in batches of `indexer.event_batch_size`; do not
   reintroduce concurrent per-event tasks, which reorder a path's events.

@@ -687,12 +687,13 @@ async fn memory_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
 }
 
 async fn info_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
-    let (data_dir, log_dir, ipc_path) = {
+    let (data_dir, log_dir, ipc_path, kept_out) = {
         let cfg = ctx.cfg.read().await;
         (
             cfg.data_dir.clone(),
             cfg.log_dir.clone(),
             cfg.api.ipc_path.clone(),
+            crate::indexer::exclusions::kept_out_under(&cfg),
         )
     };
     let shown = |p: &std::path::Path| p.to_string_lossy().into_owned();
@@ -709,6 +710,8 @@ async fn info_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
         system_service: ctx.shared,
         extensions: ctx.extensions.iter().map(|e| e.name().to_owned()).collect(),
         extension_problems: ctx.about.extension_problems.clone(),
+        full_disk_access: crate::indexer::exclusions::has_full_disk_access(),
+        kept_out: kept_out.iter().map(|p| shown(p)).collect(),
     };
     IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Info(info)))
 }

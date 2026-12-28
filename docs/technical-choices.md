@@ -210,6 +210,12 @@ with 101 other changes, watching the whole disk at a load of 64 to 72, two round
   folder that needs more is followed as before.
 - A folder added beside a left-out one, or a changed exclusion, means a new stream,
   opened from the last event before the old one closes.
+- **`WatchRoot` is off.** That FSEvents option opens every folder followed and each
+  one above it: some 1,640 files for 286 folders, where launchd gives a service 256.
+  As a service, fsd couldn't start its watcher at all. With a higher limit it hung
+  on folders macOS asks the user about. Without the option it has 17 files open.
+- If FSEvents still refuses that many folders, fsd logs it and follows the watch
+  paths whole, as before.
 - Windows and Linux are unchanged: they don't use this. An idle Mac wasn't
   measured.
 

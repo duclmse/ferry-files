@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 16;
+pub const PROTOCOL_VERSION: u16 = 17;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -320,6 +320,13 @@ pub struct DaemonInfo {
     pub extensions: Vec<String>,
     /// Why others under `extensions_dir` did not load.
     pub extension_problems: Vec<String>,
+    /// macOS: whether fsd has Full Disk Access as it answers. None elsewhere,
+    /// and when the system gives no sign of it.
+    pub full_disk_access: Option<bool>,
+    /// Folders under the watch paths it leaves out until it is restarted,
+    /// as it had no Full Disk Access when it started. Still listed once
+    /// access is given: a restart is what indexes them.
+    pub kept_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -589,7 +596,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x10\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x11\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -597,7 +604,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x10\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x11\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -605,7 +612,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x10\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x11\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 
@@ -635,6 +642,8 @@ mod tests {
             protocol: PROTOCOL_VERSION,
             config_path: "/c/config.toml".into(),
             extensions: vec!["sftpd".into()],
+            full_disk_access: Some(false),
+            kept_out: vec!["/Users/me/Documents".into()],
             ..Default::default()
         };
         match round_trip(IpcMessage::Response(IpcResponse::Info(info.clone()))).message {

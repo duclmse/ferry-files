@@ -243,19 +243,6 @@ pub fn fsd_dir() -> PathBuf {
         .join("fsd")
 }
 
-/// Folders the system keeps background programs such as fsd out of until they're let in: on
-/// macOS, Desktop, Documents and Downloads, which need Full Disk Access (or a prompt fsd can't
-/// show). The computer's paths.
-pub fn protected_dirs() -> Vec<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return vec![];
-    }
-    let home = dirs::home_dir().unwrap_or_default();
-    ["Desktop", "Documents", "Downloads"]
-        .map(|d| home.join(d))
-        .into()
-}
-
 /// A place a service can start `exe` from each time, since it's registered by its path.
 ///
 /// On macOS that's Ferry's own copy in `fsd_dir()`, which only installing again replaces. macOS

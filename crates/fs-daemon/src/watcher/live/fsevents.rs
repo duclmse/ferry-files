@@ -193,9 +193,11 @@ impl Stream {
                 array.as_opaque(),
                 since,
                 LATENCY_SECS,
-                fse::kFSEventStreamCreateFlagFileEvents
-                    | fse::kFSEventStreamCreateFlagNoDefer
-                    | fse::kFSEventStreamCreateFlagWatchRoot,
+                // Not WatchRoot: it opens every folder followed and each one
+                // above it. That is some 6 files a folder, of the 256 launchd
+                // gives a service, and opening Desktop or Documents without
+                // Full Disk Access waits until the user answers macOS.
+                fse::kFSEventStreamCreateFlagFileEvents | fse::kFSEventStreamCreateFlagNoDefer,
             );
             if stream.is_null() {
                 return Err("FSEventStreamCreate failed".into());
@@ -228,6 +230,10 @@ impl Drop for Stream {
     }
 }
 
+fn follow_whole(e: &str) {
+    tracing::warn!("watcher: can't follow the folders around those left out ({e}); following all");
+}
+
 fn run(
     paths: &[PathBuf],
     window: Duration,
@@ -258,6 +264,10 @@ fn run(
 
     let mut left_out = following.left_out();
     let mut parts = Parts::of(paths, &left_out);
+    // Whether folders left out are followed around. Given up for good when
+    // no stream opens on that many folders: a burst in one may then lose
+    // changes, which following nothing would do always.
+    let mut around = true;
     // Read before the stream starts, so a stream opened later from here
     // misses nothing.
     let mut reached = crate::watcher::journal::current_event_id();
@@ -266,15 +276,19 @@ fn run(
     // pointer. `state` is reached through `state_ptr` alone while one
     // exists: the callback runs only inside `run_in_mode`, never while this
     // loop reads it.
-    let mut stream = unsafe {
-        Stream::open(
-            &parts.followed(),
-            fse::kFSEventStreamEventIdSinceNow,
-            &mut ctx,
-            &run_loop,
-            mode,
-        )?
-    };
+    let now = fse::kFSEventStreamEventIdSinceNow;
+    let mut stream =
+        match unsafe { Stream::open(&parts.followed(), now, &mut ctx, &run_loop, mode) } {
+            Ok(s) => s,
+            Err(e) if parts.split_count() > 0 => {
+                follow_whole(&e);
+                around = false;
+                parts = Parts::of(paths, &[]);
+                // SAFETY: as above.
+                unsafe { Stream::open(&parts.followed(), now, &mut ctx, &run_loop, mode)? }
+            }
+            Err(e) => return Err(e),
+        };
     let tell = |parts: &Parts| {
         following.set_followed(parts.followed());
         tracing::info!(
@@ -294,16 +308,30 @@ fn run(
         CFRunLoop::run_in_mode(Some(mode), wait.as_secs_f64(), true);
         if read.elapsed() >= EVERY {
             let listed = following.left_out();
-            let next = Parts::of(paths, &listed);
-            let changes = parts.changes(&next);
+            let mut next = Parts::of(paths, if around { &listed } else { &[] });
+            let mut changes = parts.changes(&next);
             if changes.follow {
                 let last = stream.reached();
                 if last != fse::kFSEventStreamEventIdSinceNow && last != 0 {
                     reached = last;
                 }
                 // SAFETY: as above.
-                stream =
-                    unsafe { Stream::open(&next.followed(), reached, &mut ctx, &run_loop, mode)? };
+                let opened =
+                    unsafe { Stream::open(&next.followed(), reached, &mut ctx, &run_loop, mode) };
+                stream = match opened {
+                    Ok(s) => s,
+                    Err(e) if next.split_count() > 0 => {
+                        follow_whole(&e);
+                        around = false;
+                        next = Parts::of(paths, &[]);
+                        changes = parts.changes(&next);
+                        // SAFETY: as above.
+                        unsafe {
+                            Stream::open(&next.followed(), reached, &mut ctx, &run_loop, mode)?
+                        }
+                    }
+                    Err(e) => return Err(e),
+                };
                 tell(&next);
             }
             // SAFETY: as above.

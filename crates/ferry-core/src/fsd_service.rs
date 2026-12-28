@@ -25,8 +25,6 @@ pub struct FsdStatus {
     /// The folders fsd indexes (app paths), and how many files and folders it has.
     pub roots: Vec<String>,
     pub entries: u64,
-    /// Whether fsd can look inside the folders the system keeps it out of (`fsd::Index`).
-    pub sees_protected: Option<bool>,
     /// Why fsd's answer couldn't be read.
     pub problem: Option<String>,
     /// The fsd answering, when it says.
@@ -52,6 +50,11 @@ pub struct FsdDaemon {
     pub extensions: Vec<String>,
     /// Extensions it found and didn't load, and why.
     pub extension_problems: Vec<String>,
+    /// macOS: whether it has Full Disk Access now; None elsewhere or when it can't tell.
+    pub full_disk_access: Option<bool>,
+    /// Folders it leaves out until it's restarted, as it had no access when it started (app
+    /// paths).
+    pub kept_out: Vec<String>,
 }
 
 /// Where the fsd answering keeps its memory, as it says (`fs memory`).
@@ -1302,7 +1305,6 @@ pub fn status_here() -> FsdStatus {
         },
         roots: vec![],
         entries: 0,
-        sees_protected: None,
         problem: None,
         daemon: None,
         warnings: vec![],
@@ -1337,6 +1339,8 @@ fn ask(s: &mut FsdStatus) {
             system_service: i.system_service,
             extensions: i.extensions,
             extension_problems: i.extension_problems,
+            full_disk_access: i.full_disk_access,
+            kept_out: i.kept_out.iter().map(|p| app_path(Path::new(p))).collect(),
         });
     }
     if s.logs.is_none() {
@@ -1348,7 +1352,6 @@ fn ask(s: &mut FsdStatus) {
         Ok(Some(i)) => {
             s.state = if i.crawled { "ready" } else { "indexing" };
             (s.roots, s.entries) = (i.roots, i.entries);
-            s.sees_protected = i.sees_protected;
         }
         Err(e) => {
             s.state = "off";
