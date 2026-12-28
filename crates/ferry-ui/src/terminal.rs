@@ -440,6 +440,8 @@ impl TermView {
             }
             Msg::Failed(e) => {
                 self.starting = false;
+                // Not kept for a later shell: a command would run when nobody expects it.
+                self.typed.clear();
                 self.say(format!("\x1b[0;31m{e}\x1b[0m\r\n").as_bytes());
                 self.pump()
             }
@@ -573,6 +575,12 @@ impl TermView {
     /// Goes to `dir` in the shell.
     pub fn cd(&mut self, dir: &str, cx: &mut Context<Self>) {
         let line = terminal::cd_line(self.on_computer, dir);
+        self.type_in(line.into_bytes(), cx);
+    }
+
+    /// Runs `command` in the shell, in `dir`.
+    pub fn run(&mut self, dir: &str, command: &str, cx: &mut Context<Self>) {
+        let line = terminal::run_line(self.on_computer, dir, command);
         self.type_in(line.into_bytes(), cx);
     }
 

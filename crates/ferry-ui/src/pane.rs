@@ -1780,12 +1780,18 @@ impl Render for Pane {
                 this.set_sort(this.sort.by(SortKey::Tags), cx)
             }))
             .on_action(cx.listener(|this, _: &SortAscending, _, cx| {
-                let key = this.sort.key;
-                this.set_sort(Sort { key, down: false }, cx)
+                let sort = this.sort;
+                this.set_sort(
+                    Sort {
+                        down: false,
+                        ..sort
+                    },
+                    cx,
+                )
             }))
             .on_action(cx.listener(|this, _: &SortDescending, _, cx| {
-                let key = this.sort.key;
-                this.set_sort(Sort { key, down: true }, cx)
+                let sort = this.sort;
+                this.set_sort(Sort { down: true, ..sort }, cx)
             }))
             .on_action(cx.listener(Self::clear_selection))
             .on_key_down(cx.listener(Self::type_to_select))

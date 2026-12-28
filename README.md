@@ -54,7 +54,9 @@
   a folder tree (a folder with only a folder in it is on its row) and group by
   name, kind, date or size. Pane sizes are remembered.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
-  in), type a name's first letters to pick it, sort, show hidden files (⌘.).
+  in), or a command after `>` (`> code .`) to run it in the folder's terminal.
+  Type a name's first letters to pick it, show hidden files (⌘.), and sort by a
+  column, then by a second with Shift+click.
   Folders on the computer list again as soon as they change.
 - **In place of Finder or File Explorer**: Settings > General has other programs
   open folders, and show files, in Ferry. The Dock, the desktop and the dialogs

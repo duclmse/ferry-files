@@ -6,6 +6,7 @@ pub mod find;
 pub mod pack;
 pub mod pasted;
 pub mod picture;
+pub mod speed_test;
 pub mod tags;
 pub mod web;
 

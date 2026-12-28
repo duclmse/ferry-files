@@ -26,6 +26,7 @@ mod rules;
 mod scripts;
 mod search;
 mod sidebar;
+mod speed;
 mod video;
 
 pub use commands::{SettingsDo, offered as palette_commands};
@@ -460,6 +461,7 @@ pub struct SettingsView {
         gpui::Subscription,
     )>,
     scripts: scripts::Scripts,
+    speed: speed::Speed,
     rules: rules::RulesPart,
     servers: Servers,
     conns: connections::Conns,
@@ -493,6 +495,7 @@ impl SettingsView {
             tab: Tab::General,
             folders: vec![],
             note: None,
+            speed: Default::default(),
             teller: Default::default(),
             search: Default::default(),
             hot: Default::default(),
@@ -821,7 +824,7 @@ impl SettingsView {
                     ),
             );
         }
-        list.into_any_element()
+        list.child(self.speed_part(cx)).into_any_element()
     }
 }
 

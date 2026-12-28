@@ -1729,7 +1729,7 @@ fn found_files_stay_picked_as_rows_move(cx: &mut gpui::TestAppContext) {
         p.put_more_found("txt".into(), ["a.txt", "b.txt"].map(entry).to_vec(), None);
         assert_eq!(p.entries[0].name, "a.txt", "sorted in above");
         assert_eq!(p.chosen_paths(), paths);
-        p.sort_by(super::SortKey::Name, cx);
+        p.sort_by(super::SortKey::Name, false, cx);
         assert_eq!(p.entries[0].name, "o.txt", "the other way round");
         let mut now = p.chosen_paths();
         now.sort();

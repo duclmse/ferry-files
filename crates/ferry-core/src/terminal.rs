@@ -149,10 +149,52 @@ pub fn cd_line(on_computer: bool, dir: &str) -> String {
     }
 }
 
+/// What's typed to run `command`, one line, in the shell once it's in `dir`: not at all when it
+/// can't go there, as the command would then run in another folder.
+pub fn run_line(on_computer: bool, dir: &str, command: &str) -> String {
+    // A line's end or an escape in a name or pasted text would type something else.
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+    let (go, command) = (clean(&cd_line(on_computer, dir)), clean(command));
+    let command = command.trim();
+    if on_computer && cfg!(windows) {
+        format!("{go}; if ($?) {{ {command} }}\r")
+    } else if command.contains([';', '&', '|']) {
+        // Several commands in one: all of them wait for the `cd`.
+        format!("{go} && eval '{}'\r", command.replace('\'', r"'\''"))
+    } else {
+        format!("{go} && {command}\r")
+    }
+}
+
 // The test runs `sh`.
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_runs_only_in_its_folder() {
+        assert_eq!(
+            run_line(true, "/it's", " code .\nrm x\x1b "),
+            "cd '/it'\\''s' && code .rm x\r"
+        );
+        let run = |dir: &str, command: &str| {
+            let line = run_line(true, dir, command);
+            let out = std::process::Command::new("sh")
+                .args(["-c", line.trim_end()])
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run("/", "pwd; echo 'it'\\''s' | cat"), "/\nit's\n");
+        for command in [
+            "echo a",
+            "echo a; echo b",
+            "false || echo b",
+            "echo a & wait",
+        ] {
+            assert_eq!(run("/not there", command), "", "{command}");
+        }
+    }
 
     #[test]
     fn runs_a_shell_in_a_terminal() {

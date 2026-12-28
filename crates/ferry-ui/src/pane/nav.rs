@@ -590,11 +590,16 @@ impl Pane {
         cx.notify();
     }
 
-    pub(super) fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        self.set_sort(self.sort.clicked(key), cx);
+    /// A column was clicked, or Shift+clicked (`next`): sorts by it, or by it second.
+    pub(super) fn sort_by(&mut self, key: SortKey, next: bool, cx: &mut Context<Self>) {
+        let sort = if next {
+            self.sort.shift_clicked(key)
+        } else {
+            self.sort.clicked(key)
+        };
+        self.set_sort(sort, cx);
     }
 
-    /// Sorts the list by `sort`, keeping the same files picked.
     /// Whether the folder has items not read yet (`got`).
     pub(super) fn more(&self) -> bool {
         self.got < self.total
@@ -698,6 +703,7 @@ impl Pane {
         )
     }
 
+    /// Sorts the list by `sort`, keeping the same files picked.
     pub(super) fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
         self.sort = sort;
         // Only part of the folder is here: the server sorts it, from the start.

@@ -35,6 +35,32 @@ pub(super) fn searchable(text: &str, pc: bool) -> bool {
         && !t.starts_with('%')
         && t != "."
         && t != ".."
+        && !t.starts_with('>')
+}
+
+/// The command typed after a `>`, to run in the folder shown ("" when there's none yet). Words
+/// alone are searched for, so a command needs the mark.
+pub(super) fn command(text: &str) -> Option<&str> {
+    text.trim().strip_prefix('>').map(str::trim)
+}
+
+/// What the list under the field offers when it has no folders: its one line.
+#[derive(Clone)]
+enum Offer {
+    /// Search for these words.
+    Search(String),
+    /// Run this command.
+    Run(String),
+}
+
+impl Offer {
+    fn words(&self) -> String {
+        match self {
+            Offer::Search(q) => format!("Search for “{q}” here and in the subfolders"),
+            Offer::Run(c) if c.is_empty() => "Type a command to run in this folder".into(),
+            Offer::Run(c) => format!("Run “{c}” in this folder"),
+        }
+    }
 }
 
 /// The subfolders of a folder in the path, listed from the arrow after it to go to one.
@@ -193,7 +219,7 @@ impl Pane {
         let events = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
             match ev {
                 FieldEvent::Changed(text) => this.path_changed(text, cx),
-                FieldEvent::Submit(text) => this.path_submit(text, cx),
+                FieldEvent::Submit(text) => this.path_submit(text, window, cx),
                 FieldEvent::Cancel => {
                     this.path_close();
                     this.focus(window, cx);
@@ -221,6 +247,14 @@ impl Pane {
     /// The text changed: lists the folders it could go on to. The folder they're in is read
     /// once, while what's typed before the last `/` stays the same.
     fn path_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        if command(text).is_some() {
+            // No folder to go on to; one being read is dropped, and read again for a path.
+            self.path_ui = PathUi {
+                lookup_gen: self.path_ui.lookup_gen + 1,
+                ..PathUi::default()
+            };
+            return;
+        }
         let expanded = self.expanded(text);
         let parent = match split_typed(&expanded).0 {
             Some(f) => resolve(&self.path, f),
@@ -270,20 +304,40 @@ impl Pane {
         self.path_ui.picked = None;
     }
 
-    /// What's typed, to search for, when the list offers that instead of folders (none start
-    /// with it): its one line, picked as a folder's would be.
-    fn search_offer(&self, cx: &App) -> Option<String> {
+    /// What the list offers instead of folders: to run the command typed, or to search for what's
+    /// typed when no folder starts with it. Picked as a folder's line would be.
+    fn offer(&self, cx: &App) -> Option<Offer> {
         let (field, _) = self.typing.as_ref()?;
         let text = field.read(cx).text().to_string();
+        if let Some(c) = command(&text) {
+            return Some(Offer::Run(c.to_string()));
+        }
         (self.path_ui.shown.is_empty()
             && self.path_ui.names.is_some()
             && searchable(&text, self.src == "pc"))
-        .then(|| text.trim().to_string())
+        .then(|| Offer::Search(text.trim().to_string()))
     }
 
-    /// ↑ ↓ through the list: its folders, or the search it offers.
+    /// Does what the list offered.
+    fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        match offer {
+            Offer::Search(q) => {
+                self.path_close();
+                self.search_typed(q, cx);
+            }
+            // Nothing typed after the `>` yet.
+            Offer::Run(c) if c.is_empty() => {}
+            Offer::Run(c) => {
+                self.path_close();
+                self.run_command(&c, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// ↑ ↓ through the list: its folders, or the line it offers.
     pub(super) fn path_step(&mut self, down: bool, cx: &mut Context<Self>) {
-        let n = match self.search_offer(cx) {
+        let n = match self.offer(cx) {
             Some(_) => 1,
             None => self.path_ui.shown.len(),
         };
@@ -340,10 +394,15 @@ impl Pane {
 
     /// Enter: opens the picked folder, else what's typed when it's a folder, as a place: the
     /// column view then starts there. A file's path shows it picked in its folder, and words
-    /// that are neither search the folder shown and its subfolders, as the filter box does.
-    fn path_submit(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// that are neither search the folder shown and its subfolders, as the filter box does. After
+    /// a `>`, a command runs in the terminal.
+    fn path_submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = command(text) {
+            self.take_offer(Offer::Run(c.to_string()), window, cx);
+            return;
+        }
         if let Some(i) = self.path_ui.picked {
-            self.path_pick(i, cx);
+            self.path_pick(i, window, cx);
             return;
         }
         if text.trim().is_empty() {
@@ -404,12 +463,10 @@ impl Pane {
     }
 
     /// Opens the folder `i` in the list as a place, as Enter does.
-    pub(super) fn path_pick(&mut self, i: usize, cx: &mut Context<Self>) {
-        // The search offered, picked.
-        if let Some(q) = self.search_offer(cx) {
-            self.path_close();
-            self.search_typed(q, cx);
-            cx.notify();
+    fn path_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // The line offered, picked.
+        if let Some(offer) = self.offer(cx) {
+            self.take_offer(offer, window, cx);
             return;
         }
         let Some(name) = self.path_ui.shown.get(i) else {
@@ -875,10 +932,11 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = theme(cx);
-        // No folder to go on to and words typed: Enter (or ↑/↓ then Enter) searches for them.
-        let search = self.search_offer(cx);
-        let search_on = search.is_some() && self.path_ui.picked == Some(0);
-        let list = (!self.path_ui.shown.is_empty() || search.is_some()).then(|| {
+        // No folder to go on to and words or a command typed: Enter (or ↑/↓ then Enter) searches
+        // for them or runs it.
+        let offer = self.offer(cx);
+        let offer_on = offer.is_some() && self.path_ui.picked == Some(0);
+        let list = (!self.path_ui.shown.is_empty() || offer.is_some()).then(|| {
             deferred(
                 div()
                     .id("path-list")
@@ -915,21 +973,22 @@ impl Pane {
                             // Pressed, not clicked: the field keeps the focus until it goes.
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
+                                cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.path_pick(i, cx);
+                                    this.path_pick(i, window, cx);
                                 }),
                             )
                     }))
-                    .children(search.map(|q| {
+                    .children(offer.map(|offer| {
+                        let mark = match offer {
+                            Offer::Search(_) => Icon::Search,
+                            Offer::Run(_) => Icon::Terminal,
+                        };
                         div()
-                            .id("path-search")
-                            .named(
-                                gpui::Role::ListBoxOption,
-                                format!("Search for “{q}” here and in the subfolders"),
-                            )
-                            .aria_selected(search_on)
-                            .when(search_on, |d| d.bg(t.selected))
+                            .id("path-offer")
+                            .named(gpui::Role::ListBoxOption, offer.words())
+                            .aria_selected(offer_on)
+                            .when(offer_on, |d| d.bg(t.selected))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -939,15 +998,13 @@ impl Pane {
                             .rounded(crate::theme::size::r8())
                             .text_color(t.text)
                             .hover(|s| s.bg(t.hover))
-                            .child(icon(Icon::Search, t.muted))
-                            .child(format!("Search for “{q}” here and in the subfolders"))
+                            .child(icon(mark, t.muted))
+                            .child(offer.words())
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
+                                cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.path_close();
-                                    this.search_typed(q.clone(), cx);
-                                    cx.notify();
+                                    this.take_offer(offer.clone(), window, cx);
                                 }),
                             )
                     })),
@@ -987,6 +1044,15 @@ mod tests {
         assert!(!searchable("$HOME", true));
         assert!(!searchable("..", true));
         assert!(!searchable("  ", true));
+        assert!(!searchable(">code .", true));
+    }
+
+    #[test]
+    fn a_command_is_what_follows_the_mark() {
+        assert_eq!(command(" > code . "), Some("code ."));
+        assert_eq!(command(">"), Some(""));
+        assert_eq!(command("code ."), None);
+        assert_eq!(command("./>x"), None);
     }
 
     #[test]

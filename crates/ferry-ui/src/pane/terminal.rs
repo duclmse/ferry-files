@@ -97,6 +97,29 @@ impl Pane {
         }
     }
 
+    /// Runs `command`, typed in the path bar, in the terminal, in the folder shown.
+    pub(super) fn run_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Shown for another device: closed, so that it opens for this one.
+        if self.term.as_ref().is_some_and(|t| t.1 != self.src) {
+            self.term_on = false;
+        }
+        if !self.term_on {
+            self.toggle_terminal(&ToggleTerminal, window, cx);
+        }
+        let path = self.path.clone();
+        if let Some((t, _, _)) = &self.term {
+            t.update(cx, |t, cx| {
+                t.run(&path, command, cx);
+                t.focus(window, cx);
+            });
+        }
+    }
+
     /// The terminal, when it's shown: 40% of the pane's height until its top edge is dragged.
     /// Whether the keyboard is in this pane's terminal: then the terminal, not the pane, is
     /// edged with the accent.

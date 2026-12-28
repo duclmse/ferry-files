@@ -151,20 +151,23 @@ impl Pane {
         // A column sorted by when clicked; a search's Folder column isn't.
         let column = |key: Option<SortKey>, label: SharedString, cx: &mut Context<Self>| {
             // The sorted column's chevron points the way it goes: up from the smallest.
-            let mark = key
-                .is_some_and(|k| self.sort.key == k)
-                .then_some(if self.sort.down { Icon::Down } else { Icon::Up });
+            // The column sorted by second has a 2 beside its own.
+            let first = key.filter(|&k| self.sort.key == k).map(|_| self.sort.down);
+            let second = (self.sort.then).and_then(|(k, down)| (key == Some(k)).then_some(down));
+            let down = first.or(second);
+            let mark = down.map(|down| if down { Icon::Down } else { Icon::Up });
             let id = gpui::ElementId::from(label.clone());
             div()
                 .id(id.clone())
                 .px_2()
                 .when(key.is_some(), |d| {
-                    let way = match (mark.is_some(), self.sort.down) {
-                        (false, _) => "",
-                        (true, true) => ", sorted from the last",
-                        (true, false) => ", sorted from the first",
+                    let way = match down {
+                        None => "",
+                        Some(true) => ", sorted from the last",
+                        Some(false) => ", sorted from the first",
                     };
-                    d.button_named(format!("Sort by {label}{way}"))
+                    let place = if second.is_some() { ", second" } else { "" };
+                    d.button_named(format!("Sort by {label}{way}{place}"))
                 })
                 .flex()
                 .flex_row()
@@ -175,13 +178,18 @@ impl Pane {
                 .when_some(mark, |d, i| {
                     d.child(crate::widgets::sized_icon(i, 10., t.subtle).flex_none())
                 })
+                .when(second.is_some(), |d| d.child(div().flex_none().child("2")))
                 .when_some(key, |d, key| {
                     d.on_hover(cx.listener(move |this, on: &bool, _, cx| {
                         if this.hot.follow(id.clone(), *on) {
                             cx.notify()
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
+                    .on_click(cx.listener(
+                        move |this, ev: &gpui::ClickEvent, _, cx| {
+                            this.sort_by(key, ev.modifiers().shift, cx)
+                        },
+                    ))
                 })
         };
         let mut head = div()

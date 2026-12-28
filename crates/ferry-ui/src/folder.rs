@@ -20,6 +20,9 @@ pub enum SortKey {
 pub struct Sort {
     pub key: SortKey,
     pub down: bool,
+    /// What those the same by `key` are sorted by, before their names, and whether from the
+    /// last: a column Shift+clicked.
+    pub then: Option<(SortKey, bool)>,
 }
 
 impl Default for Sort {
@@ -27,13 +30,17 @@ impl Default for Sort {
         Sort {
             key: SortKey::Name,
             down: false,
+            then: None,
         }
     }
 }
 
+/// Whether a first click on the column `key` sorts from the last: the newest and the largest.
+fn starts_down(key: SortKey) -> bool {
+    matches!(key, SortKey::Date | SortKey::Size)
+}
+
 impl Sort {
-    /// The sort after the column `key` is clicked: the other way round if it was already sorted
-    /// by it, else by it, newest and largest first for dates and sizes.
     /// The sort by `key` picked from a menu: the same way round if it's sorted by it already,
     /// else as a first click on its column would.
     pub fn by(self, key: SortKey) -> Sort {
@@ -42,20 +49,45 @@ impl Sort {
         } else {
             Sort {
                 key,
-                down: matches!(key, SortKey::Date | SortKey::Size),
+                down: starts_down(key),
+                then: None,
             }
         }
     }
 
+    /// The sort after the column `key` is clicked: the other way round if it was already sorted
+    /// by it, else by it alone, newest and largest first for dates and sizes.
     pub fn clicked(self, key: SortKey) -> Sort {
         if self.key == key {
             Sort {
-                key,
                 down: !self.down,
+                ..self
             }
         } else {
             self.by(key)
         }
+    }
+
+    /// The sort after the column `key` is Shift+clicked: by it among those the same by the
+    /// first, the other way round if it was already. Tags can only come first, as the pane sorts
+    /// by them.
+    pub fn shift_clicked(self, key: SortKey) -> Sort {
+        if self.key == key || key == SortKey::Tags {
+            return self.clicked(key);
+        }
+        let down = match self.then {
+            Some((k, down)) if k == key => !down,
+            _ => starts_down(key),
+        };
+        Sort {
+            then: Some((key, down)),
+            ..self
+        }
+    }
+
+    /// Whether `key` is one of the two sorted by.
+    fn has(self, key: SortKey) -> bool {
+        self.key == key || self.then.is_some_and(|(k, _)| k == key)
     }
 }
 
@@ -186,42 +218,50 @@ pub fn outermost(es: Vec<Entry>) -> Vec<Entry> {
 struct SortKeyed {
     dir: bool,
     lower: String,
-    /// The kind in words; only for a sort by kind.
+    /// The kind in words; only when `kinds`, for a sort by kind.
     kind: String,
 }
 
 impl SortKeyed {
-    fn of(e: &Entry, key: SortKey) -> Self {
+    fn of(e: &Entry, kinds: bool) -> Self {
         SortKeyed {
             dir: e.dir,
             lower: e.name.to_lowercase(),
-            kind: if key == SortKey::Kind {
-                kind(e)
-            } else {
-                String::new()
-            },
+            kind: if kinds { kind(e) } else { String::new() },
         }
     }
 }
 
 fn compare_keyed(a: (&SortKeyed, &Entry), b: (&SortKeyed, &Entry), sort: Sort) -> Ordering {
-    b.0.dir.cmp(&a.0.dir).then_with(|| {
-        let by = match sort.key {
-            SortKey::Name | SortKey::Tags => Ordering::Equal,
-            SortKey::Kind => a.0.kind.cmp(&b.0.kind),
-            SortKey::Date => a.1.mtime.cmp(&b.1.mtime),
-            SortKey::Size => a.1.size.cmp(&b.1.size),
-        }
-        .then_with(|| natural_lower(&a.0.lower, &b.0.lower))
-        .then_with(|| a.1.name.cmp(&b.1.name));
-        if sort.down { by.reverse() } else { by }
-    })
+    let way = |o: Ordering, down: bool| if down { o.reverse() } else { o };
+    let names = || natural_lower(&a.0.lower, &b.0.lower);
+    let by = |key| match key {
+        SortKey::Name | SortKey::Tags => Ordering::Equal,
+        SortKey::Kind => a.0.kind.cmp(&b.0.kind),
+        SortKey::Date => a.1.mtime.cmp(&b.1.mtime),
+        SortKey::Size => a.1.size.cmp(&b.1.size),
+    };
+    b.0.dir
+        .cmp(&a.0.dir)
+        .then_with(|| way(by(sort.key), sort.down))
+        .then_with(|| match sort.then {
+            // Names that differ leave nothing for a second column to tell apart.
+            Some(_) if sort.key == SortKey::Name => way(names(), sort.down),
+            _ => Ordering::Equal,
+        })
+        .then_with(|| match sort.then {
+            Some((SortKey::Name, down)) => way(names(), down),
+            Some((key, down)) => way(by(key), down),
+            None => Ordering::Equal,
+        })
+        .then_with(|| way(names().then_with(|| a.1.name.cmp(&b.1.name)), sort.down))
 }
 
 /// How `a` and `b` stand in a list sorted by `sort` (folders first, then by `sort`, with names
 /// breaking ties). For one pair; `sort` is for many.
 pub fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
-    let (ka, kb) = (SortKeyed::of(a, sort.key), SortKeyed::of(b, sort.key));
+    let kinds = sort.has(SortKey::Kind);
+    let (ka, kb) = (SortKeyed::of(a, kinds), SortKeyed::of(b, kinds));
     compare_keyed((&ka, a), (&kb, b), sort)
 }
 
@@ -236,16 +276,17 @@ pub fn sort(entries: &mut [Entry], sort: Sort) {
         return;
     }
     let mut order: Vec<usize> = (0..entries.len()).collect();
-    if entries.len() >= SORT_TOGETHER && matches!(sort.key, SortKey::Name | SortKey::Kind) {
+    let kinds = sort.has(SortKey::Kind);
+    if entries.len() >= SORT_TOGETHER && (kinds || sort.has(SortKey::Name)) {
         use rayon::prelude::*;
         let keys: Vec<SortKeyed> = entries
             .par_iter()
-            .map(|e| SortKeyed::of(e, sort.key))
+            .map(|e| SortKeyed::of(e, kinds))
             .collect();
         let es = &*entries;
         order.par_sort_by(|&i, &j| compare_keyed((&keys[i], &es[i]), (&keys[j], &es[j]), sort));
     } else {
-        let keys: Vec<SortKeyed> = entries.iter().map(|e| SortKeyed::of(e, sort.key)).collect();
+        let keys: Vec<SortKeyed> = entries.iter().map(|e| SortKeyed::of(e, kinds)).collect();
         order.sort_by(|&i, &j| {
             compare_keyed((&keys[i], &entries[i]), (&keys[j], &entries[j]), sort)
         });
@@ -652,7 +693,8 @@ mod tests {
             s,
             Sort {
                 key: SortKey::Size,
-                down: true
+                down: true,
+                then: None,
             }
         );
         let mut es = vec![file("a", 1, 1), file("b", 3, 1), file("c", 2, 1)];
@@ -663,17 +705,55 @@ mod tests {
     }
 
     #[test]
+    fn a_shift_click_sorts_those_the_same_by_a_second_column() {
+        let s = Sort::default()
+            .clicked(SortKey::Kind)
+            .shift_clicked(SortKey::Size);
+        assert_eq!(s.then, Some((SortKey::Size, true)));
+        let mut es = vec![
+            file("a.txt", 1, 1),
+            file("b.png", 5, 1),
+            file("c.txt", 3, 1),
+            file("d.txt", 3, 1),
+        ];
+        sort(&mut es, s);
+        assert_eq!(names(&es), ["b.png", "c.txt", "d.txt", "a.txt"]);
+        // Again: the second alone goes the other way round.
+        let s = s.shift_clicked(SortKey::Size);
+        assert_eq!(
+            (s.key, s.then),
+            (SortKey::Kind, Some((SortKey::Size, false)))
+        );
+        sort(&mut es, s);
+        assert_eq!(names(&es), ["b.png", "a.txt", "c.txt", "d.txt"]);
+        // The first turned round keeps the second; another column clicked drops it.
+        let turned = s.clicked(SortKey::Kind);
+        assert_eq!((turned.down, turned.then), (true, s.then));
+        assert_eq!(s.clicked(SortKey::Date).then, None);
+        // Names can be the second, their own way round.
+        let s = Sort::default()
+            .clicked(SortKey::Size)
+            .shift_clicked(SortKey::Name)
+            .shift_clicked(SortKey::Name);
+        sort(&mut es, s);
+        assert_eq!(names(&es), ["b.png", "d.txt", "c.txt", "a.txt"]);
+        assert_eq!(s.shift_clicked(SortKey::Tags).key, SortKey::Tags);
+    }
+
+    #[test]
     fn picking_a_sort_from_the_menu_keeps_its_way_round() {
         let by_size_up = Sort {
             key: SortKey::Size,
             down: false,
+            then: None,
         };
         assert_eq!(by_size_up.by(SortKey::Size), by_size_up);
         assert_eq!(
             by_size_up.by(SortKey::Date),
             Sort {
                 key: SortKey::Date,
-                down: true
+                down: true,
+                then: None,
             }
         );
         assert_eq!(by_size_up.by(SortKey::Name), Sort::default());
@@ -945,6 +1025,7 @@ mod tests {
         let s = Sort {
             key: SortKey::Kind,
             down: false,
+            then: None,
         };
         sort(&mut es, s);
         assert_eq!(names(&es), ["a.png", "B.png", "a.txt", "b.txt"]);
@@ -972,7 +1053,11 @@ mod tests {
             .collect();
         for key in [SortKey::Name, SortKey::Kind] {
             for down in [false, true] {
-                let s = Sort { key, down };
+                let s = Sort {
+                    key,
+                    down,
+                    then: None,
+                };
                 let mut got = es.clone();
                 sort(&mut got, s);
                 let mut want = es.clone();
