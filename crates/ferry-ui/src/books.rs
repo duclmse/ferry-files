@@ -693,7 +693,6 @@ impl Render for BookView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .key_context(reading::BOOK)
             .on_action(cx.listener(|this, _: &FindInBook, window, cx| {
                 this.open_pane(Pane::Find, cx);

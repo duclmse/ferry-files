@@ -253,7 +253,6 @@ impl Render for WifiView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .child(
                 div()
                     .flex()

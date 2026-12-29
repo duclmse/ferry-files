@@ -850,7 +850,6 @@ impl Render for DbView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .child(
                 div()
                     .flex_1()

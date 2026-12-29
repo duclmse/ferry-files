@@ -84,7 +84,6 @@ impl Render for ImportView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .child(
                 div()
                     .flex()

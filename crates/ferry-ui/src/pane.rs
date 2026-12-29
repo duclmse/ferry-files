@@ -1655,7 +1655,6 @@ impl Render for Pane {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .bg(t.bg)
                 .text_color(t.text)
                 .child(self.toolbar(window, cx))
                 .children(self.sync_bar.clone())

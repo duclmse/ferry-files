@@ -323,7 +323,6 @@ impl Render for SpaceView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .child(
                 div()
                     .flex()

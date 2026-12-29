@@ -1185,6 +1185,8 @@ impl Render for Ferry {
         }
         let inset = crate::theme::size::inset();
         // A raised sheet of paper on the frame, for the panes and the panels.
+        // What fills it leaves the background to it: `overflow_hidden` clips to a rectangle, so a
+        // background of its own would cover the round corners.
         let paper = |lit: bool| {
             div()
                 .flex_1()

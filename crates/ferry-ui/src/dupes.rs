@@ -3132,7 +3132,6 @@ impl Render for DupesView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .child(
                 div()
                     .flex()
