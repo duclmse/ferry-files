@@ -346,6 +346,13 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
 
 - **Views** implement `Render` and are made with `cx.new(...)`. `render` builds
   the tree each time; call `cx.notify()` after changing what it reads.
+- **Headings stay at the top** while what's under them scrolls (`sticky.rs`): the
+  sidebars' sections, and in every tree of folders the open ones the rows in view
+  are in. In a scrolling column, put a heading and its rows in `sticky::under`
+  (`sticky::nest` for rows with depths) and share one `Held`, the column's
+  position, with `scrollbar::div_with`. A uniform list is made with
+  `sticky::tree`; scroll it to a row with `scroll_to_item_with_offset`, as many
+  rows down as the row is deep, or the folders staying cover it.
 - **Trees** put a folder whose only item is one other on that item's row
   ("src/main/java"), wherever there's a tree: a pane's list, the Editor, SQL
   scripts, a database's tables, the sidebar, archives and file indexes. The row

@@ -527,3 +527,39 @@ fn the_sidebars_tags_are_a_list_to_add_to_and_take_from(cx: &mut TestAppContext)
     assert!(said.iter().any(|n| n.ends_with(" New tag…")));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A section's heading stays at the top of the sidebar while what's under it scrolls, and an
+/// open folder's under it; folded there, the section's heading is still in view.
+#[gpui::test]
+fn the_sidebars_headings_stay_at_the_top(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("sticky", cx);
+    for i in 0..60 {
+        std::fs::create_dir_all(dir.join(format!("many/d{i:02}"))).unwrap();
+    }
+    let many = ferry_core::platform::app_path(&dir.join("many"));
+    app.update(cx, |a, _| a.favs = vec![many.clone()]);
+    app.update(cx, |a, cx| a.side_toggle("pc".into(), many.clone(), cx));
+    draw(cx);
+    let scroll = app.read_with(cx, |a, _| a.side_held.scroll.clone());
+    let head = |cx: &mut VisualTestContext| cx.debug_bounds("side-head-favs");
+    let first = head(cx).expect("Favorites");
+    scroll.set_offset(gpui::point(
+        gpui::px(0.),
+        first.top() * -1. - gpui::px(600.),
+    ));
+    draw(cx);
+    let there = head(cx).expect("Favorites stays");
+    assert!(
+        (there.top() - scroll.bounds().top()).abs() <= gpui::px(1.),
+        "{there:?}"
+    );
+    cx.simulate_mouse_move(there.center(), None, gpui::Modifiers::none());
+    let at = there.origin + gpui::point(gpui::px(30.), there.size.height / 2.);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    let folded = cx.update(|_, cx| crate::settings::prefs(cx).side_folded);
+    assert!(folded.contains("favs"), "{folded:?}");
+    let now = head(cx).expect("still in view");
+    assert!(now.top() >= scroll.bounds().top() && now.bottom() <= scroll.bounds().bottom());
+    let _ = std::fs::remove_dir_all(&dir);
+}

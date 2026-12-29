@@ -98,7 +98,7 @@ impl Ferry {
                 }
                 for (j, (qname, path)) in info.quick_dirs.iter().enumerate().filter(|_| !folded) {
                     let row = format!("srv-{id}-{j}");
-                    kids.push(self.side_item(
+                    let item = self.side_item(
                         row.clone().into(),
                         Icon::Folder,
                         qname.clone(),
@@ -107,11 +107,12 @@ impl Ferry {
                         1,
                         true,
                         cx,
-                    ));
+                    );
+                    kids.push((1, item));
                     kids.extend(self.side_kids(&row, &info.id, path, 1, cx));
                 }
-                srv = srv.child(self.reorderable(row, list, i, dragged, !kids.is_empty(), cx));
-                srv = srv.children(kids.into_iter().map(|k| Self::under_row(k, list, i, cx)));
+                let row = self.reorderable(row, list, i, dragged, !kids.is_empty(), cx);
+                srv = srv.child(self.with_kids(row, kids, list, i, cx));
                 continue;
             }
             if let Some(m) = self.mount_of(c) {
@@ -140,9 +141,8 @@ impl Ferry {
                     ))
                     .child(buttons);
                 let row = super::row_buttons(row, group, buttons, t);
-                srv = srv
-                    .child(self.reorderable(row, list, i, dragged, !kids.is_empty(), cx))
-                    .children(kids.into_iter().map(|k| Self::under_row(k, list, i, cx)));
+                let row = self.reorderable(row, list, i, dragged, !kids.is_empty(), cx);
+                srv = srv.child(self.with_kids(row, kids, list, i, cx));
                 continue;
             }
             // Not connected: no folders open under it, so no twisty, but its room kept, so its

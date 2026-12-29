@@ -459,7 +459,13 @@ impl Pane {
                 .unwrap_or(i),
             View::Code => i,
         };
-        self.scroll.scroll_to_item(item, how);
+        // Clear of the folders it's in, which stay at the top.
+        let over = if self.tree_on() {
+            self.depth(i).min(crate::sticky::MOST)
+        } else {
+            0
+        };
+        self.scroll.scroll_to_item_with_offset(item, how, over);
     }
 
     pub(super) fn select_only(&mut self, i: usize, cx: &mut Context<Self>) {

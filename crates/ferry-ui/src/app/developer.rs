@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::WheelOnAxis;
+use crate::sticky;
 use crate::widgets::Named as _;
 
 impl Ferry {
@@ -51,11 +52,13 @@ impl Ferry {
             .pb_2()
             .overflow_y_scroll()
             .wheel_on_axis();
+        let held = &self.dev_held;
+        held.begin();
 
         // Databases: each kept connection connects on a click; right-clicked, it's changed,
         // copied or forgotten.
         let dbs_folded = folded.contains(DBS);
-        v = v.child(self.dev_head(
+        let head = self.dev_head(
             DBS,
             "Databases",
             dbs_folded,
@@ -67,12 +70,14 @@ impl Ferry {
                 true,
                 t,
                 cx.listener(|this, _, _, cx| this.open_databases(None, cx)),
-            ),
+            )
+            .into_any_element(),
             cx,
-        ));
+        );
+        let mut body: Vec<gpui::AnyElement> = vec![];
         if !dbs_folded {
             if conns.is_empty() && self.dbs.is_empty() {
-                v = v.child(hint("No connections yet", t));
+                body.push(hint("No connections yet", t).into_any_element());
             }
             let kept = prefs(cx).db_conns;
             for (i, (title, driver)) in conns.into_iter().enumerate() {
@@ -81,39 +86,39 @@ impl Ferry {
                 let picked =
                     self.db_pick.as_ref() == Some(&saved) || self.db_menu.is_some_and(|m| m.1 == i);
                 let pick = saved.clone();
-                v = v.child(
-                    db_row(
-                        ("dev-db", i),
-                        title,
-                        Some(driver),
-                        live.as_ref()
-                            .map(|(v, unfolded)| (v.entity_id(), *unfolded)),
-                        picked,
-                        t,
-                        cx,
-                    )
-                    // A click picks it, and, connected, shows its tab; a double click connects.
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                        this.db_pick = Some(pick.clone());
-                        match this.live_db(&pick) {
-                            Some((view, _)) => this.show_db(&view, window, cx),
-                            None if ev.click_count() >= 2 => this.connect_db(i, window, cx),
-                            None => {}
-                        }
+                let row = db_row(
+                    ("dev-db", i),
+                    title,
+                    Some(driver),
+                    live.as_ref()
+                        .map(|(v, unfolded)| (v.entity_id(), *unfolded)),
+                    picked,
+                    t,
+                    cx,
+                )
+                // A click picks it, and, connected, shows its tab; a double click connects.
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    this.db_pick = Some(pick.clone());
+                    match this.live_db(&pick) {
+                        Some((view, _)) => this.show_db(&view, window, cx),
+                        None if ev.click_count() >= 2 => this.connect_db(i, window, cx),
+                        None => {}
+                    }
+                    cx.notify();
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        this.db_menu = Some((ev.position, i));
                         cx.notify();
-                    }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            this.db_menu = Some((ev.position, i));
-                            cx.notify();
-                        }),
-                    ),
+                    }),
                 );
+                let mut tree = vec![];
                 if let Some((view, true)) = live {
-                    v = v.child(db_tree(("dev-db-tree", i), &view, cx));
+                    tree.push(db_tree(("dev-db-tree", i), &view, held, cx));
                     trees.push(view);
                 }
+                body.push(sticky::under(row, tree, px(0.), held));
             }
             // Databases open that aren't a kept connection's: files, and connections changed
             // since. A click shows the pane they're in.
@@ -129,31 +134,30 @@ impl Ferry {
                 }
                 let name = view.read(cx).name();
                 let shown = view.clone();
-                v = v.child(
-                    db_row(
-                        ("dev-db-open", n),
-                        name,
-                        Some(if d.from.is_some() { "open" } else { "file" }.into()),
-                        Some((view.entity_id(), d.unfolded)),
-                        false,
-                        t,
-                        cx,
-                    )
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.show_db(&shown, window, cx)),
-                    ),
-                );
+                let row = db_row(
+                    ("dev-db-open", n),
+                    name,
+                    Some(if d.from.is_some() { "open" } else { "file" }.into()),
+                    Some((view.entity_id(), d.unfolded)),
+                    false,
+                    t,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.show_db(&shown, window, cx)));
+                let mut tree = vec![];
                 if d.unfolded {
-                    v = v.child(db_tree(("dev-db-open-tree", n), &view, cx));
+                    tree.push(db_tree(("dev-db-open-tree", n), &view, held, cx));
                     trees.push(view);
                 }
+                body.push(sticky::under(row, tree, px(0.), held));
             }
         }
+        v = v.child(sticky::under(head, body, px(0.), held));
 
         // Scripts: a click shows one in the Editor's preview tab; right-clicked, it's run on what's picked in the active
         // pane, or tried (changing nothing).
         let scripts_folded = folded.contains(SCRIPTS);
-        v = v.child(self.dev_head(
+        let head = self.dev_head(
             SCRIPTS,
             "Scripts",
             scripts_folded,
@@ -169,12 +173,14 @@ impl Ferry {
                 cx.listener(|this, _, window, cx| {
                     this.open_settings_at(Some(crate::settings::SettingsAt::Scripts), window, cx)
                 }),
-            ),
+            )
+            .into_any_element(),
             cx,
-        ));
+        );
+        let mut body: Vec<gpui::AnyElement> = vec![];
         if !scripts_folded {
             if scripts.is_empty() {
-                v = v.child(hint("No scripts yet.", t));
+                body.push(hint("No scripts yet.", t).into_any_element());
             }
             for (n, (name, path, key)) in scripts.into_iter().enumerate() {
                 let (show, menu) = (path.clone(), path);
@@ -197,13 +203,15 @@ impl Ferry {
                             cx.notify();
                         }),
                     );
-                v = v.child(r);
+                body.push(r.into_any_element());
             }
         }
+        // The line over a heading isn't kept at the top with it.
+        v = v.child(sticky::under(head, body, px(1.), held));
         // Requests: the request files in the requests folder; a click edits one, where ⌘↵
         // sends the request at the cursor.
         let requests_folded = folded.contains(REQUESTS);
-        v = v.child(self.dev_head(
+        let head = self.dev_head(
             REQUESTS,
             "Requests",
             requests_folded,
@@ -215,37 +223,39 @@ impl Ferry {
                 true,
                 t,
                 cx.listener(|this, _, _, cx| this.new_request_file(cx)),
-            ),
+            )
+            .into_any_element(),
             cx,
-        ));
+        );
+        let mut body: Vec<gpui::AnyElement> = vec![];
         if !requests_folded {
             let found = crate::file_editor::requests::files(cx).to_vec();
             if found.is_empty() {
-                v = v.child(hint("No request files yet. + makes one.", t));
+                body.push(hint("No request files yet. + makes one.", t).into_any_element());
             }
             for (n, f) in found.into_iter().enumerate() {
                 let path = f.path.clone();
-                v = v.child(
-                    row(
-                        ("dev-request", n),
-                        Icon::FileText,
-                        f.name,
-                        Some(f.format.name().to_string()),
-                        t,
+                let r = row(
+                    ("dev-request", n),
+                    Icon::FileText,
+                    f.name,
+                    Some(f.format.name().to_string()),
+                    t,
+                )
+                .tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "Edit it; there ⌘↵ sends the request at the cursor".into(),
+                        cx,
                     )
-                    .tooltip(|_, cx| {
-                        crate::widgets::Tip::view(
-                            "Edit it; there ⌘↵ sends the request at the cursor".into(),
-                            cx,
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let pane = this.files_pane(cx);
-                        pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
-                    })),
-                );
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let pane = this.files_pane(cx);
+                    pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                }));
+                body.push(r.into_any_element());
             }
         }
+        v = v.child(sticky::under(head, body, px(1.), held));
         // The menus go beside the list, not in it: in a list scrolled down GPUI moves what's
         // drawn over everything up by as much, so they opened at the window's top.
         let db_menus: Vec<gpui::AnyElement> = trees
@@ -254,7 +264,7 @@ impl Ferry {
             .collect();
         div()
             .size_full()
-            .child(crate::scrollbar::div(v))
+            .child(crate::scrollbar::div_with(v, &held.scroll))
             .children(db_menus)
             .children(self.db_menu(cx).map(IntoElement::into_any_element))
             .children(self.script_menu(cx).map(IntoElement::into_any_element))
@@ -363,9 +373,9 @@ impl Ferry {
         title: &'static str,
         folded: bool,
         first: bool,
-        button: impl IntoElement,
+        button: gpui::AnyElement,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         let group = SharedString::from(format!("dev-head-{key}"));
         div()
@@ -389,6 +399,7 @@ impl Ferry {
                     })),
             )
             .child(super::sidebar::on_hover(group, button, t))
+            .into_any_element()
     }
 
     /// A kept connection's menu: Connect (or, connected, show it), Change, Duplicate and Forget.
@@ -909,8 +920,9 @@ fn db_row(
 fn db_tree(
     id: impl Into<gpui::ElementId>,
     view: &Entity<crate::db::DbView>,
+    held: &sticky::Held,
     cx: &mut Context<Ferry>,
-) -> impl IntoElement {
+) -> gpui::AnyElement {
     // Its rows' twisties under the database's icon (the tree's own rows start 8 px in).
     let rows = view.update(cx, |v, cx| v.side_rows(0, cx));
     div()
@@ -918,5 +930,6 @@ fn db_tree(
         .flex()
         .flex_col()
         .pl(px(super::sidebar::side_at(2) - 8.))
-        .children(rows)
+        .children(sticky::nest(rows, held))
+        .into_any_element()
 }

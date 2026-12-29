@@ -376,9 +376,25 @@ impl Preview {
     /// An archive's entries as a tree: a folder opens in place, a file in the preview.
     pub(super) fn zip_view(&self, tree: &ZipTree, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let more = (tree.total as usize).saturating_sub(tree.nodes.len());
-        let rows = uniform_list(
+        let rows = crate::sticky::tree(
             "zip-rows",
             tree.visible.len(),
+            &self.tree_scroll,
+            t.bg,
+            {
+                let me = cx.entity().downgrade();
+                move |top, most, cx| {
+                    let Some(this) = me.upgrade() else {
+                        return vec![];
+                    };
+                    let Shown::Zip { tree, .. } = &this.read(cx).shown else {
+                        return vec![];
+                    };
+                    crate::sticky::stuck(top, most, tree.visible.len(), |i| {
+                        tree.nodes[tree.visible[i]].depth
+                    })
+                }
+            },
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 let t = theme(cx);
                 let Shown::Zip { tree, .. } = &this.shown else {
@@ -427,7 +443,6 @@ impl Preview {
                     .collect()
             }),
         )
-        .track_scroll(&self.tree_scroll)
         .flex_1()
         .scrollbars();
         let over = line(tree.summary.clone(), t);
@@ -445,9 +460,23 @@ impl Preview {
         t: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = uniform_list(
+        let rows = crate::sticky::tree(
             "index-rows",
             tree.rows.len(),
+            &self.tree_scroll,
+            t.bg,
+            {
+                let me = cx.entity().downgrade();
+                move |top, most, cx| {
+                    let Some(this) = me.upgrade() else {
+                        return vec![];
+                    };
+                    let Shown::Index { tree, .. } = &this.read(cx).shown else {
+                        return vec![];
+                    };
+                    crate::sticky::stuck(top, most, tree.rows.len(), |i| tree.rows[i].depth)
+                }
+            },
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 let (t, cols) = (theme(cx), Cols::of(this.tree_width.get(), false));
                 let Shown::Index { tree, .. } = &this.shown else {
@@ -477,7 +506,6 @@ impl Preview {
                     .collect()
             }),
         )
-        .track_scroll(&self.tree_scroll)
         .flex_1()
         .scrollbars();
         let db = self.last.as_ref().map(|l| l.2.clone()).map(|e| {

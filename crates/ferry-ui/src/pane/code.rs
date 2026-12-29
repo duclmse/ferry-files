@@ -464,8 +464,10 @@ impl Pane {
         let on =
             |(e, at): &(Entry, folder::Place)| e.path == *p || at.over.iter().any(|o| o.path == *p);
         if let Some(i) = rows.iter().position(on) {
+            // Clear of the folders it's in, which stay at the top.
+            let over = rows[i].1.depth.min(crate::sticky::MOST);
             self.tree_scroll
-                .scroll_to_item(i, gpui::ScrollStrategy::Center);
+                .scroll_to_item_with_offset(i, gpui::ScrollStrategy::Center, over);
             self.tree_reveal = None;
         } else if !self.loading && self.code_open.values().all(Option::is_some) {
             self.tree_reveal = None;
@@ -1659,9 +1661,19 @@ impl Pane {
                         }))
                         // Its bar keeps the position in `tree_scroll`, which Show in tree scrolls.
                         .child(crate::scrollbar::uniform(
-                            gpui::uniform_list(
+                            crate::sticky::tree(
                                 "code-rows",
                                 rows.len(),
+                                &self.tree_scroll,
+                                t.side,
+                                {
+                                    let rows = rows.clone();
+                                    move |top, most, _| {
+                                        crate::sticky::stuck(top, most, rows.len(), |i| {
+                                            rows[i].1.depth
+                                        })
+                                    }
+                                },
                                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                                     range
                                         .filter_map(|i| {
@@ -1672,7 +1684,6 @@ impl Pane {
                                         .collect::<Vec<_>>()
                                 }),
                             )
-                            .track_scroll(&self.tree_scroll)
                             .flex_1()
                             .min_h_0()
                             .px_1()

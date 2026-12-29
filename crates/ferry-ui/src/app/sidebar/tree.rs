@@ -295,7 +295,7 @@ impl Ferry {
         path: &str,
         depth: usize,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::Stateful<gpui::Div>> {
+    ) -> Vec<SideKid> {
         let mut out = vec![];
         let Some(Some(kids)) = self.side_open.get(&(src.to_string(), path.to_string())) else {
             return out;
@@ -311,7 +311,7 @@ impl Ferry {
                 over.push(std::mem::replace(&mut p, only.clone()));
             }
             let row = format!("{id}/{label}");
-            out.push(self.side_item_with(
+            let item = self.side_item_with(
                 row.clone().into(),
                 Icon::Folder,
                 label,
@@ -323,7 +323,8 @@ impl Ferry {
                 None,
                 &over,
                 cx,
-            ));
+            );
+            out.push((depth + 1, item));
             out.extend(self.side_kids(&row, src, &p, depth + 1, cx));
         }
         out

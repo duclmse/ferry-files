@@ -2973,3 +2973,73 @@ fn a_big_folder_in_the_editors_tree_scrolls_to_a_file(cx: &mut gpui::TestAppCont
     draw(cx);
     assert!(at(cx) < gpui::px(-380. * 24. + 500.));
 }
+
+/// An open folder's row stays at the top of the tree while what's in it scrolls, and closing it
+/// there leaves it where it was.
+#[gpui::test]
+fn an_open_folder_stays_at_the_top_of_the_tree(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("stuck-tree", cx);
+    std::fs::create_dir_all(dir.0.join("big")).unwrap();
+    for i in 0..100 {
+        std::fs::write(dir.0.join(format!("big/f{i:03}.txt")), "").unwrap();
+    }
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(500.)));
+    for view in [super::View::Code, super::View::List] {
+        pane.update(cx, |p, cx| {
+            p.set_view(view, cx);
+            p.tree = true;
+            p.load(cx);
+        });
+        draw(cx);
+        pane.update(cx, |p, cx| match view {
+            super::View::Code => p.toggle_code_dir(format!("{top}/big"), cx),
+            _ => p.toggle_kids(format!("{top}/big"), cx),
+        });
+        draw(cx);
+        let scroll = pane.read_with(cx, |p, _| match view {
+            super::View::Code => p.tree_scroll.0.borrow().base_handle.clone(),
+            _ => p.scroll.0.borrow().base_handle.clone(),
+        });
+        // "a", then "big", the folders first.
+        assert!(cx.debug_bounds("stuck-1").is_none());
+        scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-1000.)));
+        draw(cx);
+        let at = cx.debug_bounds("stuck-1").expect("big stays");
+        assert_eq!(at.top(), scroll.bounds().top());
+        cx.simulate_mouse_move(at.center(), None, gpui::Modifiers::none());
+        match view {
+            super::View::Code => {
+                cx.simulate_click(at.center(), gpui::Modifiers::none());
+                draw(cx);
+                pane.read_with(cx, |p, _| {
+                    assert!(!p.code_open.contains_key(&format!("{top}/big")))
+                });
+            }
+            _ => {
+                cx.simulate_click(at.center(), gpui::Modifiers::none());
+                draw(cx);
+                pane.read_with(cx, |p, _| assert!(p.selected.contains(&1)));
+                assert!(scroll.offset().y > gpui::px(-100.));
+            }
+        }
+        assert!(cx.debug_bounds("stuck-1").is_none());
+    }
+    // A row the keyboard goes to isn't under the folder it's in.
+    pane.update(cx, |p, _| p.scroll_to(90, gpui::ScrollStrategy::Top));
+    draw(cx);
+    pane.update(cx, |p, _| p.scroll_to(60, gpui::ScrollStrategy::Top));
+    draw(cx);
+    let row = cx.debug_bounds("row-60").expect("in view");
+    let big = cx.debug_bounds("stuck-1").expect("big stays");
+    assert!(row.top() >= big.bottom() - gpui::px(1.), "{row:?} {big:?}");
+}

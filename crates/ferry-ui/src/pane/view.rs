@@ -52,9 +52,29 @@ impl Pane {
                 self.entries.len()
             };
             crate::scrollbar::uniform(
-                uniform_list(
+                crate::sticky::tree(
                     "files",
                     n,
+                    &self.scroll,
+                    t.bg,
+                    {
+                        let me = cx.entity().downgrade();
+                        move |top, most, cx| {
+                            let Some(this) = me.upgrade() else {
+                                return vec![];
+                            };
+                            let this = this.read(cx);
+                            if !this.tree_on() {
+                                return vec![];
+                            }
+                            crate::sticky::stuck(top, most, this.rows.len(), |i| {
+                                match this.rows[i] {
+                                    Row::Item(j) => this.depth(j),
+                                    Row::Head(..) => 0,
+                                }
+                            })
+                        }
+                    },
                     cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                         // Scrolled to the end of what's here: the next page.
                         if range.end + MORE_NEAR >= n && this.more() {
@@ -79,7 +99,6 @@ impl Pane {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(&self.scroll)
                 .flex_1()
                 // In columns, a sideways swipe scrolls the strip of them.
                 .map(|mut l| {

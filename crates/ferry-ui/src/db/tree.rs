@@ -127,6 +127,9 @@ fn kind_key(schema: &str, view: bool) -> String {
     format!("k\n{schema}\n{view}")
 }
 
+/// A row of the tree, and how deep it is.
+pub type TreeRow = (usize, gpui::AnyElement);
+
 impl DbView {
     /// Folds or unfolds a section (they start open).
     pub(super) fn toggle_branch(&mut self, key: String, cx: &mut Context<Self>) {
@@ -181,8 +184,8 @@ impl DbView {
 
     /// The database's tree, for the Developer view to show under its connection, `base` deep:
     /// its folders of tables and views (closed at first), then its SQL scripts.
-    pub fn side_rows(&self, base: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let mut rows: Vec<gpui::AnyElement> = vec![];
+    pub fn side_rows(&self, base: usize, cx: &mut Context<Self>) -> Vec<TreeRow> {
+        let mut rows: Vec<TreeRow> = vec![];
         self.table_rows(base, &mut rows, cx);
         rows.extend(self.scripts_rows(base, cx));
         rows
@@ -190,7 +193,7 @@ impl DbView {
 
     /// The database section's rows: a branch for each schema when there's more than the one,
     /// then a folder of its tables (each with its columns when shown) and one of its views.
-    fn table_rows(&self, base: usize, rows: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+    fn table_rows(&self, base: usize, rows: &mut Vec<TreeRow>, cx: &mut Context<Self>) {
         let t = theme(cx);
         let groups = grouped(&self.tables);
         let branches = groups.len() > 1
@@ -209,7 +212,8 @@ impl DbView {
             if branches && !joined {
                 let key = format!("s\n{schema}");
                 let open = self.opened.contains(&key);
-                rows.push(
+                rows.push((
+                    base,
                     tree_row(
                         ("db-tree", next()),
                         base,
@@ -221,7 +225,7 @@ impl DbView {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(key.clone(), cx)))
                     .into_any_element(),
-                );
+                ));
                 if !open {
                     continue;
                 }
@@ -245,7 +249,8 @@ impl DbView {
                         })
                         .child(if view { "Views" } else { "Tables" })
                         .child(div().text_color(t.subtle).child(list.len().to_string()));
-                    rows.push(
+                    rows.push((
+                        depth,
                         tree_row(
                             ("db-tree", next()),
                             depth,
@@ -260,7 +265,7 @@ impl DbView {
                             cx.listener(move |this, _, _, cx| this.toggle_open(key.clone(), cx)),
                         )
                         .into_any_element(),
-                    );
+                    ));
                     if !open {
                         continue;
                     }
@@ -277,7 +282,8 @@ impl DbView {
                             cx.stop_propagation();
                             this.toggle_columns(show_t.clone(), cx)
                         }));
-                    rows.push(
+                    rows.push((
+                        depth,
                         tree_row(
                             ("db-tree", id),
                             depth,
@@ -294,17 +300,18 @@ impl DbView {
                             cx.listener(move |this, _, _, cx| this.open_table(open_t.clone(), cx)),
                         )
                         .into_any_element(),
-                    );
+                    ));
                     match cols {
                         None => {}
-                        Some(None) => rows.push(note_row("Reading…", depth + 1, t)),
-                        Some(Some(Err(e))) => rows.push(note_row(e, depth + 1, t)),
+                        Some(None) => rows.push((depth + 1, note_row("Reading…", depth + 1, t))),
+                        Some(Some(Err(e))) => rows.push((depth + 1, note_row(e, depth + 1, t))),
                         Some(Some(Ok(cols))) => {
                             if cols.is_empty() {
-                                rows.push(note_row("No columns.", depth + 1, t));
+                                rows.push((depth + 1, note_row("No columns.", depth + 1, t)));
                             }
                             for c in cols {
-                                rows.push(
+                                rows.push((
+                                    depth + 1,
                                     tree_row(
                                         ("db-tree", next()),
                                         depth + 1,
@@ -324,7 +331,7 @@ impl DbView {
                                     .cursor_default()
                                     .text_sm()
                                     .into_any_element(),
-                                );
+                                ));
                             }
                         }
                     }
@@ -332,10 +339,10 @@ impl DbView {
             }
         }
         if self.tables.is_empty() && self.busy {
-            rows.push(note_row("Reading…", base, t));
+            rows.push((base, note_row("Reading…", base, t)));
         }
         if self.tables.is_empty() && self.session.is_some() && !self.busy {
-            rows.push(note_row("No tables.", base, t));
+            rows.push((base, note_row("No tables.", base, t)));
         }
     }
 }

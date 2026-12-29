@@ -3,7 +3,7 @@
 //! script opens in the Editor, in a tab of its own beside Rows, where Run runs it (or the part
 //! selected) and ⌘S saves it.
 
-use super::tree::{note_row, tree_row};
+use super::tree::{TreeRow, note_row, tree_row};
 use super::*;
 use crate::editor::{Chosen, Pieces};
 use crate::file_editor::{FileEditor, FileEvent};
@@ -412,16 +412,13 @@ impl DbView {
 
     /// The scripts' rows in the tree, `base` deep: their folder (open at first), with its
     /// buttons on its hover, then its folders and scripts.
-    pub(super) fn scripts_rows(
-        &self,
-        base: usize,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
+    pub(super) fn scripts_rows(&self, base: usize, cx: &mut Context<Self>) -> Vec<TreeRow> {
         let t = theme(cx);
         let open = !self.closed.contains("scripts");
         let root = self.sql_dir.clone();
         let (r1, r2) = (root.clone(), root.clone());
-        let mut rows = vec![
+        let mut rows = vec![(
+            base,
             tree_row(
                 "db-scripts",
                 base,
@@ -486,7 +483,7 @@ impl DbView {
                     )),
             ))
             .into_any_element(),
-        ];
+        )];
         if open {
             let mut n = 0;
             self.script_dir_rows(&root, base + 1, &mut n, &mut rows, cx);
@@ -718,7 +715,7 @@ impl DbView {
         dir: &str,
         depth: usize,
         n: &mut usize,
-        rows: &mut Vec<gpui::AnyElement>,
+        rows: &mut Vec<TreeRow>,
         cx: &mut Context<Self>,
     ) {
         let t = theme(cx);
@@ -730,19 +727,20 @@ impl DbView {
                 Some((Naming::NewFolder(_), ..)) => Icon::Folder,
                 _ => Icon::FileText,
             };
-            rows.push(
+            rows.push((
+                depth,
                 tree_row("db-naming", depth, None, i, t.accent, field.clone(), t)
                     .bg(t.selected)
                     .into_any_element(),
-            );
+            ));
         }
         let items: &[Entry] = match self.script_items.get(dir) {
             None => {
-                rows.push(note_row("Reading…", depth, t));
+                rows.push((depth, note_row("Reading…", depth, t)));
                 return;
             }
             Some(Err(e)) => {
-                rows.push(note_row(e.clone(), depth, t));
+                rows.push((depth, note_row(e.clone(), depth, t)));
                 return;
             }
             Some(Ok(items)) => items,
@@ -752,15 +750,12 @@ impl DbView {
             Some((Naming::NewScript(d) | Naming::NewFolder(d), ..)) if d == dir
         );
         if items.is_empty() && !naming_here {
-            rows.push(note_row(
-                if dir == self.sql_dir {
-                    "No scripts yet."
-                } else {
-                    "Empty."
-                },
-                depth,
-                t,
-            ));
+            let none = if dir == self.sql_dir {
+                "No scripts yet."
+            } else {
+                "Empty."
+            };
+            rows.push((depth, note_row(none, depth, t)));
         }
         for e in items {
             *n += 1;
@@ -860,7 +855,8 @@ impl DbView {
                     this.delete_script(p2.clone(), dir_, cx)
                 }),
             ));
-            rows.push(
+            rows.push((
+                depth,
                 tree_row(
                     ("db-script", id),
                     depth,
@@ -895,7 +891,7 @@ impl DbView {
                     buttons,
                 ))
                 .into_any_element(),
-            );
+            ));
             if open == Some(true) {
                 self.script_dir_rows(&e.path, depth + 1, n, rows, cx);
             }

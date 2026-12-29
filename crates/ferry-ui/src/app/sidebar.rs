@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scrollbar::WheelOnAxis;
+use crate::sticky;
 use crate::widgets::Named as _;
 
 mod devices;
@@ -22,6 +23,9 @@ mod tree;
 pub(in crate::app) const SIDE_MX: f32 = 4.;
 const SIDE_TWISTY: f32 = 16.;
 const SIDE_GAP: f32 = 6.;
+
+/// A row under one of the sidebar's, and how deep it is.
+pub(in crate::app) type SideKid = (usize, gpui::Stateful<gpui::Div>);
 
 /// Where a row of `level` starts, from the sidebar's edge.
 pub(in crate::app) fn side_at(level: usize) -> f32 {
@@ -235,6 +239,7 @@ impl Ferry {
         ]);
         let prefs = prefs(cx);
         let mut first = true;
+        self.side_held.begin();
         for key in section_order(&prefs.side_order) {
             // Hidden from the headings' menu; Favourites and Sync pairs show once there are some.
             let empty = match key {
@@ -252,18 +257,19 @@ impl Ferry {
             if key == "favs" {
                 head = Self::drops_at(head, crate::app::SideList::Favs, |_, _| 0, cx);
             }
-            side = side.child(head);
+            let body = bodies.remove(key).filter(|_| !folded);
+            let body = body.into_iter().map(IntoElement::into_any_element);
+            // The line over a heading isn't kept at the top with it.
+            let over = px(if first { 0. } else { 1. });
+            side = side.child(sticky::under(head, body.collect(), over, &self.side_held));
             first = false;
-            if let Some(body) = bodies.remove(key).filter(|_| !folded) {
-                side = side.child(body);
-            }
         }
         // The menus go beside the list, not in it: in a list scrolled down GPUI moves what's
         // drawn over everything up by as much, so they opened at the window's top.
         let side = self.follows_drags(side, cx);
         div()
             .size_full()
-            .child(crate::scrollbar::div(side))
+            .child(crate::scrollbar::div_with(side, &self.side_held.scroll))
             .children(self.side_menu(cx).map(IntoElement::into_any_element))
             .children(self.place_menu(cx).map(IntoElement::into_any_element))
             .children(self.workspace_menu(cx).map(IntoElement::into_any_element))
@@ -325,6 +331,7 @@ impl Ferry {
             .flex_row()
             .items_center()
             .mx(px(SIDE_MX))
+            .debug_selector(move || format!("side-head-{key}"))
             .when(!first, |d| d.mt_1().border_t_1().border_color(t.line))
             .child(
                 fold_title(
@@ -793,6 +800,24 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         Self::drops_at(row, list, move |_, _| i + 1, cx)
+    }
+
+    /// `row`, row `i` of `list` as `reorderable` made it, with `kids` under it (`side_kids`),
+    /// each open folder staying at the top while what's in it scrolls.
+    pub(in crate::app) fn with_kids(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        kids: Vec<SideKid>,
+        list: crate::app::SideList,
+        i: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let kids = kids
+            .into_iter()
+            .map(|(depth, k)| (depth, Self::under_row(k, list, i, cx).into_any_element()))
+            .collect();
+        let held = &self.side_held;
+        sticky::under(row, sticky::nest(kids, held), px(0.), held)
     }
 
     /// Puts row `from` of `list` at place `at`, and keeps the order.

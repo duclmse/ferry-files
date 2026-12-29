@@ -146,11 +146,10 @@ impl Ferry {
             ));
             let row = super::row_buttons(row, format!("fav-{i}"), unfav, t);
             let kids = self.side_kids(&format!("fav-{i}"), &src, &path, 0, cx);
-            favs = favs.child(self.reorderable(row, list, i, shown.into(), !kids.is_empty(), cx));
-            favs = favs.children(
-                kids.into_iter()
-                    .map(|k| Self::under_row(adds_folders(k), list, i, cx)),
-            );
+            let kids = kids.into_iter().map(|(d, k)| (d, adds_folders(k)));
+            let kids: Vec<super::SideKid> = kids.collect();
+            let row = self.reorderable(row, list, i, shown.into(), !kids.is_empty(), cx);
+            favs = favs.child(self.with_kids(row, kids, list, i, cx));
         }
         let favs = self
             .drop_list(favs, list, self.favs.len(), cx)
@@ -318,8 +317,8 @@ impl Ferry {
             let Some((row, name, kids)) = rows.get_mut(n).and_then(Option::take) else {
                 continue;
             };
-            mac = mac.child(self.reorderable(row, list, at, name, !kids.is_empty(), cx));
-            mac = mac.children(kids.into_iter().map(|k| Self::under_row(k, list, at, cx)));
+            let row = self.reorderable(row, list, at, name, !kids.is_empty(), cx);
+            mac = mac.child(self.with_kids(row, kids, list, at, cx));
         }
         div().child(self.drop_list(mac, list, len, cx))
     }

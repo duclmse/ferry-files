@@ -42,6 +42,7 @@ mod servers;
 mod settings;
 mod space;
 mod split;
+mod sticky;
 mod store;
 mod sync;
 mod terminal;

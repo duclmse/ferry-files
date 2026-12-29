@@ -489,25 +489,14 @@ impl Ferry {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(words))
-                    .child(
-                        div()
-                            .id(("resume-tip", i))
-                            .tooltip(|_, cx| {
-                                crate::widgets::Tip::view(
-                                    "Go on with it: files already copied are counted as done"
-                                        .into(),
-                                    cx,
-                                )
-                            })
-                            .child(word_button(
-                                ("resume", i),
-                                Some(Icon::Restore),
-                                "Resume",
-                                false,
-                                t,
-                                cx.listener(move |this, _, _, cx| this.resume(i, cx)),
-                            )),
-                    )
+                    .child(icon_button(
+                        ("resume", i),
+                        Icon::Play,
+                        "Resume: files already copied are counted as done",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.resume(i, cx)),
+                    ))
                     .child(icon_button(
                         ("forget", i),
                         Icon::Close,

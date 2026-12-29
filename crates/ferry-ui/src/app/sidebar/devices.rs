@@ -100,10 +100,11 @@ impl Ferry {
                 t,
             );
             let open = !folded && !c.quick_dirs.is_empty();
-            devs = devs.child(self.reorderable(row, list, at, c.label.clone().into(), open, cx));
+            let row = self.reorderable(row, list, at, c.label.clone().into(), open, cx);
+            let mut kids = vec![];
             for (j, (name, path)) in c.quick_dirs.iter().enumerate().filter(|_| !folded) {
                 let id = format!("dev-{}-{j}", c.id);
-                let mut rows = vec![self.side_item(
+                let item = self.side_item(
                     id.clone().into(),
                     Icon::Folder,
                     name.clone(),
@@ -112,10 +113,11 @@ impl Ferry {
                     1,
                     true,
                     cx,
-                )];
-                rows.extend(self.side_kids(&id, &c.id, path, 1, cx));
-                devs = devs.children(rows.into_iter().map(|r| Self::under_row(r, list, at, cx)));
+                );
+                kids.push((1, item));
+                kids.extend(self.side_kids(&id, &c.id, path, 1, cx));
             }
+            devs = devs.child(self.with_kids(row, kids, list, at, cx));
         }
         // Phones not connected stay under those connected, as they come.
         let mut devs = div()

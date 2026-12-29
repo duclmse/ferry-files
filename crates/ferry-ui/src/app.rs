@@ -607,6 +607,9 @@ pub struct Ferry {
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
     /// they're being listed.
     side_open: SideOpen,
+    /// How far down the sidebar and the Developer list are, and their headings staying at the top.
+    side_held: crate::sticky::Held,
+    dev_held: crate::sticky::Held,
     /// A sidebar folder's menu: where it was opened, and the folder (device, path).
     /// A sidebar folder's menu: where it opened, the row's id, its device and path.
     place_menu: Option<(gpui::Point<gpui::Pixels>, SharedString, String, String)>,
@@ -1003,6 +1006,8 @@ impl Ferry {
             tag_menu: None,
             tab_menu: None,
             side_open: HashMap::new(),
+            side_held: Default::default(),
+            dev_held: Default::default(),
             place_menu: None,
             #[cfg(feature = "fsd")]
             place_disk: None,
