@@ -8,6 +8,7 @@ use super::*;
 use crate::scrollbar::Scrollbars;
 use crate::scrollbar::WheelOnAxis;
 use crate::widgets::Named as _;
+use ferry_core::git::State;
 
 /// The tree's right edge, dragged to make it wider or narrower.
 struct TreeEdge;
@@ -900,11 +901,12 @@ impl Pane {
         }
     }
 
-    /// `path` from the tree's top folder.
-    fn relative(&self, path: &str) -> String {
+    /// `path` from the tree's top folder; one outside it whole.
+    pub(super) fn relative(&self, path: &str) -> String {
         let root = self.path.trim_end_matches('/');
         path.strip_prefix(root)
-            .map_or(path, |p| p.trim_start_matches('/'))
+            .and_then(|p| p.strip_prefix('/'))
+            .unwrap_or(path)
             .to_string()
     }
 
@@ -1271,7 +1273,8 @@ impl Pane {
     }
 
     /// The tree's rows, top to bottom: each item and where it is. An open folder with only a
-    /// folder in it is joined with it on one row.
+    /// folder in it is joined with it on one row. Files git has that were deleted are among them
+    /// (`tree_gone`).
     pub(super) fn code_rows(&mut self) -> Rc<Vec<(Entry, folder::Place)>> {
         if let Some(rows) = &self.code_rows {
             return rows.clone();
@@ -1302,12 +1305,45 @@ impl Pane {
         }
         let mut out = vec![];
         // A search's results in place of the folder's files.
-        let top = if self.found.is_some() {
-            &self.entries
+        let mut top = if self.found.is_some() {
+            self.entries.clone()
         } else {
-            &self.all
+            self.all.clone()
         };
-        add(&mut out, &tree_order(top), 0, &self.code_open);
+        self.tree_gone.clear();
+        let deleted = self.git_deleted();
+        if deleted.is_empty() {
+            add(&mut out, &tree_order(&top), 0, &self.code_open);
+        } else {
+            let (hidden, marks) = (self.hidden, &mut self.tree_gone);
+            let mut fill = |dir: &str, es: &mut Vec<Entry>| {
+                for (name, is_dir) in deleted.get(dir).into_iter().flatten() {
+                    if (name.starts_with('.') && !hidden) || es.iter().any(|e| e.name == *name) {
+                        continue;
+                    }
+                    let path = join(dir, name);
+                    marks.insert(path.clone());
+                    es.push(Entry {
+                        name: name.clone(),
+                        path,
+                        dir: *is_dir,
+                        ..Default::default()
+                    });
+                }
+            };
+            // Not known to be missing until the folder is listed.
+            if self.found.is_none() && !self.loading {
+                fill(&self.path, &mut top);
+            }
+            let mut open = self.code_open.clone();
+            for (dir, es) in &mut open {
+                if let Some(es) = es {
+                    fill(dir, es);
+                    *es = tree_order(es);
+                }
+            }
+            add(&mut out, &tree_order(&top), 0, &open);
+        }
         let out = Rc::new(out);
         self.code_rows = Some(out.clone());
         out
@@ -1316,6 +1352,7 @@ impl Pane {
     pub(super) fn code_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         self.follow_timeline(cx);
+        self.owed_git(cx);
         // The preview tab's file, once changed, is kept: saved, it isn't replaced either.
         if self.loose.as_ref().is_some_and(|e| e.read(cx).is_dirty(cx)) {
             self.loose = None;
@@ -1340,7 +1377,53 @@ impl Pane {
         let rows = self.code_rows();
         self.follow_reveal(&rows, usize::from(adding.is_some()));
         let has_shown = shown.is_some();
+        // At the row's end: a file's letter, and a dot on a folder with changes in it.
+        let mark = |s: State, folder: bool| {
+            let c = super::git::colour(s, t);
+            s.letter().map(|l| {
+                div()
+                    .flex_none()
+                    .w(px(14.))
+                    .flex()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c)
+                    .child(if folder { "•" } else { l })
+            })
+        };
         let rows = rows.iter().cloned().enumerate().map(|(i, (e, at))| {
+            if self.tree_gone.contains(&e.path) {
+                // Nothing on the disk to open, drag or change.
+                let tip: SharedString =
+                    format!("{} · {}", self.relative(&e.path), State::Deleted.label()).into();
+                return div()
+                    .id(("code-row", i))
+                    .named(gpui::Role::TreeItem, format!("{}, deleted", e.name))
+                    .aria_level(at.depth + 1)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .h(px(24.))
+                    .pl(px(6. + 14. * at.depth as f32))
+                    .pr_2()
+                    .text_sm()
+                    .text_color(super::git::colour(State::Deleted, t))
+                    .child(div().size(px(16.)).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .line_through()
+                            .child(e.name.clone()),
+                    )
+                    .children(mark(State::Deleted, false))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    // The menu under it is the tree's folder's.
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .into_any_element();
+            }
             // One only its content tells isn't said to be anything else.
             let text = e.dir || Self::opens_as_text(&e.name) != Some(false);
             let turns = self.code_turns(&e, &at);
@@ -1350,14 +1433,19 @@ impl Pane {
                 paths: vec![archive_file(&e).path],
                 folders: e.dir,
             };
-            let git = self.git_state(&archive_file(&e).path);
-            let said = git.map_or(String::new(), |s| format!(" · {}", s.label()));
+            let file = archive_file(&e);
+            let git = self.git_state(&file.path);
+            let rel = self.relative(&file.path);
+            let said = match git {
+                Some(State::Deleted) if !file.dir => " · Removed from git, still on disk".into(),
+                Some(s) => format!(" · {}", s.label()),
+                None => String::new(),
+            };
             let tip: SharedString = if text {
-                (self.shown_path(&e.path) + &said).into()
+                (rel + &said).into()
             } else {
                 format!(
-                    "{}{said}\nNot a text file: shown in the preview tab; double-click to open it",
-                    self.shown_path(&e.path)
+                    "{rel}{said}\nNot a text file: shown in the preview tab; double-click to open it"
                 )
                 .into()
             };
@@ -1413,6 +1501,7 @@ impl Pane {
                         };
                     d.child(crate::widgets::joined_name(name, names, None, t, menu).flex_1())
                 })
+                .children(git.and_then(|s| mark(s, file.dir)))
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                 // Dragged as a pane's items are, and a folder takes what's dropped on it.
                 .on_drag(dragged, |d: &Dragged, at, _, cx| {
@@ -1457,6 +1546,7 @@ impl Pane {
                         }
                     })
                 })
+                .into_any_element()
         });
         let tree_w = crate::settings::prefs(cx).tree_w;
         let tree = div()

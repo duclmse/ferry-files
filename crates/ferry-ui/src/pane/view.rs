@@ -424,15 +424,6 @@ impl Pane {
                 if key == super::tags::TAGS_COL {
                     return cell(self.tagged.words(&e.path), w, t).into_any_element();
                 }
-                if key == super::git::GIT_COL {
-                    let s = self.git_state(&e.path);
-                    let text = s.map_or(String::new(), |s| s.label().into());
-                    let t = Theme {
-                        muted: s.map_or(t.muted, |s| super::git::colour(s, t)),
-                        ..t
-                    };
-                    return cell(text, w, t).into_any_element();
-                }
                 let text = match key {
                     SCRIPT_COL => self.script_value(&e.path),
                     "kind" => folder::kind(e),
@@ -543,6 +534,7 @@ impl Pane {
             self.drop_next_col();
             self.rearrange();
         }
+        self.read_git(cx);
         if let Some(e) = previewed {
             self.if_text(e, |p, e, cx| p.preview_text(e.path, cx), |_, _, _| {}, cx);
         }

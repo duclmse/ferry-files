@@ -1,12 +1,10 @@
-//! What git says of the files shown: their names' colours in the Editor's tree, and the list's Git
-//! column.
+//! What git says of the files in the Editor's tree: their names' colours, the letters at the end
+//! of their rows, and the rows of deleted ones.
 
 use super::*;
 use ferry_core::git::{self, Stamp, State, Status};
+use std::collections::BTreeMap;
 use std::time::Duration;
-
-/// The list's column, after a script's.
-pub(super) const GIT_COL: &str = "git";
 
 /// How often it's looked at whether git staged, committed or checked something out.
 const LOOK: Duration = Duration::from_secs(3);
@@ -20,6 +18,8 @@ pub(super) struct Repos {
     again: bool,
     /// `look` goes on.
     looking: bool,
+    /// Asked for while another view was shown: the Editor asks as it's drawn.
+    owed: bool,
 }
 
 /// The state's colour.
@@ -33,10 +33,13 @@ pub(super) fn colour(s: State, t: Theme) -> gpui::Rgba {
 }
 
 impl Pane {
-    /// Asks git again, off the UI thread; what's shown stays until it answers.
+    /// Asks git again, off the UI thread; what's shown stays until it answers. Only the Editor
+    /// shows any of it, so git isn't run for the other views.
     pub(super) fn read_git(&mut self, cx: &mut Context<Self>) {
-        if !self.on_disk() {
+        if !self.on_disk() || self.view != View::Code {
             self.repos.all.clear();
+            self.repos.owed = true;
+            self.code_rows = None;
             return;
         }
         if self.repos.busy {
@@ -75,6 +78,10 @@ impl Pane {
             let _ = this.update(cx, |this, cx| {
                 this.repos.all = all;
                 this.repos.busy = false;
+                // Deleted files have rows.
+                this.code_rows = None;
+                // Another view was picked meanwhile.
+                this.repos.again |= this.view != View::Code;
                 if std::mem::take(&mut this.repos.again) {
                     this.read_git(cx);
                 }
@@ -83,6 +90,14 @@ impl Pane {
             });
         })
         .detach();
+    }
+
+    /// Asks git what it wasn't asked while another view was shown (a restored tab lists its
+    /// folder before its view is set).
+    pub(super) fn owed_git(&mut self, cx: &mut Context<Self>) {
+        if self.on_disk() && std::mem::take(&mut self.repos.owed) {
+            self.read_git(cx);
+        }
     }
 
     /// While a repository is shown, looks now and then whether git changed it (a commit in a
@@ -132,8 +147,22 @@ impl Pane {
         git::state_in(root, st, path)
     }
 
-    pub(super) fn in_git(&self) -> bool {
-        !self.repos.all.is_empty()
+    /// What deleted files leave out of the folders of the repositories shown, by the folder's
+    /// path: names, and whether each is a folder.
+    pub(super) fn git_deleted(&self) -> HashMap<String, BTreeMap<String, bool>> {
+        let mut out = HashMap::new();
+        for (root, (st, _)) in &self.repos.all {
+            for (dir, names) in st.deleted() {
+                let dir = if dir.is_empty() {
+                    root.clone()
+                } else {
+                    join(root, dir)
+                };
+                let names = names.into_iter().map(|(n, d)| (n.to_string(), d));
+                out.insert(dir, names.collect());
+            }
+        }
+        out
     }
 }
 
@@ -148,6 +177,9 @@ mod tests {
         let repo = dir.join("repo");
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join("src/a.rs"), "a").unwrap();
+        std::fs::write(repo.join("src/old.rs"), "b").unwrap();
+        std::fs::create_dir_all(repo.join("gone")).unwrap();
+        std::fs::write(repo.join("gone/x.rs"), "c").unwrap();
         let run = |args: &[&str]| {
             std::process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -163,6 +195,8 @@ mod tests {
         assert!(run(&["add", "."]) && run(&["commit", "-q", "-m", "x"]));
         std::fs::write(repo.join("src/a.rs"), "changed").unwrap();
         std::fs::write(repo.join("new.txt"), "x").unwrap();
+        std::fs::remove_file(repo.join("src/old.rs")).unwrap();
+        std::fs::remove_dir_all(repo.join("gone")).unwrap();
         cx.update(|cx| {
             cx.set_global(crate::theme::Theme::new(
                 gpui::WindowAppearance::Light,
@@ -184,13 +218,37 @@ mod tests {
         let state = |cx: &mut gpui::VisualTestContext, p: &str| {
             pane.read_with(cx, |v, _| v.git_state(&format!("{top}/{p}")))
         };
-        assert!(!pane.read_with(cx, |p, _| p.in_git()));
+        assert!(pane.read_with(cx, |p, _| p.repos.all.is_empty()));
         pane.update(cx, |p, cx| p.toggle_code_dir(format!("{top}/repo"), cx));
         cx.run_until_parked();
         assert_eq!(state(cx, "repo/src"), Some(State::Modified));
         assert_eq!(state(cx, "repo/src/a.rs"), Some(State::Modified));
         assert_eq!(state(cx, "repo/new.txt"), Some(State::Untracked));
         assert_eq!(state(cx, "repo"), None);
+        // Deleted ones keep a row where they were; a folder gone with its files is one row.
+        let rows = |cx: &mut gpui::VisualTestContext| {
+            pane.update(cx, |p, _| {
+                let rows = p.code_rows();
+                let row = |(e, _): &(Entry, folder::Place)| {
+                    (p.relative(&e.path), p.tree_gone.contains(&e.path))
+                };
+                rows.iter().map(row).collect::<Vec<_>>()
+            })
+        };
+        let row = |p: &str, gone: bool| (p.to_string(), gone);
+        pane.update(cx, |p, cx| p.toggle_code_dir(format!("{top}/repo/src"), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            rows(cx),
+            [
+                row("repo", false),
+                row("repo/gone", true),
+                row("repo/src", false),
+                row("repo/src/a.rs", false),
+                row("repo/src/old.rs", true),
+                row("repo/new.txt", false),
+            ]
+        );
 
         // Committed elsewhere: seen without the folder being listed again.
         std::thread::sleep(Duration::from_millis(20));
@@ -199,21 +257,35 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(state(cx, "repo/src"), None);
         assert_eq!(state(cx, "repo/new.txt"), None);
+        assert!(rows(cx).iter().all(|(_, gone)| !gone));
 
-        // The list has the column only in a repository, and hides it when asked.
-        let cols = |cx: &mut gpui::VisualTestContext| {
-            pane.update(cx, |p, cx| {
-                p.view = View::List;
-                p.shown_cols(cx).iter().any(|c| c.0 == GIT_COL)
-            })
-        };
-        assert!(cols(cx));
-        cx.update(|_, cx| {
-            let mut p = crate::settings::prefs(cx);
-            toggle_col(&mut p.hide_cols, GIT_COL);
-            cx.set_global(p);
+        // Taken out of git but still on the disk: said to be deleted, on the file's own row.
+        assert!(run(&["rm", "-q", "--cached", "new.txt"]));
+        cx.executor().advance_clock(LOOK);
+        cx.run_until_parked();
+        assert_eq!(state(cx, "repo/new.txt"), Some(State::Deleted));
+        assert!(rows(cx).contains(&row("repo/new.txt", false)));
+        assert!(run(&["add", "new.txt"]));
+
+        // Only the Editor asks git.
+        pane.update(cx, |p, cx| p.set_view(View::List, cx));
+        cx.run_until_parked();
+        assert!(pane.read_with(cx, |p, _| p.repos.all.is_empty()));
+        pane.update(cx, |p, cx| p.set_view(View::Code, cx));
+        cx.run_until_parked();
+        assert!(pane.read_with(cx, |p, _| !p.repos.all.is_empty()));
+
+        // A restored tab, whose folder is listed before its view is set.
+        std::fs::write(repo.join("new.txt"), "y").unwrap();
+        let root = format!("{top}/repo");
+        let (tab, cx) = cx.add_window_view(|_, cx| {
+            let mut p = Pane::new(Default::default(), root.clone(), cx);
+            p.view = View::Code;
+            p
         });
-        assert!(!cols(cx));
+        cx.run_until_parked();
+        let is = tab.read_with(cx, |p, _| p.git_state(&format!("{root}/new.txt")));
+        assert_eq!(is, Some(State::Modified));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

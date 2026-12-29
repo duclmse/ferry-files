@@ -1,6 +1,5 @@
 //! The bar above the files, the column headers, and the notice and status lines.
 
-use super::super::git::GIT_COL;
 use super::super::tags::TAGS_COL;
 use super::*;
 
@@ -140,7 +139,6 @@ impl Pane {
             .filter(|k| !p.hide_cols.contains(*k))
             .chain(self.script_col.is_some().then_some(SCRIPT_COL))
             .chain((self.has_tags() && !p.hide_cols.contains(TAGS_COL)).then_some(TAGS_COL))
-            .chain((self.in_git() && !p.hide_cols.contains(GIT_COL)).then_some(GIT_COL))
             .filter(|_| self.view != View::Columns)
             .map(|k| (k, col_w(&self.list_w, list_widths(cx), k)))
             .collect()
@@ -219,7 +217,6 @@ impl Pane {
             let (sort, label) = match key {
                 "folder" => (None, "Folder"),
                 SCRIPT_COL => (None, "Script"),
-                GIT_COL => (None, "Git"),
                 TAGS_COL => (Some(SortKey::Tags), "Tags"),
                 "kind" => (Some(SortKey::Kind), "Kind"),
                 "date" => (Some(SortKey::Date), "Modified"),
@@ -327,8 +324,8 @@ impl Pane {
 
     /// Puts column `key` where `to` is (it moves aside), or first when `to` is the name.
     fn move_col(&mut self, key: &'static str, to: Option<&'static str>, cx: &mut Context<Self>) {
-        // A search's Folder column stays first, and a script's, Tags and Git's last.
-        let fixed = [FOLDER_COL, SCRIPT_COL, TAGS_COL, GIT_COL];
+        // A search's Folder column stays first, and a script's and Tags last.
+        let fixed = [FOLDER_COL, SCRIPT_COL, TAGS_COL];
         if fixed.contains(&key) || to.is_some_and(|to| fixed.contains(&to)) {
             return;
         }
@@ -374,10 +371,8 @@ impl Pane {
                 |_, _, _| {},
             ));
         let folder = self.found.is_some().then_some((FOLDER_COL, "Folder"));
-        let git = self.in_git().then_some((GIT_COL, "Git"));
         let tags = self.has_tags().then_some((TAGS_COL, "Tags"));
-        let last = tags.into_iter().chain(git);
-        for (key, label) in folder.into_iter().chain(LIST_COLS).chain(last) {
+        for (key, label) in folder.into_iter().chain(LIST_COLS).chain(tags) {
             let on = !hidden.contains(key);
             m = m.child(menu_item(
                 key,

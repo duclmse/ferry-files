@@ -3,7 +3,7 @@
 //! After rustyfiles (`rf-win/src/git.rs`), MIT, Copyright (c) 2026 Özer Güzel (gelenmedya): the
 //! notice is in `licenses/rustyfiles-LICENSE.txt`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -29,6 +29,19 @@ impl State {
         }
     }
 
+    /// Its mark at the end of a file's row, as VS Code has it; none for what git ignores.
+    pub fn letter(self) -> Option<&'static str> {
+        Some(match self {
+            State::Modified => "M",
+            State::Added => "A",
+            State::Deleted => "D",
+            State::Renamed => "R",
+            State::Untracked => "U",
+            State::Conflict => "!",
+            State::Ignored => return None,
+        })
+    }
+
     /// Which of the states inside a folder is the folder's: the highest.
     fn rank(self) -> u8 {
         match self {
@@ -50,9 +63,12 @@ pub struct Status {
 }
 
 impl Status {
-    /// The state of the item at `path`; None: unchanged.
+    /// The state of the item at `path`; None: unchanged. A file taken out of git but kept on the
+    /// disk (`git rm --cached`) is `Deleted`.
     pub fn of(&self, path: &str) -> Option<State> {
-        if let Some(s) = self.files.get(path).or_else(|| self.dirs.get(path)) {
+        // A folder untracked or ignored as a whole can have files in it that were taken out of git.
+        let own = [self.files.get(path), self.dirs.get(path)];
+        if let Some(s) = own.into_iter().flatten().max_by_key(|s| s.rank()) {
             return Some(*s);
         }
         // In a folder that's untracked or ignored as a whole.
@@ -64,6 +80,25 @@ impl Status {
             }
         }
         None
+    }
+
+    /// What deleted files leave out of each folder, by the folder's path ("" for the top one): the
+    /// names of the files, and of the folders on the way to them (`true`), which may still be there.
+    pub fn deleted(&self) -> HashMap<&str, BTreeMap<&str, bool>> {
+        let mut out: HashMap<&str, BTreeMap<&str, bool>> = HashMap::new();
+        let gone = self.files.iter().filter(|(_, s)| **s == State::Deleted);
+        for (path, _) in gone {
+            let (mut at, mut dir) = (path.as_str(), false);
+            loop {
+                let (up, name) = at.rsplit_once('/').unwrap_or(("", at));
+                out.entry(up).or_default().insert(name, dir);
+                if up.is_empty() {
+                    break;
+                }
+                (at, dir) = (up, true);
+            }
+        }
+        out
     }
 
     /// Reads git's output. Records it doesn't know are skipped.
@@ -96,8 +131,17 @@ impl Status {
                 Some('!') => (State::Ignored, word(2)),
                 _ => continue,
             };
-            let path = path.unwrap_or_default().trim_end_matches('/');
+            let whole = path.unwrap_or_default();
+            let path = whole.trim_end_matches('/');
             if path.is_empty() {
+                continue;
+            }
+            // A file taken out of git but kept is listed twice, the second time as untracked or
+            // ignored; a folder now in a deleted file's place isn't that file.
+            if matches!(state, State::Untracked | State::Ignored)
+                && path == whole
+                && st.files.get(path) == Some(&State::Deleted)
+            {
                 continue;
             }
             st.files.insert(path.into(), state);
@@ -158,5 +202,40 @@ mod tests {
             assert_eq!(st.of(path), is, "{path}");
         }
         assert_eq!(Status::parse(b""), Status::default());
+    }
+
+    #[test]
+    fn files_taken_out_of_git_but_kept() {
+        let gone = |p: &str| format!("1 D. N... 100644 000000 000000 a 0 {p}\0");
+        let raw = ["kept.txt", "log.txt", "new/x.rs", "target/y.o", "was"].map(gone);
+        let raw = raw.concat() + "? kept.txt\0? new/\0? was/\0! log.txt\0! target/\0";
+        let st = Status::parse(raw.as_bytes());
+        for (path, is) in [
+            ("kept.txt", State::Deleted),
+            ("log.txt", State::Deleted),
+            ("new", State::Modified),
+            ("new/x.rs", State::Deleted),
+            ("new/other.rs", State::Untracked),
+            ("target", State::Modified),
+            ("target/y.o", State::Deleted),
+            ("target/z.o", State::Ignored),
+            // A folder in the place of the file.
+            ("was", State::Untracked),
+        ] {
+            assert_eq!(st.of(path), Some(is), "{path}");
+        }
+    }
+
+    #[test]
+    fn deleted_files_by_folder() {
+        let raw = "1 .D N... 100644 100644 000000 a a top.rs\0\
+            1 D. N... 100644 000000 000000 a 0 src/gone/x.rs\0\
+            1 .M N... 100644 100644 100644 a a src/a.rs\0";
+        let st = Status::parse(raw.as_bytes());
+        let gone = st.deleted();
+        assert_eq!(gone.len(), 3);
+        assert_eq!(gone[""], BTreeMap::from([("src", true), ("top.rs", false)]));
+        assert_eq!(gone["src"], BTreeMap::from([("gone", true)]));
+        assert_eq!(gone["src/gone"], BTreeMap::from([("x.rs", false)]));
     }
 }

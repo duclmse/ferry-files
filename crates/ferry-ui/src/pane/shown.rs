@@ -875,8 +875,9 @@ impl Pane {
                                 this.changed(cx)
                             }
                         });
-                        // A file opened from the list starts the tree at its folder again.
-                        if this.docs.is_empty() && this.peek.is_none() {
+                        // A file opened from the list starts the tree at its folder again; one
+                        // opened in the Editor leaves its folders as they are.
+                        if this.view != View::Code && this.docs.is_empty() && this.peek.is_none() {
                             this.code_open.clear();
                             this.code_rows = None;
                         }

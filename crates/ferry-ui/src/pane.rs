@@ -509,6 +509,9 @@ pub struct Pane {
     timeline: timeline::Timeline,
     /// The tree's rows, kept until the files or the open folders change (`code_rows`).
     code_rows: Option<Rc<Vec<(Entry, folder::Place)>>>,
+    /// The paths of those rows that are deleted files' (or folders' gone with them), which git
+    /// still has.
+    tree_gone: std::collections::HashSet<String>,
     /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
     tree_menu: Option<(gpui::Point<Pixels>, Option<Entry>)>,
     /// An Editor tab's menu: where it was opened, and the tab (None for the preview tab).
@@ -825,6 +828,7 @@ impl Pane {
             code_open: HashMap::new(),
             timeline: Default::default(),
             code_rows: None,
+            tree_gone: Default::default(),
             tree_menu: None,
             doc_menu: None,
             tree_scroll: gpui::ScrollHandle::new(),

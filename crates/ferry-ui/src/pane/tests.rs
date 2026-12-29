@@ -332,6 +332,55 @@ fn the_editor_shows_the_text_file_previewed(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The first file opened from the Editor's tree leaves the tree's folders open; one opened from the
+/// list starts the tree at its folder again.
+#[gpui::test]
+fn opening_a_file_in_the_editor_keeps_its_folders_open(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-editor-tree-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/a.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(dir.join("b.rs"), "fn b() {}\n").unwrap();
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path.clone(), cx);
+        p.view = super::View::Code;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    let sub = format!("{path}/sub");
+    pane.update(cx, |p, cx| {
+        p.load(cx);
+        p.toggle_code_dir(sub.clone(), cx);
+    });
+    cx.run_until_parked();
+    let file = format!("{sub}/a.rs");
+    pane.update(cx, |p, cx| p.preview_text(file.clone(), cx));
+    cx.run_until_parked();
+    pane.read_with(cx, |p, cx| {
+        assert_eq!(p.doc().unwrap().read(cx).path(), file);
+        assert!(p.code_open.contains_key(&sub));
+    });
+    pane.update(cx, |p, cx| {
+        p.close_shown_doc(cx);
+        p.set_view(super::View::List, cx);
+        p.open_editor(format!("{path}/b.rs"), cx);
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| {
+        assert!(p.doc().is_some());
+        assert!(p.code_open.is_empty());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A folder among a search's results opens in the Search tab, and Back goes to the search; the
 /// files are covered while the preview fills the pane.
 #[gpui::test]
