@@ -1219,6 +1219,37 @@ mod tests {
         assert_eq!(runs, vec![(0..3, 'a'), (5..7, 'c')]);
     }
 
+    /// A mark takes no column of its own and 中 or an emoji two; the caret never goes inside one.
+    #[test]
+    fn columns_are_those_of_the_characters_seen() {
+        // Ầ as a, circumflex and grave: five bytes, one column.
+        let l = "Ca\u{302}\u{300}m.mov";
+        assert_eq!(column(l, l.len()), 7);
+        assert_eq!((column(l, 1), column(l, 6), column(l, 7)), (1, 2, 3));
+        assert_eq!(column(l, 4), 1, "inside it, where it starts");
+        assert_eq!(byte_at_column(l, 2), 6);
+        assert_eq!(visible(l, 0, 3), (0..8, 0));
+        assert_eq!(visible(l, 2, 80), (6..l.len(), 2));
+        assert_eq!(column("中文x", 6), 4);
+        assert_eq!(byte_at_column("中文x", 4), 6);
+        assert_eq!(column("👍🏽x", "👍🏽".len()), 2);
+        // A tab goes to its stop from there, and each byte keeps its place.
+        let (s, map) = shown("中\te\u{301}", 0);
+        assert_eq!(s, "中  e\u{301}");
+        assert_eq!(map, [0, 1, 2, 3, 5, 6, 7, 8]);
+    }
+
+    /// What follows a character of another font is drawn from its own column.
+    #[test]
+    fn a_line_is_drawn_in_pieces_at_their_columns() {
+        let all = |l: &str| text::pieces(l, 0..l.len(), 0);
+        assert_eq!(all("plain"), [(0, 0)]);
+        assert_eq!(all(""), [(0, 0)]);
+        assert_eq!(all("aéb"), [(0, 0), (3, 2)]);
+        assert_eq!(all("a中文b"), [(0, 0), (1, 1), (4, 3), (7, 5)]);
+        assert_eq!(text::pieces("ab中c", 1..6, 1), [(1, 1), (2, 2), (5, 4)]);
+    }
+
     #[test]
     fn columns_count_on_from_a_known_place() {
         let l = "ab\tcd\té";

@@ -851,8 +851,9 @@ impl Pane {
                         };
                         cx.emit(PaneEvent::Did(format!("Paste {name}"), u));
                         if !shown {
-                            let folder = basename(&dir);
-                            this.notice = Some(Notice::Done(format!("Made {name} in {folder}.")));
+                            let to = Named::new(&this.src, &dir);
+                            let words = format!("Made {name} in {}.", to.words);
+                            this.tell_of(words, false, to, cx);
                         } else {
                             this.notice = None;
                             // Not when the pane has gone on to another folder meanwhile.

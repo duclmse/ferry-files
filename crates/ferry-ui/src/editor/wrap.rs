@@ -16,18 +16,16 @@ pub(super) fn rows_of(line: &str, cols: usize) -> Rows {
     let (mut start, mut start_col) = (0, 0);
     // Where the row can break: past a space, and the column there.
     let mut brk: Option<(usize, usize)> = None;
-    let mut col = 0;
-    for (i, c) in line.char_indices() {
-        let w = if c == '\t' { TAB - col % TAB } else { 1 };
-        if col + w > start_col + cols && i > start {
-            let (b, bc) = brk.filter(|(b, _)| *b > start).unwrap_or((i, col));
+    for c in text::cells(line, 0, 0) {
+        let end = c.col + c.width;
+        if end > start_col + cols && c.start > start {
+            let (b, bc) = brk.filter(|(b, _)| *b > start).unwrap_or((c.start, c.col));
             rows.push((start..b, start_col));
             (start, start_col) = (b, bc);
             brk = None;
         }
-        col += w;
-        if c == ' ' || c == '\t' {
-            brk = Some((i + c.len_utf8(), col));
+        if matches!(&line[c.start..c.end], " " | "\t") {
+            brk = Some((c.end, end));
         }
     }
     rows.push((start..line.len(), start_col));
@@ -221,6 +219,13 @@ mod tests {
     fn a_word_too_long_for_a_row_is_cut_where_the_width_runs_out() {
         assert_eq!(cut("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(cut("ab cdefghij", 4), ["ab ", "cdef", "ghij"]);
+    }
+
+    /// Rows are as wide as what's drawn: marks take no room, 中 takes two columns.
+    #[test]
+    fn rows_count_the_characters_seen() {
+        assert_eq!(rows_of("e\u{301}e\u{301}e\u{301}", 3).len(), 1);
+        assert_eq!(rows_of("中文中文", 4).len(), 2);
     }
 
     #[test]

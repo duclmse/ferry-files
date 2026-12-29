@@ -232,19 +232,77 @@ pub fn selected(s: &str) -> (usize, usize) {
     )
 }
 
+/// A character of a line as it's seen (é, 👍🏽), where it is and the columns it takes.
+pub(super) struct Cell {
+    pub start: usize,
+    pub end: usize,
+    /// The column it starts at, and how many it takes: to the next stop for a tab, 2 for 中 and
+    /// emoji, 0 for a mark with no letter before it.
+    pub col: usize,
+    pub width: usize,
+}
+
+/// The characters of `line` from byte `at`, which is at column `col`.
+pub(super) fn cells(line: &str, mut at: usize, mut col: usize) -> impl Iterator<Item = Cell> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let bytes = line.as_bytes();
+    std::iter::from_fn(move || {
+        let b = *bytes.get(at)?;
+        // Plain ASCII with no mark after it is one column: most of a big file.
+        let (len, width) = if b == b'\t' {
+            (1, TAB - col % TAB)
+        } else if b.is_ascii() && bytes.get(at + 1).is_none_or(u8::is_ascii) {
+            (1, 1)
+        } else {
+            let g = line[at..].graphemes(true).next()?;
+            (g.len(), g.width())
+        };
+        let cell = Cell {
+            start: at,
+            end: at + len,
+            col,
+            width,
+        };
+        at += len;
+        col += width;
+        Some(cell)
+    })
+}
+
+/// Where the part of `line` in `vis` (its first byte at column `col`) is cut to be drawn: each
+/// piece's first byte and column. A letter the font lacks comes from another font, which is as
+/// wide as it likes: what follows starts again at its own column, where the caret and the marks
+/// have it.
+pub(super) fn pieces(line: &str, vis: Range<usize>, col: usize) -> Vec<(usize, usize)> {
+    let mut out = vec![(vis.start, col)];
+    if line[vis.clone()].is_ascii() {
+        return out;
+    }
+    let mut odd = false;
+    for c in cells(&line[..vis.end], vis.start, col) {
+        let ascii = line[c.start..c.end].is_ascii();
+        if c.start > vis.start && (c.width > 1 && !ascii || odd && ascii) {
+            out.push((c.start, c.col));
+        }
+        odd = !ascii;
+    }
+    out
+}
+
 /// The bytes of `line` drawn when the view starts `from` columns across and is `cols` wide: from
 /// the first character at or past `from` to past the last one in view, and the column that first
 /// one is at. A minified file's line of megabytes is drawn a screen's width at a time.
 pub(super) fn visible(line: &str, from: usize, cols: usize) -> (Range<usize>, usize) {
     let (mut col, mut start, mut start_col) = (0, None, 0);
-    for (i, c) in line.char_indices() {
-        if start.is_none() && col >= from {
-            (start, start_col) = (Some(i), col);
+    for c in cells(line, 0, 0) {
+        if start.is_none() && c.col >= from {
+            (start, start_col) = (Some(c.start), c.col);
         }
-        if col > from + cols {
-            return (start.unwrap_or(i)..i, start_col);
+        if c.col > from + cols {
+            return (start.unwrap_or(c.start)..c.start, start_col);
         }
-        col += if c == '\t' { TAB - col % TAB } else { 1 };
+        col = c.col + c.width;
     }
     match start {
         Some(s) => (s..line.len(), start_col),
@@ -308,21 +366,17 @@ pub(super) fn selection_counts(lines: &[String], (l0, b0): Pos, (l1, b1): Pos) -
 
 /// `line` as shown, tabs as spaces, and where each byte of it is in what's shown, for a piece of
 /// a line that starts `col` columns across (tab stops count from the line's start).
-pub(super) fn shown(line: &str, mut col: usize) -> (String, Vec<usize>) {
+pub(super) fn shown(line: &str, col: usize) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(line.len());
     let mut at = Vec::with_capacity(line.len() + 1);
-    for (i, c) in line.char_indices() {
-        for _ in 0..c.len_utf8() {
+    for c in cells(line, 0, col) {
+        let s = &line[c.start..c.end];
+        if s == "\t" {
             at.push(out.len());
-        }
-        let _ = i;
-        if c == '\t' {
-            let n = TAB - col % TAB;
-            out.extend(std::iter::repeat_n(' ', n));
-            col += n;
+            out.extend(std::iter::repeat_n(' ', c.width));
         } else {
-            out.push(c);
-            col += 1;
+            at.extend((0..s.len()).map(|i| out.len() + i));
+            out.push_str(s);
         }
     }
     at.push(out.len());
@@ -388,46 +442,29 @@ pub(super) fn word_range(line: &str, b: usize) -> Range<usize> {
 /// The column of byte `b` of `line`, counted on from byte `from` at column `col` (tab stops still
 /// count from the line's start), so a place on a long line costs only the bytes between.
 pub(super) fn column_from(line: &str, from: usize, col: usize, b: usize) -> usize {
-    let mut col = col;
-    let mut b = b.min(line.len());
-    while !line.is_char_boundary(b) {
-        b -= 1;
-    }
-    for c in line[from.min(b)..b].chars() {
-        col += if c == '\t' { TAB - col % TAB } else { 1 };
-    }
-    col
+    // Within a character (between a letter and its mark), it's where that starts.
+    cells(line, from, col)
+        .take_while(|c| c.end <= b)
+        .last()
+        .map_or(col, |c| c.col + c.width)
 }
 
 /// How many characters across byte `b` of `line` is shown (tabs as spaces).
 pub(super) fn column(line: &str, b: usize) -> usize {
-    let mut b = b.min(line.len());
-    while !line.is_char_boundary(b) {
-        b -= 1;
-    }
-    let mut col = 0;
-    for c in line[..b].chars() {
-        col += if c == '\t' { TAB - col % TAB } else { 1 };
-    }
-    col
+    column_from(line, 0, 0, b)
 }
 
 /// The byte of `line` nearest `col` characters across.
 pub(super) fn byte_at_column(line: &str, col: usize) -> usize {
-    let mut c = 0;
-    for (i, ch) in line.char_indices() {
-        let w = if ch == '\t' { TAB - c % TAB } else { 1 };
-        if c + w / 2 >= col && c >= col.saturating_sub(w / 2) {
-            return i;
-        }
-        if c + w > col {
-            return if col - c > w / 2 {
-                i + ch.len_utf8()
+    for c in cells(line, 0, 0) {
+        // Past its middle, the place after it.
+        if c.col + c.width > col {
+            return if col.saturating_sub(c.col) > c.width / 2 {
+                c.end
             } else {
-                i
+                c.start
             };
         }
-        c += w;
     }
     line.len()
 }

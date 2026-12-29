@@ -3,15 +3,15 @@
 //! stays while work goes on, and stays open when the status bar's device is clicked.
 
 use crate::icons::Icon;
-use crate::pane::{Again, Pane, Said};
+use crate::pane::{Again, Named, Pane, Said};
 use crate::scrollbar::WheelOnAxis;
 use crate::scrollbar::div_with;
 use crate::settings::prefs;
 use crate::theme::{Theme, theme};
 use crate::widgets::{icon_button, word_button};
 use gpui::{
-    AnyElement, Context, DragMoveEvent, EntityId, EventEmitter, ScrollHandle, SharedString,
-    Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, Context, DragMoveEvent, ElementId, EntityId, EventEmitter, ScrollHandle,
+    SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -151,6 +151,11 @@ pub(super) struct Notes {
 }
 
 impl EventEmitter<RetryCopy> for Notes {}
+
+/// The folder a notification names was clicked: to be shown.
+pub(super) struct GoTo(pub Named);
+
+impl EventEmitter<GoTo> for Notes {}
 
 impl Notes {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -330,6 +335,10 @@ impl Notes {
 
     /// What was said so far, newest first.
     fn said_rows(&self, t: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let me = cx.entity().downgrade();
+        let go = move |to: &Named, _: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |_, cx| cx.emit(GoTo(to.clone())));
+        };
         (0..self.history.len())
             .rev()
             .map(|at| {
@@ -368,27 +377,36 @@ impl Notes {
                             .child(
                                 div()
                                     .text_color(if l.said.error { t.danger } else { t.text })
-                                    .child(l.said.words.clone()),
+                                    .child(naming(
+                                        ("logged-words", at),
+                                        l.said.words.clone(),
+                                        l.said.to.as_ref(),
+                                        t,
+                                        go.clone(),
+                                    )),
                             ),
                     )
-                    .children(self.buttons(at, t, cx))
-                    // Shown on hovering the row.
                     .child(
-                        div()
-                            .flex_none()
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
-                            .child(icon_button(
-                                ("logged-drop", at),
-                                Icon::Close,
-                                "Remove",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.history.remove(at);
-                                    cx.notify();
-                                }),
-                            )),
+                        stacked()
+                            .children(self.buttons(at, t, cx))
+                            // Shown on hovering the row.
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .opacity(0.)
+                                    .group_hover(group, |s| s.opacity(1.))
+                                    .child(icon_button(
+                                        ("logged-drop", at),
+                                        Icon::Close,
+                                        "Remove",
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.history.remove(at);
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
                     )
                     .into_any_element()
             })
@@ -601,10 +619,89 @@ pub(super) fn row(t: Theme) -> gpui::Div {
         .hover(|s| s.bg(t.hover))
 }
 
+/// A row's buttons, one under another at its right.
+pub(super) fn stacked() -> gpui::Div {
+    div().flex_none().flex().flex_col().items_end().gap_1()
+}
+
+/// A notification's words, the folder `to` they name in the accent colour: a click on it goes
+/// there.
+pub(super) fn naming(
+    id: impl Into<ElementId>,
+    words: String,
+    to: Option<&Named>,
+    t: Theme,
+    go: impl Fn(&Named, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let Some((to, at)) = to.and_then(|p| Some((p.clone(), p.within(&words)?))) else {
+        return words.into_any_element();
+    };
+    let look = gpui::HighlightStyle {
+        color: Some(t.accent.into()),
+        ..Default::default()
+    };
+    let tip = at.clone();
+    gpui::InteractiveText::new(
+        id,
+        gpui::StyledText::new(words).with_highlights([(at.clone(), look)]),
+    )
+    .on_click(vec![at], move |_, window, cx| go(&to, window, cx))
+    .tooltip(move |i, _, cx| {
+        tip.contains(&i)
+            .then(|| crate::widgets::Tip::view("Go to this folder".into(), cx))
+    })
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
+
+    /// A click on the folder a notification names goes there; on its other words, nowhere.
+    #[gpui::test]
+    fn a_click_on_the_folder_goes_there(cx: &mut gpui::TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        struct Row(Rc<RefCell<Vec<String>>>);
+        impl gpui::Render for Row {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                use gpui::{ParentElement as _, Styled as _};
+                let went = self.0.clone();
+                let to = super::Named::new("pc", "/srv/a-folder-with-a-long-name");
+                let words = format!("Copied 3 items to {}", to.words);
+                let t = crate::theme::theme(cx);
+                gpui::div().size_full().child(super::naming(
+                    "w",
+                    words,
+                    Some(&to),
+                    t,
+                    move |to, _, _| went.borrow_mut().push(to.dir.clone()),
+                ))
+            }
+        }
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+        });
+        let went = Rc::new(RefCell::new(vec![]));
+        let (_, cx) = cx.add_window_view(|_, _| Row(went.clone()));
+        cx.run_until_parked();
+        let mut click = |x: f32| {
+            let at = gpui::point(gpui::px(x), gpui::px(8.));
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        click(10.);
+        assert!(went.borrow().is_empty());
+        click(260.);
+        assert_eq!(*went.borrow(), ["/srv/a-folder-with-a-long-name"]);
+    }
 
     #[test]
     fn it_shows_itself_for_the_last_thing_said() {

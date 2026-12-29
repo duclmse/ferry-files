@@ -305,6 +305,36 @@ pub struct Said {
     // Only fsd's searches have results to save.
     #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
     pub found: Option<String>,
+    /// The folder its words name, to go to from there.
+    pub to: Option<Named>,
+}
+
+/// A folder named in a notification: its device and path, and how the words write it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub src: String,
+    pub dir: String,
+    pub words: String,
+}
+
+impl Named {
+    /// Folder `dir` of device `src`, written as `shown_on` does.
+    pub fn new(src: &str, dir: &str) -> Self {
+        Named {
+            src: src.into(),
+            dir: dir.into(),
+            words: ferry_core::platform::shown_on(src, dir),
+        }
+    }
+
+    /// Where `words` name it: after "to", "into" or "in", as a file named before it may have
+    /// the same letters ("a~b" and "~").
+    pub fn within(&self, words: &str) -> Option<std::ops::Range<usize>> {
+        ["to ", "in "].iter().find_map(|w| {
+            let at = words.find(&format!("{w}{}", self.words))? + w.len();
+            Some(at..at + self.words.len())
+        })
+    }
 }
 
 impl Said {
@@ -314,6 +344,7 @@ impl Said {
             error,
             again: None,
             found: None,
+            to: None,
         }
     }
 }
@@ -662,6 +693,8 @@ pub struct Pane {
     /// Set when that listing is in, so the next draw (which has the window) does it.
     act_now: Option<FolderAct>,
     notice: Option<Notice>,
+    /// The folder the notice names, once it's done.
+    notice_to: Option<Named>,
     /// While comparing: the folder compared and its items' marks against the other pane's.
     cmp: Option<(String, HashMap<String, &'static str>)>,
     /// Files were compared by content too.
@@ -906,6 +939,7 @@ impl Pane {
             act_now: None,
 
             notice: None,
+            notice_to: None,
             cmp: None,
             cmp_content: false,
             diff_only: false,
@@ -1488,14 +1522,23 @@ impl Pane {
         words: String,
         error: bool,
         again: Option<Again>,
+        to: Option<Named>,
         cx: &mut Context<Self>,
     ) {
+        self.notice_to = to;
         match again {
             Some(a) => {
                 self.notice = Some(Notice::Again(words, error, a));
                 cx.notify();
             }
-            None => self.tell(words, error, cx),
+            None => {
+                self.notice = Some(if error {
+                    Notice::Error(words)
+                } else {
+                    Notice::Done(words)
+                });
+                cx.notify();
+            }
         }
     }
 
@@ -1511,7 +1554,7 @@ impl Pane {
     /// What was said last (done, an error), handed over once: the window's notifications keep it
     /// from then on. Work going on stays here.
     pub(crate) fn take_said(&mut self) -> Option<Said> {
-        let said = match self.notice.take()? {
+        let mut said = match self.notice.take()? {
             Notice::Done(w) => Said::new(w, false),
             Notice::Error(w) => Said::new(w, true),
             Notice::Found(w, query) => Said {
@@ -1527,7 +1570,20 @@ impl Pane {
                 return None;
             }
         };
+        said.to = self.notice_to.take();
         Some(said)
+    }
+
+    /// `tell`, of something put in folder `to`, which its words name.
+    pub(crate) fn tell_of(
+        &mut self,
+        words: String,
+        error: bool,
+        to: Named,
+        cx: &mut Context<Self>,
+    ) {
+        self.tell(words, error, cx);
+        self.notice_to = Some(to);
     }
 
     /// The work going on, changing as it does (a count going up too).
@@ -1546,6 +1602,7 @@ impl Pane {
     }
 
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
+        self.notice_to = None;
         self.notice = Some(if error {
             Notice::Error(words)
         } else {

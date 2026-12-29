@@ -468,6 +468,7 @@ impl Ferry {
         self.jobs.push(Job {
             id,
             doing: format!("Syncing into {}", super::place_words(&to.0, &to.2, &to.1)),
+            to: Some(super::place_of(&to.0, &to.2, &to.1)),
             waits: transfers::LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
@@ -536,7 +537,8 @@ impl Ferry {
                         (w, !r.skipped.is_empty())
                     }
                 };
-                tell.update(cx, |p, cx| p.tell(words, error, cx));
+                let named = Named::new(&to.0, &to.1);
+                tell.update(cx, |p, cx| p.tell_of(words, error, named, cx));
                 for p in &this.every() {
                     p.update(cx, |p, cx| {
                         let root = to.1.trim_end_matches('/');

@@ -326,6 +326,7 @@ impl Editor {
             }
         };
         let line = &full[vis.clone()];
+        let pieces = text::pieces(full, vis.clone(), first_col);
         let (text, map) = if line.contains('\t') {
             let (t, m) = shown(line, first_col);
             (t, Some(m))
@@ -356,8 +357,29 @@ impl Editor {
             })
             .unwrap_or_default();
         highlights.retain(|(r, _)| r.start < r.end);
-        // The text starts at its first whole character; marks and the caret go by column.
-        let pad = first_col.saturating_sub(from) as f32 * cw;
+        // The text starts at its first whole character, and each piece of it at its own column,
+        // as marks and the caret do.
+        let ends = pieces.iter().skip(1).map(|p| p.0).chain([vis.end]);
+        let pieces: Vec<gpui::Div> = pieces
+            .iter()
+            .zip(ends)
+            .map(|(&(start, col), end)| {
+                let r = at(start - vis.start)..at(end - vis.start);
+                let runs: Vec<_> = highlights
+                    .iter()
+                    .filter(|(h, _)| h.start < r.end && r.start < h.end)
+                    .map(|(h, s)| {
+                        let h = h.start.max(r.start) - r.start..h.end.min(r.end) - r.start;
+                        (h, *s)
+                    })
+                    .collect();
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(col.saturating_sub(from) as f32 * cw))
+                    .child(StyledText::new(text[r].to_string()).with_highlights(runs))
+            })
+            .collect();
         // Columns are counted from the first byte drawn, not the line's start; places before it
         // are left of the view, and after it right of it.
         let x_of = |b: usize| {
@@ -477,11 +499,7 @@ impl Editor {
                             .h(px(line_h()))
                             .bg(c)
                     }))
-                    .child(
-                        div()
-                            .pl(px(pad))
-                            .child(StyledText::new(text).with_highlights(highlights)),
-                    ),
+                    .children(pieces),
             )
             // The caret is the row's, not the text's: the text is clipped to its box, which would
             // cut the caret's 2 px over the line above and below, and at a line's start the
@@ -539,7 +557,7 @@ impl Editor {
                 let c = self
                     .lines
                     .get(l)
-                    .map_or(0, |s| s[..b.min(s.len())].chars().count());
+                    .map_or(0, |s| text::cells(&s[..b.min(s.len())], 0, 0).count());
                 self.caret_col.set(Some((self.cursor, self.edits, c)));
                 c
             }
@@ -582,7 +600,6 @@ impl Editor {
                     .child(words),
             )
             .children(actions)
-            .children(self.layout_buttons(cx))
             .when(self.size > COLOUR_MAX, |d| {
                 d.child(seg(
                     "Plain: big file".into(),
@@ -673,32 +690,32 @@ impl Editor {
                 ),
             )
             .children(self.language_menu(cx))
-            // Long lines wrapped, or scrolled sideways: a click switches, in every editor.
             .child(
-                seg(
-                    "Wrap".into(),
-                    Some(if self.wrap.get() {
-                        "Long lines wrap: on"
-                    } else {
-                        "Long lines wrap: off"
-                    }),
-                    "ed-wrap",
-                )
-                .when(self.wrap.get() && !self.hot.is(&"ed-wrap".into()), |d| {
-                    d.text_color(t.accent)
-                })
-                .cursor_pointer()
-                .on_hover(Self::hovering("ed-wrap", cx))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|_, _, _, cx| {
-                        cx.stop_propagation();
-                        let mut p = crate::settings::prefs(cx);
-                        p.wrap_code = !p.wrap_code;
-                        cx.set_global(p);
-                        cx.notify();
-                    }),
-                ),
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_0p5()
+                    .children(self.layout_buttons(cx))
+                    // Long lines wrapped, or scrolled sideways: it switches in every editor.
+                    .child(crate::widgets::icon_toggle(
+                        "ed-wrap",
+                        Icon::Wrap,
+                        if self.wrap.get() {
+                            "Wrap long lines: on"
+                        } else {
+                            "Wrap long lines: off"
+                        },
+                        self.wrap.get(),
+                        t,
+                        cx.listener(|_, _, _, cx| {
+                            let mut p = crate::settings::prefs(cx);
+                            p.wrap_code = !p.wrap_code;
+                            cx.set_global(p);
+                            cx.notify();
+                        }),
+                    )),
             )
     }
 }

@@ -3173,6 +3173,7 @@ dependencies = [
  "tempfile",
  "ttf-parser",
  "unicode-segmentation",
+ "unicode-width 0.2.3",
  "vt100",
  "windows 0.61.3",
  "winresource",

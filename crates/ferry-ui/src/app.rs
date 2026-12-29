@@ -7,7 +7,7 @@ use crate::dupes::{DupesEvent, DupesView};
 use crate::icons::Icon;
 use crate::import::{ImportEvent, ImportView};
 use crate::palette::{Choice, Cmd, PaletteEvent, PaletteView};
-use crate::pane::{Pane, PaneEvent};
+use crate::pane::{Named, Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
@@ -185,6 +185,8 @@ fn look_every(window_active: bool) -> Duration {
 struct Job {
     id: u32,
     doing: String,
+    /// The folder `doing` names, to go to from there.
+    to: Option<Named>,
     /// What it says until its first progress.
     waits: &'static str,
     progress: Arc<Mutex<Option<Progress>>>,
@@ -870,6 +872,9 @@ impl Ferry {
             let pane = ev.0.upgrade().unwrap_or_else(|| this.active_pane());
             this.run_again(a, pane, cx);
         });
+        let go_sub = cx.subscribe_in(&notes, window, |this, _, ev: &notes::GoTo, window, cx| {
+            this.go(ev.0.src.clone(), ev.0.dir.clone(), window, cx);
+        });
         // The folders left last time, unless one was asked for. Whether they're still there is
         // looked at off the UI thread (`skip_gone`): a network path that's gone can take a
         // minute to answer.
@@ -1018,6 +1023,7 @@ impl Ferry {
                 prefs_sub,
                 theme_sub,
                 retry_sub,
+                go_sub,
                 release,
                 quit,
                 Self::script_keys(cx),
@@ -1113,7 +1119,15 @@ impl Ferry {
     }
 }
 
-/// What a transfer did, in words, and whether it went wrong.
+/// Folder `dir` of device `src` (its name `label`), as a notification about files going there
+/// names it.
+fn place_of(src: &str, label: &str, dir: &str) -> Named {
+    Named {
+        words: place_words(src, label, dir),
+        ..Named::new(src, dir)
+    }
+}
+
 /// Where files go, whole: the computer's folder as it writes it, or a device's and its name.
 fn place_words(src: &str, label: &str, dir: &str) -> String {
     if src == "pc" {
@@ -1685,6 +1699,28 @@ mod tests {
             say(done, false),
             "Stopped copying to /DCIM/Trip on Pixel after 3 items."
         );
+    }
+
+    /// The folder is the one after "to", not a file's letters before it.
+    #[test]
+    fn a_notifications_folder_is_found_in_its_words() {
+        let to = |words: &str| super::Named {
+            words: words.into(),
+            ..super::Named::new("pc", "/srv/a")
+        };
+        let in_words = |w: &str, p: &str| to(p).within(w).map(|r| w[r].to_string());
+        let words = "Copying a~b to ~/Trip wasn't finished when Ferry quit.";
+        assert_eq!(in_words(words, "~/Trip").as_deref(), Some("~/Trip"));
+        assert_eq!(to("~").within("Copying a~b to ~"), Some(15..16));
+        assert_eq!(
+            in_words("Made x in /srv/a.", "/srv/a").as_deref(),
+            Some("/srv/a")
+        );
+        assert_eq!(
+            in_words("Synced x into /DCIM on Pixel: done", "/DCIM on Pixel").as_deref(),
+            Some("/DCIM on Pixel")
+        );
+        assert_eq!(in_words("The disk is full.", "/srv/a"), None);
     }
 
     /// A row goes where the bar is, between rows: dropped next to itself it stays.

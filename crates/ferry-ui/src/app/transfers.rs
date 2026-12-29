@@ -1,6 +1,6 @@
 //! Copies, moves and imports, run in the background with their progress and Stop.
 
-use super::notes::{Notes, row};
+use super::notes::{Notes, naming, row, stacked};
 use super::*;
 use std::time::Instant;
 
@@ -274,6 +274,7 @@ impl Ferry {
         self.jobs.push(Job {
             id,
             doing: format!("{} to {place}", if moving { "Moving" } else { "Copying" }),
+            to: Some(place_of(&to_src, &to_label, &to_dir)),
             waits: LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
@@ -402,7 +403,10 @@ impl Ferry {
                     replace,
                     choices: chosen,
                 });
-                to.update(cx, |p, cx| p.tell_again(words, error, again, cx));
+                let named = place_of(&to_src, &to_label, &to_dir);
+                to.update(cx, |p, cx| {
+                    p.tell_again(words, error, again, Some(named), cx)
+                });
                 // The folders ZIPs changed are in: the ZIPs' sizes and dates there.
                 let zips: Vec<(String, String)> = done
                     .iter()
@@ -475,10 +479,11 @@ impl Ferry {
                 } else {
                     format!("{n} items")
                 };
+                let to = place_of(&a.to.0, ferry_core::platform::COMPUTER, &a.to.1);
                 let words = format!(
                     "{} {what} to {} wasn't finished when Ferry quit.",
                     if a.moving { "Moving" } else { "Copying" },
-                    place_words(&a.to.0, ferry_core::platform::COMPUTER, &a.to.1)
+                    to.words
                 );
                 row(t)
                     .id(("paused", i))
@@ -488,31 +493,50 @@ impl Ferry {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(words))
-                    .child(icon_button(
-                        ("resume", i),
-                        Icon::Play,
-                        "Resume: files already copied are counted as done",
-                        true,
+                    .child(div().flex_1().min_w_0().child(naming(
+                        ("paused-words", i),
+                        words,
+                        Some(&to),
                         t,
-                        cx.listener(move |this, _, _, cx| this.resume(i, cx)),
-                    ))
-                    .child(icon_button(
-                        ("forget", i),
-                        Icon::Close,
-                        "Dismiss: leave it as it is",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            if i < this.paused.len() {
-                                this.paused.remove(i);
-                                this.remember(cx);
-                                cx.notify();
-                            }
-                        }),
-                    ))
+                        Self::going(cx),
+                    )))
+                    .child(
+                        stacked()
+                            .child(icon_button(
+                                ("resume", i),
+                                Icon::Play,
+                                "Resume: files already copied are counted as done",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.resume(i, cx)),
+                            ))
+                            .child(icon_button(
+                                ("forget", i),
+                                Icon::Close,
+                                "Dismiss: leave it as it is",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    if i < this.paused.len() {
+                                        this.paused.remove(i);
+                                        this.remember(cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            )),
+                    )
             })
             .collect()
+    }
+
+    /// Goes to the folder a row of work going on names, as it's clicked.
+    fn going(cx: &mut Context<Self>) -> impl Fn(&Named, &mut Window, &mut App) + 'static {
+        let me = cx.entity().downgrade();
+        move |to, window, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.go(to.src.clone(), to.dir.clone(), window, cx)
+            });
+        }
     }
 
     /// Runs paused copy `i` again, told about in the active pane.
@@ -648,7 +672,13 @@ impl Ferry {
                                     .min_w_0()
                                     // Not cut short: the end of the path names the folder.
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(job.doing.clone()),
+                                    .child(naming(
+                                        ("job-words", job.id as usize),
+                                        job.doing.clone(),
+                                        job.to.as_ref(),
+                                        t,
+                                        Self::going(cx),
+                                    )),
                             )
                             .child(icon_button(
                                 ("stop", job.id as usize),
@@ -723,6 +753,7 @@ impl Ferry {
         self.jobs.push(Job {
             id,
             doing: format!("Importing photos into {}", place_words(&to.0, &to.2, &to.1)),
+            to: Some(place_of(&to.0, &to.2, &to.1)),
             waits: LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
@@ -799,7 +830,8 @@ impl Ferry {
                         (w, !r.skipped.is_empty())
                     }
                 };
-                tell.update(cx, |p, cx| p.tell(words, error, cx));
+                let named = Named::new(&to.0, &to.1);
+                tell.update(cx, |p, cx| p.tell_of(words, error, named, cx));
                 // New dated folders under the target, and the originals gone when moving.
                 for p in &this.every() {
                     p.update(cx, |p, cx| {

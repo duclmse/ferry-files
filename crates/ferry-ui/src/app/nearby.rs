@@ -193,7 +193,21 @@ impl Ferry {
     }
 
     fn nearby_tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
-        let said = Said::new(words, error);
+        self.nearby_say(words, error, None, cx);
+    }
+
+    /// `nearby_tell`, its words naming folder `to`.
+    fn nearby_say(
+        &mut self,
+        words: String,
+        error: bool,
+        to: Option<Named>,
+        cx: &mut Context<Self>,
+    ) {
+        let said = Said {
+            to,
+            ..Said::new(words, error)
+        };
         self.notes
             .update(cx, |n, cx| n.say(said, "Nearby computers".into(), None, cx));
     }
@@ -256,7 +270,7 @@ impl Ferry {
                         });
                     }
                 }
-                self.nearby_tell(words, error, cx);
+                self.nearby_say(words, error, Some(Named::new("pc", &report.to)), cx);
             }
         }
         cx.notify();
@@ -276,6 +290,7 @@ impl Ferry {
         self.jobs.push(Job {
             id,
             doing,
+            to: None,
             waits,
             progress: progress.clone(),
             stop: stop.clone(),
@@ -391,9 +406,9 @@ impl Ferry {
                 .child(
                     div()
                         .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap_2()
+                        .flex_col()
+                        .items_start()
+                        .gap_1p5()
                         .children(buttons)
                         .child(word_button(
                             "offer-no",

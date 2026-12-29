@@ -108,6 +108,8 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 wuff = "0.2.10"
 # The editor moves over a character as it is seen (é, 👍🏽, a flag), not a code point of it.
 unicode-segmentation = "1"
+# How many columns it takes: none for a combining mark, two for 中 or 👍.
+unicode-width = "0.2"
 # File indexes as databases (db/fsid.rs). `efu` and the attribute bits:
 fs-protocol = { path = "../fs-protocol" }
 # SQL over the index: `vtab` shows it as a table without importing it, `hooks` has the authorizer
