@@ -278,6 +278,13 @@ event_batch_size = 100
 # crawls it (data_dir/disks_seen keeps the ones met, so one you removed isn't
 # added again). fsd as a launchd service needs Full Disk Access to read them.
 watch_new = false
+# Keep the entries of an external disk that lies in a watch path (/ watched,
+# say) while it is unplugged. Off, they go like those of other files that are
+# gone. A disk that is a watch path itself always keeps them.
+keep_unplugged = true
+# External disks inside a watch path to index on macOS without Full Disk Access,
+# which fsd otherwise stays out of. `fs watch add /Volumes/Photos` adds one.
+allowed = []
 
 # ── Everything file lists ─────────────────────────────────────────────────────
 

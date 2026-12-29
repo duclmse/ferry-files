@@ -1215,6 +1215,9 @@ impl SettingsView {
                         .child(self.fsd_check("fsd-text", &s, cx))
                         .child(self.fsd_check("fsd-tidy", &s, cx))
                         .child(self.fsd_check("fsd-disks", &s, cx))
+                        .when(super::commands::has_use("fsd-unplugged"), |d| {
+                            d.child(self.fsd_check("fsd-unplugged", &s, cx))
+                        })
                         .children(self.search.skip_box.as_ref().map(|(b, _)| {
                             let dirty = b.read(cx).is_dirty();
                             let b = b.clone();

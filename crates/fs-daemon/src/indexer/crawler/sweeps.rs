@@ -140,6 +140,7 @@ pub(super) struct Did {
 /// ones. `only_listed` leaves alone a folder that can't be listed.
 pub(super) fn sweep(
     folders: &[String],
+    cfg: &Config,
     store: &FileStore,
     tantivy: &TantivyStore,
     only_listed: bool,
@@ -148,6 +149,7 @@ pub(super) fn sweep(
     if folders.is_empty() {
         return did;
     }
+    let unplugged = crate::disks_kept::unplugged(cfg);
     let start = Instant::now();
     // One pass over the index for every folder, not one each.
     let Ok(all) = store.children_of_many(folders) else {
@@ -176,6 +178,9 @@ pub(super) fn sweep(
         for child in children {
             let named = Path::new(&child).file_name();
             if named.is_some_and(|n| listed.contains(n)) {
+                continue;
+            }
+            if unplugged.touches(Path::new(&child)) {
                 continue;
             }
             did.checked += 1;
@@ -243,7 +248,7 @@ fn sweep_later(folders: Vec<String>, cfg: &Config, store: &FileStore, tantivy: &
                 && !excl.should_exclude(path, is_hidden_name(path))
         })
         .collect();
-    let did = sweep(&folders, store, tantivy, true);
+    let did = sweep(&folders, cfg, store, tantivy, true);
     let took = start.elapsed();
     if took > SLOW {
         tracing::info!(

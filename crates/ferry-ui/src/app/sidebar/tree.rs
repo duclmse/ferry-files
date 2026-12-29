@@ -126,9 +126,13 @@ impl Ferry {
                             let path = over[k].clone();
                             let _ = me.update(cx, |this, cx| {
                                 this.side_menu = None;
-                                this.place_menu =
-                                    Some((ev.position, row.clone(), src.clone(), path));
-                                cx.notify();
+                                this.open_place_menu(
+                                    ev.position,
+                                    row.clone(),
+                                    src.clone(),
+                                    path,
+                                    cx,
+                                );
                             });
                         })
                         .flex_1()
@@ -143,8 +147,7 @@ impl Ferry {
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.side_menu = None;
-                    this.place_menu = Some((ev.position, row.clone(), src.clone(), path.clone()));
-                    cx.notify();
+                    this.open_place_menu(ev.position, row.clone(), src.clone(), path.clone(), cx);
                 })
             })
             // Items dragged from a list drop into it; folders onto Favourites are added there.

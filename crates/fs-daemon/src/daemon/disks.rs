@@ -23,6 +23,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::disk_book::{self, Disk};
+use crate::disks_kept;
+use crate::indexer::exclusions::ExclusionEngine;
 
 use super::*;
 
@@ -50,6 +52,7 @@ enum Step {
 pub(super) async fn follow_disks(
     watch_list: Arc<crate::watch_list::WatchList>,
     cfg: Arc<RwLock<config::Config>>,
+    ev_tx: mpsc::Sender<IndexEvent>,
     shutdown: CancellationToken,
 ) {
     // Said once each, not every few seconds.
@@ -58,6 +61,10 @@ pub(super) async fn follow_disks(
         tokio::select! {
             _ = shutdown.cancelled() => return,
             _ = tokio::time::sleep(DISKS_POLL) => {}
+        }
+        let now = cfg.read().await.clone();
+        if now.disks.keep_unplugged {
+            keep_unplugged(now, &ev_tx).await;
         }
         let (on, all, data_dir, roots) = {
             let c = cfg.read().await;
@@ -76,7 +83,7 @@ pub(super) async fn follow_disks(
             let startup = if all { startup_disk() } else { Vec::new() };
             startup
                 .into_iter()
-                .chain(mounted_disks())
+                .chain(mounted_disks(&|_| false))
                 .map(|d| {
                     let id = disk_book::volume_id(&d);
                     (d, id)
@@ -147,6 +154,55 @@ pub(super) async fn follow_disks(
                     told.push(to);
                 }
                 Step::Foreign(_) | Step::Blocked { .. } => {}
+            }
+        }
+    }
+}
+
+/// Notes the external disks inside a watch path, so that their entries stay
+/// while they're unplugged (`disks_kept`), and has one that is back read again.
+async fn keep_unplugged(cfg: config::Config, ev_tx: &mpsc::Sender<IndexEvent>) {
+    let looked = tokio::task::spawn_blocking(move || {
+        // A disk macOS keeps fsd out of has nothing indexed to keep, and
+        // looking at it would have macOS ask the user.
+        let excl = ExclusionEngine::shared(&cfg).map_err(std::io::Error::other)?;
+        let found: Vec<_> = mounted_disks(&|d| excl.keeps_out(d))
+            .into_iter()
+            .map(|d| {
+                let id = disk_book::volume_id(&d);
+                (d, id)
+            })
+            .collect();
+        // Listed after the disks: one mounted in between isn't taken for gone.
+        let mounted = disks_kept::mount_points();
+        disks_kept::list(&cfg.data_dir).look(&found, &mounted, &cfg.watch_paths)
+    })
+    .await;
+    let changes = match looked {
+        Ok(Ok(changes)) => changes,
+        Ok(Err(e)) => {
+            tracing::warn!("cannot record the disks whose entries stay: {e}");
+            return;
+        }
+        Err(_) => return,
+    };
+    for change in changes {
+        let events = match change {
+            disks_kept::Change::Back(disk) => {
+                tracing::info!("disk {} is back: reading it again", disk.display());
+                vec![IndexEvent::Deleted(disk.clone()), IndexEvent::Created(disk)]
+            }
+            disks_kept::Change::Moved(disk) => {
+                tracing::info!(
+                    "the disk at {} is elsewhere now: its entries there go",
+                    disk.display()
+                );
+                vec![IndexEvent::Deleted(disk)]
+            }
+        };
+        for e in events {
+            if ev_tx.send(e).await.is_err() {
+                return;
             }
         }
     }
@@ -302,30 +358,35 @@ pub(super) fn startup_disk() -> Vec<PathBuf> {
 /// on macOS the browsable volumes in /Volumes (not the system's, which macOS
 /// hides from the Finder, nor disk images, which mount read-only), on Linux
 /// the devices mounted under /media, /run/media and /mnt, on Windows the
-/// fixed and removable drives but the system's.
-pub(super) fn mounted_disks() -> Vec<PathBuf> {
+/// fixed and removable drives but the system's. Those `skip` names aren't
+/// looked at.
+pub(super) fn mounted_disks(skip: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        mac_disks()
+        mac_disks(skip)
     }
     #[cfg(target_os = "linux")]
     {
         std::fs::read_to_string("/proc/self/mounts")
             .map(|t| linux_disks(&t))
             .unwrap_or_default()
+            .into_iter()
+            .filter(|p| !skip(p))
+            .collect()
     }
     #[cfg(windows)]
     {
-        windows_disks()
+        windows_disks().into_iter().filter(|p| !skip(p)).collect()
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
+        let _ = skip;
         Vec::new()
     }
 }
 
 #[cfg(target_os = "macos")]
-fn mac_disks() -> Vec<PathBuf> {
+fn mac_disks(skip: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     let Ok(dir) = std::fs::read_dir("/Volumes") else {
         return Vec::new();
@@ -338,6 +399,7 @@ fn mac_disks() -> Vec<PathBuf> {
             !name.as_bytes().starts_with(b".") && e.file_type().is_ok_and(|t| t.is_dir())
         })
         .map(|e| e.path())
+        .filter(|p| !skip(p))
         .filter(|p| {
             let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
                 return false;
@@ -679,7 +741,7 @@ tmpfs /run/media tmpfs rw 0 0
     /// The disks this computer has mounted now: none of the system's own.
     #[test]
     fn the_startup_disk_is_never_one() {
-        let disks = mounted_disks();
+        let disks = mounted_disks(&|_| false);
         assert!(!disks.iter().any(|d| d == Path::new("/")), "{disks:?}");
         #[cfg(target_os = "macos")]
         assert!(

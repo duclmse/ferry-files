@@ -7,6 +7,7 @@ pub mod config;
 pub mod config_edit;
 pub mod daemon;
 pub mod disk_book;
+pub mod disks_kept;
 pub mod error;
 pub mod extensions;
 pub mod index_file;

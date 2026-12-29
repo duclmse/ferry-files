@@ -604,6 +604,9 @@ pub struct Ferry {
     /// A sidebar folder's menu: where it was opened, and the folder (device, path).
     /// A sidebar folder's menu: where it opened, the row's id, its device and path.
     place_menu: Option<(gpui::Point<gpui::Pixels>, SharedString, String, String)>,
+    /// How fsd has the disk the menu is for, by its path, once it answered.
+    #[cfg(feature = "fsd")]
+    place_disk: Option<(String, ferry_core::fsd::disks::DiskIndex)>,
     /// A sidebar folder being renamed in its row: the row's id and the field for its name.
     /// Where a row or folder being dragged in the sidebar would go: a list, and the place in it
     /// (0 before its first row), where a bar shows. Found again at each move of the pointer.
@@ -994,6 +997,8 @@ impl Ferry {
             tab_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
+            #[cfg(feature = "fsd")]
+            place_disk: None,
             side_drop: None,
             side_rename: None,
             _subs: vec![

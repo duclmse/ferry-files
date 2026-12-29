@@ -587,6 +587,10 @@ pub struct FsdSettings {
     /// one the first time it's connected (`disks.watch_new`).
     #[serde(default)]
     pub disks: bool,
+    /// Whether the files of an external disk inside one of `folders` stay in the index while
+    /// it's unplugged (`disks.keep_unplugged`, on unless the file says otherwise).
+    #[serde(default = "yes")]
+    pub keep_unplugged: bool,
     /// A folder of web pages its HTTP API serves (`api.web_dir`), an app path.
     #[serde(default)]
     pub web_dir: Option<String>,
@@ -795,6 +799,11 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
                 .and_then(Item::as_bool)
                 .unwrap_or(false)
         }),
+        keep_unplugged: doc
+            .get("disks")
+            .and_then(|d| d.get("keep_unplugged"))
+            .and_then(Item::as_bool)
+            .unwrap_or(true),
         web_dir: api
             .and_then(|a| a.get("web_dir"))
             .and_then(Item::as_str)
@@ -1112,7 +1121,8 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         }
         content["extension_limits"] = toml_edit::Item::Table(limits);
     }
-    if s.disks != settings_in(&doc.to_string())?.disks {
+    let was = settings_in(&doc.to_string())?;
+    if s.disks != was.disks || s.keep_unplugged != was.keep_unplugged {
         let disks = &mut doc["disks"];
         if disks.is_none() {
             *disks = toml_edit::Item::Table(toml_edit::Table::new());
@@ -1120,8 +1130,13 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         if !disks.is_table_like() {
             return Err("Ferry Service's settings file has disks as something other than a table. Fix it in the file.".into());
         }
-        disks["watch_new"] = value(s.disks);
-        disks["index_all"] = value(s.disks);
+        if s.disks != was.disks {
+            disks["watch_new"] = value(s.disks);
+            disks["index_all"] = value(s.disks);
+        }
+        if s.keep_unplugged != was.keep_unplugged {
+            disks["keep_unplugged"] = value(s.keep_unplugged);
+        }
     }
     Ok(doc.to_string())
 }
@@ -1691,6 +1706,7 @@ mod tests {
             lists: vec![],
             tidy: true,
             disks: false,
+            keep_unplugged: true,
             web_dir: None,
             web_address: String::new(),
             http: FsdHttp::default(),
@@ -1707,6 +1723,7 @@ mod tests {
                 lists: vec![],
                 tidy: true,
                 disks: false,
+                keep_unplugged: true,
                 web_dir: None,
                 web_address: "http://127.0.0.1:7700/".into(),
                 http: FsdHttp::default(),
@@ -1750,6 +1767,25 @@ mod tests {
                 .unwrap()
                 .disks
         );
+    }
+
+    #[test]
+    fn an_unplugged_disks_files_stay_until_turned_off() {
+        let text = config_text(&["/Users/me".into()], Path::new("/tmp/f"));
+        let mut s = settings_in(&text).unwrap();
+        assert!(s.keep_unplugged);
+        assert!(!with_settings(&text, &s).unwrap().contains("keep_unplugged"));
+        s.keep_unplugged = false;
+        let off = with_settings(&text, &s).unwrap();
+        // The other disk settings stay as they are.
+        assert!(
+            off.contains("watch_new = true\nindex_all = true\nkeep_unplugged = false"),
+            "{off}"
+        );
+        assert!(!settings_in(&off).unwrap().keep_unplugged);
+        s.keep_unplugged = true;
+        let on = with_settings(&off, &s).unwrap();
+        assert!(settings_in(&on).unwrap().keep_unplugged);
     }
 
     #[test]
@@ -1992,6 +2028,7 @@ mod tests {
             lists: vec![],
             tidy: false,
             disks: false,
+            keep_unplugged: true,
             web_dir: None,
             web_address: String::new(),
             http: FsdHttp::default(),

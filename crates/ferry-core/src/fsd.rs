@@ -3,6 +3,7 @@
 //! Ferry asks it over its local socket or named pipe with the fs-protocol crate's client. Built
 //! with the `fsd` feature.
 
+pub mod disks;
 pub mod rows;
 
 use crate::device::Entry;

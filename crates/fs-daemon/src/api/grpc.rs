@@ -467,6 +467,7 @@ impl FileSearchService {
             }
             Err(e @ WatchListError::Invalid(_)) => Err(Status::invalid_argument(e.to_string())),
             Err(e @ WatchListError::NotFound(_)) => Err(Status::not_found(e.to_string())),
+            Err(e @ WatchListError::KeptOut(_)) => Err(Status::permission_denied(e.to_string())),
             Err(e @ WatchListError::Config(_)) => Err(Status::internal(e.to_string())),
         }
     }

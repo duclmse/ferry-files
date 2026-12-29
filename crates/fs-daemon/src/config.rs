@@ -64,7 +64,7 @@ pub struct Config {
 }
 
 /// Disks connected while fsd runs (`daemon/disks.rs`).
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DisksConfig {
     /// Adds each local disk mounted, the first time it is met, to the watch
     /// paths, which crawls it. Off by default: a server's mounts are its
@@ -76,6 +76,27 @@ pub struct DisksConfig {
     /// `watch_new` does. A watch path inside one becomes part of it.
     #[serde(default)]
     pub index_all: bool,
+    /// Keeps the entries of an external disk inside a watch path while it is
+    /// unplugged (`disks_kept`). Off, they go as other files that are gone do.
+    #[serde(default = "default_true")]
+    pub keep_unplugged: bool,
+    /// External disks inside a watch path to index on macOS without Full Disk
+    /// Access, which fsd otherwise stays out of (`exclusions::kept_out_for`):
+    /// macOS asks the user about each. Added by adding the disk as a watch
+    /// path (`WatchList::add`).
+    #[serde(default)]
+    pub allowed: Vec<PathBuf>,
+}
+
+impl Default for DisksConfig {
+    fn default() -> Self {
+        Self {
+            watch_new: false,
+            index_all: false,
+            keep_unplugged: true,
+            allowed: Vec::new(),
+        }
+    }
 }
 
 /// A `[[watch]]` table: one watch path and how it is followed. Inside another

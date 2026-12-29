@@ -885,6 +885,7 @@ async fn watch_handler(
             let code = match e {
                 WatchListError::Invalid(_) => "INVALID_PATH",
                 WatchListError::NotFound(_) => "NOT_FOUND",
+                WatchListError::KeptOut(_) => "KEPT_OUT",
                 WatchListError::Config(_) => "CONFIG_ERROR",
             };
             error_response(request_id, code, e.to_string())

@@ -10,10 +10,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fs_protocol::ipc_protocol::ConfigChange;
 use tokio::sync::RwLock;
 
 use crate::config::{Config, without_verbatim};
 use crate::config_edit::ConfigEditor;
+use crate::indexer::exclusions::disk_kept_out;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WatchListError {
@@ -21,6 +23,12 @@ pub enum WatchListError {
     Invalid(String),
     #[error("not a watch path: {0}")]
     NotFound(String),
+    /// The system keeps fsd out of the disk: the user has to let it in.
+    #[error(
+        "macOS doesn't let fsd read {0}: turn on Removable Volumes for it in System Settings > \
+         Privacy & Security > Files & Folders, or give it Full Disk Access"
+    )]
+    KeptOut(String),
     #[error("cannot update the config: {0}")]
     Config(String),
 }
@@ -42,6 +50,10 @@ pub struct WatchList {
     editor: Arc<ConfigEditor>,
     /// Removed roots whose entries are to go, for `follow_watch_paths`.
     forget: std::sync::Mutex<Vec<PathBuf>>,
+    /// The same for disks taken off `[disks] allowed`.
+    forget_disks: std::sync::Mutex<Vec<PathBuf>>,
+    /// One change to `[disks] allowed` at a time.
+    allowing: tokio::sync::Mutex<()>,
 }
 
 impl WatchList {
@@ -56,6 +68,8 @@ impl WatchList {
             config,
             editor,
             forget: std::sync::Mutex::new(Vec::new()),
+            forget_disks: std::sync::Mutex::new(Vec::new()),
+            allowing: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -72,9 +86,43 @@ impl WatchList {
     /// is already watched, or lies inside one that is, changes nothing.
     /// Watch paths inside `path` are replaced by it: kept, each would be
     /// crawled twice and report each change twice.
+    ///
+    /// An external disk inside a watch path that fsd stays out of
+    /// (`exclusions::disk_kept_out`) goes in `[disks] allowed` instead, which
+    /// lets the watch path's crawl and watcher into it. macOS may ask the user
+    /// first, and this waits for the answer.
     pub async fn add(&self, path: &str) -> Result<Outcome, WatchListError> {
-        let _one = self.editor.lock().await;
         let path = folder(path)?;
+        let cfg = self.config.read().await.clone();
+        if let Some(disk) = disk_kept_out(&cfg, &path) {
+            // Before the lock: the user may take their time to answer.
+            let on = path.clone();
+            let refused = tokio::task::spawn_blocking(move || {
+                std::fs::read_dir(&on)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+            })
+            .await
+            .unwrap_or(false);
+            if refused {
+                return Err(WatchListError::KeptOut(disk.display().to_string()));
+            }
+            if cfg.watch_paths.iter().any(|r| path.starts_with(r)) {
+                if path != disk {
+                    return Err(WatchListError::Invalid(format!(
+                        "{} is on the disk {}, which isn't indexed: add the disk itself",
+                        path.display(),
+                        disk.display()
+                    )));
+                }
+                self.change_allowed(|a| a.push(disk)).await?;
+                return Ok(Outcome {
+                    watch_paths: self.paths().await,
+                    changed: true,
+                    absorbed: Vec::new(),
+                });
+            }
+        }
+        let _one = self.editor.lock().await;
         let (mut paths, source) = self.current().await;
         if let Some(outer) = paths.iter().find(|p| path.starts_with(p)) {
             if *outer != path {
@@ -114,12 +162,71 @@ impl WatchList {
         }
         let mut outcome = self.store(paths).await;
         outcome.absorbed = absorbed;
+        drop(_one);
+        // A disk that was a watch path was asked for: fsd would stay out of it
+        // now that it's only inside one.
+        let cfg = self.config.read().await.clone();
+        let disks: Vec<PathBuf> = outcome
+            .absorbed
+            .iter()
+            .filter(|p| disk_kept_out(&cfg, p).as_ref() == Some(*p))
+            .cloned()
+            .collect();
+        if !disks.is_empty() {
+            self.change_allowed(|a| a.extend(disks)).await?;
+        }
         Ok(outcome)
     }
 
+    /// Changes `[disks] allowed`, in the file and the running config.
+    async fn change_allowed(
+        &self,
+        change: impl FnOnce(&mut Vec<PathBuf>),
+    ) -> Result<(), WatchListError> {
+        let _one = self.allowing.lock().await;
+        let mut allowed = self.config.read().await.disks.allowed.clone();
+        change(&mut allowed);
+        let mut seen = std::collections::HashSet::new();
+        allowed.retain(|p| seen.insert(p.clone()));
+        let mut array = toml_edit::Array::new();
+        for p in &allowed {
+            array.push_formatted(literal(&p.to_string_lossy()));
+        }
+        self.editor
+            .change(ConfigChange::Set {
+                key: "disks.allowed".into(),
+                value: array.to_string(),
+            })
+            .await
+            .map(|_| ())
+            .map_err(|e| WatchListError::Config(e.to_string()))
+    }
+
     /// Removes `path`, as given or as it resolves. With `forget`, its
-    /// entries leave the index too; otherwise they stay.
+    /// entries leave the index too; otherwise they stay. A disk in `[disks]
+    /// allowed` is taken off that list.
     pub async fn remove(&self, path: &str, forget: bool) -> Result<Outcome, WatchListError> {
+        let disk = resolved(Path::new(path));
+        let (allowed, root) = {
+            let c = self.config.read().await;
+            (
+                c.disks.allowed.contains(&disk),
+                c.watch_paths.contains(&disk),
+            )
+        };
+        if allowed {
+            self.change_allowed(|a| a.retain(|p| *p != disk)).await?;
+            if !root {
+                if forget && let Ok(mut f) = self.forget_disks.lock() {
+                    f.push(disk);
+                }
+                return Ok(Outcome {
+                    watch_paths: self.paths().await,
+                    changed: true,
+                    absorbed: Vec::new(),
+                });
+            }
+        }
         let _one = self.editor.lock().await;
         let target = resolved(Path::new(path));
         let (mut paths, source) = self.current().await;
@@ -148,6 +255,14 @@ impl WatchList {
     /// when it sees the removal.
     pub fn take_forgotten(&self) -> Vec<PathBuf> {
         self.forget
+            .lock()
+            .map(|mut f| std::mem::take(&mut *f))
+            .unwrap_or_default()
+    }
+
+    /// The disks taken off `[disks] allowed` to forget, once.
+    pub fn take_forgotten_disks(&self) -> Vec<PathBuf> {
+        self.forget_disks
             .lock()
             .map(|mut f| std::mem::take(&mut *f))
             .unwrap_or_default()
@@ -371,6 +486,72 @@ mod tests {
         let reread = crate::config::load(&file).unwrap();
         assert!(reread.watch_paths.is_empty(), "{:?}", reread.watch_paths);
         assert!(reread.watch.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_disk_fsd_stays_out_of_is_let_in_and_taken_off_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = resolved(dir.path());
+        // `mounts_kept_out` counts the disks in /Volumes alone.
+        let volume = PathBuf::from("/Volumes/Ferry test disk that is not there");
+        let fwd = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let (cfg, list, file) = shared(
+            dir.path(),
+            &format!(
+                "watch_paths = [\"{r}\"]\ndata_dir = \"{r}/d\"\nlog_dir = \"{r}/l\"\n\n[disks]\n# mine\nwatch_new = false\n",
+                r = fwd(&root)
+            ),
+        );
+        list.change_allowed(|a| a.extend([volume.clone(), volume.clone()]))
+            .await
+            .unwrap();
+        assert_eq!(
+            cfg.read().await.disks.allowed,
+            std::slice::from_ref(&volume)
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# mine\nwatch_new = false"), "{text}");
+        assert_eq!(
+            crate::config::load(&file).unwrap().disks.allowed,
+            std::slice::from_ref(&volume)
+        );
+
+        let name = volume.to_string_lossy().into_owned();
+        let out = list.remove(&name, true).await.unwrap();
+        assert_eq!(out.watch_paths, [root]);
+        assert!(cfg.read().await.disks.allowed.is_empty());
+        assert_eq!(list.take_forgotten_disks(), [volume]);
+        assert!(list.take_forgotten().is_empty());
+        assert!(matches!(
+            list.remove(&name, true).await,
+            Err(WatchListError::NotFound(_))
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn adding_a_disk_inside_a_watch_path_lets_fsd_in() {
+        use crate::indexer::exclusions::tests::disks_plugged_in;
+        // Stands in for a disk: it's there on every Mac.
+        let disk = Path::new("/Volumes");
+        disks_plugged_in(&[disk]);
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, list, _) = shared(
+            dir.path(),
+            &format!(
+                "watch_paths = [\"/\"]\ndata_dir = \"{d}/d\"\nlog_dir = \"{d}/l\"\n",
+                d = dir.path().display()
+            ),
+        );
+        let out = list.add("/Volumes").await.unwrap();
+        assert!(out.changed);
+        assert_eq!(out.watch_paths, [PathBuf::from("/")]);
+        assert_eq!(cfg.read().await.disks.allowed, [disk.to_path_buf()]);
+        // Let in, it's a folder like any other.
+        assert!(matches!(
+            list.add("/Volumes").await,
+            Err(WatchListError::Invalid(_))
+        ));
     }
 
     #[tokio::test]

@@ -448,3 +448,43 @@ fn an_offer_waits_in_the_notifications_and_a_code_in_its_panel(cx: &mut TestAppC
     let _ = std::fs::remove_dir_all(super::nearby::dir());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A disk's menu offers what fsd said of that disk, and stopping asks what becomes of its files.
+#[cfg(feature = "fsd")]
+#[gpui::test]
+fn a_disks_menu_has_ferry_service_index_it_or_stop(cx: &mut TestAppContext) {
+    use ferry_core::fsd::disks::DiskIndex;
+    let (app, dir, cx) = window("disk", cx);
+    let disk = "/Volumes/Ferry test";
+    let mut offered = |path: &str, how: DiskIndex| {
+        app.update(cx, |app, cx| {
+            let at = gpui::point(gpui::px(20.), gpui::px(20.));
+            app.open_place_menu(at, "row".into(), "pc".into(), path.into(), cx);
+            app.place_disk = Some((disk.into(), how));
+        });
+        draw(cx);
+        let said = nodes(&tree(cx));
+        assert!(said.iter().any(|n| n.ends_with("Copy path")), "{said:?}");
+        let mut said = said.into_iter().filter(|n| n.contains("this disk"));
+        said.next()
+    };
+    let ends = |said: Option<String>, with: &str| said.is_some_and(|s| s.ends_with(with));
+    assert!(ends(offered(disk, DiskIndex::Out), " Index this disk"));
+    assert!(ends(
+        offered(disk, DiskIndex::In),
+        "Stop indexing this disk…"
+    ));
+    assert_eq!(offered(disk, DiskIndex::Within), None);
+    // Another folder's menu, opened before the answer came.
+    assert_eq!(offered("/Volumes/Other", DiskIndex::Out), None);
+
+    app.update(cx, |app, cx| app.ask_leave_disk(disk.into(), cx));
+    draw(cx);
+    let t = tree(cx);
+    let said = nodes(&t);
+    for button in ["Keep in searches", "Take out of searches"] {
+        assert!(said.iter().any(|n| n.ends_with(button)), "{said:?}");
+    }
+    all_named(&t);
+    std::fs::remove_dir_all(dir).unwrap();
+}

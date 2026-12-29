@@ -149,6 +149,11 @@ pub(super) const FSD_FLAGS: &[Flag<FsdSettings>] = &[
         "Index every disk: this computer's own and each one connected",
         disks
     ),
+    flag!(
+        "fsd-unplugged",
+        "Keep the files of an unplugged disk that is inside one of these folders",
+        keep_unplugged
+    ),
     flag!("fsd-http", "Answer over HTTP", http.on),
     flag!(
         "fsd-http-network",
@@ -183,6 +188,12 @@ pub(super) fn fsd_flag(id: &str) -> &'static Flag<FsdSettings> {
         .iter()
         .find(|f| f.id == id)
         .unwrap_or(&FSD_FLAGS[0])
+}
+
+/// Whether this computer has a use for the choice `id`: on Windows a disk has a letter of its
+/// own, never a place inside another folder indexed.
+pub(super) fn has_use(id: &str) -> bool {
+    id != "fsd-unplugged" || !cfg!(windows)
 }
 
 /// What a Settings command does.
@@ -473,7 +484,7 @@ pub fn offered(cx: &App, open: Option<&SettingsView>) -> Vec<(&'static str, Stri
             D::FsdAllow,
         ));
     }
-    for f in FSD_FLAGS {
+    for f in FSD_FLAGS.iter().filter(|f| has_use(f.id)) {
         let words = match fsd {
             Some(s) => turn((f.on)(s), f.words),
             None => format!("Turn on or off “{}”", f.words),

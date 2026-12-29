@@ -230,6 +230,34 @@ later in any of these ways:
   A disk without an identity (a filesystem without a UUID) is known by where it
   mounts alone. Ferry turns it on for the fsd it installs.
 
+- **Unplugged disks inside a watch path.** An external disk that isn't a watch
+  path itself but lies in one (`/Volumes/Photos` with `/` watched) keeps its
+  entries while it's unplugged, and a full crawl still removes those of other
+  files that are gone. When the disk is back, fsd reads it again whole, so its
+  entries are missing for as long as that takes. This covers the disks
+  `watch_new` would see (not network shares or read-only disk images), once fsd
+  has seen them mounted, looking every 3 seconds; `data_dir/disks_kept` lists
+  them. If a disk comes back elsewhere under a watch path, its entries at the
+  old place go. If another disk mounts where it was, that one's take their place.
+  - `[disks] keep_unplugged = false` turns it off: a disk's entries then go when
+    it's ejected or at the next full crawl. To drop those of a disk you no longer
+    have, turn it off, run `fs reindex --full` and turn it on again.
+  - It doesn't change disks that are watch paths themselves: those always keep
+    their entries (`fs watch remove --forget` drops them).
+  - On macOS without Full Disk Access, this covers only the disks fsd was let
+    into (below).
+  - On Windows it has no effect: a drive is never inside another watch path.
+
+- **One disk on macOS without Full Disk Access.** fsd stays out of external disks
+  inside a watch path then, as macOS would ask about each. Name the disk to let
+  it in: `fs watch add /Volumes/Photos`, or Index this disk in the menu of a disk
+  in Ferry's sidebar. macOS asks once whether fsd may open files on a removable
+  volume. If the answer was no, turn it on in System Settings > Privacy &
+  Security > Files & Folders. A disk inside a watch path goes in `[disks]
+  allowed` rather than in the watch paths, and is crawled the first time it's
+  mounted; `fs watch remove` takes it off again, with `--forget` its entries
+  too. Any other disk becomes a watch path of its own.
+
 - **Every disk.** `[disks] index_all = true` does what `watch_new` does and
   indexes the startup disk too: on macOS `/Applications`, `/Library`, `/Users`,
   `/opt` and `/usr/local` (the system volume is sealed, `/private` is the
@@ -439,7 +467,8 @@ serves only its user.
 On macOS, read the notes at the top of `config.macos.toml` (Full Disk Access)
 first. `fs info` says whether the running fsd has it, and which folders it leaves
 out without it; the IPC `Info` answer has both (`full_disk_access`, `kept_out`).
-fsd never opens those folders, so macOS shows no prompt for them; what was
+fsd never opens those folders (a disk you add yourself is the exception,
+section 4), so macOS shows no prompt for them; what was
 indexed there before stays. Started with access, it crawls the watch paths it had
 left something out of.
 

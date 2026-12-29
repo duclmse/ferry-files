@@ -425,6 +425,21 @@ impl Ferry {
         cx.notify();
     }
 
+    /// Opens a sidebar folder's menu at `at`, for the row `row`.
+    pub(in crate::app) fn open_place_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        row: SharedString,
+        src: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(feature = "fsd")]
+        self.ask_place_disk(&src, &path, cx);
+        self.place_menu = Some((at, row, src, path));
+        cx.notify();
+    }
+
     /// A sidebar folder's menu: ways to open it and where else to see it, what goes in
     /// it, its path, Favourites and properties, Eject for a disk that can be taken out, and
     /// renaming and deleting it.
@@ -636,6 +651,27 @@ impl Ferry {
                         this.eject(p.clone(), cx);
                     }),
                 ));
+        }
+        // Below Eject: it comes once fsd has answered, and mustn't move what's under the pointer.
+        #[cfg(feature = "fsd")]
+        if mac && let Some((i, label, stop)) = self.place_disk_item(&path) {
+            let p = path.clone();
+            m = m.child(crate::widgets::menu_item(
+                "place-index",
+                i,
+                label,
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    if stop {
+                        this.ask_leave_disk(p.clone(), cx);
+                    } else {
+                        this.index_disk(p.clone(), cx);
+                    }
+                }),
+            ));
         }
         // The folder itself, unless it stays put: a device's top, a disk, or a folder the
         // device names (Home, Storage).

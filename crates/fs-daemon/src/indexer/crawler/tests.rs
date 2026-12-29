@@ -1037,3 +1037,86 @@ async fn a_link_is_not_checked_through() {
     assert_eq!(differ(&root.join("link")), vec![]);
     assert_eq!(differ(&root.join("real")).len(), 1);
 }
+
+/// An unplugged external disk inside a watch path keeps its entries through
+/// crawls, its own ejection and the sweep of the folder it mounts in, while
+/// other files that are gone lose theirs. Its folder in the test isn't a mount
+/// point, so it's unplugged throughout.
+#[tokio::test]
+async fn an_unplugged_disk_keeps_its_entries_and_other_gone_files_do_not() {
+    let dir = TempDir::new().unwrap();
+    let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap()).join("r");
+    let mounts = root.join("mounts/me");
+    let disk = mounts.join("Photos");
+    let photo = disk.join("2024/a.jpg");
+    std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    std::fs::write(&photo, b"x").unwrap();
+    // The same name with more after it is another folder.
+    let other = mounts.join("Photos 2/b.jpg");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, b"x").unwrap();
+    for f in ["gone.txt", "swept.txt", "stays.txt"] {
+        std::fs::write(mounts.join(f), b"x").unwrap();
+    }
+    let store = make_store(&dir);
+    let tantivy = make_tantivy(&dir);
+    let config = make_config(&root);
+    let data = config.read().await.data_dir.clone();
+    std::fs::create_dir_all(&data).unwrap();
+    let crawl = || {
+        crawl_roots(
+            config.clone(),
+            Scope::default(),
+            store.clone(),
+            tantivy.clone(),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+            CancellationToken::new(),
+        )
+    };
+    let events = |events: Vec<IndexEvent>| {
+        process_events(
+            events,
+            config.clone(),
+            store.clone(),
+            tantivy.clone(),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+        )
+    };
+    let has = |p: &Path| store.get_by_path(&p.to_string_lossy()).unwrap().is_some();
+    crawl().await.unwrap();
+    assert!(has(&photo) && has(&other));
+
+    crate::disks_kept::keep_for_test(&data, &disk);
+    std::fs::remove_dir_all(&disk).unwrap();
+    std::fs::remove_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::remove_file(mounts.join("gone.txt")).unwrap();
+    events(vec![
+        IndexEvent::Deleted(photo.clone()),
+        IndexEvent::Deleted(disk.clone()),
+        IndexEvent::Modified(disk.clone()),
+        IndexEvent::Deleted(mounts.clone()),
+        IndexEvent::Deleted(other.parent().unwrap().to_path_buf()),
+        IndexEvent::Deleted(mounts.join("gone.txt")),
+    ])
+    .await;
+    assert!(has(&disk) && has(&photo), "ejected");
+    assert!(!has(&other) && !has(&mounts.join("gone.txt")));
+
+    std::fs::remove_file(mounts.join("swept.txt")).unwrap();
+    let cfg = config.read().await.clone();
+    let folder = [mounts.to_string_lossy().into_owned()];
+    sweeps::sweep(&folder, &cfg, &store, &tantivy, false);
+    assert!(has(&disk) && has(&photo), "swept around");
+    assert!(!has(&mounts.join("swept.txt")));
+
+    std::fs::remove_file(mounts.join("stays.txt")).unwrap();
+    crawl().await.unwrap();
+    assert!(has(&disk) && has(&photo), "crawled around");
+    assert!(!has(&mounts.join("stays.txt")));
+
+    config.write().await.disks.keep_unplugged = false;
+    crawl().await.unwrap();
+    assert!(!has(&disk) && !has(&photo), "the option is off");
+}

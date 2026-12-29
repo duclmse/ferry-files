@@ -663,6 +663,7 @@ fn watch_change_response(
             let status = match e {
                 WatchListError::Invalid(_) => StatusCode::BAD_REQUEST,
                 WatchListError::NotFound(_) => StatusCode::NOT_FOUND,
+                WatchListError::KeptOut(_) => StatusCode::FORBIDDEN,
                 WatchListError::Config(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };
             api_error(status, e.to_string()).into_response()

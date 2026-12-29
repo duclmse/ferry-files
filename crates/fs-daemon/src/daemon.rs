@@ -407,6 +407,7 @@ pub async fn run_with_options(
     tokio::spawn(follow_disks(
         Arc::clone(&watch_list),
         Arc::clone(&shared_cfg),
+        ev_tx.clone(),
         shutdown.clone(),
     ));
     tokio::spawn(follow_watch_paths(

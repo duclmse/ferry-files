@@ -33,6 +33,18 @@ pub fn open_full_disk_access() -> Result<(), String> {
     )
 }
 
+/// Opens System Settings at Privacy & Security > Files & Folders, where the user lets a program
+/// they said no to into removable disks after all. Only on macOS.
+pub fn open_files_and_folders() -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Only macOS has these settings.".into());
+    }
+    open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+        .map_err(|_| {
+            "Couldn't open System Settings. Open it at Privacy & Security > Files & Folders.".into()
+        })
+}
+
 /// Shows a file in Quick Look (`qlmanage -p`) on macOS. Other systems have no such preview, so
 /// the file opens in its default app instead.
 pub fn quick_look(path: &Path) -> Result<(), String> {

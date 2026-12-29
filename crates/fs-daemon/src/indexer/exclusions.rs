@@ -409,15 +409,34 @@ pub fn kept_out() -> &'static [PathBuf] {
 }
 
 /// `kept_out`, and the disks macOS asks about as well: network ones, and those
-/// a person plugs in. Not one a watch path is on: that one was asked for.
+/// a person plugs in. Not one a watch path is on or in `[disks] allowed`: those
+/// were asked for.
 fn kept_out_for(cfg: &Config) -> Vec<PathBuf> {
+    let mut out = private_folders();
+    if !out.is_empty() {
+        out.extend(mounts_kept_out(&mounted(), cfg).map(|m| m.path.clone()));
+    }
+    out
+}
+
+/// `kept_out`, and what a test adds. Empty when fsd may read everything.
+fn private_folders() -> Vec<PathBuf> {
+    #[cfg_attr(not(test), allow(unused_mut))]
     let mut out = kept_out().to_vec();
     #[cfg(test)]
     out.extend(tests::KEPT_OUT.with_borrow(Clone::clone));
-    if !out.is_empty() {
-        out.extend(mounts_kept_out(&mounts(), &cfg.watch_paths).map(|m| m.path.clone()));
-    }
     out
+}
+
+/// The disk `path` is on, when fsd stays out of it until it is a watch path or
+/// in `[disks] allowed`. No disk is asked.
+pub fn disk_kept_out(cfg: &Config, path: &Path) -> Option<PathBuf> {
+    if private_folders().is_empty() {
+        return None;
+    }
+    mounts_kept_out(&mounted(), cfg)
+        .find(|m| m.local && path.starts_with(&m.path))
+        .map(|m| m.path.clone())
 }
 
 /// A mounted volume, as far as asking about it goes.
@@ -430,15 +449,22 @@ struct Mount {
     shown: bool,
 }
 
-fn mounts_kept_out<'a>(
-    mounts: &'a [Mount],
-    watch_paths: &'a [PathBuf],
-) -> impl Iterator<Item = &'a Mount> {
+fn mounts_kept_out<'a>(mounts: &'a [Mount], cfg: &'a Config) -> impl Iterator<Item = &'a Mount> {
     mounts
         .iter()
         .filter(|m| m.path.parent().is_some())
         .filter(|m| !m.local || (m.shown && m.path.starts_with("/Volumes")))
-        .filter(|m| !watch_paths.iter().any(|r| r.starts_with(&m.path)))
+        .filter(|m| !cfg.watch_paths.iter().any(|r| r.starts_with(&m.path)))
+        .filter(|m| !m.local || !cfg.disks.allowed.contains(&m.path))
+}
+
+/// `mounts`, or what a test says is mounted.
+fn mounted() -> Vec<Mount> {
+    #[cfg(test)]
+    if let Some(m) = tests::MOUNTS.with_borrow(Clone::clone) {
+        return m;
+    }
+    mounts()
 }
 
 /// The volumes mounted now, from what the kernel holds: no volume is asked,
@@ -485,6 +511,12 @@ fn mounts() -> Vec<Mount> {
     Vec::new()
 }
 
+/// Where volumes are mounted now, on macOS.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn mount_points() -> Vec<PathBuf> {
+    mounts().into_iter().map(|m| m.path).collect()
+}
+
 /// Whether fsd may read a TCC database, which only a program with Full Disk
 /// Access may: refused, macOS shows no prompt, so this tells without asking.
 /// The user's, then the computer's: macOS 27 may have no database for the
@@ -520,7 +552,7 @@ pub fn kept_out_under(cfg: &Config) -> Vec<PathBuf> {
     if !kept_out().is_empty() {
         let mounts = mounts();
         out.extend(
-            mounts_kept_out(&mounts, &cfg.watch_paths)
+            mounts_kept_out(&mounts, cfg)
                 .filter(|m| m.shown && cfg.watch_paths.iter().any(|r| m.path.starts_with(r)))
                 .map(|m| m.path.clone()),
         );
@@ -548,7 +580,7 @@ pub fn log_own_dirs_under(cfg: &Config) {
         tracing::warn!(
             "fsd has no Full Disk Access, so {} is not indexed: give it \
              Full Disk Access in System Settings > Privacy & Security, \
-             then restart it",
+             then restart it (an external disk alone: `fs watch add`)",
             dir.display()
         );
     }
@@ -645,6 +677,24 @@ pub(crate) mod tests {
     thread_local! {
         /// Kept out besides, for engines this thread makes.
         pub static KEPT_OUT: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+        /// What is mounted, for this thread.
+        pub(super) static MOUNTS: std::cell::RefCell<Option<Vec<Mount>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// As without Full Disk Access, with an external disk at each of `disks`.
+    #[cfg(target_os = "macos")]
+    pub fn disks_plugged_in(disks: &[&Path]) {
+        KEPT_OUT.with_borrow_mut(|k| k.push(PathBuf::from("/private folder")));
+        MOUNTS.set(Some(
+            disks
+                .iter()
+                .map(|d| Mount {
+                    path: d.to_path_buf(),
+                    local: true,
+                    shown: true,
+                })
+                .collect(),
+        ));
     }
 
     #[test]
@@ -822,15 +872,20 @@ pub(crate) mod tests {
             m("/Volumes/Recovery", true, false),
             m("/Volumes/USB", true, true),
         ];
-        let out = |roots: &[&str]| -> Vec<String> {
-            let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
-            mounts_kept_out(&mounts, &roots)
+        let out = |roots: &[&str], allowed: &[&str]| -> Vec<String> {
+            let text = "watch_paths = []\ndata_dir = 'd'\nlog_dir = 'l'\n";
+            let mut cfg = crate::config::from_text(text, Path::new("c.toml")).unwrap();
+            cfg.watch_paths = roots.iter().map(PathBuf::from).collect();
+            cfg.disks.allowed = allowed.iter().map(PathBuf::from).collect();
+            mounts_kept_out(&mounts, &cfg)
                 .map(|m| m.path.display().to_string())
                 .collect()
         };
         let auto = "/System/Volumes/Data/home";
-        assert_eq!(out(&["/"]), [auto, "/Users/me/share", "/Volumes/USB"]);
-        assert_eq!(out(&["/", "/Volumes/USB/x"]), [auto, "/Users/me/share"]);
+        let share = "/Users/me/share";
+        assert_eq!(out(&["/"], &[]), [auto, share, "/Volumes/USB"]);
+        assert_eq!(out(&["/", "/Volumes/USB/x"], &[]), [auto, share]);
+        assert_eq!(out(&["/"], &["/Volumes/USB", share]), [auto, share]);
     }
 
     #[cfg(target_os = "macos")]

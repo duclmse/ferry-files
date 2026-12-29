@@ -5,6 +5,8 @@ use crate::scrollbar::WheelOnAxis;
 use crate::widgets::Named as _;
 
 mod devices;
+#[cfg(feature = "fsd")]
+mod disk_index;
 mod places;
 mod saved;
 mod searches;

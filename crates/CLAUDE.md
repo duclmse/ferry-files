@@ -158,6 +158,11 @@ daemon's `fs.lock` or mutex ensures.
   code that walks the roots sees them; look settings up with
   `Config::root_config` / `content_under` / `polled`. Polled roots get no
   watcher; `daemon::polls::Polls` scans them.
+- An external disk inside a watch path keeps its entries while unplugged
+  (`disks_kept.rs`, `[disks] keep_unplugged`): the crawl retags them, and
+  `without_unplugged` and the sibling sweep pass over them, as ejecting a disk
+  arrives as its folder's deletion. A new way of removing entries must ask
+  `disks_kept::unplugged` too. Back, the disk is read again whole.
 - Change-log positions are per watch path (`journal::root_key`).
 - Extension executables must keep stdout for the protocol and log to stderr.
 - `fsd` runs whatever is in `extensions_dir`. `extensions/trust.rs` and
@@ -230,9 +235,11 @@ daemon's `fs.lock` or mutex ensures.
   alone: the walk opens a folder before the visitor sees it, and opening a
   private one has macOS ask the user. A serial walk is `indexer::PrunedWalk`.
 - On macOS without Full Disk Access, fsd opens none of `exclusions::kept_out_for`:
-  private folders, and disks no watch path is on. Only Ferry's Settings ask for
-  access. The rows there stay (the crawl retags them), and the meta
-  `left_out:<root>` has the root crawled once fsd is let in.
+  private folders, and disks no watch path is on and `[disks] allowed` doesn't
+  name. `WatchList::add` puts a disk on that list, and is the one place that has
+  macOS ask; Ferry's Settings open Full Disk Access. The rows there stay (the
+  crawl retags them), and the meta `left_out:<root>` has the root crawled once
+  fsd is let in.
 - A crawl removes the rows it didn't see, but not those in a folder it couldn't
   open (`crawler::unreadable`). A disk's own folder (`/`, `C:\`) ends in the
   separator its paths go on from: compare with `store::without_slash`.

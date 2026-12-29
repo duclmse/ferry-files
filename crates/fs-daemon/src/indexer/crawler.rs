@@ -653,6 +653,15 @@ pub async fn crawl_roots(
                 if let Ok(mut closed) = closed.lock() {
                     unread.append(&mut closed);
                 }
+                // Looked at now rather than as the crawl began: one may have
+                // been unplugged meanwhile.
+                unread.extend(
+                    crate::disks_kept::unplugged(&cfg_w)
+                        .disks()
+                        .iter()
+                        .filter(|d| d.starts_with(watch_path))
+                        .cloned(),
+                );
                 for k in unread {
                     if kept.iter().any(|o| k.starts_with(o)) {
                         continue;
@@ -936,7 +945,7 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) -> 
         batch.upsert(record);
     }
     batch.flush(cfg, stores);
-    batch.sweep(stores);
+    batch.sweep(cfg, stores);
     stores
         .metrics
         .events_processed
@@ -1121,10 +1130,10 @@ impl FileBatch {
     }
 
     /// Checks the touched folders due for it (`sweeps`).
-    fn sweep(&mut self, stores: &Stores) {
+    fn sweep(&mut self, cfg: &Config, stores: &Stores) {
         let start = std::time::Instant::now();
         let due = sweeps::due(std::mem::take(&mut self.parents));
-        let did = sweeps::sweep(&due, &stores.store, &stores.tantivy, false);
+        let did = sweeps::sweep(&due, cfg, &stores.store, &stores.tantivy, false);
         self.spent.swept += did.folders;
         self.spent.checked += did.checked;
         self.spent.gone += did.gone;
@@ -1154,7 +1163,10 @@ pub async fn process_events(
     let received = events.len();
     let mut spent = Spent::default();
     let events = match ExclusionEngine::shared(&cfg) {
-        Ok(excl) => without_excluded(events, &excl, &cfg.watch_paths),
+        Ok(excl) => without_unplugged(
+            without_excluded(events, &excl, &cfg.watch_paths),
+            &crate::disks_kept::unplugged(&cfg),
+        ),
         Err(e) => {
             // Unfiltered, fsd's own writes would come back as events. Crawls
             // refuse such a list too; `config::validate` keeps it out.
@@ -1289,6 +1301,39 @@ fn without_excluded(
             | IndexEvent::Deleted(ref p)
             | IndexEvent::ArchiveModified(ref p)
             | IndexEvent::ArchiveDeleted(ref p) => (!out(p)).then_some(event),
+        })
+        .collect()
+}
+
+/// Drops what is reported of external disks that are unplugged and keep their
+/// entries: ejecting one arrives as the deletion of its folder.
+fn without_unplugged(
+    events: Vec<IndexEvent>,
+    unplugged: &crate::disks_kept::Unplugged,
+) -> Vec<IndexEvent> {
+    if unplugged.disks().is_empty() {
+        return events;
+    }
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            IndexEvent::Renamed { from, to } => {
+                match (unplugged.touches(&from), unplugged.holds(&to)) {
+                    (false, false) => Some(IndexEvent::Renamed { from, to }),
+                    (true, false) => Some(IndexEvent::Created(to)),
+                    (false, true) => Some(IndexEvent::Deleted(from)),
+                    (true, true) => None,
+                }
+            }
+            // FSEvents may report a deletion as a modification.
+            IndexEvent::Deleted(ref p) => (!unplugged.touches(p)).then_some(event),
+            IndexEvent::Created(ref p) | IndexEvent::Modified(ref p) => {
+                let gone = unplugged.touches(p) && std::fs::symlink_metadata(p).is_err();
+                (!gone && !unplugged.holds(p)).then_some(event)
+            }
+            IndexEvent::ArchiveModified(ref p) | IndexEvent::ArchiveDeleted(ref p) => {
+                (!unplugged.holds(p)).then_some(event)
+            }
         })
         .collect()
 }
