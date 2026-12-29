@@ -178,9 +178,11 @@ pub fn resolve_date_constant(c: &DateConstant, now: DateTime<FixedOffset>) -> (i
             (now.timestamp() - (*n as i64) * 30 * 86400, now.timestamp())
         }
         DateConstant::Month(m) => {
+            // Most recent occurrence (including this month if it matches).
+            let year = now.year() - i32::from(*m > now.month());
             let start =
-                NaiveDate::from_ymd_opt(now.year(), *m, 1).expect("infallible: day 1 always valid");
-            let end = month_end(now.year(), *m);
+                NaiveDate::from_ymd_opt(year, *m, 1).expect("infallible: day 1 always valid");
+            let end = month_end(year, *m);
             (day_s(start), day_e(end))
         }
         DateConstant::Weekday(wd) => {
@@ -299,6 +301,32 @@ mod tests {
 
     fn fixed_now() -> DateTime<FixedOffset> {
         fixed_now_at(0)
+    }
+
+    #[test]
+    fn a_month_name_is_the_most_recent_one() {
+        let on = |y, m, d| {
+            FixedOffset::east_opt(0)
+                .unwrap()
+                .with_ymd_and_hms(y, m, d, 12, 0, 0)
+                .unwrap()
+        };
+        let days = |m, now| {
+            let (lo, hi) = resolve_date_constant(&DateConstant::Month(m), now);
+            let day = |t| {
+                DateTime::from_timestamp(t, 0)
+                    .unwrap()
+                    .date_naive()
+                    .to_string()
+            };
+            (day(lo), day(hi))
+        };
+        let of = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(days(12, on(2026, 1, 1)), of("2025-12-01", "2025-12-31"));
+        assert_eq!(days(1, on(2026, 1, 1)), of("2026-01-01", "2026-01-31"));
+        assert_eq!(days(12, on(2026, 12, 31)), of("2026-12-01", "2026-12-31"));
+        assert_eq!(days(2, on(2025, 1, 15)), of("2024-02-01", "2024-02-29"));
+        assert_eq!(days(3, on(2026, 6, 30)), of("2026-03-01", "2026-03-31"));
     }
 
     #[test]

@@ -269,6 +269,9 @@ Relative constants: `today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`,
 `last<N>hours`, `last<N>minutes`, `last<N>days`, `last<N>weeks`,
 `last<N>months`.
 
+A month or day name is the most recent one, counting the current month or today:
+in January 2026, `dm:december` is December 2025 and `dm:january` is January 2026.
+
 > **Important:** Date constants are resolved at **query-execution time**, not
 > parse time. `dm:today` always means the current calendar day when the query
 > runs.

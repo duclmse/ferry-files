@@ -67,7 +67,7 @@ pub enum DateConstant {
     LastNMinutes(u32),
     LastNWeeks(u32),
     LastNMonths(u32),
-    /// Named month, 1-indexed (1=January, 12=December).
+    /// Named month, the most recent one, 1-indexed (1=January, 12=December).
     Month(u32),
     /// Day-of-week, 0=Sunday … 6=Saturday.
     Weekday(u32),
