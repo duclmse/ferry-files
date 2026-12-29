@@ -96,6 +96,12 @@ Things to know:
   pointer) and while work goes on; a click on the device in the status bar opens
   or closes it. Its top, left and corner are dragged to resize it. Form messages
   stay beside their buttons.
+  Don't say what is seen at once (hidden files shown, a copy put on the
+  clipboard, nothing left to undo); say what fails, and what copies, moves,
+  deletes and undoing did.
+- **Paths are shown** with `platform::shown` or `shown_on` (`shown_native` for a
+  `Path`), which write `~` for the home folder. What's copied or handed to a
+  program is whole (`platform::native`).
 - **Lists are kept in `ferry.settings.json`** with the app's data (favourites,
   panes and tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and
   servers in `connections.json`.

@@ -560,7 +560,7 @@ impl Browse {
             return;
         }
         let p = match p.strip_prefix('~') {
-            Some(rest) => format!("{}{rest}", platform::shown(&home())),
+            Some(rest) => format!("{}{rest}", platform::native(&home()).display()),
             None => p,
         };
         let native = PathBuf::from(&p);

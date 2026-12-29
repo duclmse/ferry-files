@@ -249,7 +249,12 @@ impl Index {
     /// `open`, with copies kept in `dir`. A copy kept of an older version of the file is made
     /// again from this one.
     pub fn open_in(path: &Path, dir: &Path) -> Result<Index, String> {
-        let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
+        let cant = |e: std::io::Error| {
+            format!(
+                "Can't read {}: {e}",
+                ferry_core::platform::shown_native(path)
+            )
+        };
         let mut file = File::open(path).map_err(cant)?;
         let mut head = [0; 6];
         let got = file.read(&mut head).map_err(cant)?;
@@ -298,7 +303,12 @@ impl Index {
     }
 
     fn unpack(path: &Path, mut file: File) -> Result<Index, String> {
-        let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
+        let cant = |e: std::io::Error| {
+            format!(
+                "Can't read {}: {e}",
+                ferry_core::platform::shown_native(path)
+            )
+        };
         let len = file.metadata().map_err(cant)?.len();
         let mut head = Vec::with_capacity(START);
         (&mut file)
@@ -423,7 +433,12 @@ impl Index {
     /// A version 6 file, of which only the header, the table of its blocks and its small tables
     /// are read now.
     fn in_place(path: &Path, mut file: File) -> Result<Index, String> {
-        let cant = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
+        let cant = |e: std::io::Error| {
+            format!(
+                "Can't read {}: {e}",
+                ferry_core::platform::shown_native(path)
+            )
+        };
         let len = file.metadata().map_err(cant)?.len();
         let mut head = [0; IN_PLACE_HEADER];
         file.rewind().map_err(cant)?;

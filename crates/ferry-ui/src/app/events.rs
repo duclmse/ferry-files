@@ -224,7 +224,6 @@ impl Ferry {
                 }
             }
             PaneEvent::Clip { paths, moving } => {
-                let n = paths.len();
                 let src = pane.read(cx).src.clone();
                 // An archive that's only read keeps its files: they're copied.
                 let packed = paths.iter().any(|p| ferry_core::inside::is_inside(p));
@@ -249,16 +248,11 @@ impl Ferry {
                     moving,
                 });
                 self.share_clip(cx);
-                let words = match failed {
-                    // The app's own clipboard still has them.
-                    Some(e) => format!("{e} Paste still works in Ferry."),
-                    None => format!(
-                        "{} {n} {}: paste them into a folder.",
-                        if moving { "Cut" } else { "Copied" },
-                        if n == 1 { "item" } else { "items" }
-                    ),
-                };
-                pane.update(cx, |p, cx| p.tell(words, false, cx));
+                // The app's own clipboard still has them.
+                if let Some(e) = failed {
+                    let words = format!("{e} Paste still works in Ferry.");
+                    pane.update(cx, |p, cx| p.tell(words, false, cx));
+                }
             }
             PaneEvent::Paste { into } => {
                 // Into a folder in the pane's: on the pane's device.

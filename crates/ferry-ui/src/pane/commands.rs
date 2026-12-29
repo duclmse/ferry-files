@@ -1114,18 +1114,8 @@ impl Pane {
 
     /// `paths` on the system's clipboard, one to a line, as `copy_path` writes them.
     pub(super) fn copy_paths(&self, paths: &[String], cx: &mut Context<Self>) {
-        let mac = self.src == "pc";
-        let shown: Vec<String> = paths
-            .iter()
-            .map(|p| {
-                if mac {
-                    platform::native(p).display().to_string()
-                } else {
-                    p.clone()
-                }
-            })
-            .collect();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.join("\n")));
+        let whole: Vec<String> = paths.iter().map(|p| self.real_path(p)).collect();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(whole.join("\n")));
     }
 
     /// The system's window about the item picked (or the folder shown): Get Info, Properties.

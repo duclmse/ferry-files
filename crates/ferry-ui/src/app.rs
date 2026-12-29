@@ -1109,16 +1109,33 @@ impl Ferry {
 }
 
 /// What a transfer did, in words, and whether it went wrong.
-fn report_words(done: &Result<TransferReport, String>, moving: bool) -> (String, bool) {
+/// Where files go, whole: the computer's folder as it writes it, or a device's and its name.
+fn place_words(src: &str, label: &str, dir: &str) -> String {
+    if src == "pc" {
+        ferry_core::platform::shown(dir)
+    } else if dir == "/" {
+        label.to_string()
+    } else {
+        format!("{dir} on {label}")
+    }
+}
+
+/// What to say of a copy or move into `place`, and whether it's an error.
+fn report_words(
+    done: &Result<TransferReport, String>,
+    moving: bool,
+    place: &str,
+) -> (String, bool) {
     match done {
         Err(e) => (e.clone(), true),
         Ok(r) => {
             let n = r.copied + r.moved;
             let verb = if moving { "Moved" } else { "Copied" };
             let mut words = if r.cancelled {
-                format!("Stopped after {n} {}.", files(n))
+                let doing = if moving { "moving" } else { "copying" };
+                format!("Stopped {doing} to {place} after {n} {}.", files(n))
             } else {
-                format!("{verb} {n} {}.", files(n))
+                format!("{verb} {n} {} to {place}.", files(n))
             };
             if r.already > 0 {
                 words.push_str(&format!(" {} already there.", r.already));
@@ -1639,6 +1656,32 @@ pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_copy_says_where_it_went() {
+        use super::{TransferReport, place_words, report_words};
+        assert_eq!(
+            place_words("pc", "Mac", "/srv/a"),
+            ferry_core::platform::shown("/srv/a")
+        );
+        assert_eq!(place_words("p1", "Pixel", "/"), "Pixel");
+        let there = place_words("p1", "Pixel", "/DCIM/Trip");
+        let mut done = TransferReport {
+            moved: 1,
+            ..Default::default()
+        };
+        let say = |r: TransferReport, moving| report_words(&Ok(r), moving, &there).0;
+        assert_eq!(say(done, true), "Moved 1 item to /DCIM/Trip on Pixel.");
+        done = TransferReport {
+            copied: 3,
+            cancelled: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            say(done, false),
+            "Stopped copying to /DCIM/Trip on Pixel after 3 items."
+        );
+    }
+
     /// A row goes where the bar is, between rows: dropped next to itself it stays.
     #[test]
     fn a_row_goes_where_the_bar_is() {

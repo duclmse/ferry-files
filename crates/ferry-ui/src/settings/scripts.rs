@@ -6,7 +6,7 @@ use super::keyboard::keys_of;
 use super::*;
 use crate::keys::{self, COMMANDS};
 use crate::text_field::{FieldEvent, TextField};
-use ferry_core::platform::{app_path, native};
+use ferry_core::platform::app_path;
 use ferry_core::scripts::{self, ScriptInfo};
 
 /// What the Scripts tab holds.
@@ -261,7 +261,6 @@ impl SettingsView {
     pub(super) fn scripts_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let p = prefs(cx);
-        let shown = |a: &str| native(a).display().to_string();
         let folder = if p.script_folder.is_empty() {
             self.scripts.own.clone()
         } else {
@@ -454,7 +453,7 @@ impl SettingsView {
                     row()
                         .id(("script-row", i))
                         .tooltip({
-                            let tip = SharedString::from(shown(&s.path));
+                            let tip = SharedString::from(ferry_core::platform::shown(&s.path));
                             move |_, cx| crate::widgets::Tip::view(tip.clone(), cx)
                         })
                         .child(

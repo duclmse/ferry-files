@@ -272,6 +272,19 @@ impl Ferry {
             .children(self.tag_menu(cx).map(IntoElement::into_any_element))
     }
 
+    /// Whether the sidebar is shown, so what's added to it is seen without a word.
+    pub(in crate::app) fn sidebar_in_view(&self, cx: &gpui::App) -> bool {
+        self.sidebar_on && self.tool_on(cx) == "files"
+    }
+
+    /// Shows the sidebar's section `key`, hidden or folded before.
+    pub(in crate::app) fn unfold_side(&mut self, key: &str, cx: &mut Context<Self>) {
+        let mut p = prefs(cx);
+        if p.side_hidden.remove(key) | p.side_folded.remove(key) {
+            cx.set_global(p);
+        }
+    }
+
     /// Folds a section away, or shows it.
     fn fold_side(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let mut p = prefs(cx);

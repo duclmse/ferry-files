@@ -26,7 +26,7 @@ const FADE: Duration = Duration::from_millis(250);
 const THIN: f32 = 4.;
 const WIDE: f32 = 7.;
 const INSET: f32 = 2.;
-const GRAB: f32 = 11.;
+pub(crate) const GRAB: f32 = 11.;
 const MIN_THUMB: f32 = 24.;
 
 /// What scrolls, and where its scroll position is kept.

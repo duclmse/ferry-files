@@ -354,7 +354,7 @@ impl Pane {
     /// ⌥⇧⌘T in the Editor: opens its last closed tab again, of those on the pane's device.
     pub(super) fn reopen_doc(&mut self, cx: &mut Context<Self>) {
         let Some(at) = self.closed_docs.iter().rposition(|c| c.src == self.src) else {
-            return self.tell("No file tab was closed to open again.".into(), false, cx);
+            return;
         };
         match self.closed_docs.remove(at).file {
             ClosedFile::Text(path) => self.open_editor(path, cx),
@@ -549,7 +549,7 @@ impl Pane {
                 }),
             )
         };
-        let shown = self.shown_path(&path);
+        let whole = self.real_path(&path);
         let m = menu_box(t)
             .child(item(
                 "dm-close",
@@ -602,7 +602,7 @@ impl Pane {
                 "",
                 true,
                 Box::new(move |_, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.clone()))
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(whole.clone()))
                 }),
                 cx,
             ))

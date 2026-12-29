@@ -682,7 +682,13 @@ impl DbView {
         self.scripts_open = HashSet::from([dir.clone()]);
         self.naming = None;
         self.closed.remove("scripts");
-        self.note = Some((format!("The SQL scripts are in {dir} now."), false));
+        self.note = Some((
+            format!(
+                "The SQL scripts are in {} now.",
+                ferry_core::platform::shown(&dir)
+            ),
+            false,
+        ));
         self.relist_scripts(cx);
         cx.emit(DbEvent::SqlDir(dir));
         cx.notify();

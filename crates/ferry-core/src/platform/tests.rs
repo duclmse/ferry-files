@@ -296,3 +296,21 @@ fn a_move_never_replaces() {
         }
     }
 }
+
+#[test]
+fn the_home_folder_is_shown_as_a_tilde() {
+    let s = std::path::MAIN_SEPARATOR;
+    let home = format!("{s}Users{s}me");
+    let tilde = |p: &str| with_tilde(p, &home);
+    assert_eq!(tilde(&home), "~");
+    assert_eq!(tilde(&format!("{home}{s}a{s}b")), format!("~{s}a{s}b"));
+    // Another person's, whose name starts the same.
+    assert_eq!(tilde(&format!("{home}2{s}a")), format!("{home}2{s}a"));
+    assert_eq!(tilde("a"), "a");
+    let top = s.to_string();
+    assert_eq!(with_tilde(&format!("{s}etc"), &top), format!("{s}etc"));
+    // What's shown can be typed back.
+    let real = app_path(&dirs::home_dir().unwrap().join("x"));
+    assert_eq!(shown(&real), format!("~{s}x"));
+    assert_eq!(expand(&shown(&real)), real);
+}

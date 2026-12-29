@@ -93,7 +93,10 @@ fn reader(path: &Path, sep: char) -> std::io::Result<Reader> {
 }
 
 fn failed(path: &Path, e: &std::io::Error) -> String {
-    format!("Couldn't read {}: {e}", path.display())
+    format!(
+        "Couldn't read {}: {e}",
+        ferry_core::platform::shown_native(path)
+    )
 }
 
 impl Delimited {

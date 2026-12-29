@@ -304,9 +304,6 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         let Some(c) = self.closed.pop() else {
-            self.active_pane().update(cx, |p, cx| {
-                p.tell("No tab was closed to open again.".into(), false, cx)
-            });
             return;
         };
         let (st, sp, src, path) = (self.st.clone(), c.saved, c.src, c.path);

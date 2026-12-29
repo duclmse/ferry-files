@@ -356,11 +356,37 @@ pub fn native(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// An app path of the computer's as the computer writes it, for showing: "C:\Users\me" for
-/// "/C:/Users/me" on Windows, the same elsewhere. A path under a folder ("a/b") too.
+/// An app path of the computer's as the computer writes it, for showing only: "C:\Users\me" for
+/// "/C:/Users/me" on Windows, the same elsewhere, with `~` for the home folder. A path under a
+/// folder ("a/b") too. What's copied or handed to a program takes `native`, as few of them know
+/// `~`; one typed back is read by `expand`.
 pub fn shown(path: &str) -> String {
     let s = native(path).display().to_string();
-    if s.is_empty() { path.to_string() } else { s }
+    if s.is_empty() {
+        return path.to_string();
+    }
+    match dirs::home_dir() {
+        Some(h) => with_tilde(&s, &h.display().to_string()),
+        None => s,
+    }
+}
+
+/// A path of the computer's as the system writes it, for showing as `shown` does.
+pub fn shown_native(path: &Path) -> String {
+    shown(&app_path(path))
+}
+
+/// `path` with `~` in place of `home` at its start, both as the system writes them.
+fn with_tilde(path: &str, home: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    let home = home.trim_end_matches(sep);
+    match path.strip_prefix(home) {
+        // A home of "/" (some services') would put `~` before every path.
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(sep)) => {
+            format!("~{rest}")
+        }
+        _ => path.to_string(),
+    }
 }
 
 /// A path on device `src` for showing: the computer's as it writes them (`shown`), another

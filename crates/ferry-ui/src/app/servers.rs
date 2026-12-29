@@ -235,7 +235,7 @@ impl Ferry {
                 let (on, status, bad) = if self.server_info(c).is_some() {
                     (true, "Connected".to_string(), false)
                 } else if let Some(m) = self.mount_of(c) {
-                    let at = ferry_core::platform::native(&m.path).display().to_string();
+                    let at = ferry_core::platform::shown(&m.path);
                     (true, format!("Connected at {at}"), false)
                 } else {
                     match self.server_state.get(&c.id) {

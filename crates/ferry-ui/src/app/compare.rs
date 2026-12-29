@@ -421,9 +421,12 @@ impl Ferry {
                 });
                 self.pairs.push(pair);
                 self.remember(cx);
-                self.active_pane().update(cx, |p, cx| {
-                    p.tell("Saved under Sync pairs in the sidebar.".into(), false, cx)
-                });
+                self.unfold_side("pairs", cx);
+                if !self.sidebar_in_view(cx) {
+                    self.active_pane().update(cx, |p, cx| {
+                        p.tell("Saved under Sync pairs in the sidebar.".into(), false, cx)
+                    });
+                }
                 cx.notify();
             }
             SyncEvent::Run {
@@ -464,7 +467,7 @@ impl Ferry {
         let stop = Arc::new(AtomicBool::new(false));
         self.jobs.push(Job {
             id,
-            doing: format!("Syncing into {}", crate::pane::folder_name(&to.2, &to.1)),
+            doing: format!("Syncing into {}", super::place_words(&to.0, &to.2, &to.1)),
             waits: transfers::LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),

@@ -337,6 +337,7 @@ impl Notes {
                 let group = SharedString::from(format!("logged-{at}"));
                 row(t)
                     .id(("logged", at))
+                    .debug_selector(move || format!("logged-{at}"))
                     .role(if l.said.error {
                         gpui::Role::Alert
                     } else {
@@ -472,7 +473,7 @@ impl Render for Notes {
             .when(tall.is_some(), |d| d.h(px(h)))
             .flex()
             .flex_col()
-            .px_3()
+            .pl_3()
             .py_2()
             .rounded(crate::theme::size::r8())
             .border_1()
@@ -493,6 +494,7 @@ impl Render for Notes {
                     .flex_row()
                     .items_center()
                     .gap_2()
+                    .pr_3()
                     .pb_1()
                     .child(
                         div()
@@ -529,6 +531,9 @@ impl Render for Notes {
                     .debug_selector(|| "notification-rows".into())
                     .min_h_0()
                     .when(tall.is_some(), |d| d.flex_1())
+                    // The panel's margin is the rows' own: the scroll bar is drawn in it, beside
+                    // them, rather than over their words and buttons.
+                    .pr_3()
                     .overflow_y_scroll()
                     .wheel_on_axis()
                     // Not a column of flex items, which would be squeezed rather than scrolled.
@@ -756,6 +761,12 @@ mod tests {
         assert_eq!(b.size.height, px(SIZE.1));
         let rows = cx.debug_bounds("notification-rows").unwrap();
         assert!(rows.bottom() <= b.bottom(), "{rows:?} {b:?}");
+        // The scroll bar is beside what's said, not over it.
+        let said = cx.debug_bounds("logged-40").unwrap();
+        assert!(
+            said.right() + px(crate::scrollbar::GRAB) <= rows.right(),
+            "{said:?} {rows:?}"
+        );
         notes.read_with(cx, |n, _| assert!(n.scroll.max_offset().y > px(500.)));
         // Its corner dragged out: the other corner stays.
         let from = cx.debug_bounds("notes-corner").unwrap().center();

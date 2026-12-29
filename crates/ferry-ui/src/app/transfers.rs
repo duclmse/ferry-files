@@ -266,17 +266,14 @@ impl Ferry {
             .detach();
             return;
         };
+        let place = place_words(&to_src, &to_label, &to_dir);
         let id = self.next_job;
         self.next_job += 1;
         let progress = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         self.jobs.push(Job {
             id,
-            doing: format!(
-                "{} to {}",
-                if moving { "Moving" } else { "Copying" },
-                crate::pane::folder_name(&to_label, &to_dir)
-            ),
+            doing: format!("{} to {place}", if moving { "Moving" } else { "Copying" }),
             waits: LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),
@@ -350,7 +347,7 @@ impl Ferry {
                 this.jobs.retain(|j| j.id != id);
                 // Finished, stopped or failed: no longer kept for the next launch.
                 this.remember(cx);
-                let (words, failed) = report_words(&done, moving);
+                let (words, failed) = report_words(&done, moving, &place);
                 if failed && !done.as_ref().is_ok_and(|r| r.cancelled) {
                     let from = followed.2.clone();
                     crate::rules::failed(followed.0.clone(), to_dir.clone(), from, words, cx);
@@ -359,7 +356,7 @@ impl Ferry {
                     if let Ok(dev) = this.st.source(Some(&to_src)) {
                         crate::rules::copied(dev, to_dir.clone(), r.made.clone(), cx);
                     }
-                    let what = report_words(&done, moving).0;
+                    let what = report_words(&done, moving, &place).0;
                     let n = from_dirs.len();
                     if !r.zips.is_empty() {
                         if let Some(u) = Undo::of_zips(r, &src, &to_src, &to_dir, n) {
@@ -391,7 +388,7 @@ impl Ferry {
                         this.did(what, u);
                     }
                 }
-                let (words, error) = report_words(&done, moving);
+                let (words, error) = report_words(&done, moving, &place);
                 // Stopped or failed: Retry runs it again, counting what's already there as done.
                 let again = match &done {
                     Err(_) => true,
@@ -481,7 +478,7 @@ impl Ferry {
                 let words = format!(
                     "{} {what} to {} wasn't finished when Ferry quit.",
                     if a.moving { "Moving" } else { "Copying" },
-                    crate::pane::folder_name(ferry_core::platform::COMPUTER, &a.to.1)
+                    place_words(&a.to.0, ferry_core::platform::COMPUTER, &a.to.1)
                 );
                 row(t)
                     .id(("paused", i))
@@ -660,7 +657,7 @@ impl Ferry {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
+                                    // Not cut short: the end of the path names the folder.
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child(job.doing.clone()),
                             )
@@ -736,10 +733,7 @@ impl Ferry {
         let stop = Arc::new(AtomicBool::new(false));
         self.jobs.push(Job {
             id,
-            doing: format!(
-                "Importing photos into {}",
-                crate::pane::folder_name(&to.2, &to.1)
-            ),
+            doing: format!("Importing photos into {}", place_words(&to.0, &to.2, &to.1)),
             waits: LOOKING,
             progress: progress.clone(),
             stop: stop.clone(),

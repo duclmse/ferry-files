@@ -155,7 +155,13 @@ impl DbView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.note = Some(match got {
-                    Ok(rows) => (format!("Exported {rows} rows to {}.", to.display()), false),
+                    Ok(rows) => (
+                        format!(
+                            "Exported {rows} rows to {}.",
+                            ferry_core::platform::shown_native(&to)
+                        ),
+                        false,
+                    ),
                     Err(e) => (e, true),
                 });
                 cx.notify();

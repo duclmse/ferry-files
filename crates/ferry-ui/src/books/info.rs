@@ -113,7 +113,10 @@ impl BookView {
                         .borrow_mut()
                         .set_cover(data, &ext)
                         .map_err(|e| e.to_string()),
-                    Err(e) => Err(format!("Couldn't read {}: {e}", file.display())),
+                    Err(e) => Err(format!(
+                        "Couldn't read {}: {e}",
+                        ferry_core::platform::shown_native(&file)
+                    )),
                 };
                 this.note = Some(match done {
                     Ok(()) => (

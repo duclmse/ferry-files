@@ -62,7 +62,7 @@ impl Pane {
                     format!("Downloading {}", e.name),
                     move || {
                         ferry_core::files::download(&dev, &e.path, &dest)?;
-                        Ok(Some(format!("Saved to {}", dest.display())))
+                        Ok(Some(format!("Saved to {}", platform::shown_native(&dest))))
                     },
                     cx,
                 );

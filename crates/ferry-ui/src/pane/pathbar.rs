@@ -187,8 +187,14 @@ pub(super) fn collapse_costs(costs: &[usize], budget: usize) -> Vec<Option<usize
 const CRUMB_EXTRA: f32 = 12. + 16. + 2.;
 
 impl Pane {
-    /// A folder of the pane as the field shows it: native on the computer.
+    /// A folder of the pane as the field shows it: as the computer writes it, `~` for home.
+    /// For showing: `real_path` is what's copied.
     pub(in crate::pane) fn shown_path(&self, app: &str) -> String {
+        platform::shown_on(&self.src, app)
+    }
+
+    /// A path of the pane whole, for other programs: native on the computer.
+    pub(in crate::pane) fn real_path(&self, app: &str) -> String {
         if self.src == "pc" {
             platform::native(app).display().to_string()
         } else {

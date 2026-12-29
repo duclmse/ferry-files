@@ -21,23 +21,16 @@ impl Ferry {
 
     /// ⌘Z: takes back the newest action that can be, saying how it went in the active pane.
     pub(super) fn undo_last(&mut self, _: &UndoLast, _: &mut Window, cx: &mut Context<Self>) {
-        match self.undos.len() {
-            0 => self.nothing_to("undo", cx),
-            n => self.undo_at(n - 1, cx),
+        if let Some(i) = self.undos.len().checked_sub(1) {
+            self.undo_at(i, cx);
         }
     }
 
     /// ⇧⌘Z: does again what was undone last.
     pub(super) fn redo_last(&mut self, _: &RedoLast, _: &mut Window, cx: &mut Context<Self>) {
-        match self.redos.len() {
-            0 => self.nothing_to("redo", cx),
-            n => self.redo_at(n - 1, cx),
+        if let Some(i) = self.redos.len().checked_sub(1) {
+            self.redo_at(i, cx);
         }
-    }
-
-    fn nothing_to(&self, what: &str, cx: &mut Context<Self>) {
-        self.active_pane()
-            .update(cx, |p, cx| p.tell(format!("Nothing to {what}."), false, cx));
     }
 
     /// Takes back action `i` of those that can be.

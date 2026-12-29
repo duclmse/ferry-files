@@ -54,8 +54,20 @@ impl BookView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.note = Some(match done {
-                    Ok(()) => (format!("Copy saved to {}.", dest.display()), false),
-                    Err(e) => (format!("Couldn't write {}: {e}", dest.display()), true),
+                    Ok(()) => (
+                        format!(
+                            "Copy saved to {}.",
+                            ferry_core::platform::shown_native(&dest)
+                        ),
+                        false,
+                    ),
+                    Err(e) => (
+                        format!(
+                            "Couldn't write {}: {e}",
+                            ferry_core::platform::shown_native(&dest)
+                        ),
+                        true,
+                    ),
                 });
                 cx.notify();
             });

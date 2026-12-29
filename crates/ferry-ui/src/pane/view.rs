@@ -549,15 +549,6 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         self.hidden = !self.hidden;
-        self.tell(
-            if self.hidden {
-                "Hidden files are shown.".into()
-            } else {
-                "Hidden files aren't shown.".into()
-            },
-            false,
-            cx,
-        );
         self.load(cx);
     }
 

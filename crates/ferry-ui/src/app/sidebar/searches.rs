@@ -86,16 +86,21 @@ impl Ferry {
     /// Keeps `query` in the sidebar's Searches, named by it; one kept already stays as it is.
     pub(in crate::app) fn save_search(&mut self, query: String, cx: &mut Context<Self>) {
         let words = match keep(&mut self.searches, &query) {
-            true => format!("Kept the search for {query} in the sidebar's Searches."),
-            false => format!("The search for {query} is in the sidebar's Searches already."),
+            // It's seen to come.
+            true if self.sidebar_in_view(cx) => None,
+            true => Some(format!(
+                "Kept the search for {query} in the sidebar's Searches."
+            )),
+            false => Some(format!(
+                "The search for {query} is in the sidebar's Searches already."
+            )),
         };
-        let mut p = prefs(cx);
-        if p.side_hidden.remove("searches") | p.side_folded.remove("searches") {
-            cx.set_global(p);
-        }
+        self.unfold_side("searches", cx);
         self.remember(cx);
-        self.active_pane()
-            .update(cx, |p, cx| p.tell(words, false, cx));
+        if let Some(words) = words {
+            self.active_pane()
+                .update(cx, |p, cx| p.tell(words, false, cx));
+        }
         cx.notify();
     }
 

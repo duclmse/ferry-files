@@ -374,7 +374,7 @@ impl Pane {
                     Ok(n) => Notice::Done(format!(
                         "Saved {} files and folders to {}.",
                         grouped(n),
-                        file.display()
+                        platform::shown_native(&file)
                     )),
                     Err(e) => Notice::Error(e),
                 });

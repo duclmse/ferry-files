@@ -586,8 +586,12 @@ impl Session for FsidSession {
             return Err("Type a SELECT to export.".into());
         }
         let n = names.len();
-        let file = std::fs::File::create(to)
-            .map_err(|e| format!("Couldn't write {}: {e}", to.display()))?;
+        let file = std::fs::File::create(to).map_err(|e| {
+            format!(
+                "Couldn't write {}: {e}",
+                ferry_core::platform::shown_native(to)
+            )
+        })?;
         let mut w = Writer::new(
             std::io::BufWriter::new(file),
             format,
