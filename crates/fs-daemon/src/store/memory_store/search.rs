@@ -159,6 +159,7 @@ enum Scope {
 fn scope_within(conds: &[Condition], state: &IndexState, cap: usize) -> Scope {
     let mut big = false;
     let mut subtree = |dir: &str, reach: Reach<'_>| {
+        let dir = crate::store::without_slash(dir);
         // Archive members hang off their archive's entry, not a folder's.
         if dir.is_empty() || dir.contains('!') {
             return None;

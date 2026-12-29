@@ -124,7 +124,14 @@ pub(crate) fn parent_text(path: &str) -> &str {
 }
 
 pub(crate) fn is_under(path: &str, dir: &str) -> bool {
-    path.len() > dir.len() && path.starts_with(dir) && path.as_bytes()[dir.len()] == b'/'
+    let dir = without_slash(dir);
+    path.len() > dir.len() + 1 && path.starts_with(dir) && path.as_bytes()[dir.len()] == b'/'
+}
+
+/// `dir` without the separator only a disk's own folder ends in (`/`, `C:\`):
+/// the paths in it continue with one separator, not two.
+pub(crate) fn without_slash(dir: &str) -> &str {
+    dir.strip_suffix(['/', '\\']).unwrap_or(dir)
 }
 
 /// A search hit returned by the Tantivy full-text store.

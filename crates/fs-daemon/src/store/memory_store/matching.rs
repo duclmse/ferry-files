@@ -682,7 +682,8 @@ impl Condition {
 }
 
 fn under_dir(path: &str, dir: &str) -> bool {
-    path.len() > dir.len()
+    let dir = crate::store::without_slash(dir);
+    path.len() > dir.len() + 1
         && path.starts_with(dir)
         && matches!(path.as_bytes()[dir.len()], b'/' | b'\\')
 }

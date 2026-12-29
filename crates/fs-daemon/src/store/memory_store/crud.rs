@@ -368,11 +368,8 @@ impl MemoryStore {
     pub fn retag_under(&self, dir: &str, generation: i64) -> usize {
         let mut state = self.write_state();
         let generation = state.short_generation(generation);
-        let hits: Vec<u32> = state
-            .iter()
-            .filter(|e| e.under(dir).is_some() || e.path_is(dir))
-            .map(|e| e.index())
-            .collect();
+        let mut hits = state.descendants(dir);
+        hits.extend(state.find(dir));
         for &i in &hits {
             state.set_generation(i, generation);
         }

@@ -83,6 +83,29 @@ fn crawl_generation_remove_stale() {
     assert!(store.get_by_path("/w/stale.rs").unwrap().is_none());
 }
 
+/// A disk's own folder ends in the separator its files' paths go on from.
+#[test]
+fn a_crawl_of_a_whole_disk_removes_what_is_gone() {
+    for (root, keep, gone, elsewhere) in [
+        ("/", "/w/keep.rs", "/w/gone.rs", "C:\\x.rs"),
+        ("C:\\", "C:\\w\\keep.rs", "C:\\gone.rs", "D:\\x.rs"),
+    ] {
+        let store = make_store();
+        store.upsert_file(&dir(root));
+        for p in [keep, gone, elsewhere] {
+            store.upsert_file(&sample(p));
+        }
+        let generation = store.begin_crawl_generation();
+        let rows = [dir(root), sample(keep)].map(|r| (r, root.to_owned()));
+        store.batch_upsert_crawl(&rows, generation);
+        assert_eq!(store.remove_stale_for_root(root, generation), 1);
+        for (p, there) in [(root, true), (keep, true), (gone, false), (elsewhere, true)] {
+            assert_eq!(store.get_by_path(p).unwrap().is_some(), there, "{p}");
+        }
+        assert!(!store.paths_under(root).unwrap().contains(&root.to_owned()));
+    }
+}
+
 #[test]
 fn flush_and_reload() {
     let dir = TempDir::new().unwrap();
@@ -1808,7 +1831,9 @@ fn removed_entries_go_once_they_are_worth_dropping() {
 fn links_find_what_a_pass_over_every_entry_finds() {
     let check = |store: &MemoryStore, when: &str| {
         let st = store.read_state();
-        for dir in ["/r", "/r/a", "/r/a/b", "/r/z.zip", "/r/late", "/nowhere"] {
+        for dir in [
+            "/", "/r", "/r/a", "/r/a/b", "/r/z.zip", "/r/late", "/nowhere",
+        ] {
             let mut by_links: Vec<String> = st
                 .children(dir)
                 .into_iter()

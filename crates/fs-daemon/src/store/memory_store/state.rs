@@ -798,16 +798,18 @@ fn hash_entry(entries: &[Entry], tails: &Tails, hasher: &DefaultHashBuilder, i: 
 /// child, streamed root-first over the tails so most entries are rejected
 /// within their first segment.
 fn under(entries: &[Entry], tails: &Tails, i: u32, dir: &str) -> Option<bool> {
-    let d = dir.as_bytes();
+    let d = crate::store::without_slash(dir).as_bytes();
     // The prefix to match is `dir` followed by '/', or '\' as Windows
     // paths continue.
     let want = d.len() + 1;
     with_chain(entries, i, |chain| {
         let mut k = 0;
         let mut direct = true;
+        let mut len = 0;
         for &j in chain.iter().rev() {
             let t = tail_in(tails, &entries[j as usize]).as_bytes();
             let mut s = 0;
+            len += t.len();
             if k < want {
                 let n = (want - k).min(t.len());
                 for &b in &t[..n] {
@@ -826,7 +828,8 @@ fn under(entries: &[Entry], tails: &Tails, i: u32, dir: &str) -> Option<bool> {
                 direct = false;
             }
         }
-        (k == want).then_some(direct)
+        // `/` itself is not in `/`.
+        (k == want && len > want).then_some(direct)
     })
 }
 
@@ -985,8 +988,9 @@ impl IndexState {
                 .collect(),
             None => Vec::new(),
         };
-        out.extend(self.orphans_in(dir));
-        out.retain(|&c| self.is_live(c));
+        let own = self.find_any(dir);
+        out.extend(self.orphans_in(crate::store::without_slash(dir)));
+        out.retain(|&c| self.is_live(c) && Some(c) != own);
         out
     }
 
@@ -1001,7 +1005,9 @@ impl IndexState {
                 .collect(),
             None => Vec::new(),
         };
-        stack.extend(self.orphans_under(dir));
+        let own = self.find_any(dir);
+        stack.extend(self.orphans_under(crate::store::without_slash(dir)));
+        stack.retain(|&i| Some(i) != own);
         let mut out = Vec::new();
         while let Some(i) = stack.pop() {
             stack.extend(self.linked(i));
