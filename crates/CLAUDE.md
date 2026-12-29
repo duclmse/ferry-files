@@ -236,8 +236,9 @@ daemon's `fs.lock` or mutex ensures.
   private one has macOS ask the user. A serial walk is `indexer::PrunedWalk`.
 - On macOS without Full Disk Access, fsd opens none of `exclusions::kept_out_for`:
   private folders, and disks no watch path is on and `[disks] allowed` doesn't
-  name. `WatchList::add` puts a disk on that list, and is the one place that has
-  macOS ask; Ferry's Settings open Full Disk Access. The rows there stay (the
+  name. `WatchList::add` puts a disk on that list, and is the one place meant to
+  have macOS ask (`daemon/disks.rs` calls it for a disk first met, with
+  `watch_new`); Ferry's Settings open Full Disk Access. The rows there stay (the
   crawl retags them), and the meta `left_out:<root>` has the root crawled once
   fsd is let in.
 - A crawl removes the rows it didn't see, but not those in a folder it couldn't

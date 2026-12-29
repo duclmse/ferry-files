@@ -67,13 +67,14 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DisksConfig {
     /// Adds each local disk mounted, the first time it is met, to the watch
-    /// paths, which crawls it. Off by default: a server's mounts are its
+    /// paths, which crawls it, or to `allowed`. Not set, it goes by
+    /// `index_all` (`adds_new`): off by default, as a server's mounts are its
     /// administrator's to pick.
-    #[serde(default)]
-    pub watch_new: bool,
-    /// Indexes every local disk: the startup disk's folders
-    /// (`daemon::disks::startup_disk`) and each disk mounted, as
-    /// `watch_new` does. A watch path inside one becomes part of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_new: Option<bool>,
+    /// Indexes the startup disk's folders (`daemon::disks::startup_disk`),
+    /// and each disk mounted unless `watch_new` is off. A watch path inside
+    /// one becomes part of it.
     #[serde(default)]
     pub index_all: bool,
     /// Keeps the entries of an external disk inside a watch path while it is
@@ -91,11 +92,18 @@ pub struct DisksConfig {
 impl Default for DisksConfig {
     fn default() -> Self {
         Self {
-            watch_new: false,
+            watch_new: None,
             index_all: false,
             keep_unplugged: true,
             allowed: Vec::new(),
         }
+    }
+}
+
+impl DisksConfig {
+    /// Whether a disk is indexed the first time it is connected.
+    pub fn adds_new(&self) -> bool {
+        self.watch_new.unwrap_or(self.index_all)
     }
 }
 

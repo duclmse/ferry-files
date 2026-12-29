@@ -583,10 +583,13 @@ pub struct FsdSettings {
     /// Whether it tidies its index by itself, once a day (`store.tidy_interval_hours`).
     #[serde(default)]
     pub tidy: bool,
-    /// Whether it indexes every disk: the computer's own whole (`disks.index_all`) and each
-    /// one the first time it's connected (`disks.watch_new`).
+    /// Whether it indexes the whole startup disk (`disks.index_all`).
     #[serde(default)]
     pub disks: bool,
+    /// Whether it indexes each other disk the first time it's connected (`disks.watch_new`,
+    /// which goes by `index_all` in a file that doesn't say).
+    #[serde(default)]
+    pub new_disks: bool,
     /// Whether the files of an external disk inside one of `folders` stay in the index while
     /// it's unplugged (`disks.keep_unplugged`, on unless the file says otherwise).
     #[serde(default = "yes")]
@@ -769,6 +772,11 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
     };
     let ex = doc.get("exclusions");
     let api = doc.get("api");
+    let disk_key = |k: &str| {
+        doc.get("disks")
+            .and_then(|d| d.get(k))
+            .and_then(Item::as_bool)
+    };
     Ok(FsdSettings {
         folders: strings(doc.get("watch_paths"))
             .iter()
@@ -793,12 +801,10 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .and_then(|s| s.get("tidy_interval_hours"))
             .and_then(Item::as_integer)
             .is_some_and(|h| h > 0),
-        disks: ["watch_new", "index_all"].iter().any(|k| {
-            doc.get("disks")
-                .and_then(|d| d.get(k))
-                .and_then(Item::as_bool)
-                .unwrap_or(false)
-        }),
+        disks: disk_key("index_all").unwrap_or(false),
+        new_disks: disk_key("watch_new")
+            .or_else(|| disk_key("index_all"))
+            .unwrap_or(false),
         keep_unplugged: doc
             .get("disks")
             .and_then(|d| d.get("keep_unplugged"))
@@ -1122,7 +1128,8 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         content["extension_limits"] = toml_edit::Item::Table(limits);
     }
     let was = settings_in(&doc.to_string())?;
-    if s.disks != was.disks || s.keep_unplugged != was.keep_unplugged {
+    let which = s.disks != was.disks || s.new_disks != was.new_disks;
+    if which || s.keep_unplugged != was.keep_unplugged {
         let disks = &mut doc["disks"];
         if disks.is_none() {
             *disks = toml_edit::Item::Table(toml_edit::Table::new());
@@ -1130,8 +1137,8 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         if !disks.is_table_like() {
             return Err("Ferry Service's settings file has disks as something other than a table. Fix it in the file.".into());
         }
-        if s.disks != was.disks {
-            disks["watch_new"] = value(s.disks);
+        if which {
+            disks["watch_new"] = value(s.new_disks);
             disks["index_all"] = value(s.disks);
         }
         if s.keep_unplugged != was.keep_unplugged {
@@ -1689,7 +1696,7 @@ mod tests {
         assert_eq!(s.skip, usual_skip());
         assert!(!s.hidden);
         // Ferry's own fsd indexes disks as they're connected, until turned off.
-        assert!(s.disks);
+        assert!(s.disks && s.new_disks);
         let changed = FsdSettings {
             folders: vec![
                 "/Users/me".into(),
@@ -1706,6 +1713,7 @@ mod tests {
             lists: vec![],
             tidy: true,
             disks: false,
+            new_disks: false,
             keep_unplugged: true,
             web_dir: None,
             web_address: String::new(),
@@ -1723,6 +1731,7 @@ mod tests {
                 lists: vec![],
                 tidy: true,
                 disks: false,
+                new_disks: false,
                 keep_unplugged: true,
                 web_dir: None,
                 web_address: "http://127.0.0.1:7700/".into(),
@@ -1767,6 +1776,26 @@ mod tests {
                 .unwrap()
                 .disks
         );
+    }
+
+    #[test]
+    fn new_disks_are_indexed_apart_from_the_startup_disk() {
+        let text = config_text(&["/Users/me".into()], Path::new("/tmp/f"));
+        let mut s = settings_in(&text).unwrap();
+        s.disks = false;
+        let own_off = with_settings(&text, &s).unwrap();
+        assert!(
+            own_off.contains("watch_new = true\nindex_all = false"),
+            "{own_off}"
+        );
+        assert_eq!(settings_in(&own_off).unwrap(), s);
+        s.disks = true;
+        s.new_disks = false;
+        let new_off = with_settings(&own_off, &s).unwrap();
+        assert_eq!(settings_in(&new_off).unwrap(), s);
+        // A file that names index_all alone has fsd do both.
+        let both = settings_in("watch_paths = []\n[disks]\nindex_all = true\n").unwrap();
+        assert!(both.disks && both.new_disks);
     }
 
     #[test]
@@ -2028,6 +2057,7 @@ mod tests {
             lists: vec![],
             tidy: false,
             disks: false,
+            new_disks: false,
             keep_unplugged: true,
             web_dir: None,
             web_address: String::new(),

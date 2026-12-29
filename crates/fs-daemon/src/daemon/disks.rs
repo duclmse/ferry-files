@@ -14,17 +14,22 @@
 //!   offline, its entries kept, and the newcomer isn't indexed until the old
 //!   disk's watch path is removed (or the old disk comes back elsewhere).
 //!
-//! `[disks] index_all` indexes every local disk, the startup disk's folders
-//! (`startup_disk`) among them, whether or not the person picked a folder
-//! there: a watch path on one is taken into the disk's (`WatchList::add`
+//! A disk inside a watch path is indexed with it, but for one fsd stays out of
+//! without Full Disk Access (`exclusions::disk_kept_out`): `WatchList::add`
+//! puts that on `[disks] allowed`, where it counts as a watch path here does.
+//!
+//! `[disks] index_all` indexes the startup disk's folders (`startup_disk`),
+//! and every other disk too unless `watch_new` is off, whether or not the
+//! person picked a folder there: a watch path on one is taken into the disk's (`WatchList::add`
 //! absorbs it), so the folders picked stay indexed, and which are followed
 //! live is `watcher.live_folders`' choice.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::disk_book::{self, Disk};
 use crate::disks_kept;
-use crate::indexer::exclusions::ExclusionEngine;
+use crate::indexer::exclusions::{ExclusionEngine, disk_kept_out};
 
 use super::*;
 
@@ -57,6 +62,9 @@ pub(super) async fn follow_disks(
 ) {
     // Said once each, not every few seconds.
     let mut told: Vec<PathBuf> = Vec::new();
+    // The identities of the disks fsd stays out of, read once each time one is
+    // mounted: asking such a disk may have macOS ask the user.
+    let mut kept_ids: HashMap<PathBuf, Option<String>> = HashMap::new();
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => return,
@@ -66,36 +74,47 @@ pub(super) async fn follow_disks(
         if now.disks.keep_unplugged {
             keep_unplugged(now, &ev_tx).await;
         }
-        let (on, all, data_dir, roots) = {
-            let c = cfg.read().await;
-            let all = c.disks.index_all;
-            (
-                c.disks.watch_new || all,
-                all,
-                c.data_dir.clone(),
-                c.watch_paths.clone(),
-            )
-        };
-        if !on {
+        let now = cfg.read().await.clone();
+        let (new, all) = (now.disks.adds_new(), now.disks.index_all);
+        if !new && !all {
             continue;
         }
-        let Ok(found) = tokio::task::spawn_blocking(move || {
-            let startup = if all { startup_disk() } else { Vec::new() };
-            startup
+        let data_dir = now.data_dir.clone();
+        let allowed = now.disks.allowed.clone();
+        let mut roots = now.watch_paths.clone();
+        roots.extend(allowed.iter().cloned());
+        let ids = std::mem::take(&mut kept_ids);
+        let Ok((found, kept)) = tokio::task::spawn_blocking(move || {
+            let mut disks = if all { startup_disk() } else { Vec::new() };
+            if new {
+                disks.extend(mounted_disks(&|_| false));
+            }
+            let kept: Vec<PathBuf> = disks
+                .iter()
+                .filter(|d| disk_kept_out(&now, d).as_ref() == Some(*d))
+                .cloned()
+                .collect();
+            let found: Vec<_> = disks
                 .into_iter()
-                .chain(mounted_disks(&|_| false))
                 .map(|d| {
-                    let id = disk_book::volume_id(&d);
+                    let known = ids.get(&d).filter(|_| kept.contains(&d)).cloned();
+                    let id = known.unwrap_or_else(|| disk_book::volume_id(&d));
                     (d, id)
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            (found, kept)
         })
         .await
         else {
             continue;
         };
+        kept_ids = found
+            .iter()
+            .filter(|(d, _)| kept.contains(d))
+            .cloned()
+            .collect();
         let book = disk_book::book(&data_dir);
-        let steps = match book.change(|met| plan(met, &found, &roots, all)) {
+        let steps = match book.change(|met| plan(met, &found, &roots, &kept, all)) {
             Ok(steps) => steps,
             Err(e) => {
                 tracing::warn!("cannot record the disks met: {e}");
@@ -109,15 +128,13 @@ pub(super) async fn follow_disks(
         });
         for step in steps {
             match step {
-                Step::Add(disk) => match watch_list.add(&disk.to_string_lossy()).await {
-                    Ok(o) if o.changed => {
-                        tracing::info!("disk {} connected: indexing it", disk.display())
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::warn!("disk {} connected, not indexed: {e}", disk.display())
-                    }
-                },
+                // macOS may ask the user about it, who may be away: the other
+                // disks are followed meanwhile.
+                Step::Add(disk) if kept.contains(&disk) => {
+                    let watch_list = Arc::clone(&watch_list);
+                    tokio::spawn(async move { add(&watch_list, &disk).await });
+                }
+                Step::Add(disk) => add(&watch_list, &disk).await,
                 Step::Move { from, to } => {
                     tracing::info!(
                         "disk indexed at {} is at {} now: indexing it there",
@@ -131,6 +148,8 @@ pub(super) async fn follow_disks(
                         tracing::warn!("disk {} not indexed: {e}", to.display());
                     }
                 }
+                // Indexed all the same, as part of the watch path it is in.
+                Step::Foreign(at) if allowed.contains(&at) => {}
                 Step::Foreign(at) if !told.contains(&at) => {
                     tracing::warn!(
                         "the disk at {} isn't the one indexed there, so it isn't indexed and \
@@ -156,6 +175,14 @@ pub(super) async fn follow_disks(
                 Step::Foreign(_) | Step::Blocked { .. } => {}
             }
         }
+    }
+}
+
+async fn add(watch_list: &crate::watch_list::WatchList, disk: &Path) {
+    match watch_list.add(&disk.to_string_lossy()).await {
+        Ok(o) if o.changed => tracing::info!("disk {} connected: indexing it", disk.display()),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("disk {} connected, not indexed: {e}", disk.display()),
     }
 }
 
@@ -210,16 +237,20 @@ async fn keep_unplugged(cfg: config::Config, ev_tx: &mpsc::Sender<IndexEvent>) {
 
 /// What to do about `found`, the disks mounted now with their identities,
 /// given `met`, the disks met before, which it brings up to date, and the
-/// watch paths. With `absorb` (`index_all`) a disk holding a watch path is
+/// watch paths, `[disks] allowed` among them. One of `kept`, which fsd stays out
+/// of, isn't indexed with the watch path it is in. With `absorb` (`index_all`) a disk holding a watch path is
 /// added too, and takes it in.
 fn plan(
     met: &mut Vec<Disk>,
     found: &[(PathBuf, Option<String>)],
     roots: &[PathBuf],
+    kept: &[PathBuf],
     absorb: bool,
 ) -> Vec<Step> {
     let free = |disk: &Path, roots: &[PathBuf]| {
-        if absorb {
+        if kept.iter().any(|k| k == disk) {
+            true
+        } else if absorb {
             !roots.iter().any(|r| disk.starts_with(r))
         } else {
             unrelated(disk, roots)
@@ -516,7 +547,7 @@ mod tests {
             ("/Volumes/All/inner", None),
         ]);
         assert_eq!(
-            plan(&mut met, &now, &roots, false),
+            plan(&mut met, &now, &roots, &[], false),
             [Step::Add(p("/Volumes/Photos"))]
         );
         // Each is met now, the left-out ones too, and isn't added again.
@@ -528,7 +559,38 @@ mod tests {
                 disk("/Volumes/All/inner", None),
             ]
         );
-        assert_eq!(plan(&mut met, &now, &[], false), []);
+        assert_eq!(plan(&mut met, &now, &[], &[], false), []);
+    }
+
+    #[test]
+    fn a_disk_fsd_stays_out_of_is_added_inside_a_watch_path_once() {
+        let p = PathBuf::from;
+        let (whole, photos) = (p("/"), p("/Volumes/Photos"));
+        let now = found(&[("/Volumes/Photos", Some("A"))]);
+        let kept = [photos.clone()];
+        let mut met = Vec::new();
+        assert_eq!(
+            plan(&mut met, &now, std::slice::from_ref(&whole), &kept, false),
+            [Step::Add(photos.clone())]
+        );
+        // Let in, refused or taken off again, it isn't asked about again.
+        let let_in = [whole.clone(), photos.clone()];
+        assert_eq!(plan(&mut met, &now, &let_in, &[], false), []);
+        assert_eq!(
+            plan(&mut met, &now, std::slice::from_ref(&whole), &kept, false),
+            []
+        );
+
+        // Let in and back elsewhere, it is let in there.
+        let now = found(&[("/Volumes/Photos 1", Some("A"))]);
+        let at = p("/Volumes/Photos 1");
+        assert_eq!(
+            plan(&mut met, &now, &let_in, std::slice::from_ref(&at), false),
+            [Step::Move {
+                from: photos,
+                to: at
+            }]
+        );
     }
 
     #[test]
@@ -542,7 +604,7 @@ mod tests {
             ("/Volumes/Photos 1", Some("A")),
         ]);
         assert_eq!(
-            plan(&mut met, &now, &roots, false),
+            plan(&mut met, &now, &roots, &[], false),
             [
                 Step::Foreign(p("/Volumes/Photos")),
                 Step::Move {
@@ -555,10 +617,10 @@ mod tests {
         // Its watch path moved, the newcomer is a disk met first.
         let roots = [p("/Users/me"), p("/Volumes/Photos 1")];
         assert_eq!(
-            plan(&mut met, &now, &roots, false),
+            plan(&mut met, &now, &roots, &[], false),
             [Step::Add(p("/Volumes/Photos"))]
         );
-        assert_eq!(plan(&mut met, &now, &roots, false), []);
+        assert_eq!(plan(&mut met, &now, &roots, &[], false), []);
 
         // Found first, the disk that moved frees its place for the other.
         let roots = [p("/Volumes/Photos")];
@@ -568,7 +630,7 @@ mod tests {
             ("/Volumes/Photos", Some("B")),
         ]);
         assert_eq!(
-            plan(&mut met, &now, &roots, false),
+            plan(&mut met, &now, &roots, &[], false),
             [
                 Step::Move {
                     from: p("/Volumes/Photos"),
@@ -592,13 +654,13 @@ mod tests {
             from: p("/Volumes/Photos 1"),
             to: p("/Volumes/Photos"),
         };
-        assert_eq!(plan(&mut met, &now, &roots, false), [blocked]);
+        assert_eq!(plan(&mut met, &now, &roots, &[], false), [blocked]);
         assert_eq!(met[0], disk("/Volumes/Photos 1", Some("A")));
         // Without a watch path, it isn't indexed anywhere: nothing to say.
-        assert_eq!(plan(&mut met, &now, &roots[1..], false), []);
+        assert_eq!(plan(&mut met, &now, &roots[1..], &[], false), []);
         // The other disk's watch path removed, the place is this one's.
         assert_eq!(
-            plan(&mut met, &now, &roots[..1], false),
+            plan(&mut met, &now, &roots[..1], &[], false),
             [Step::Move {
                 from: p("/Volumes/Photos 1"),
                 to: p("/Volumes/Photos")
@@ -615,7 +677,13 @@ mod tests {
         let mut met = vec![disk("E:\\", Some("G"))];
         let now = found(&[("F:\\", Some("G"))]);
         assert_eq!(
-            plan(&mut met, &now, &[PathBuf::from("C:\\Users\\me")], false),
+            plan(
+                &mut met,
+                &now,
+                &[PathBuf::from("C:\\Users\\me")],
+                &[],
+                false
+            ),
             []
         );
         assert_eq!(met, [disk("F:\\", Some("G"))]);
@@ -629,7 +697,7 @@ mod tests {
         for other in [Some("B"), None] {
             let now = found(&[("/media/me/USB", other)]);
             assert_eq!(
-                plan(&mut met, &now, &roots, false),
+                plan(&mut met, &now, &roots, &[], false),
                 [Step::Foreign(p("/media/me/USB"))]
             );
             assert_eq!(met, [disk("/media/me/USB", Some("A"))]);
@@ -641,6 +709,7 @@ mod tests {
                 &mut met,
                 &found(&[("/media/me/USB", Some("B"))]),
                 &roots,
+                &[],
                 false
             ),
             []
@@ -652,7 +721,7 @@ mod tests {
         let mut met = vec![disk("/media/me/USB", Some("A"))];
         let now = found(&[("/media/me/USB", Some("B"))]);
         assert_eq!(
-            plan(&mut met, &now, &[], false),
+            plan(&mut met, &now, &[], &[], false),
             [Step::Add(p("/media/me/USB"))]
         );
         assert_eq!(met, [disk("", Some("A")), disk("/media/me/USB", Some("B"))]);
@@ -660,6 +729,7 @@ mod tests {
             plan(
                 &mut met,
                 &found(&[("/media/me/USB2", Some("A"))]),
+                &[],
                 &[],
                 false
             ),
@@ -674,7 +744,7 @@ mod tests {
         let roots = [p("/mnt/data")];
         let mut met = vec![disk("/mnt/data", Some("A"))];
         let now = found(&[("/mnt/data", Some("A")), ("/mnt/data2", Some("A"))]);
-        assert_eq!(plan(&mut met, &now, &roots, false), []);
+        assert_eq!(plan(&mut met, &now, &roots, &[], false), []);
         assert_eq!(met, [disk("/mnt/data", Some("A"))]);
     }
 
@@ -720,10 +790,10 @@ tmpfs /run/media tmpfs rw 0 0
             ("/Volumes/All/inner", None),
         ]);
         assert_eq!(
-            plan(&mut met, &now, &roots, true),
+            plan(&mut met, &now, &roots, &[], true),
             [Step::Add(p("/Users")), Step::Add(p("/Volumes/Work"))]
         );
-        assert_eq!(plan(&mut met, &now, &roots, true), []);
+        assert_eq!(plan(&mut met, &now, &roots, &[], true), []);
     }
 
     #[test]

@@ -146,8 +146,13 @@ pub(super) const FSD_FLAGS: &[Flag<FsdSettings>] = &[
     ),
     flag!(
         "fsd-disks",
-        "Index every disk: this computer's own and each one connected",
+        "Index this computer's whole startup disk",
         disks
+    ),
+    flag!(
+        "fsd-new-disks",
+        "Index other disks when they're connected",
+        new_disks
     ),
     flag!(
         "fsd-unplugged",

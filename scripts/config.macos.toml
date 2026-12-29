@@ -277,6 +277,8 @@ event_batch_size = 100
 # images or network shares) to watch_paths the first time it is met, which
 # crawls it (data_dir/disks_seen keeps the ones met, so one you removed isn't
 # added again). fsd as a launchd service needs Full Disk Access to read them.
+# A disk inside a watch path that fsd stays out of without Full Disk Access goes
+# in `allowed` below instead, and macOS asks whether fsd may open it.
 watch_new = false
 # Keep the entries of an external disk that lies in a watch path (/ watched,
 # say) while it is unplugged. Off, they go like those of other files that are

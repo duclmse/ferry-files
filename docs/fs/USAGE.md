@@ -212,7 +212,9 @@ later in any of these ways:
   read-only disk images or network shares), on Linux devices mounted read-write
   under `/media`, `/run/media` and `/mnt`, on Windows fixed and removable drives
   but the system's. It looks every 3 seconds. A disk that holds a watch path or
-  lies in one isn't added. Unplugged, it's an offline watch path like any other.
+  lies in one isn't added, but for one fsd stays out of on macOS without Full
+  Disk Access (below): that goes in `[disks] allowed`, and macOS asks whether fsd
+  may open it. If the answer is no, fsd doesn't ask about that disk again. Unplugged, it's an offline watch path like any other.
   `data_dir/disks_seen` lists the disks met, by where they mounted and by their
   volume's identity (the volume UUID on macOS, the filesystem UUID on Linux, the
   volume GUID on Windows), so:
@@ -228,7 +230,8 @@ later in any of these ways:
     stays offline too, until it mounts elsewhere.
 
   A disk without an identity (a filesystem without a UUID) is known by where it
-  mounts alone. Ferry turns it on for the fsd it installs.
+  mounts alone. Ferry turns it on for the fsd it installs, and Settings > Search
+  has it as "Index other disks when they're connected".
 
 - **Unplugged disks inside a watch path.** An external disk that isn't a watch
   path itself but lies in one (`/Volumes/Photos` with `/` watched) keeps its
@@ -258,8 +261,8 @@ later in any of these ways:
   mounted; `fs watch remove` takes it off again, with `--forget` its entries
   too. Any other disk becomes a watch path of its own.
 
-- **Every disk.** `[disks] index_all = true` does what `watch_new` does and
-  indexes the startup disk too: on macOS `/Applications`, `/Library`, `/Users`,
+- **Every disk.** `[disks] index_all = true` indexes the startup disk, and other
+  disks as `watch_new` does unless the file says `watch_new = false`: on macOS `/Applications`, `/Library`, `/Users`,
   `/opt` and `/usr/local` (the system volume is sealed, `/private` is the
   system's own), on Linux the folders at the top of `/` but `proc`, `sys`,
   `dev`, `run`, `tmp`, `media`, `mnt`, `snap` and `lost+found`, on Windows the
