@@ -36,7 +36,9 @@ pub const COLOUR_MAX: u64 = 2 * 1024 * 1024;
 /// The most time a piece may take to colour; past it the rest of the file is plain. A grammar's
 /// first use compiles its regexes (a Vue file's took 250 ms), and SCSS colours about 80 KB a
 /// second, so a 64 KB piece needs most of it.
-const BUDGET: Duration = Duration::from_secs(1);
+///
+/// Tests get longer: on a busy computer that first use alone took over a second.
+const BUDGET: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 1 });
 /// How many files' states are kept for their next piece.
 const KEPT: usize = 8;
 
