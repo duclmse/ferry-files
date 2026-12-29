@@ -2933,3 +2933,43 @@ fn a_program_opens_as_the_archive_in_it(cx: &mut gpui::TestAppContext) {
         assert!(!matches!(p.notice, Some(super::Notice::Error(_))));
     });
 }
+
+/// The Editor's tree builds the rows in view alone, and still scrolls to a file far down.
+#[gpui::test]
+fn a_big_folder_in_the_editors_tree_scrolls_to_a_file(cx: &mut gpui::TestAppContext) {
+    let (dir, pane, cx) = picking("big-tree", cx);
+    std::fs::create_dir_all(dir.0.join("big")).unwrap();
+    for i in 0..400 {
+        std::fs::write(dir.0.join(format!("big/f{i:03}.txt")), "").unwrap();
+    }
+    let top = pane.read_with(cx, |p, _| p.path.clone());
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        }
+    };
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(500.)));
+    pane.update(cx, |p, cx| {
+        p.set_view(super::View::Code, cx);
+        p.load(cx);
+        p.toggle_code_dir(format!("{top}/big"), cx);
+    });
+    draw(cx);
+    let at = |cx: &mut gpui::VisualTestContext| {
+        pane.read_with(cx, |p, _| p.tree_scroll.0.borrow().base_handle.offset().y)
+    };
+    assert_eq!(at(cx), gpui::px(0.));
+    let size = pane.read_with(cx, |p, _| p.tree_scroll.0.borrow().last_item_size);
+    let size = size.unwrap();
+    assert!(size.contents.height > gpui::px(400. * 24.));
+    assert!(size.item.height < gpui::px(500.));
+    pane.update(cx, |p, cx| {
+        p.reveal_in_tree(format!("{top}/big/f390.txt"), cx)
+    });
+    draw(cx);
+    assert!(at(cx) < gpui::px(-380. * 24. + 500.));
+}

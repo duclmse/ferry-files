@@ -42,6 +42,15 @@ impl State {
         })
     }
 
+    /// Said of a folder with such items in it.
+    pub fn within(self) -> &'static str {
+        match self {
+            State::Conflict => "Conflicts inside",
+            State::Untracked => "Untracked files inside",
+            _ => "Changes inside",
+        }
+    }
+
     /// Which of the states inside a folder is the folder's: the highest.
     fn rank(self) -> u8 {
         match self {
@@ -80,6 +89,13 @@ impl Status {
             }
         }
         None
+    }
+
+    /// Whether the state of the folder at `path` is that of an item in it: the folder itself isn't
+    /// untracked, say, for a new file in it.
+    pub fn within(&self, path: &str) -> bool {
+        let rank = |m: &HashMap<String, State>| m.get(path).map(|s| s.rank());
+        rank(&self.dirs) > rank(&self.files)
     }
 
     /// What deleted files leave out of each folder, by the folder's path ("" for the top one): the
@@ -200,6 +216,17 @@ mod tests {
             ("targets", None),
         ] {
             assert_eq!(st.of(path), is, "{path}");
+        }
+        for (path, within) in [
+            ("src", true),
+            ("only", true),
+            ("both", true),
+            ("notes", false),
+            ("notes/a", false),
+            ("target", false),
+            ("new.rs", false),
+        ] {
+            assert_eq!(st.within(path), within, "{path}");
         }
         assert_eq!(Status::parse(b""), Status::default());
     }

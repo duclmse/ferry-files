@@ -134,6 +134,17 @@ impl Pane {
 
     /// The state of the item at `path`; None: unchanged, or not in a repository.
     pub(super) fn git_state(&self, path: &str) -> Option<State> {
+        let (root, st) = self.git_repo(path)?;
+        git::state_in(root, st, path)
+    }
+
+    /// Whether the state of `path` is that of something in it, a folder.
+    pub(super) fn git_within(&self, path: &str) -> bool {
+        self.git_repo(path)
+            .is_some_and(|(root, st)| git::state_within(root, st, path))
+    }
+
+    fn git_repo(&self, path: &str) -> Option<(&str, &Status)> {
         // The innermost repository it's in; a repository's own folder is the outer one's item.
         let (root, (st, _)) = self
             .repos
@@ -144,7 +155,7 @@ impl Pane {
                     .is_some_and(|rest| rest.starts_with('/'))
             })
             .max_by_key(|(root, _)| root.len())?;
-        git::state_in(root, st, path)
+        Some((root, st))
     }
 
     /// What deleted files leave out of the folders of the repositories shown, by the folder's

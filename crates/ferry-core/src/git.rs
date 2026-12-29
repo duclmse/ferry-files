@@ -44,6 +44,11 @@ pub fn state_in(root: &str, st: &Status, path: &str) -> Option<State> {
     st.of(inside(root, path)?)
 }
 
+/// Whether `state_in` says of the folder at `path` what's in it, not what it is itself.
+pub fn state_within(root: &str, st: &Status, path: &str) -> bool {
+    inside(root, path).is_some_and(|p| st.within(p))
+}
+
 /// `path` from `root`, when it's in it.
 fn inside<'a>(root: &str, path: &'a str) -> Option<&'a str> {
     let rest = path.strip_prefix(root.trim_end_matches('/'))?;

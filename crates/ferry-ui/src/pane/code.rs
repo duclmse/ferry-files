@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::scrollbar::Scrollbars;
-use crate::scrollbar::WheelOnAxis;
 use crate::widgets::Named as _;
 use ferry_core::git::State;
 
@@ -457,16 +456,16 @@ impl Pane {
     }
 
     /// Scrolls the tree to the file asked for by [`reveal_in_tree`](Self::reveal_in_tree), once
-    /// it's among `rows` (after `before` rows that aren't items); dropped once every folder is
-    /// read and it still isn't.
-    fn follow_reveal(&mut self, rows: &[(Entry, folder::Place)], before: usize) {
+    /// it's among `rows`; dropped once every folder is read and it still isn't.
+    fn follow_reveal(&mut self, rows: &[(Entry, folder::Place)]) {
         let Some(p) = &self.tree_reveal else {
             return;
         };
         let on =
             |(e, at): &(Entry, folder::Place)| e.path == *p || at.over.iter().any(|o| o.path == *p);
         if let Some(i) = rows.iter().position(on) {
-            self.tree_scroll.scroll_to_item(i + before);
+            self.tree_scroll
+                .scroll_to_item(i, gpui::ScrollStrategy::Center);
             self.tree_reveal = None;
         } else if !self.loading && self.code_open.values().all(Option::is_some) {
             self.tree_reveal = None;
@@ -1349,6 +1348,192 @@ impl Pane {
         out
     }
 
+    /// A row of the tree. Only those in view are built: with a big folder open, building them all
+    /// made every scroll and hover slow.
+    fn code_row(
+        &self,
+        i: usize,
+        (e, at): (Entry, folder::Place),
+        shown: Option<&str>,
+        renaming: Option<&(String, Entity<crate::text_field::TextField>)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let t = theme(cx);
+        // At the row's end: a file's letter, and a dot on a folder git has with changes in it.
+        let mark = |s: State, folder: bool| {
+            let c = super::git::colour(s, t);
+            s.letter().map(|l| {
+                div()
+                    .flex_none()
+                    .w(px(14.))
+                    .flex()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c)
+                    .child(if folder { "•" } else { l })
+            })
+        };
+        if self.tree_gone.contains(&e.path) {
+            // Nothing on the disk to open, drag or change.
+            let tip: SharedString =
+                format!("{} · {}", self.relative(&e.path), State::Deleted.label()).into();
+            return div()
+                .w_full()
+                .id(("code-row", i))
+                .named(gpui::Role::TreeItem, format!("{}, deleted", e.name))
+                .aria_level(at.depth + 1)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .h(px(24.))
+                .pl(px(6. + 14. * at.depth as f32))
+                .pr_2()
+                .text_sm()
+                .text_color(super::git::colour(State::Deleted, t))
+                .child(div().size(px(16.)).flex_none())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .line_through()
+                        .child(e.name.clone()),
+                )
+                .children(mark(State::Deleted, false))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                // The menu under it is the tree's folder's.
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .into_any_element();
+        }
+        // One only its content tells isn't said to be anything else.
+        let text = e.dir || Self::opens_as_text(&e.name) != Some(false);
+        let turns = self.code_turns(&e, &at);
+        let active = shown == Some(e.path.as_str());
+        let dragged = Dragged {
+            src: self.src.clone(),
+            paths: vec![archive_file(&e).path],
+            folders: e.dir,
+        };
+        let file = archive_file(&e);
+        let git = self.git_state(&file.path);
+        let rel = self.relative(&file.path);
+        let said = match git {
+            Some(State::Deleted) if !file.dir => " · Removed from git, still on disk".into(),
+            // A folder git has isn't untracked for a new file in it.
+            Some(s) if self.git_within(&file.path) => format!(" · {}", s.within()),
+            Some(s) => format!(" · {}", s.label()),
+            None => String::new(),
+        };
+        let tip: SharedString = if text {
+            (rel + &said).into()
+        } else {
+            format!(
+                "{rel}{said}\nNot a text file: shown in the preview tab; double-click to open it"
+            )
+            .into()
+        };
+        div()
+            .w_full()
+            .id(("code-row", i))
+            .named(gpui::Role::TreeItem, e.name.clone())
+            .aria_selected(active)
+            .aria_level(at.depth + 1)
+            .when_some(turns.as_ref(), |d, (_, open)| d.aria_expanded(*open))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .h(px(24.))
+            .pl(px(6. + 14. * at.depth as f32))
+            .pr_2()
+            .rounded(crate::theme::size::r6())
+            .text_sm()
+            .when(active, |d| d.bg(t.selected))
+            .when(!text, |d| d.text_color(t.muted))
+            .when_some(git, |d, s| d.text_color(super::git::colour(s, t)))
+            .hover(|s| s.bg(t.hover))
+            .child(
+                div()
+                    .id(("code-twisty", i))
+                    .size(px(16.))
+                    .flex_none()
+                    .when_some(turns.as_ref(), |d, (_, open)| {
+                        d.child(icon(if *open { Icon::Down } else { Icon::Right }, t.muted))
+                    }),
+            )
+            .map(|d| {
+                let field = renaming.and_then(|(p, f)| {
+                    folder::around(&at.over, &e, p).map(|around| (around, f.clone()))
+                });
+                if let Some((around, f)) = field {
+                    return d.child(crate::text_field::in_row_between(around, f));
+                }
+                let whole = folder::over_names(&at.over) + &e.name;
+                let name = div().flex_1().min_w_0().truncate().child(whole);
+                if at.over.is_empty() {
+                    return d.child(name);
+                }
+                let me = cx.entity().downgrade();
+                let names = at.over.iter().map(|o| o.name.clone()).collect();
+                let over = at.over.clone();
+                let menu =
+                    move |k: usize, ev: &MouseDownEvent, _: &mut Window, cx: &mut gpui::App| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.tree_menu = Some((ev.position, over.get(k).cloned()));
+                            cx.notify();
+                        });
+                    };
+                d.child(crate::widgets::joined_name(name, names, None, t, menu).flex_1())
+            })
+            .children(git.and_then(|s| mark(s, self.git_within(&file.path))))
+            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+            // Dragged as a pane's items are, and a folder takes what's dropped on it.
+            .on_drag(dragged, |d: &Dragged, at, _, cx| {
+                super::drag::start_drag(d, at, cx)
+            })
+            .drags_out()
+            .when(e.dir, |d| {
+                let target = e.path.clone();
+                d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+                    .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped(d, target.clone(), window, cx)
+                    }))
+            })
+            .on_mouse_down(MouseButton::Right, {
+                // An archive's menu is the archive file's, not its folder's.
+                let e = archive_file(&e);
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.tree_menu = Some((ev.position, Some(e.clone())));
+                    cx.notify();
+                })
+            })
+            .on_click({
+                let e = e.clone();
+                cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                    if e.dir {
+                        if let Some((dir, _)) = &turns
+                            && ev.click_count() < 2
+                        {
+                            this.toggle_code_dir(dir.clone(), cx);
+                        }
+                    } else if ev.click_count() >= 2 {
+                        this.open_kept(e.clone(), cx);
+                    } else {
+                        this.if_text(
+                            e.clone(),
+                            |this, e, cx| this.preview_text(e.path, cx),
+                            Self::peek_doc,
+                            cx,
+                        );
+                    }
+                })
+            })
+            .into_any_element()
+    }
+
     pub(super) fn code_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         self.follow_timeline(cx);
@@ -1375,179 +1560,8 @@ impl Pane {
             _ => None,
         };
         let rows = self.code_rows();
-        self.follow_reveal(&rows, usize::from(adding.is_some()));
+        self.follow_reveal(&rows);
         let has_shown = shown.is_some();
-        // At the row's end: a file's letter, and a dot on a folder with changes in it.
-        let mark = |s: State, folder: bool| {
-            let c = super::git::colour(s, t);
-            s.letter().map(|l| {
-                div()
-                    .flex_none()
-                    .w(px(14.))
-                    .flex()
-                    .justify_center()
-                    .text_xs()
-                    .text_color(c)
-                    .child(if folder { "•" } else { l })
-            })
-        };
-        let rows = rows.iter().cloned().enumerate().map(|(i, (e, at))| {
-            if self.tree_gone.contains(&e.path) {
-                // Nothing on the disk to open, drag or change.
-                let tip: SharedString =
-                    format!("{} · {}", self.relative(&e.path), State::Deleted.label()).into();
-                return div()
-                    .id(("code-row", i))
-                    .named(gpui::Role::TreeItem, format!("{}, deleted", e.name))
-                    .aria_level(at.depth + 1)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .h(px(24.))
-                    .pl(px(6. + 14. * at.depth as f32))
-                    .pr_2()
-                    .text_sm()
-                    .text_color(super::git::colour(State::Deleted, t))
-                    .child(div().size(px(16.)).flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .line_through()
-                            .child(e.name.clone()),
-                    )
-                    .children(mark(State::Deleted, false))
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    // The menu under it is the tree's folder's.
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                    .into_any_element();
-            }
-            // One only its content tells isn't said to be anything else.
-            let text = e.dir || Self::opens_as_text(&e.name) != Some(false);
-            let turns = self.code_turns(&e, &at);
-            let active = shown.as_deref() == Some(e.path.as_str());
-            let dragged = Dragged {
-                src: self.src.clone(),
-                paths: vec![archive_file(&e).path],
-                folders: e.dir,
-            };
-            let file = archive_file(&e);
-            let git = self.git_state(&file.path);
-            let rel = self.relative(&file.path);
-            let said = match git {
-                Some(State::Deleted) if !file.dir => " · Removed from git, still on disk".into(),
-                Some(s) => format!(" · {}", s.label()),
-                None => String::new(),
-            };
-            let tip: SharedString = if text {
-                (rel + &said).into()
-            } else {
-                format!(
-                    "{rel}{said}\nNot a text file: shown in the preview tab; double-click to open it"
-                )
-                .into()
-            };
-            div()
-                .id(("code-row", i))
-                .named(gpui::Role::TreeItem, e.name.clone())
-                .aria_selected(active)
-                .aria_level(at.depth + 1)
-                .when_some(turns.as_ref(), |d, (_, open)| d.aria_expanded(*open))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .h(px(24.))
-                .pl(px(6. + 14. * at.depth as f32))
-                .pr_2()
-                .rounded(crate::theme::size::r6())
-                .text_sm()
-                .when(active, |d| d.bg(t.selected))
-                .when(!text, |d| d.text_color(t.muted))
-                .when_some(git, |d, s| d.text_color(super::git::colour(s, t)))
-                .hover(|s| s.bg(t.hover))
-                .child(
-                    div()
-                        .id(("code-twisty", i))
-                        .size(px(16.))
-                        .flex_none()
-                        .when_some(turns.as_ref(), |d, (_, open)| {
-                            d.child(icon(if *open { Icon::Down } else { Icon::Right }, t.muted))
-                        }),
-                )
-                .map(|d| {
-                    let field = renaming.as_ref().and_then(|(p, f)| {
-                        folder::around(&at.over, &e, p).map(|around| (around, f.clone()))
-                    });
-                    if let Some((around, f)) = field {
-                        return d.child(crate::text_field::in_row_between(around, f));
-                    }
-                    let whole = folder::over_names(&at.over) + &e.name;
-                    let name = div().flex_1().min_w_0().truncate().child(whole);
-                    if at.over.is_empty() {
-                        return d.child(name);
-                    }
-                    let me = cx.entity().downgrade();
-                    let names = at.over.iter().map(|o| o.name.clone()).collect();
-                    let over = at.over.clone();
-                    let menu =
-                        move |k: usize, ev: &MouseDownEvent, _: &mut Window, cx: &mut gpui::App| {
-                            let _ = me.update(cx, |this, cx| {
-                                this.tree_menu = Some((ev.position, over.get(k).cloned()));
-                                cx.notify();
-                            });
-                        };
-                    d.child(crate::widgets::joined_name(name, names, None, t, menu).flex_1())
-                })
-                .children(git.and_then(|s| mark(s, file.dir)))
-                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                // Dragged as a pane's items are, and a folder takes what's dropped on it.
-                .on_drag(dragged, |d: &Dragged, at, _, cx| {
-                    super::drag::start_drag(d, at, cx)
-                })
-                .drags_out()
-                .when(e.dir, |d| {
-                    let target = e.path.clone();
-                    d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
-                        .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
-                            cx.stop_propagation();
-                            this.dropped(d, target.clone(), window, cx)
-                        }))
-                })
-                .on_mouse_down(MouseButton::Right, {
-                    // An archive's menu is the archive file's, not its folder's.
-                    let e = archive_file(&e);
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.tree_menu = Some((ev.position, Some(e.clone())));
-                        cx.notify();
-                    })
-                })
-                .on_click({
-                    let e = e.clone();
-                    cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                        if e.dir {
-                            if let Some((dir, _)) = &turns
-                                && ev.click_count() < 2
-                            {
-                                this.toggle_code_dir(dir.clone(), cx);
-                            }
-                        } else if ev.click_count() >= 2 {
-                            this.open_kept(e.clone(), cx);
-                        } else {
-                            this.if_text(
-                                e.clone(),
-                                |this, e, cx| this.preview_text(e.path, cx),
-                                Self::peek_doc,
-                                cx,
-                            );
-                        }
-                    })
-                })
-                .into_any_element()
-        });
         let tree_w = crate::settings::prefs(cx).tree_w;
         let tree = div()
             .relative()
@@ -1626,26 +1640,45 @@ impl Pane {
             )
             .when(self.tree_folded, |d| d.child(div().flex_1()))
             .when(!self.tree_folded, |d| {
-                // Its bar keeps the position in `tree_scroll`, which Show in tree scrolls.
-                d.child(crate::scrollbar::div_with(
+                d.child(
                     div()
                         .id("code-tree")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
-                        .wheel_on_axis()
-                        .px_1()
-                        .pb_2()
+                        .flex()
+                        .flex_col()
                         // A new file's or folder's name, typed in the top folder.
                         .children(adding.map(|f| {
                             div()
+                                .flex_none()
                                 .h(px(24.))
                                 .flex()
-                                .pl(px(22.))
-                                .pr_2()
+                                .pl(px(26.))
+                                .pr_3()
                                 .child(crate::text_field::in_row(f))
                         }))
-                        .children(rows)
+                        // Its bar keeps the position in `tree_scroll`, which Show in tree scrolls.
+                        .child(crate::scrollbar::uniform(
+                            gpui::uniform_list(
+                                "code-rows",
+                                rows.len(),
+                                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                    range
+                                        .filter_map(|i| {
+                                            let row = rows.get(i)?.clone();
+                                            let named = renaming.as_ref();
+                                            Some(this.code_row(i, row, shown.as_deref(), named, cx))
+                                        })
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(&self.tree_scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .px_1()
+                            .pb_2(),
+                            Some(&self.tree_scroll),
+                        ))
                         // Dropped elsewhere in the tree: into its top folder.
                         .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
                         .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
@@ -1662,8 +1695,7 @@ impl Pane {
                                 cx.notify();
                             }),
                         ),
-                    &self.tree_scroll,
-                ))
+                )
             })
             .children(self.timeline_view(cx))
             .child(
