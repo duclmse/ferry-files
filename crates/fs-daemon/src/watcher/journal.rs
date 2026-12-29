@@ -10,10 +10,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::indexer::crawler::IndexEvent;
+use crate::indexer::crawler::{IndexEvent, is_hidden_name};
+use crate::indexer::{PrunedWalk, Skip};
 use crate::store::FileStore;
 
 mod scan;
@@ -157,7 +159,7 @@ pub fn catch_up(
     stored: &Position,
     now: &Position,
     formats: &[String],
-    skip: &(dyn Fn(&Path, bool) -> bool + Sync),
+    skip: &Skip,
     index: &dyn IndexLookup,
 ) -> CatchUp {
     if stored.roots != now.roots {
@@ -171,7 +173,9 @@ pub fn catch_up(
         #[cfg(windows)]
         if roots.iter().all(|r| r.symlink_metadata().is_ok()) {
             match usn::replay(&roots, &stored.usn, &now.usn) {
-                Ok(changed) => return plan(changed, &roots, formats, |d| index.paths_under(d)),
+                Ok(changed) => {
+                    return plan(changed, &roots, formats, skip, |d| index.paths_under(d));
+                }
                 Err(reason) => tracing::info!(
                     "USN journal replay not possible ({reason}); scanning timestamps"
                 ),
@@ -184,12 +188,11 @@ pub fn catch_up(
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = skip;
         if stored.event_id >= now.event_id {
             return CatchUp::UpToDate;
         }
         match fsevents::replay(&roots, stored.event_id) {
-            Ok(changed) => plan(changed, &roots, formats, |d| index.paths_under(d)),
+            Ok(changed) => plan(changed, &roots, formats, skip, |d| index.paths_under(d)),
             Err(reason) => CatchUp::FullCrawl(reason),
         }
     }
@@ -201,7 +204,7 @@ pub fn changes_since(
     roots: &[PathBuf],
     since: u64,
     formats: &[String],
-    skip: &(dyn Fn(&Path, bool) -> bool + Sync),
+    skip: &Skip,
     index: &dyn IndexLookup,
 ) -> CatchUp {
     scan::reconcile(roots, since, formats, skip, index)
@@ -216,10 +219,11 @@ pub fn replay_since(
     roots: &[PathBuf],
     since: u64,
     formats: &[String],
+    skip: &Skip,
     index: &dyn IndexLookup,
 ) -> CatchUp {
     match fsevents::replay(roots, since) {
-        Ok(changed) => plan(changed, roots, formats, |d| index.paths_under(d)),
+        Ok(changed) => plan(changed, roots, formats, skip, |d| index.paths_under(d)),
         Err(reason) => CatchUp::FullCrawl(reason),
     }
 }
@@ -238,6 +242,7 @@ fn plan(
     changed: HashMap<PathBuf, u32>,
     roots: &[PathBuf],
     formats: &[String],
+    skip: &Skip,
     paths_under: impl Fn(&str) -> Vec<String>,
 ) -> CatchUp {
     if changed.is_empty() {
@@ -253,8 +258,16 @@ fn plan(
         let Some(path_str) = path.to_str() else {
             continue;
         };
+        // Left out before anything is read: macOS asks the user about some.
         // Component-wise, so it also holds for Windows separators.
-        if !roots.iter().any(|r| path.starts_with(r)) {
+        let reached = |r: &PathBuf| {
+            path.starts_with(r)
+                && path
+                    .ancestors()
+                    .take_while(|a| a != r)
+                    .all(|a| !skip(a, is_hidden_name(a)))
+        };
+        if !roots.iter().any(reached) {
             continue;
         }
         let exists = path.symlink_metadata().is_ok();
@@ -262,7 +275,7 @@ fn plan(
             if roots.iter().any(|r| r.as_path() == path) {
                 return CatchUp::FullCrawl(format!("rescan of watch root {path_str}"));
             }
-            rescan(&path, formats, &paths_under, &mut events);
+            rescan(&path, formats, skip, &paths_under, &mut events);
         } else if exists {
             events.push(changed_event(path, formats));
         } else {
@@ -290,17 +303,18 @@ fn plan(
 fn rescan(
     dir: &Path,
     formats: &[String],
+    skip: &Skip,
     paths_under: &impl Fn(&str) -> Vec<String>,
     events: &mut Vec<IndexEvent>,
 ) {
-    let walker = crate::indexer::walk_builder(dir).build();
-    for entry in walker.flatten() {
-        events.push(changed_event(entry.into_path(), formats));
+    events.push(changed_event(dir.to_path_buf(), formats));
+    for (path, _) in PrunedWalk::new(dir, Arc::clone(skip)) {
+        events.push(changed_event(path, formats));
     }
     if let Some(dir_str) = dir.to_str() {
         for p in paths_under(dir_str) {
             let p = PathBuf::from(p);
-            if p.symlink_metadata().is_err() {
+            if !skip(&p, is_hidden_name(&p)) && p.symlink_metadata().is_err() {
                 events.push(deleted_event(p, formats));
             }
         }
@@ -514,6 +528,10 @@ mod fsevents {
 mod tests {
     use super::*;
 
+    fn all() -> Skip {
+        Arc::new(|_, _| false)
+    }
+
     struct NoIndex;
 
     impl IndexLookup for NoIndex {
@@ -574,6 +592,7 @@ mod tests {
             changed,
             std::slice::from_ref(&root),
             &["zip".into()],
+            &all(),
             |_| vec![],
         );
         let k = kinds(&out);
@@ -600,6 +619,7 @@ mod tests {
             HashMap::from([(sub.clone(), 0x200 | ITEM_IS_DIR)]),
             &[root],
             &[],
+            &all(),
             |d| {
                 if d == sub_s { children.clone() } else { vec![] }
             },
@@ -614,6 +634,7 @@ mod tests {
             HashMap::from([(root.join("x"), KERNEL_DROPPED)]),
             std::slice::from_ref(&root),
             &[],
+            &all(),
             |_| vec![],
         );
         assert!(matches!(dropped, CatchUp::FullCrawl(_)));
@@ -621,6 +642,7 @@ mod tests {
             HashMap::from([(root.clone(), MUST_SCAN_SUBDIRS)]),
             &[root],
             &[],
+            &all(),
             |_| vec![],
         );
         assert!(matches!(rescan, CatchUp::FullCrawl(_)));
@@ -638,6 +660,7 @@ mod tests {
             HashMap::from([(sub.clone(), MUST_SCAN_SUBDIRS)]),
             &[root],
             &[],
+            &all(),
             |_| vec![stale.clone()],
         );
         let k = kinds(&out);
@@ -654,6 +677,36 @@ mod tests {
     }
 
     #[test]
+    fn what_is_left_out_is_neither_reported_nor_walked() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("sub/private/deep")).unwrap();
+        std::fs::write(root.join("sub/private/deep/a.txt"), b"x").unwrap();
+        std::fs::write(root.join("sub/b.txt"), b"x").unwrap();
+        let skip: Skip = Arc::new(|p, _| p.components().any(|c| c.as_os_str() == "private"));
+        let indexed = root.join("sub/private/old.txt").display().to_string();
+        let out = plan(
+            HashMap::from([
+                (root.join("sub"), MUST_SCAN_SUBDIRS),
+                (root.join("sub/private/deep"), MUST_SCAN_SUBDIRS),
+                (root.join("sub/private/gone.txt"), 0),
+            ]),
+            &[root],
+            &[],
+            &skip,
+            |_| vec![indexed.clone()],
+        );
+        let k = kinds(&out);
+        assert!(k.iter().any(|e| e.contains("b.txt")), "{k:?}");
+        assert!(
+            !k.iter()
+                .any(|e| e.contains("deep") || e.contains("gone.txt")),
+            "{k:?}"
+        );
+        assert_eq!(k.len(), 2, "{k:?}");
+    }
+
+    #[test]
     fn moved_in_directory_that_is_gone_again_is_deleted() {
         let dir = tempfile::TempDir::new().unwrap();
         let root = dir.path().to_path_buf();
@@ -662,6 +715,7 @@ mod tests {
             HashMap::from([(gone, MUST_SCAN_SUBDIRS | ITEM_IS_DIR)]),
             &[root],
             &[],
+            &all(),
             |_| vec![],
         );
         let k = kinds(&out);
@@ -681,12 +735,12 @@ mod tests {
             usn: vec![],
         };
         assert!(matches!(
-            catch_up(&a, &b, &[], &|_, _| false, &NoIndex),
+            catch_up(&a, &b, &[], &all(), &NoIndex),
             CatchUp::FullCrawl(_)
         ));
         #[cfg(target_os = "macos")]
         assert!(matches!(
-            catch_up(&b, &b, &[], &|_, _| false, &NoIndex),
+            catch_up(&b, &b, &[], &all(), &NoIndex),
             CatchUp::UpToDate
         ));
         assert_eq!(Position::from_json(&a.to_json()), Some(a));
@@ -720,7 +774,7 @@ mod tests {
         std::fs::write(root.join("new.txt"), b"x").unwrap();
         std::fs::remove_dir_all(root.join("gone")).unwrap();
         std::thread::sleep(std::time::Duration::from_secs(2));
-        let out = replay_since(std::slice::from_ref(&root), since, &[], &NoIndex);
+        let out = replay_since(std::slice::from_ref(&root), since, &[], &all(), &NoIndex);
         let k = kinds(&out);
         assert!(
             k.iter()
@@ -748,7 +802,7 @@ mod tests {
         // FSEvents writes history asynchronously; give it a moment.
         std::thread::sleep(std::time::Duration::from_secs(2));
         let now = current_position(std::slice::from_ref(&root)).expect("position");
-        let out = catch_up(&start, &now, &[], &|_, _| false, &NoIndex);
+        let out = catch_up(&start, &now, &[], &all(), &NoIndex);
         let k = kinds(&out);
         assert!(
             k.iter()

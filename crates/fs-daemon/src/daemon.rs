@@ -570,7 +570,13 @@ pub async fn run_with_options(
                 crawler.spawn(None, shutdown.clone());
             } else {
                 let present: Vec<PathBuf> = roots.into_iter().filter(|r| book.here(r)).collect();
-                let crawl = catch_up_roots(&crawler, present, &catchup_tx).await;
+                let let_in = let_in_roots(&crawler, &present).await;
+                let rest = present
+                    .into_iter()
+                    .filter(|r| !let_in.contains(r))
+                    .collect();
+                let mut crawl = catch_up_roots(&crawler, rest, &catchup_tx).await;
+                crawl.extend(let_in);
                 if !crawl.is_empty() {
                     crawler.spawn(Some(crawl), shutdown.clone());
                 }
@@ -580,6 +586,8 @@ pub async fn run_with_options(
     }
 
     // ── 18. Main event loop ────────────────────────────────────────────────
+    let mut sweep_tick = tokio::time::interval(Duration::from_secs(1));
+    sweep_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => {
@@ -605,6 +613,16 @@ pub async fn run_with_options(
                     Arc::clone(&tantivy),
                     Arc::clone(&metrics),
                     Arc::clone(&archive_registry),
+                )
+                .await;
+            }
+            // Here, not in a task of its own: a sweep removes rows, and must
+            // not cross a batch that adds them.
+            _ = sweep_tick.tick(), if crate::indexer::crawler::sweeps_owed() => {
+                crate::indexer::crawler::sweep_owed(
+                    Arc::clone(&shared_cfg),
+                    Arc::clone(&store),
+                    Arc::clone(&tantivy),
                 )
                 .await;
             }

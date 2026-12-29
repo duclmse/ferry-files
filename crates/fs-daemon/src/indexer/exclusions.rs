@@ -18,7 +18,7 @@ pub struct ExclusionEngine {
     /// Watch paths' own patterns (`[[watch]] exclude`), each applied only
     /// under its path.
     roots: Vec<(PathBuf, GlobSet)>,
-    /// Folders macOS keeps fsd out of (`kept_out`).
+    /// Folders macOS keeps fsd out of (`kept_out_for`).
     kept_out: Vec<PathBuf>,
     /// Second names of folders a watch path reaches by their first
     /// (`aliases_under`): indexed under both, every file there would be in
@@ -155,7 +155,7 @@ impl ExclusionEngine {
     pub fn for_config(cfg: &Config) -> Result<Self> {
         let mut engine = Self::new(&cfg.exclusions)?;
         engine.own = resolve_own(&own_dirs(cfg));
-        engine.kept_out = kept_out().to_vec();
+        engine.kept_out = kept_out_for(cfg);
         engine.aliases = aliases_under(&cfg.watch_paths, firmlinks());
         for r in cfg.watch.iter().filter(|r| !r.exclude.is_empty()) {
             engine.roots.push((r.path.clone(), glob_set(&r.exclude)?));
@@ -172,6 +172,7 @@ impl ExclusionEngine {
             Vec<PathBuf>,
             Vec<(PathBuf, Vec<String>)>,
             Vec<PathBuf>,
+            Vec<PathBuf>,
         );
         static CACHE: Mutex<Option<(Key, Arc<ExclusionEngine>)>> = Mutex::new(None);
         let key = (
@@ -183,6 +184,8 @@ impl ExclusionEngine {
                 .map(|r| (r.path.clone(), r.exclude.clone()))
                 .collect(),
             cfg.watch_paths.clone(),
+            // Changes as disks are mounted.
+            kept_out_for(cfg),
         );
         let mut cache = CACHE
             .lock()
@@ -210,7 +213,27 @@ impl ExclusionEngine {
 
     /// Returns true if this path should be excluded from indexing.
     pub fn should_exclude(&self, path: &Path, is_hidden: bool) -> bool {
-        self.kept_out.iter().any(|d| path.starts_with(d)) || self.skips(path, is_hidden)
+        self.keeps_out(path) || self.skips(path, is_hidden)
+    }
+
+    /// Whether `path` is in a folder macOS keeps fsd out of.
+    pub fn keeps_out(&self, path: &Path) -> bool {
+        self.kept_out.iter().any(|d| path.starts_with(d))
+    }
+
+    /// Whether some of the watch path `root` is kept out, or all of it.
+    pub fn keeps_out_of(&self, root: &Path) -> bool {
+        self.keeps_out(root) || self.kept_out.iter().any(|d| d.starts_with(root))
+    }
+
+    /// The folders kept out under `root`, none inside another.
+    pub fn kept_out_in(&self, root: &Path) -> Vec<PathBuf> {
+        self.kept_out
+            .iter()
+            .filter(|d| d.starts_with(root))
+            .filter(|d| !self.kept_out.iter().any(|o| o != *d && d.starts_with(o)))
+            .cloned()
+            .collect()
     }
 
     /// `should_exclude`, leaving out the folders macOS asks about
@@ -337,6 +360,9 @@ pub fn folders_left_out(cfg: &Config) -> Vec<PathBuf> {
         );
     }
     out.extend(aliases_under(&cfg.watch_paths, firmlinks()));
+    // The watcher lists the folders above each, which macOS would ask about.
+    let kept = kept_out_for(cfg);
+    out.retain(|p| !kept.iter().any(|k| p.starts_with(k)));
     out.sort();
     out.dedup();
     out
@@ -344,24 +370,28 @@ pub fn folders_left_out(cfg: &Config) -> Vec<PathBuf> {
 
 /// The folders under home that macOS asks the user about before a program
 /// reads in them: Desktop, Documents and Downloads, other apps' data
-/// (containers), and the Photos and Music libraries.
-const ASKED_ABOUT: [&str; 8] = [
+/// (containers), files kept in a cloud, and the Photos, Music and TV
+/// libraries.
+const ASKED_ABOUT: [&str; 11] = [
     "Desktop",
     "Documents",
     "Downloads",
     "Library/Containers",
     "Library/Group Containers",
+    "Library/CloudStorage",
+    "Library/Mobile Documents",
     "Pictures/Photos Library.photoslibrary",
     "Music/Music",
     "Music/iTunes",
+    "Movies/TV",
 ];
 
-/// On macOS without Full Disk Access: the folders macOS asks about
-/// (`ASKED_ABOUT`). Reading in them has macOS ask the user to let fsd in
+/// On macOS, unless fsd is known to have Full Disk Access: the folders macOS
+/// asks about (`ASKED_ABOUT`). Reading in them has macOS ask the user to let fsd in
 /// (or refuse it quietly), and ask again whenever fsd is rebuilt, so fsd
 /// stays out of them, and the user gives it Full Disk Access in System
-/// Settings instead. Checked once per start, so fsd is restarted after
-/// that: a crawl is what would index them.
+/// Settings instead, which Ferry's Settings open. Checked once per start, so
+/// fsd is restarted after that, and crawls what it left out.
 pub fn kept_out() -> &'static [PathBuf] {
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     DIRS.get_or_init(|| {
@@ -371,11 +401,88 @@ pub fn kept_out() -> &'static [PathBuf] {
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
             return Vec::new();
         };
-        if full_disk_access(&home) != Some(false) {
+        if full_disk_access(&home) == Some(true) {
             return Vec::new();
         }
         resolve_own(&ASKED_ABOUT.map(|d| home.join(d)))
     })
+}
+
+/// `kept_out`, and the disks macOS asks about as well: network ones, and those
+/// a person plugs in. Not one a watch path is on: that one was asked for.
+fn kept_out_for(cfg: &Config) -> Vec<PathBuf> {
+    let mut out = kept_out().to_vec();
+    #[cfg(test)]
+    out.extend(tests::KEPT_OUT.with_borrow(Clone::clone));
+    if !out.is_empty() {
+        out.extend(mounts_kept_out(&mounts(), &cfg.watch_paths).map(|m| m.path.clone()));
+    }
+    out
+}
+
+/// A mounted volume, as far as asking about it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mount {
+    path: PathBuf,
+    /// On this computer, not on a server or waiting for one (`autofs`).
+    local: bool,
+    /// Shown to the user in the Finder.
+    shown: bool,
+}
+
+fn mounts_kept_out<'a>(
+    mounts: &'a [Mount],
+    watch_paths: &'a [PathBuf],
+) -> impl Iterator<Item = &'a Mount> {
+    mounts
+        .iter()
+        .filter(|m| m.path.parent().is_some())
+        .filter(|m| !m.local || (m.shown && m.path.starts_with("/Volumes")))
+        .filter(|m| !watch_paths.iter().any(|r| r.starts_with(&m.path)))
+}
+
+/// The volumes mounted now, from what the kernel holds: no volume is asked,
+/// so a server that is gone delays nothing.
+#[cfg(target_os = "macos")]
+fn mounts() -> Vec<Mount> {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: a null buffer asks for the count alone.
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    let Ok(count) = usize::try_from(count) else {
+        return Vec::new();
+    };
+    // Room for some mounted between the two calls.
+    let room = count + 8;
+    let mut list: Vec<libc::statfs> = Vec::with_capacity(room);
+    let Ok(bytes) = libc::c_int::try_from(room * std::mem::size_of::<libc::statfs>()) else {
+        return Vec::new();
+    };
+    // SAFETY: the buffer holds `bytes` bytes, and the kernel fills as many
+    // whole structs as it returns, never more than fit.
+    unsafe {
+        let filled = libc::getfsstat(list.as_mut_ptr(), bytes, libc::MNT_NOWAIT);
+        list.set_len(usize::try_from(filled).unwrap_or(0).min(room));
+    }
+    let mut out: Vec<Mount> = list
+        .iter()
+        .map(|s| {
+            // SAFETY: the kernel ends the mount point's name with a NUL.
+            let at = unsafe { std::ffi::CStr::from_ptr(s.f_mntonname.as_ptr()) };
+            let has = |flag: libc::c_int| s.f_flags & flag as u32 != 0;
+            Mount {
+                path: PathBuf::from(std::ffi::OsStr::from_bytes(at.to_bytes())),
+                local: has(libc::MNT_LOCAL),
+                shown: !has(libc::MNT_DONTBROWSE),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mounts() -> Vec<Mount> {
+    Vec::new()
 }
 
 /// Whether fsd may read a TCC database, which only a program with Full Disk
@@ -406,9 +513,19 @@ pub fn has_full_disk_access() -> Option<bool> {
     full_disk_access(&PathBuf::from(std::env::var_os("HOME")?))
 }
 
-/// The folders of `kept_out` that are there and that `cfg` would index.
+/// The folders of `kept_out` that are there and that `cfg` would index, and
+/// the disks left out that a person would know.
 pub fn kept_out_under(cfg: &Config) -> Vec<PathBuf> {
-    under_watch_paths(kept_out(), cfg)
+    let mut out = under_watch_paths(kept_out(), cfg);
+    if !kept_out().is_empty() {
+        let mounts = mounts();
+        out.extend(
+            mounts_kept_out(&mounts, &cfg.watch_paths)
+                .filter(|m| m.shown && cfg.watch_paths.iter().any(|r| m.path.starts_with(r)))
+                .map(|m| m.path.clone()),
+        );
+    }
+    out
 }
 
 fn under_watch_paths(dirs: &[PathBuf], cfg: &Config) -> Vec<PathBuf> {
@@ -524,7 +641,12 @@ pub fn is_network_mount(_path: &Path) -> bool {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    thread_local! {
+        /// Kept out besides, for engines this thread makes.
+        pub static KEPT_OUT: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
     #[test]
     fn a_skip_list_lets_in_only_what_it_drops() {
         let list = |patterns: &[&str], hidden: bool| SkipList {
@@ -672,6 +794,50 @@ mod tests {
         assert!(eng.should_exclude(Path::new("/Users/me/Documents/a/b.txt"), false));
         assert!(!eng.should_exclude(Path::new("/Users/me/Documents2/b.txt"), false));
         assert!(!eng.should_exclude(Path::new("/Users/me/projects"), false));
+    }
+
+    #[test]
+    fn only_the_outermost_folders_kept_out_are_told_for_a_root() {
+        let mut eng = make_engine(&[], false);
+        let p = |s: &str| PathBuf::from(s);
+        eng.kept_out = vec![p("/U/me/Documents"), p("/U/me/Documents/nas"), p("/V/usb")];
+        assert_eq!(eng.kept_out_in(Path::new("/U")), [p("/U/me/Documents")]);
+        assert!(eng.keeps_out_of(Path::new("/U")));
+        assert!(eng.keeps_out_of(Path::new("/U/me/Documents/a")));
+        assert!(!eng.keeps_out_of(Path::new("/U/me/projects")));
+    }
+
+    #[test]
+    fn disks_macos_asks_about_are_kept_out_unless_watched() {
+        let m = |path: &str, local, shown| Mount {
+            path: PathBuf::from(path),
+            local,
+            shown,
+        };
+        let mounts = [
+            m("/", true, true),
+            m("/System/Volumes/Data", true, false),
+            m("/System/Volumes/Data/home", false, false),
+            m("/Users/me/share", false, true),
+            m("/Volumes/Recovery", true, false),
+            m("/Volumes/USB", true, true),
+        ];
+        let out = |roots: &[&str]| -> Vec<String> {
+            let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+            mounts_kept_out(&mounts, &roots)
+                .map(|m| m.path.display().to_string())
+                .collect()
+        };
+        let auto = "/System/Volumes/Data/home";
+        assert_eq!(out(&["/"]), [auto, "/Users/me/share", "/Volumes/USB"]);
+        assert_eq!(out(&["/", "/Volumes/USB/x"]), [auto, "/Users/me/share"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_startup_disk_is_among_the_mounts() {
+        let found = mounts();
+        assert!(found.iter().any(|m| m.path == Path::new("/") && m.local));
     }
 
     #[test]

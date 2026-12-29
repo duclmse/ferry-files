@@ -235,6 +235,38 @@ with 101 other changes, watching the whole disk at a load of 64 to 72, two round
 - Windows and Linux are unchanged: they don't use this. An idle Mac wasn't
   measured.
 
+### The Mac and a very large folder
+
+FSEvents can lose one side of a rename, so after each batch of changes fsd lists
+the folder they were in and drops what is gone. For a folder of 100,000 files
+that took 1–2 s for every batch.
+
+**Now** a folder slow to list rests for 20 times what its last listing took, a
+minute at most, and is listed once after that if it changed meanwhile. One that
+takes under 20 ms is listed for every batch, as before.
+
+Two fsds at once, each on its own folder of 100,000 files, 2,730 files renamed
+and 2,730 made in it over 30 s (one run):
+
+|                                        | Before |    Now |
+| -------------------------------------- | -----: | -----: |
+| Processor time                         | 99.5 s | 15.2 s |
+| After the changes, index right again   | 68.3 s |  8.2 s |
+
+**What it costs.** Where FSEvents loses a rename in such a folder, the old name
+can stay in searches for up to about a minute.
+
+### The Mac and private folders
+
+fsd's walks opened a left-out folder before leaving it out, and opening one is
+what makes macOS ask. Now they ask the exclusions first. Without Full Disk Access
+fsd opens no private folder, cloud folder or media library, and no disk that no
+watch path is on. Ferry's Settings > Search opens the system's settings for it;
+started with access, fsd crawls what it had left out.
+
+**What it costs.** Those folders aren't searched until access is given. What was
+indexed there before stays, and can be out of date.
+
 ## 6. fsd's APIs and extensions
 
 - **The client is a small crate of its own** (`fs-protocol`, `1e13a3b2`). Ferry

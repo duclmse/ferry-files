@@ -1677,10 +1677,11 @@ enum DiskAccess {
 /// left as it is.
 fn disk_access(st: &FsdStatus) -> Option<DiskAccess> {
     let d = st.daemon.as_ref().filter(|_| st.ours)?;
-    match (d.full_disk_access?, d.kept_out.is_empty()) {
-        (_, true) => None,
-        (false, _) => Some(DiskAccess::Ask),
-        (true, _) => Some(DiskAccess::Restart),
+    match d.full_disk_access {
+        _ if d.kept_out.is_empty() => None,
+        Some(true) => Some(DiskAccess::Restart),
+        // Not known counts as no: fsd stays out of the folders then too.
+        _ => Some(DiskAccess::Ask),
     }
 }
 
@@ -1688,7 +1689,10 @@ impl DiskAccess {
     fn words(self, st: &FsdStatus) -> String {
         let folders = st.daemon.iter().flat_map(|d| &d.kept_out);
         let names: Vec<&str> = folders.map(|p| p.rsplit('/').next().unwrap_or(p)).collect();
-        let names = names.join(", ");
+        let names = match names.len() {
+            0..=4 => names.join(", "),
+            n => format!("{} and {} more", names[..3].join(", "), n - 3),
+        };
         match self {
             Self::Ask => format!(
                 "Ferry Service doesn't have Full Disk Access, so searches leave out {names}. Open \
@@ -1772,6 +1776,16 @@ mod tests {
         // It indexes none of those folders.
         assert_eq!(says(Some(false), &[], true), None);
         assert_eq!(says(None, &[], true), None);
+        assert_eq!(says(None, &out, true).unwrap().0, DiskAccess::Ask);
+        let many = [
+            "/a/Desktop",
+            "/a/Documents",
+            "/a/Downloads",
+            "/a/Music",
+            "/a/TV",
+        ];
+        let (_, words) = says(Some(false), &many, true).unwrap();
+        assert!(words.contains("leave out Desktop, Documents, Downloads and 2 more."));
         assert_eq!(says(Some(false), &out, false), None);
     }
 }

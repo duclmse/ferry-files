@@ -439,6 +439,9 @@ serves only its user.
 On macOS, read the notes at the top of `config.macos.toml` (Full Disk Access)
 first. `fs info` says whether the running fsd has it, and which folders it leaves
 out without it; the IPC `Info` answer has both (`full_disk_access`, `kept_out`).
+fsd never opens those folders, so macOS shows no prompt for them; what was
+indexed there before stays. Started with access, it crawls the watch paths it had
+left something out of.
 
 Stopping the service is a clean stop: fsd applies pending changes, commits the
 full-text index and saves `index.fsid`. A background fsd from `start.ps1` /

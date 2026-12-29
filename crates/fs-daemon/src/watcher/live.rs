@@ -301,6 +301,11 @@ impl Recovery {
                 let start = Instant::now();
                 let from_event = mark_before(&marks, since);
                 let plan = tokio::task::spawn_blocking(move || {
+                    let excl = match exclusions {
+                        Ok(e) => e,
+                        Err(e) => return CatchUp::FullCrawl(format!("exclusions: {e}")),
+                    };
+                    let skip = crate::indexer::skip_of(Arc::new(excl));
                     // Only a Mac takes marks, so elsewhere there is no history to replay.
                     #[cfg(not(target_os = "macos"))]
                     let _ = (from_event, start, replayed);
@@ -311,7 +316,7 @@ impl Recovery {
                         } else {
                             &replayed
                         };
-                        match journal::replay_since(replayed, id, &formats, &*index) {
+                        match journal::replay_since(replayed, id, &formats, &skip, &*index) {
                             CatchUp::FullCrawl(why) => tracing::info!(
                                 "recovery: FSEvents history since event {id} won't do ({why}); scanning instead"
                             ),
@@ -324,11 +329,6 @@ impl Recovery {
                             }
                         }
                     }
-                    let excl = match exclusions {
-                        Ok(e) => e,
-                        Err(e) => return CatchUp::FullCrawl(format!("exclusions: {e}")),
-                    };
-                    let skip = |p: &std::path::Path, hidden: bool| excl.should_exclude(p, hidden);
                     journal::changes_since(&roots, since, &formats, &skip, &*index)
                 })
                 .await;

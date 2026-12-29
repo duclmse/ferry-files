@@ -136,6 +136,95 @@ async fn a_crawl_stopped_for_shutdown_removes_nothing() {
     assert_eq!(store.get_meta("last_crawl_time").unwrap(), finished);
 }
 
+/// What is in a folder that can't be opened isn't known to be gone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_cannot_be_opened_keeps_its_rows() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap().join("r");
+    let closed = root.join("closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    std::fs::write(closed.join("a.txt"), b"x").unwrap();
+    std::fs::write(root.join("gone.txt"), b"x").unwrap();
+    let store = make_store(&dir);
+    let crawl = || {
+        crawl_roots(
+            make_config(&root),
+            Scope::default(),
+            store.clone(),
+            make_tantivy(&dir),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+            CancellationToken::new(),
+        )
+    };
+    let has = |p: PathBuf| store.get_by_path(&p.to_string_lossy()).unwrap().is_some();
+    crawl().await.unwrap();
+    std::fs::remove_file(root.join("gone.txt")).unwrap();
+    let mode = |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    // Root opens it anyway, and finds the same.
+    crawl().await.unwrap();
+    mode(0o755);
+    assert!(has(closed.join("a.txt")));
+    assert!(!has(root.join("gone.txt")));
+}
+
+/// A folder macOS keeps fsd out of isn't read, and what was indexed there
+/// stays. Once fsd is let in, its watch path is to be crawled.
+#[tokio::test]
+async fn a_folder_kept_out_keeps_its_rows_until_fsd_is_let_in() {
+    use crate::indexer::exclusions::tests::KEPT_OUT;
+    let dir = TempDir::new().unwrap();
+    let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap()).join("r");
+    let private = root.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::write(private.join("known.txt"), b"x").unwrap();
+    std::fs::write(root.join("open.txt"), b"x").unwrap();
+    let store = make_store(&dir);
+    let crawl = || {
+        crawl_roots(
+            make_config(&root),
+            Scope::default(),
+            store.clone(),
+            make_tantivy(&dir),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+            CancellationToken::new(),
+        )
+    };
+    let has = |p: &Path| store.get_by_path(&p.to_string_lossy()).unwrap().is_some();
+    let let_in = |root: &Path| {
+        let cfg = make_config(root);
+        let excl = ExclusionEngine::for_config(&cfg.try_read().unwrap()).unwrap();
+        let_in_since(&store, &excl, root)
+    };
+    crawl().await.unwrap();
+    assert!(!let_in(&root), "nothing was left out");
+
+    KEPT_OUT.set(vec![private.clone()]);
+    std::fs::write(private.join("new.txt"), b"x").unwrap();
+    std::fs::remove_file(root.join("open.txt")).unwrap();
+    crawl().await.unwrap();
+    assert!(has(&private.join("known.txt")), "not swept");
+    assert!(!has(&private.join("new.txt")), "not walked");
+    assert!(!has(&root.join("open.txt")));
+    assert!(!let_in(&root), "still kept out");
+
+    // The watch path itself.
+    KEPT_OUT.set(vec![root.clone()]);
+    crawl().await.unwrap();
+    assert!(has(&private.join("known.txt")), "not swept");
+    assert!(!has(&private.join("new.txt")), "not walked");
+
+    KEPT_OUT.take();
+    assert!(let_in(&root));
+    crawl().await.unwrap();
+    assert!(has(&private.join("new.txt")));
+    assert!(!let_in(&root), "crawled");
+}
+
 /// A kept folder (a watch path the crawled root took in) is not walked
 /// again: its rows survive the sweep as they were, in both stores.
 #[tokio::test]
@@ -514,8 +603,9 @@ async fn a_moved_folder_bigger_than_a_chunk_is_stored_whole() {
 fn a_folder_marked_swept_is_not_swept_again_soon() {
     let parent = "/mark-swept-test/a";
     mark_swept([parent]);
-    assert!(!sweep_due(parent));
-    assert!(sweep_due("/mark-swept-test/b"));
+    let due = |p: &str| !sweeps::due([p.to_owned()].into()).is_empty();
+    assert!(!due(parent));
+    assert!(due("/mark-swept-test/b"));
 }
 
 // A live event for one entry sweeps its vanished siblings. A vanished

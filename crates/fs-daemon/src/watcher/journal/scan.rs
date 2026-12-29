@@ -32,6 +32,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{CatchUp, IndexLookup, MAX_REPLAY_PATHS, Position, changed_event, deleted_event};
+use crate::indexer::Skip;
 use crate::indexer::crawler::IndexEvent;
 
 /// Timestamps have one-second resolution in the index and on some
@@ -134,23 +135,29 @@ fn is_hidden(path: &Path) -> bool {
 
 #[cfg(windows)]
 mod walk;
+
 #[cfg(windows)]
-use walk::changed_since;
+fn changed_since(roots: &[PathBuf], threshold: i64, skip: &Skip) -> Option<Vec<(PathBuf, bool)>> {
+    walk::changed_since(roots, threshold, &**skip)
+}
 
 /// Paths under `roots` (not excluded by `skip`) whose mtime or ctime is at or
 /// after `threshold`, with whether each is a directory. `None` past
 /// `MAX_REPLAY_PATHS`.
 #[cfg(not(windows))]
-fn changed_since(
-    roots: &[PathBuf],
-    threshold: i64,
-    skip: &(dyn Fn(&Path, bool) -> bool + Sync),
-) -> Option<Vec<(PathBuf, bool)>> {
-    let first = roots.first()?;
+fn changed_since(roots: &[PathBuf], threshold: i64, skip: &Skip) -> Option<Vec<(PathBuf, bool)>> {
+    roots.first()?;
+    // The walk's filter isn't asked about its roots.
+    let mut kept = roots.iter().filter(|r| !skip(r, is_hidden(r)));
+    let Some(first) = kept.next() else {
+        return Some(Vec::new());
+    };
     let mut wb = crate::indexer::walk_builder(first);
-    for r in &roots[1..] {
+    for r in kept {
         wb.add(r);
     }
+    let prune = std::sync::Arc::clone(skip);
+    wb.filter_entry(move |e| !prune(e.path(), is_hidden(e.path())));
     let found = Mutex::new(Vec::new());
     let overflow = AtomicBool::new(false);
     wb.build_parallel().run(|| {
@@ -162,13 +169,6 @@ fn changed_since(
                 return ignore::WalkState::Continue;
             };
             let path = entry.path();
-            if skip(path, is_hidden(path)) {
-                return if meta.is_dir() {
-                    ignore::WalkState::Skip
-                } else {
-                    ignore::WalkState::Continue
-                };
-            }
             let newest = newest_time(&meta);
             if newest >= threshold {
                 let Ok(mut found) = found.lock() else {
@@ -196,7 +196,7 @@ pub(super) fn reconcile(
     roots: &[PathBuf],
     since: u64,
     formats: &[String],
-    skip: &(dyn Fn(&Path, bool) -> bool + Sync),
+    skip: &Skip,
     index: &dyn IndexLookup,
 ) -> CatchUp {
     if let Some(r) = roots.iter().find(|r| r.symlink_metadata().is_err()) {
@@ -394,7 +394,7 @@ mod tests {
         std::fs::rename(elsewhere.join("old"), root.join("moved")).unwrap();
         std::fs::write(root.join("node_modules/skip.js"), b"x").unwrap();
 
-        let skip = |p: &Path, _hidden: bool| p.ends_with("node_modules");
+        let skip: Skip = std::sync::Arc::new(|p, _| p.ends_with("node_modules"));
         let out = reconcile(
             std::slice::from_ref(&root),
             pos.event_id,
@@ -428,7 +428,7 @@ mod tests {
             &[PathBuf::from("/no/such/root")],
             0,
             &[],
-            &|_, _| false,
+            &(std::sync::Arc::new(|_: &Path, _| false) as Skip),
             &Fake(HashSet::new()),
         );
         assert!(matches!(out, CatchUp::FullCrawl(_)));

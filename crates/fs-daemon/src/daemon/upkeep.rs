@@ -67,6 +67,31 @@ pub(super) async fn keep_journal_position(
     }
 }
 
+/// Those of `roots` to crawl because macOS now lets fsd into folders it was
+/// kept out of: the change log says nothing of what was there all along.
+/// Notes for the next start which ones it is still kept out of.
+pub(super) async fn let_in_roots(c: &Crawler, roots: &[PathBuf]) -> Vec<PathBuf> {
+    use crate::indexer::crawler::{let_in_since, note_left_out};
+    let excl = match ExclusionEngine::shared(&*c.cfg.read().await) {
+        Ok(e) => e,
+        // `catch_up_roots` says so, and crawls.
+        Err(_) => return Vec::new(),
+    };
+    let mut crawl = Vec::new();
+    for root in roots {
+        if let_in_since(&c.store, &excl, root) {
+            tracing::info!(
+                "{}: fsd has Full Disk Access now; crawling it for what was left out",
+                root.display()
+            );
+            crawl.push(root.clone());
+        } else {
+            note_left_out(&c.store, &excl, root);
+        }
+    }
+    crawl
+}
+
 /// Catches up `roots`, which exist, each from its own stored position:
 /// replays what changed while it was not watched into `tx`, and returns
 /// those that need a crawl instead (no position stored, a different volume,
@@ -97,7 +122,7 @@ pub(super) async fn catch_up_roots(
     let store = Arc::clone(&c.store);
     let start = std::time::Instant::now();
     let plan = tokio::task::spawn_blocking(move || {
-        let skip = |p: &std::path::Path, hidden: bool| excl.should_exclude(p, hidden);
+        let skip = crate::indexer::skip_of(Arc::new(excl));
         let (mut events, mut crawl) = (Vec::new(), Vec::new());
         for root in roots {
             let path = root.to_string_lossy().into_owned();

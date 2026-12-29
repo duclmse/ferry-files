@@ -95,7 +95,7 @@ pub(super) async fn poll_root(
         std::time::Instant::now(),
     );
     let plan = tokio::task::spawn_blocking(move || {
-        let skip = |p: &std::path::Path, hidden: bool| excl.should_exclude(p, hidden);
+        let skip = crate::indexer::skip_of(Arc::new(excl));
         watcher::journal::changes_since(&[scan_root], since, &formats, &skip, &*store)
     })
     .await;

@@ -19,14 +19,18 @@ mod dzx_sidecars;
 mod folder_check;
 mod fsmeta;
 mod metrics;
+mod sweeps;
 #[cfg(test)]
 mod tests;
 
 pub use folder_check::folder_differences;
 pub use metrics::{IndexEvent, IndexMetrics, Notice, RootProgress, RootState, next_notice};
 
+pub use sweeps::{mark_swept, sweep_owed, sweeps_owed};
+
 use crawl::{SidecarConfig, crawl_archive_sync};
-use fsmeta::{build_file_record, is_hidden_name, record_from_mft, unix_now};
+pub(crate) use fsmeta::is_hidden_name;
+use fsmeta::{build_file_record, record_from_mft, unix_now};
 
 // ---------------------------------------------------------------------------
 // Per-entry work beyond the metadata row
@@ -306,6 +310,42 @@ pub fn has_wrong_created_dates(store: &FileStore) -> bool {
         && matches!(store.get_meta(CREATED_DATES), Ok(None))
 }
 
+/// The folder a walk couldn't open though it is there.
+fn unreadable(e: &ignore::Error) -> Option<PathBuf> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match e {
+        ignore::Error::WithDepth { err, .. } => unreadable(err),
+        ignore::Error::WithPath { path, err } => err
+            .io_error()
+            .is_some_and(|e| !matches!(e.kind(), NotFound | NotADirectory))
+            .then(|| path.clone()),
+        _ => None,
+    }
+}
+
+fn left_out_key(root: &Path) -> String {
+    format!("left_out:{}", root.to_string_lossy())
+}
+
+/// Keeps with the index whether macOS keeps fsd out of some of the watch path
+/// `root`: once it is let in, only a crawl finds what is there.
+pub fn note_left_out(store: &FileStore, excl: &ExclusionEngine, root: &Path) {
+    let now = if excl.keeps_out_of(root) { "1" } else { "0" };
+    let key = left_out_key(root);
+    let had = store.get_meta(&key).ok().flatten();
+    if had.as_deref().unwrap_or("0") != now
+        && let Err(e) = store.set_meta(&key, now)
+    {
+        tracing::warn!("{key}: {e}");
+    }
+}
+
+/// Whether `root` has folders fsd was kept out of and now isn't.
+pub fn let_in_since(store: &FileStore, excl: &ExclusionEngine, root: &Path) -> bool {
+    !excl.keeps_out_of(root)
+        && matches!(store.get_meta(&left_out_key(root)), Ok(Some(v)) if v == "1")
+}
+
 /// What a crawl covers.
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
@@ -393,9 +433,21 @@ pub async fn crawl_roots(
                     metrics_w.set_root(&watch_root, RootState::Offline, None);
                     continue;
                 }
+                if excl_w.keeps_out(watch_path) {
+                    note_left_out(&store_w, &excl_w, watch_path);
+                    tracing::warn!(
+                        "{watch_root} needs Full Disk Access; not crawled, its entries stay"
+                    );
+                    let held = last_entries(&store_w, &watch_root);
+                    metrics_w.set_root(&watch_root, RootState::Ready, Some(held));
+                    continue;
+                }
                 let root_count = metrics_w.set_root(&watch_root, RootState::Crawling, None);
 
+                let closed = Arc::new(std::sync::Mutex::new(Vec::new()));
+                let skip = super::skip_of(Arc::clone(&excl_w));
                 let walker = super::walk_builder(watch_path)
+                    .filter_entry(move |e| !skip(e.path(), is_hidden_name(e.path())))
                     .threads(crawl_threads)
                     .build_parallel();
                 let side_work = Arc::new(SideWork::new(
@@ -518,6 +570,7 @@ pub async fn crawl_roots(
                         let side_work = Arc::clone(&side_work);
                         let root_str = root_str.clone();
                         let kept = Arc::clone(&kept);
+                        let closed = Arc::clone(&closed);
                         let stop = shutdown_w.clone();
 
                         Box::new(move |result| {
@@ -528,6 +581,11 @@ pub async fn crawl_roots(
                                 Ok(e) => e,
                                 Err(e) => {
                                     tracing::warn!("walk error: {e}");
+                                    if let Some(dir) = unreadable(&e)
+                                        && let Ok(mut list) = closed.lock()
+                                    {
+                                        list.push(dir);
+                                    }
                                     return ignore::WalkState::Continue;
                                 }
                             };
@@ -538,7 +596,8 @@ pub async fn crawl_roots(
                             };
 
                             let is_hidden = is_hidden_name(path);
-                            if excl.should_exclude(path, is_hidden) {
+                            // The walk's filter isn't asked about the root.
+                            if entry.depth() == 0 && excl.should_exclude(path, is_hidden) {
                                 return if meta.is_dir() {
                                     ignore::WalkState::Skip
                                 } else {
@@ -588,6 +647,25 @@ pub async fn crawl_roots(
                         Err(e) => tracing::warn!("keeping {}: {e}", k.display()),
                     }
                 }
+                // What was indexed while fsd was let in stays: it isn't known
+                // to be gone.
+                let mut unread = excl_w.kept_out_in(watch_path);
+                if let Ok(mut closed) = closed.lock() {
+                    unread.append(&mut closed);
+                }
+                for k in unread {
+                    if kept.iter().any(|o| k.starts_with(o)) {
+                        continue;
+                    }
+                    match store_w.retag_under(&k.to_string_lossy(), generation) {
+                        Ok(0) => {}
+                        Ok(n) => {
+                            tracing::info!("{}: {n} entries kept, not read", k.display());
+                            entries = entries.map(|e| e + n as u64);
+                        }
+                        Err(e) => tracing::warn!("keeping {}: {e}", k.display()),
+                    }
+                }
                 if let Some(entries) = entries {
                     let _ = store_w.set_meta(&entries_key(&watch_root), &entries.to_string());
                 }
@@ -598,6 +676,7 @@ pub async fn crawl_roots(
                     tracing::info!("reconcile: removed {removed} stale entries under {watch_root}");
                 }
                 if !shutdown_w.is_cancelled() {
+                    note_left_out(&store_w, &excl_w, watch_path);
                     metrics_w.set_root(&watch_root, RootState::Ready, entries);
                 }
             }
@@ -663,50 +742,6 @@ pub async fn crawl_roots(
 // ---------------------------------------------------------------------------
 // process_event - incremental update from watcher
 // ---------------------------------------------------------------------------
-
-const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-
-static SWEPT: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// Whether a Created/Modified event under `parent` should sweep its
-/// siblings. The sweep stats every indexed sibling, thousands per event in a
-/// folder like System32, and it exists for FSEvents' lost rename sides, so
-/// macOS sweeps on every event. Elsewhere renames are reported in full and
-/// the sweep is only a backstop for lost notifications, so each folder is
-/// swept at most once per `SWEEP_EVERY`.
-fn sweep_due(parent: &str) -> bool {
-    if cfg!(target_os = "macos") {
-        return true;
-    }
-    let Ok(mut swept) = SWEPT.lock() else {
-        return true;
-    };
-    let now = std::time::Instant::now();
-    if swept.len() > 4096 {
-        swept.retain(|_, at| now.duration_since(*at) < SWEEP_EVERY);
-    }
-    match swept.get(parent) {
-        Some(at) if now.duration_since(*at) < SWEEP_EVERY => false,
-        _ => {
-            swept.insert(parent.to_owned(), now);
-            true
-        }
-    }
-}
-
-/// Counts `parents` as just swept, for a caller that has compared their
-/// children with the index itself.
-pub fn mark_swept<'a>(parents: impl IntoIterator<Item = &'a str>) {
-    let Ok(mut swept) = SWEPT.lock() else {
-        return;
-    };
-    let now = std::time::Instant::now();
-    for parent in parents {
-        swept.insert(parent.to_owned(), now);
-    }
-}
 
 /// Removes `path` and, for a folder, everything indexed under it: a folder
 /// moved out of the tree is reported alone, and its contents went with it.
@@ -794,6 +829,7 @@ pub fn newly_allowed(
         .map(PathBuf::from)
         .collect();
     dirs.extend(roots.iter().cloned());
+    dirs.retain(|d| !now.keeps_out(d));
     dirs.sort_unstable();
     dirs.dedup();
     let mut found: Vec<PathBuf> = dirs
@@ -1084,48 +1120,14 @@ impl FileBatch {
         self.spent.side += start.elapsed();
     }
 
-    /// Stale-sibling reconciliation. notify-debouncer-full's FSEvents rename
-    /// pairing can silently swallow the "old path" side of a rename (its
-    /// was_created() heuristic misfires when FSEvents replays the file's
-    /// original creation flags alongside the rename-from flag), so a
-    /// renamed-away file's row could stay with no event ever firing for it.
-    /// Each touched folder's recorded children are checked on disk.
+    /// Checks the touched folders due for it (`sweeps`).
     fn sweep(&mut self, stores: &Stores) {
         let start = std::time::Instant::now();
-        let due: Vec<String> = std::mem::take(&mut self.parents)
-            .into_iter()
-            .filter(|parent| sweep_due(parent))
-            .collect();
-        // One pass over the index for every folder, not one each.
-        let Ok(all) = stores.store.children_of_many(&due) else {
-            return;
-        };
-        for (parent, children) in all {
-            self.spent.swept += 1;
-            // One listing of the folder answers for most children: a stat
-            // each took seconds for a folder of 10,000 under load. Only one
-            // missing from it is checked, in case it is spelled another way
-            // or the listing failed.
-            let listed: std::collections::HashSet<std::ffi::OsString> = std::fs::read_dir(&parent)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.file_name())
-                .collect();
-            for child in children {
-                let named = Path::new(&child).file_name();
-                if named.is_some_and(|n| listed.contains(n)) {
-                    continue;
-                }
-                self.spent.checked += 1;
-                // A vanished child may be a folder; dropping only its row
-                // would orphan its contents, which catch-up never finds again.
-                if std::fs::symlink_metadata(&child).is_err() {
-                    remove_path(&stores.store, &stores.tantivy, &child);
-                    self.spent.gone += 1;
-                }
-            }
-        }
+        let due = sweeps::due(std::mem::take(&mut self.parents));
+        let did = sweeps::sweep(&due, &stores.store, &stores.tantivy, false);
+        self.spent.swept += did.folders;
+        self.spent.checked += did.checked;
+        self.spent.gone += did.gone;
         self.spent.sweep += start.elapsed();
     }
 }
@@ -1331,21 +1333,8 @@ const WALK_CHUNK: usize = 3;
 
 /// Everything under `dir`, as the crawl would record it, as it's walked.
 fn records_under(dir: &Path, excl: &Arc<ExclusionEngine>) -> impl Iterator<Item = FileRecord> {
-    let prune = Arc::clone(excl);
-    let walker = super::walk_builder(dir)
-        .filter_entry(move |e| !prune.should_exclude(e.path(), is_hidden_name(e.path())))
-        .build();
-    walker.skip(1).filter_map(|entry| {
-        let entry = entry.ok()?;
-        let meta = entry.metadata().ok()?;
-        let path = entry.path();
-        Some(build_file_record(
-            path,
-            &meta,
-            is_hidden_name(path),
-            unix_now(),
-        ))
-    })
+    super::PrunedWalk::new(dir, super::skip_of(Arc::clone(excl)))
+        .map(|(path, meta)| build_file_record(&path, &meta, is_hidden_name(&path), unix_now()))
 }
 
 pub async fn process_event(

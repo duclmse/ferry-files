@@ -226,7 +226,20 @@ daemon's `fs.lock` or mutex ensures.
   `::shared(&cfg)`, which also keep fsd's own folders (`own_dirs`: data, logs,
   sidecars) out. `ExclusionEngine::new` has the patterns only.
 - Walkers come from `indexer::walk_builder`, which keeps git ignore rules out of
-  the crawl.
+  the crawl. What is left out goes in its `filter_entry`, never in the visitor
+  alone: the walk opens a folder before the visitor sees it, and opening a
+  private one has macOS ask the user. A serial walk is `indexer::PrunedWalk`.
+- On macOS without Full Disk Access, fsd opens none of `exclusions::kept_out_for`:
+  private folders, and disks no watch path is on. Only Ferry's Settings ask for
+  access. The rows there stay (the crawl retags them), and the meta
+  `left_out:<root>` has the root crawled once fsd is let in.
+- A crawl removes the rows it didn't see, but not those in a folder it couldn't
+  open (`crawler::unreadable`). A disk's own folder (`/`, `C:\`) ends in the
+  separator its paths go on from: compare with `store::without_slash`.
+- A folder changed on macOS is swept for siblings FSEvents lost
+  (`crawler/sweeps.rs`): one slow to list rests for 20 times what its sweep took,
+  a minute at most, and is swept after if it changed meanwhile. `sweep_owed` runs
+  in the event consumer, not in a task.
 - The store is the memory store (`store/memory_store`, saved as `index.fsid`);
   there is no other. Its buffers grow by an eighth (`state::growth`), not by
   doubling.

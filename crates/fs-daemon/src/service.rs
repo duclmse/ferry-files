@@ -885,7 +885,8 @@ mod launchd {
         notes.extend([
             format!("Errors before logging starts go to {}.", log.display()),
             "macOS keeps background programs out of Desktop, Documents, Downloads, other \
-                 apps' data, the Photos and Music libraries and removable disks: to index \
+                 apps' data, cloud folders, the Photos, Music and TV libraries and other \
+                 disks, and fsd stays out of them: to index \
                  them, add fsd under System Settings > Privacy & Security > Full Disk Access."
                 .into(),
         ]);

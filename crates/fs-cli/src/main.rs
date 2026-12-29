@@ -765,12 +765,18 @@ fn info_lines(i: &fs_protocol::ipc_protocol::DaemonInfo, now: u64) -> String {
     for p in &i.extension_problems {
         out.push_str(&format!("not loaded:  {p}\n"));
     }
-    if let Some(yes) = i.full_disk_access {
-        let words = match (yes, i.kept_out.is_empty()) {
-            (true, true) => "yes",
-            (true, false) => "yes, since it started: restart it to index what it left out",
-            (false, _) => "no: give it in System Settings > Privacy & Security, then restart it",
-        };
+    let words = match (i.full_disk_access, i.kept_out.is_empty()) {
+        (None, true) => None,
+        (Some(true), true) => Some("yes"),
+        (Some(true), false) => Some("yes, since it started: restart it to index what it left out"),
+        (Some(false), _) => {
+            Some("no: give it in System Settings > Privacy & Security, then restart it")
+        }
+        (None, false) => {
+            Some("can't tell: give it in System Settings > Privacy & Security, then restart it")
+        }
+    };
+    if let Some(words) = words {
         out.push_str(&format!("full disk:   {words}\n"));
     }
     for p in &i.kept_out {

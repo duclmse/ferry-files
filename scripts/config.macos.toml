@@ -8,10 +8,12 @@
 # macOS hides Desktop, Documents, Downloads and parts of ~/Library from
 # processes it has not been told to trust. Without Full Disk Access fsd stays
 # out of Desktop, Documents, Downloads, other apps' data (~/Library/Containers
-# and Group Containers) and the Photos and Music libraries, so macOS has
-# nothing to ask about.
+# and Group Containers), iCloud Drive and other cloud folders, the Photos, Music
+# and TV libraries, and external and network disks no watch path is on, so macOS
+# has nothing to ask about.
 # To index them, give the fsd binary Full Disk Access (System Settings >
-# Privacy & Security), then restart fsd.
+# Privacy & Security; Ferry's Settings > Search opens it), then restart fsd,
+# which crawls what it left out.
 #
 # Stop the daemon with Ctrl+C or SIGTERM (launchctl bootout), not kill -9: the
 # memory store writes index.fsid on a clean shutdown, and without it the next

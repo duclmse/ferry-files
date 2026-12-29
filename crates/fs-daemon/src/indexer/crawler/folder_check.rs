@@ -31,6 +31,9 @@ pub fn folder_differences(dir: &Path, cfg: &Config, store: &FileStore) -> Result
         return Ok(Vec::new());
     }
     let excl = ExclusionEngine::shared(cfg)?;
+    if excl.keeps_out(dir) {
+        return Ok(Vec::new());
+    }
     let keep = |events| without_excluded(events, &excl, &cfg.watch_paths);
     if dir != root && keep(vec![IndexEvent::Modified(dir.to_path_buf())]).is_empty() {
         return Ok(Vec::new());
