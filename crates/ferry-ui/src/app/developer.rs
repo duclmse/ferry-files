@@ -799,7 +799,7 @@ fn row(
         .items_center()
         .gap(px(6.))
         .mx(px(super::sidebar::SIDE_MX))
-        .pl(super::sidebar::side_pl(1))
+        .pl(super::sidebar::side_icon_pl(1))
         .pr_2()
         .h(px(crate::theme::size::row()))
         .rounded(crate::theme::size::r8())
@@ -845,7 +845,11 @@ fn db_row(
         .items_center()
         .gap(px(6.))
         .mx(px(super::sidebar::SIDE_MX))
-        .pl(super::sidebar::side_pl(1))
+        .pl(if fold.is_some() {
+            super::sidebar::side_pl(1)
+        } else {
+            super::sidebar::side_icon_pl(1)
+        })
         .pr_2()
         .h(px(crate::theme::size::row()))
         .rounded(crate::theme::size::r8())

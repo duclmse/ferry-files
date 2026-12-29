@@ -162,6 +162,9 @@ pub struct Prefs {
     /// The tags made in Ferry, offered with Finder's own.
     #[serde(default)]
     pub tags: Vec<ferry_core::files::tags::Tag>,
+    /// The names of the tags taken off the sidebar's list.
+    #[serde(default)]
+    pub side_tags_off: std::collections::BTreeSet<String>,
     /// The rows of sidebar sections put in order by dragging, by section (`SideList::rows_key`):
     /// keys of the rows, first to last.
     #[serde(default)]
@@ -329,6 +332,7 @@ impl Default for Prefs {
             side_hidden: Default::default(),
             side_folded: Default::default(),
             tags: vec![],
+            side_tags_off: Default::default(),
             side_rows: Default::default(),
             follow_folder: false,
             usual_favs: false,

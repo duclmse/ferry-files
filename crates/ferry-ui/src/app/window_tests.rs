@@ -488,3 +488,42 @@ fn a_disks_menu_has_ferry_service_index_it_or_stop(cx: &mut TestAppContext) {
     all_named(&t);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The sidebar's tags are one under the other, and go off the list and back on it.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_sidebars_tags_are_a_list_to_add_to_and_take_from(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("tags", cx);
+    let red = "Button Find what's tagged Red";
+    let has = |cx: &mut VisualTestContext, what: &str| nodes(&tree(cx)).iter().any(|n| n == what);
+    assert!(has(cx, red));
+
+    let at = gpui::point(gpui::px(20.), gpui::px(20.));
+    let open = |cx: &mut VisualTestContext, of: Option<ferry_core::files::tags::Tag>| {
+        app.update(cx, |app, cx| {
+            app.tag_menu = Some((at, of));
+            cx.notify();
+        });
+        draw(cx);
+        let t = tree(cx);
+        all_named(&t);
+        nodes(&t)
+    };
+    let said = open(cx, Some(ferry_core::files::tags::named("Red")));
+    assert!(said.iter().any(|n| n.contains("Take off this list")));
+    // Finder's own keep their colours.
+    assert!(!said.iter().any(|n| n.ends_with(" No colour")));
+    let said = open(cx, Some(ferry_core::files::tags::named("Work")));
+    assert!(said.iter().any(|n| n.ends_with(" No colour")), "{said:?}");
+
+    cx.update(|_, cx| {
+        let mut p = crate::settings::prefs(cx);
+        p.side_tags_off.insert("Red".into());
+        cx.set_global(p);
+    });
+    let said = open(cx, None);
+    assert!(!said.iter().any(|n| n == red));
+    assert!(said.iter().any(|n| n.ends_with(" Red")), "{said:?}");
+    assert!(said.iter().any(|n| n.ends_with(" New tag…")));
+    std::fs::remove_dir_all(dir).unwrap();
+}

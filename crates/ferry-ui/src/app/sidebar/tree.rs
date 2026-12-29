@@ -84,6 +84,7 @@ impl Ferry {
             )
             .into_any_element()
         });
+        let lead = fold.or(twisty);
         div()
             .id(id.clone())
             .button_named(name.clone())
@@ -94,7 +95,11 @@ impl Ferry {
             .gap(px(SIDE_GAP))
             .mx(px(SIDE_MX))
             // A section's rows are its level 1; `depth` counts the folders opened under them.
-            .pl(side_pl(depth + 1))
+            .pl(if lead.is_some() {
+                side_pl(depth + 1)
+            } else {
+                side_icon_pl(depth + 1)
+            })
             .pr_2()
             .h(px(crate::theme::size::row()))
             .rounded(crate::theme::size::r8())
@@ -102,9 +107,7 @@ impl Ferry {
             .when(!here, |d| {
                 d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
             })
-            // A twisty first when something opens under it, else the icon: either under the
-            // name of the row above.
-            .children(fold.or(twisty))
+            .children(lead)
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(match renaming {
                 // Pressing in the field places the caret; it doesn't open the folder.

@@ -136,8 +136,8 @@ impl Ferry {
                     .items_center()
                     .gap_2()
                     .mx(px(SIDE_MX))
-                    // Its icon under the section's name, as a connected phone's twisty is.
-                    .pl(side_pl(1))
+                    // Its icon under the section's name, as a connected phone's arrow is.
+                    .pl(side_icon_pl(1))
                     .pr_2()
                     .h(px(30.))
                     .child(icon(Icon::Phone, t.line))
@@ -194,8 +194,8 @@ impl Ferry {
                     .items_center()
                     .gap_2()
                     .mx(px(SIDE_MX))
-                    // Its icon under the section's name, as a connected phone's twisty is.
-                    .pl(side_pl(1))
+                    // Its icon under the section's name, as a connected phone's arrow is.
+                    .pl(side_icon_pl(1))
                     .pr_2()
                     .h(px(30.))
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))

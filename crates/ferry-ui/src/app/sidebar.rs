@@ -15,8 +15,9 @@ mod tagged;
 mod tree;
 
 // Sidebar rows go in by level: a section's heading is level 0, its rows level 1, the folders
-// opened under those 2, and so on. A level starts where the name of the row it's under does:
-// a row's twisty there when something opens under it, else its icon.
+// opened under those 2, and so on. A level goes in by a twisty's width, which has the arrow
+// drawn in it start where the heading's name, or the icon of the row it's under, does: the arrow
+// is smaller than its box. A row with no twisty has its icon there (`side_icon_pl`).
 // Rows sit `SIDE_MX` in from the sidebar's edges, where their highlight ends.
 pub(in crate::app) const SIDE_MX: f32 = 4.;
 const SIDE_TWISTY: f32 = 16.;
@@ -24,7 +25,7 @@ const SIDE_GAP: f32 = 6.;
 
 /// Where a row of `level` starts, from the sidebar's edge.
 pub(in crate::app) fn side_at(level: usize) -> f32 {
-    8. + level as f32 * (SIDE_TWISTY + SIDE_GAP)
+    8. + level as f32 * SIDE_TWISTY
 }
 
 /// The left padding of a row of `level` (inside its `SIDE_MX` margin).
@@ -32,10 +33,16 @@ pub(in crate::app) fn side_pl(level: usize) -> gpui::Pixels {
     px(side_at(level) - SIDE_MX)
 }
 
+/// The left padding of a row of `level` that has no twisty: its icon goes where the arrows of
+/// the rows beside it are drawn.
+pub(in crate::app) fn side_icon_pl(level: usize) -> gpui::Pixels {
+    side_pl(level) + px(SIDE_GAP)
+}
+
 /// Where a note under a section's rows starts, from the sidebar's edge: under the section's
 /// name.
 pub(in crate::app) fn side_note_pl() -> gpui::Pixels {
-    px(side_at(1))
+    side_icon_pl(1) + px(SIDE_MX)
 }
 
 impl Ferry {
@@ -138,6 +145,21 @@ impl Ferry {
             .into_any_element()
         };
         let mut buttons: HashMap<&str, gpui::AnyElement> = HashMap::from([
+            (
+                "tags",
+                icon_button(
+                    "tag-add",
+                    Icon::Plus,
+                    "Add a tag to this list",
+                    true,
+                    t,
+                    cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                        this.tag_menu = Some((ev.position(), None));
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            ),
             (
                 "workspaces",
                 icon_button(
@@ -247,6 +269,7 @@ impl Ferry {
             .children(self.workspace_menu(cx).map(IntoElement::into_any_element))
             .children(self.pair_menu(cx).map(IntoElement::into_any_element))
             .children(self.search_menu(cx).map(IntoElement::into_any_element))
+            .children(self.tag_menu(cx).map(IntoElement::into_any_element))
     }
 
     /// Folds a section away, or shows it.

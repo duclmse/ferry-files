@@ -67,7 +67,8 @@
   move and hide.
 - **Tags**: Finder's own on a Mac, and the ones KDE's file manager keeps on
   Linux. Set them from the menu, see and sort by them in the list, and on a Mac
-  click one in the sidebar to find everything that has it.
+  click one in the sidebar to find everything that has it, and choose there which
+  are listed.
 - **Phones**: Android over adb (USB or Wi-Fi) or MTP, iPhones and iPads over
   USB. They connect when plugged in.
 - **Servers**: SFTP, SMB, NFS, WebDAV, FTP and FTPS, S3 (AWS, R2, B2, MinIO),

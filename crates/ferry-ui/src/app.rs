@@ -596,6 +596,12 @@ pub struct Ferry {
     pair_menu: Option<(gpui::Point<gpui::Pixels>, Pair)>,
     /// A saved search's menu: where it was opened, and which.
     search_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
+    /// The Tags section's menu: where it was opened, and the tag it's of, or None for the
+    /// heading's, which adds one.
+    tag_menu: Option<(
+        gpui::Point<gpui::Pixels>,
+        Option<ferry_core::files::tags::Tag>,
+    )>,
     /// A tab's menu: where it was opened, and the tab (side, index).
     tab_menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
@@ -994,6 +1000,7 @@ impl Ferry {
             side_menu: None,
             pair_menu: None,
             search_menu: None,
+            tag_menu: None,
             tab_menu: None,
             side_open: HashMap::new(),
             place_menu: None,

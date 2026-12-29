@@ -110,7 +110,7 @@ impl Ferry {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .pl(side_pl(1) - px(SIDE_MX))
+                    .pl(side_icon_pl(1))
                     .pr_2()
                     .h(px(crate::theme::size::row()))
                     .text_color(t.subtle)
@@ -165,7 +165,7 @@ impl Ferry {
                 .when(!dragging, |d| d.h(px(6.)))
                 .when(dragging, |d| {
                     d.my_1()
-                        .pl(side_pl(1) - px(SIDE_MX))
+                        .pl(side_icon_pl(1))
                         .pr_2()
                         .h(px(crate::theme::size::row()))
                         .flex()

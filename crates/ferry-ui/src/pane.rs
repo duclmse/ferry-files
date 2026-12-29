@@ -47,7 +47,7 @@ mod pathbar;
 mod shown;
 mod strip;
 mod tags;
-pub(crate) use tags::{offered, tag_dot};
+pub(crate) use tags::{offered, tag_dot, tag_name};
 mod terminal;
 mod thumbcache;
 mod timeline;

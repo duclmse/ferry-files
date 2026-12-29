@@ -76,6 +76,15 @@ pub(super) fn dots(tags: &[Tag], t: Theme) -> Option<gpui::Div> {
     })
 }
 
+/// The name typed for a tag, or what's wrong with it.
+pub(crate) fn tag_name(typed: &str) -> Result<String, String> {
+    match typed.trim() {
+        "" => Err("Type a name for the tag.".to_string()),
+        name if name.contains(['\n', ',']) => Err("A tag can't have a comma.".to_string()),
+        name => Ok(name.to_string()),
+    }
+}
+
 /// The tags offered: Finder's own, those made in Ferry, and those on what's listed.
 pub(crate) fn offered<'a>(kept: &'a [Tag], seen: impl Iterator<Item = &'a Tag>) -> Vec<Tag> {
     let mut all = tags::usual();
@@ -251,15 +260,10 @@ impl Pane {
     /// Asks for a tag's name, and gives it to what's picked.
     fn new_tag(&mut self, cx: &mut Context<Self>) {
         let pane = cx.entity().downgrade();
-        let check = |typed: &str| match typed.trim() {
-            "" => Err("Type a name for the tag.".to_string()),
-            name if name.contains(['\n', ',']) => Err("A tag can't have a comma.".to_string()),
-            name => Ok(name.to_string()),
-        };
         crate::ask::name::ask_for(
             ("New tag", "What's picked gets this tag.", "Add tag"),
             String::new(),
-            check,
+            tag_name,
             move |name, _, cx| {
                 let _ = pane.update(cx, |this, cx| this.tag(tags::named(&name), true, cx));
             },
