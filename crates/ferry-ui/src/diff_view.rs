@@ -18,7 +18,6 @@ pub fn bind_keys(cx: &mut App) {
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
-use crate::scrollbar::WheelOnAxis;
 use crate::theme::{Theme, theme};
 use crate::widgets::{icon, icon_button, icon_toggle};
 use ferry_core::diff::patch::{FilePatch, Patch, Status};
@@ -594,79 +593,100 @@ impl DiffView {
     /// The list of files beside the changes.
     fn file_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let now = self.file_at(self.top());
-        div()
-            .id("diff-files")
-            .w(px(220.))
-            .flex_none()
-            .border_r_1()
-            .border_color(t.line)
-            .bg(t.side)
-            .overflow_y_scroll()
-            .wheel_on_axis()
-            .py_1()
-            .children(self.doc.files.iter().enumerate().map(|(f, file)| {
-                let (letter, colour, what) = badge(&file.status, t);
-                let (dir, base) = match file.name.rsplit_once('/') {
-                    Some((d, b)) => (d.to_string(), b.to_string()),
-                    None => (String::new(), file.name.clone()),
-                };
-                let state = self
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.states.as_ref()?.get(f))
-                    .map(|s| source::state_mark(s, t));
-                let tip: SharedString = match &state {
-                    Some((_, _, how)) => format!("{}\n{what}\n{how}", file.name),
-                    None => format!("{}\n{what}", file.name),
-                }
-                .into();
+        // Rows are all as high, so only those in view are built: a line for the folder when any
+        // file is in one.
+        let folders = self.doc.files.iter().any(|f| f.name.contains('/'));
+        let high = if folders { 2.9 } else { 1.7 };
+        uniform_list(
+            "diff-files",
+            self.doc.files.len(),
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                let now = this.file_at(this.top());
+                range
+                    .filter_map(|f| this.file_row(f, now == Some(f), high, cx))
+                    .collect()
+            }),
+        )
+        .w(px(220.))
+        .flex_none()
+        .border_r_1()
+        .border_color(t.line)
+        .bg(t.side)
+        .p_1()
+        .scrollbars()
+    }
+
+    /// File `f`'s row in the list, `high` rems high; `now`: it's the one at the top.
+    fn file_row(
+        &self,
+        f: usize,
+        now: bool,
+        high: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let t = theme(cx);
+        let file = self.doc.files.get(f)?;
+        let (letter, colour, what) = badge(&file.status, t);
+        let (dir, base) = match file.name.rsplit_once('/') {
+            Some((d, b)) => (d.to_string(), b.to_string()),
+            None => (String::new(), file.name.clone()),
+        };
+        let state = self
+            .source
+            .as_ref()
+            .and_then(|s| s.states.as_ref()?.get(f))
+            .map(|s| source::state_mark(s, t));
+        let tip: SharedString = match &state {
+            Some((_, _, how)) => format!("{}\n{what}\n{how}", file.name),
+            None => format!("{}\n{what}", file.name),
+        }
+        .into();
+        let row = div()
+            .id(("diff-file", f))
+            .debug_selector(move || format!("diff-file-{f}"))
+            .w_full()
+            .h(gpui::rems(high))
+            .px_2()
+            .rounded(crate::theme::size::r6())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .cursor_pointer()
+            .when(now, |d| d.bg(t.selected))
+            .hover(|s| s.bg(t.hover))
+            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+            .on_click(cx.listener(move |this, _, _, cx| this.go_file(f, cx)))
+            .child(div().w(px(12.)).text_xs().text_color(colour).child(letter))
+            .when_some(state, |d, (mark, c, _)| {
+                d.child(div().w(px(12.)).text_xs().text_color(c).child(mark))
+            })
+            .child(
                 div()
-                    .id(("diff-file", f))
-                    .mx_1()
-                    .px_2()
-                    .py_0p5()
-                    .rounded(crate::theme::size::r6())
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(now == Some(f), |d| d.bg(t.selected))
-                    .hover(|s| s.bg(t.hover))
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_file(f, cx)))
-                    .child(div().w(px(12.)).text_xs().text_color(colour).child(letter))
-                    .when_some(state, |d, (mark, c, _)| {
-                        d.child(div().w(px(12.)).text_xs().text_color(c).child(mark))
+                    .flex_col()
+                    .child(div().truncate().child(base))
+                    .when(!dir.is_empty(), |d| {
+                        d.child(div().truncate().text_xs().text_color(t.subtle).child(dir))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .flex()
+                    .gap_1()
+                    .when(file.added > 0, |d| {
+                        d.child(div().text_color(t.ok).child(format!("+{}", file.added)))
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().child(base))
-                            .when(!dir.is_empty(), |d| {
-                                d.child(div().truncate().text_xs().text_color(t.subtle).child(dir))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .flex()
-                            .gap_1()
-                            .when(file.added > 0, |d| {
-                                d.child(div().text_color(t.ok).child(format!("+{}", file.added)))
-                            })
-                            .when(file.gone > 0, |d| {
-                                d.child(div().text_color(t.danger).child(format!("−{}", file.gone)))
-                            }),
-                    )
-            }))
-            .scrollbars()
+                    .when(file.gone > 0, |d| {
+                        d.child(div().text_color(t.danger).child(format!("−{}", file.gone)))
+                    }),
+            );
+        Some(row.into_any_element())
     }
 }
 
@@ -1187,4 +1207,54 @@ fn unified(d: &Draw, r: usize, i: usize) -> gpui::Stateful<gpui::Div> {
                 .whitespace_nowrap()
                 .child(d.text(r, text, strong, i, 0)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the files in view are built, all as high; a click goes to the file's changes.
+    #[gpui::test]
+    fn a_long_file_list_builds_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        let files = (0..2000)
+            .map(|i| {
+                // The first has no folder: its row is as high as the others.
+                let name = if i == 0 {
+                    "a.txt".into()
+                } else {
+                    format!("folder/{i}.txt")
+                };
+                DocFile::of(name, Status::Changed, vec![], 1, 0)
+            })
+            .collect();
+        let doc = DiffDoc::of_files(vec![], files, true);
+        let (v, cx) = cx.add_window_view(|_, cx| DiffView::new(doc, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(600.)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("diff-file-0").unwrap();
+        let next = cx.debug_bounds("diff-file-1").unwrap();
+        assert_eq!(first.size, next.size);
+        assert_eq!(first.bottom(), next.top());
+        assert_eq!(first.size.width, px(211.));
+        assert!(cx.debug_bounds("diff-file-30").is_none());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: first.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -first.size.height * 1000.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("diff-file-0").is_none());
+        let row = cx.debug_bounds("diff-file-1003").unwrap();
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let at = v.read_with(cx, |v, _| (v.went.map(|w| w.0), v.file_at(v.top())));
+        assert_eq!(at, (Some(1003), Some(1003)));
+    }
 }
