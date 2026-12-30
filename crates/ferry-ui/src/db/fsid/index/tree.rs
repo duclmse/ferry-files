@@ -5,24 +5,38 @@
 //! before its folder, what's in a folder that was removed, and all of a list. A folder that has
 //! no entry is made up.
 //!
+//! Reading every entry takes a moment for millions of them, so a tree of what's known at once comes
+//! first (`Tree::start`): the folders as the index itself links them, or the start of a list.
+//!
 //! Opening a folder with only a folder in it opens that one too, for the view to show the two on
 //! one row.
 
 use super::{
-    DIR, Entry, Index, NO_ATTRIBUTES, NO_PARENT, Reader, SKIPPED, UNKNOWN_SIZE, folder,
+    DIR, Entry, Index, NO_ATTRIBUTES, NO_PARENT, Reader, SKIPPED, UNKNOWN_SIZE, folder, kept,
     last_separator,
 };
 use ferry_core::device::name_order;
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const NONE: u32 = u32::MAX;
 /// A path deeper than any real one, in a damaged file, isn't followed up.
 const DEEPEST: usize = 512;
+/// An index with no more entries than this is read whole at once, and only so many of a list's
+/// are read first.
+const FEW: u32 = 20_000;
+/// How much of a list is read first.
+const LIST_START: u64 = 1 << 20;
+/// How much is read at first of the paths of the entries an index links to no folder.
+const ROOT_BYTES: usize = 64 << 20;
 
 pub struct Tree {
-    index: Index,
+    index: Arc<Index>,
+    /// What's in an entry is as the index links it, with what's below; what has no folder there
+    /// but should isn't shown.
+    linked: bool,
     /// By node, an entry's number or, from the index's length on, a made-up folder's: the first
     /// thing in it, and the next in the folder it's in itself.
     first: Vec<u32>,
@@ -30,6 +44,21 @@ pub struct Tree {
     /// The paths of the folders made up.
     made: Vec<String>,
     top: Vec<u32>,
+}
+
+/// What's left to read for the whole of a tree that was started.
+pub enum Rest {
+    Of(Arc<Index>),
+    File(PathBuf),
+}
+
+impl Rest {
+    pub fn read(self) -> Result<Tree, String> {
+        match self {
+            Rest::Of(index) => Tree::whole(index),
+            Rest::File(path) => Tree::whole(Arc::new(Index::open(&path)?)),
+        }
+    }
 }
 
 /// A row of the tree: an entry or a made-up folder.
@@ -87,20 +116,92 @@ fn top_name(path: String) -> String {
 }
 
 impl Tree {
-    pub fn open(path: &Path) -> Result<Tree, String> {
-        Tree::of(Index::open(path)?)
+    /// The tree of the file at `path`, or when reading it all takes a while, of what's known at
+    /// once, and what's left to read.
+    pub fn start(path: &Path) -> Result<(Tree, Option<Rest>), String> {
+        Tree::start_in(path, &kept::dir(), LIST_START, FEW)
     }
 
-    fn of(index: Index) -> Result<Tree, String> {
-        let (r, count) = (&mut Reader::new(), index.count);
-        let n = count as usize;
-        let mut t = Tree {
+    fn start_in(
+        path: &Path,
+        dir: &Path,
+        list_start: u64,
+        few: u32,
+    ) -> Result<(Tree, Option<Rest>), String> {
+        if let Some(start) = Index::list_start(path, dir, list_start)? {
+            let rest = Rest::File(path.to_path_buf());
+            return Ok((Tree::whole(Arc::new(start))?, Some(rest)));
+        }
+        let index = Arc::new(Index::open_in(path, dir)?);
+        if index.count > few {
+            let start = if index.is_list() {
+                Some(Tree::of(index.clone(), few)?)
+            } else {
+                Tree::linked(index.clone())?
+            };
+            if let Some(start) = start {
+                return Ok((start, Some(Rest::Of(index))));
+            }
+        }
+        Ok((Tree::whole(index)?, None))
+    }
+
+    fn whole(index: Arc<Index>) -> Result<Tree, String> {
+        let count = index.count;
+        Tree::of(index, count)
+    }
+
+    fn empty(index: Arc<Index>, linked: bool) -> Tree {
+        let n = index.count as usize;
+        Tree {
             index,
+            linked,
             first: vec![NONE; n],
             next: vec![NONE; n],
             made: vec![],
             top: vec![],
+        }
+    }
+
+    /// The tree as the index links it, reading only what has no folder there; None when that's
+    /// too much. An entry fsd met before its folder has its whole path instead: it's put in the
+    /// folder it names when that's another such entry, or at the top with none of them over it.
+    /// Otherwise it's left out, as finding its folder takes reading every entry.
+    fn linked(index: Arc<Index>) -> Result<Option<Tree>, String> {
+        let r = &mut Reader::new();
+        let Some(roots) = r.roots_within(&index.disk, ROOT_BYTES)? else {
+            return Ok(None);
         };
+        let mut t = Tree::empty(index, true);
+        let mut paths = vec![];
+        for (i, tail) in &roots {
+            if let Ok(path) = std::str::from_utf8(tail)
+                && !too_deep(path)
+                && t.index.get(r, *i)?.is_some()
+            {
+                paths.push((*i, key(path)));
+            }
+        }
+        let known: HashMap<_, _> = paths.iter().map(|(i, k)| (same(k), *i)).collect();
+        let mut wanted = HashMap::new();
+        for (i, k) in &paths {
+            let mut ups = std::iter::successors(up(k), |k| up(k));
+            let over = ups.position(|k| known.contains_key(&*same(k)));
+            match (over, up(k)) {
+                (Some(0), Some(folder)) => t.put(*i, known[&*same(folder)]),
+                (Some(_), _) => {}
+                (None, _) => t.place(r, *i, &mut wanted)?,
+            }
+        }
+        t.settle_top(r)?;
+        Ok(Some(t))
+    }
+
+    /// The tree of the first `count` entries.
+    fn of(index: Arc<Index>, count: u32) -> Result<Tree, String> {
+        let r = &mut Reader::new();
+        let mut t = Tree::empty(index, false);
+        let n = count as usize;
         let mut alive = vec![false; n];
         // Entries to put in their folders by path, and those folders and the ones they're in.
         let mut orphans = vec![];
@@ -172,7 +273,7 @@ impl Tree {
             || wanted
                 .iter()
                 .any(|(k, n)| *n == NONE && ferry_core::inside::is_archive(k));
-        for i in (0..self.index.count).filter(|i| alive[*i as usize]) {
+        for i in (0..).zip(alive).filter(|(_, a)| **a).map(|(i, _)| i) {
             if left == 0 {
                 break;
             }
@@ -229,7 +330,7 @@ impl Tree {
         while let [one] = self.top[..]
             && one >= self.index.count
         {
-            let kids = self.kids(one);
+            let kids = self.kids(r, one)?;
             for k in &kids {
                 if !self.row(r, *k, false)?.dir {
                     return Ok(());
@@ -240,14 +341,23 @@ impl Tree {
         Ok(())
     }
 
-    fn kids(&self, node: u32) -> Vec<u32> {
+    fn kids(&self, r: &mut Reader, node: u32) -> Result<Vec<u32>, String> {
         let mut at = self.first[node as usize];
         let mut out = vec![];
         while at != NONE {
             out.push(at);
             at = self.next[at as usize];
         }
-        out
+        if self.linked && node < self.index.count {
+            for i in r.kids(&self.index.disk, node)? {
+                if let Some(e) = self.index.get(r, i)?
+                    && self.is_direct(r, &e)?
+                {
+                    out.push(i);
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn path(&self, r: &mut Reader, node: u32) -> Result<String, String> {
@@ -259,7 +369,8 @@ impl Tree {
     }
 
     fn row(&self, r: &mut Reader, node: u32, whole: bool) -> Result<Row, String> {
-        let opens = self.first[node as usize] != NONE;
+        let opens = self.first[node as usize] != NONE
+            || self.linked && node < self.index.count && r.has_kids(&self.index.disk, node)?;
         let entry = if node < self.index.count {
             self.index.get(r, node)?
         } else {
@@ -298,14 +409,7 @@ impl Tree {
         })
     }
 
-    /// The one thing in `node`, when that's all.
-    fn only(&self, node: u32) -> Option<u32> {
-        let one = self.first[node as usize];
-        (one != NONE && self.next[one as usize] == NONE).then_some(one)
-    }
-
-    fn rows(&self, nodes: &[u32], whole: bool) -> Result<Vec<Row>, String> {
-        let r = &mut Reader::new();
+    fn rows(&self, r: &mut Reader, nodes: &[u32], whole: bool) -> Result<Vec<Row>, String> {
         let mut rows = nodes
             .iter()
             .map(|n| self.row(r, *n, whole))
@@ -316,16 +420,19 @@ impl Tree {
 
     /// The rows the tree starts with, named by their paths.
     pub fn top(&self) -> Result<Vec<Row>, String> {
-        self.rows(&self.top, true)
+        self.rows(&mut Reader::new(), &self.top, true)
     }
 
     /// What's in the folder `node`, or while that's only a folder, in that one. A file or an
     /// archive isn't gone into.
     pub fn open_down(&self, node: u32) -> Result<Opened, String> {
         let r = &mut Reader::new();
-        let (mut at, mut inner) = (node, vec![]);
+        let (mut kids, mut inner) = (self.kids(r, node)?, vec![]);
         let dir = self.row(r, node, false)?.dir;
-        while let Some(one) = self.only(at).filter(|_| dir && inner.len() < DEEPEST) {
+        while let [one] = kids[..]
+            && dir
+            && inner.len() < DEEPEST
+        {
             let row = self.row(r, one, false)?;
             if !row.dir {
                 break;
@@ -333,10 +440,39 @@ impl Tree {
             let path = self.path(r, one)?;
             let sep = last_separator(&path).map_or('/', |k| path.as_bytes()[k] as char);
             inner.push((sep, row));
-            at = one;
+            kids = self.kids(r, one)?;
         }
-        let kids = self.rows(&self.kids(at), false)?;
+        let kids = self.rows(r, &kids, false)?;
         Ok(Opened { inner, kids })
+    }
+
+    /// The entry `node` is, by its number in the file; None for a folder made up.
+    pub fn entry(&self, node: u32) -> Option<u32> {
+        (node < self.index.count).then_some(node)
+    }
+
+    /// The paths of `nodes` and of the folders they're in, to find them again in the whole tree
+    /// with `is_among`.
+    pub fn with_folders(&self, nodes: &[u32]) -> Result<HashSet<String>, String> {
+        let (r, mut out) = (&mut Reader::new(), HashSet::new());
+        for node in nodes {
+            let path = self.path(r, *node)?;
+            let mut at = Some(key(&path));
+            while let Some(k) = at.filter(|k| out.insert(same(k).into_owned())) {
+                at = up(k);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn is_among(&self, node: u32, paths: &HashSet<String>) -> Result<bool, String> {
+        let path = self.path(&mut Reader::new(), node)?;
+        Ok(paths.contains(&*same(key(&path))))
+    }
+
+    /// Whether it's of a list, whose items aren't counted until it's read.
+    pub fn is_list(&self) -> bool {
+        self.index.is_list()
     }
 
     /// How many entries it has.
@@ -389,7 +525,7 @@ mod tests {
 
     #[test]
     fn an_index_is_a_tree() {
-        let t = Tree::of(sample()).unwrap();
+        let t = Tree::whole(Arc::new(sample())).unwrap();
         let rows = drawn(&t);
         // The removed folder is made up for the file still in it, as is one inside a zip.
         assert_eq!(
@@ -415,7 +551,7 @@ mod tests {
 
     #[test]
     fn a_list_is_a_tree_by_its_paths() {
-        let t = Tree::of(list_sample()).unwrap();
+        let t = Tree::whole(Arc::new(list_sample())).unwrap();
         assert_eq!(
             drawn(&t),
             [
@@ -444,7 +580,7 @@ D:\
 D:\old.zip!/docs/readme.txt
 D:\z.txt
 ";
-        let t = Tree::of(open(list).unwrap()).unwrap();
+        let t = Tree::whole(Arc::new(open(list).unwrap())).unwrap();
         assert_eq!(
             drawn(&t),
             [
@@ -472,7 +608,7 @@ D:\z.txt
     #[test]
     fn a_list_in_any_order_starts_where_there_is_something_to_see() {
         let list = b"Filename\n/a/b/c/z.txt\n/a/b/c\n/a/b/d/y.zip!/x.txt\n/a/b/c/z.txt\n";
-        let t = Tree::of(open(list).unwrap()).unwrap();
+        let t = Tree::whole(Arc::new(open(list).unwrap())).unwrap();
         assert_eq!(
             drawn(&t),
             [
@@ -484,7 +620,55 @@ D:\z.txt
                 "    x.txt"
             ]
         );
-        assert!(drawn(&Tree::of(open(b"Filename\n").unwrap()).unwrap()).is_empty());
+        assert!(drawn(&Tree::whole(Arc::new(open(b"Filename\n").unwrap())).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn an_index_starts_with_its_own_links() {
+        use super::super::tests::{ROWS, in_place_file};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.fsid");
+        // Met before its folder, a file has no folder of its own in the index.
+        let mut rows = ROWS.to_vec();
+        rows.insert(6, ("/data/new/late.txt", NO_PARENT, 10, 0, 1, 1, 0, 0));
+        let index = open(&super::super::tests::file_of(&rows)).unwrap();
+        std::fs::write(&file, in_place_file(&index, &rows, 3)).unwrap();
+        let (start, rest) = Tree::start_in(&file, dir.path(), 9, 2).unwrap();
+        let shown = |t: &Tree| {
+            let top = t.top().unwrap();
+            let kids = t.open_down(top[0].node).unwrap().kids;
+            let names = top.iter().chain(&kids).map(|r| r.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&start), ["/data", "a.txt", "b.zip", "Shown name"]);
+        let whole = rest.unwrap().read().unwrap();
+        assert_eq!(
+            shown(&whole),
+            ["/data", "gone", "new", "a.txt", "b.zip", "Shown name"]
+        );
+        // One with few entries is whole at once.
+        let (all, rest) = Tree::start_in(&file, dir.path(), 9, 99).unwrap();
+        assert!(rest.is_none());
+        assert_eq!(drawn(&all), drawn(&whole));
+    }
+
+    #[test]
+    fn a_long_list_starts_with_its_first_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.efu");
+        let list = "Filename\n/a/1\n/a/2\n\"/a/3\n4\"\n/b/5\n";
+        std::fs::write(&file, list).unwrap();
+        for cut in 0..list.len() as u64 {
+            let (start, rest) = Tree::start_in(&file, dir.path(), cut, 9).unwrap();
+            // Without its first line it's read whole.
+            assert_eq!(rest.is_none(), cut < 9, "{cut}");
+            let whole = rest.map(|r| drawn(&r.read().unwrap()));
+            let whole = whole.unwrap_or_else(|| drawn(&start));
+            assert_eq!(whole, ["/a/", "  1", "  2", "  3\n4", "/b/", "  5"]);
+            for name in drawn(&start) {
+                assert!(whole.contains(&name), "{name:?} at {cut}");
+            }
+        }
     }
 
     /// Every entry of an index fsd wrote is in the tree once.
@@ -493,15 +677,35 @@ D:\z.txt
     fn a_real_index_is_a_tree() {
         let path = std::env::var("FERRY_TEST_FSID").expect("FERRY_TEST_FSID=/path/to/index.fsid");
         let kept = tempfile::tempdir().unwrap();
-        let index = Index::open_in(Path::new(&path), kept.path()).unwrap();
         let began = std::time::Instant::now();
-        let t = Tree::of(index).unwrap();
+        let (start, rest) = Tree::start_in(Path::new(&path), kept.path(), LIST_START, FEW).unwrap();
+        let rows = start.top().unwrap();
+        println!("{} rows, first in {:?}", rows.len(), began.elapsed());
+        if let [one] = &rows[..] {
+            let began = std::time::Instant::now();
+            let kids = start.open_down(one.node).unwrap().kids;
+            println!("{} rows in it in {:?}", kids.len(), began.elapsed());
+        }
+        let r = &mut Reader::new();
+        let (mut left, mut early) = (start.top.clone(), 0u64);
+        while let Some(n) = left.pop() {
+            early += u64::from(start.entry(n).is_some());
+            left.extend(start.kids(r, n).unwrap());
+        }
+        println!("{early} entries in it at first");
+        drop((start, rest));
+        let began = std::time::Instant::now();
+        let index = Index::open_in(Path::new(&path), kept.path()).unwrap();
+        println!("opened in {:?}", began.elapsed());
+        let began = std::time::Instant::now();
+        let t = Tree::whole(Arc::new(index)).unwrap();
         println!("{} entries in {:?}", t.count(), began.elapsed());
+        let r = &mut Reader::new();
         let mut seen = vec![false; t.first.len()];
         let (mut left, mut most) = (t.top.clone(), (0, 0));
         while let Some(n) = left.pop() {
             assert!(!std::mem::replace(&mut seen[n as usize], true));
-            let kids = t.kids(n);
+            let kids = t.kids(r, n).unwrap();
             most = most.max((kids.len(), n));
             left.extend(kids);
         }

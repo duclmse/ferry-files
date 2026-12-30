@@ -551,7 +551,7 @@ pub struct Reader {
     roots: Option<Option<Arc<Roots>>>,
 }
 
-type Roots = Vec<(u32, Box<[u8]>)>;
+pub type Roots = Vec<(u32, Box<[u8]>)>;
 
 /// What a walk down the folders looks for.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -684,31 +684,60 @@ impl Reader {
         Ok(whole)
     }
 
+    /// The entries in folder `i`, removed ones too, as the file links them.
+    pub fn kids(&mut self, d: &Disk, i: u32) -> Result<Vec<u32>, String> {
+        let forward = matches!(d.space, Space::Packed(..));
+        let mut at = self.first(d, i)?;
+        if at != NONE && at <= i {
+            return Err(damaged("its folders' lists go round"));
+        }
+        let mut out = vec![];
+        while at != NONE {
+            let (_, _, next) = self.link(d, at)?;
+            if next != NONE && (next == at || (next > at) != forward) {
+                return Err(damaged("its folders' lists go round"));
+            }
+            out.push(at);
+            at = next;
+        }
+        Ok(out)
+    }
+
+    /// Whether anything is in folder `i`.
+    pub fn has_kids(&mut self, d: &Disk, i: u32) -> Result<bool, String> {
+        Ok(self.first(d, i)? != NONE)
+    }
+
     /// The entries with no folder, with their tails. Every entry fsd met before its folder keeps
     /// its whole path there, so a crawl leaves tens of thousands, which every walk would
     /// otherwise read again. None when there are too many to keep, or a walk looks at them all
     /// anyway.
-    fn roots(&mut self, d: &Disk, all: bool) -> Result<Option<Arc<Roots>>, String> {
+    pub fn roots(&mut self, d: &Disk, all: bool) -> Result<Option<Arc<Roots>>, String> {
         if all {
             return Ok(None);
         }
         if self.roots.is_none() {
-            let (mut roots, mut bytes) = (vec![], 0);
-            let mut i = self.first(d, d.count)?;
-            let forward = matches!(d.space, Space::Packed(..));
-            while i != NONE && bytes <= ROOT_BYTES {
-                let (off, len, next) = self.link(d, i)?;
-                if next != NONE && (next == i || (next > i) != forward) {
-                    return Err(damaged("its folders' lists go round"));
-                }
-                let tail = self.tail_bytes(d, off, len)?.into_boxed_slice();
-                bytes += tail.len() + 24;
-                roots.push((i, tail));
-                i = next;
-            }
-            self.roots = Some((i == NONE).then(|| Arc::new(roots)));
+            self.roots = Some(self.roots_within(d, ROOT_BYTES)?.map(Arc::new));
         }
         Ok(self.roots.clone().flatten())
+    }
+
+    /// The entries with no folder, with their tails; None when they take more than `most` bytes.
+    pub fn roots_within(&mut self, d: &Disk, most: usize) -> Result<Option<Roots>, String> {
+        let (mut roots, mut bytes) = (vec![], 0);
+        let mut i = self.first(d, d.count)?;
+        let forward = matches!(d.space, Space::Packed(..));
+        while i != NONE && bytes <= most {
+            let (off, len, next) = self.link(d, i)?;
+            if next != NONE && (next == i || (next > i) != forward) {
+                return Err(damaged("its folders' lists go round"));
+            }
+            let tail = self.tail_bytes(d, off, len)?.into_boxed_slice();
+            bytes += tail.len() + 24;
+            roots.push((i, tail));
+            i = next;
+        }
+        Ok((i == NONE).then_some(roots))
     }
 
     /// The entries `find` is after, in order, removed ones too: from the top, only into folders

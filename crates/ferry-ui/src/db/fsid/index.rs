@@ -276,6 +276,31 @@ impl Index {
         Ok(index)
     }
 
+    /// The first rows of the list at `path`, when it's one longer than `most` bytes and no copy
+    /// of it is kept in `dir`.
+    fn list_start(path: &Path, dir: &Path, most: u64) -> Result<Option<Index>, String> {
+        let cant = |e: std::io::Error| {
+            format!(
+                "Can't read {}: {e}",
+                ferry_core::platform::shown_native(path)
+            )
+        };
+        let file = File::open(path).map_err(cant)?;
+        let source = kept::Source::of(path, &file).map_err(cant)?;
+        if file.metadata().map_err(cant)?.len() <= most
+            || kept::file_for(dir, &source.path).exists()
+        {
+            return Ok(None);
+        }
+        let mut start = vec![];
+        file.take(most).read_to_end(&mut start).map_err(cant)?;
+        if start.starts_with(MAGIC) || !efu::looks_like(&start[..start.len().min(START)]) {
+            return Ok(None);
+        }
+        // One whose start says nothing by itself is read whole.
+        Ok(efu::read_start(start).ok())
+    }
+
     /// Whether its unpacked copy is kept in Ferry's cache; None when it can't be.
     pub fn is_kept(&self) -> Option<bool> {
         self.source.as_ref()?;
@@ -655,9 +680,9 @@ pub mod tests {
     }
 
     /// Tail, parent, where its name starts, archive_len, ext, size, mtime, flags.
-    type Row<'a> = (&'a str, u32, u32, u32, u32, u64, i64, u8);
+    pub type Row<'a> = (&'a str, u32, u32, u32, u32, u64, i64, u8);
 
-    const ROWS: [Row; 7] = [
+    pub const ROWS: [Row; 7] = [
         ("/data", NO_PARENT, 1, 0, 0, 0, 1_765_856_793, DIR),
         ("/a.txt", 0, 1, 0, 1, 10, 1_765_856_793, 0),
         ("/gone", 0, 1, 0, 0, 0, 0, DEAD),
@@ -728,7 +753,7 @@ pub mod tests {
 
     /// A version 6 file of what `x` unpacked, in blocks of `block` bytes (records' a multiple of
     /// theirs), shuffled as fsd shuffles them.
-    fn in_place_file(x: &Index, rows: &[Row], block: u64) -> Vec<u8> {
+    pub fn in_place_file(x: &Index, rows: &[Row], block: u64) -> Vec<u8> {
         let mut flat = vec![];
         x.disk.copy_to(&mut flat).unwrap();
         let count = u64::from(x.count);
@@ -969,7 +994,11 @@ pub mod tests {
     }
 
     pub fn sample_file() -> Vec<u8> {
-        file(VERSION, &body(&ROWS))
+        file_of(&ROWS)
+    }
+
+    pub fn file_of(rows: &[Row]) -> Vec<u8> {
+        file(VERSION, &body(rows))
     }
 
     #[test]

@@ -133,6 +133,7 @@ impl Preview {
                     Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
                     other => other,
                 };
+                this.index_rest(cx);
                 this.look_now(cx);
                 if let Shown::Text { lines, .. } = &this.shown {
                     this.wrapped.reset(lines.len() + 1);

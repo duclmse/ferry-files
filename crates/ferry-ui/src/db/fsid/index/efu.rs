@@ -35,7 +35,21 @@ pub fn list(bytes: Vec<u8>) -> Result<efu::List, String> {
 
 pub fn read(bytes: Vec<u8>) -> Result<Index, String> {
     let len = bytes.len();
-    let list = list(bytes)?;
+    index(list(bytes)?, len)
+}
+
+/// The rows a list starts with, `bytes` being the first of a longer file.
+pub fn read_start(mut bytes: Vec<u8>) -> Result<Index, String> {
+    bytes.truncate(bytes.iter().rposition(|b| *b == b'\n').map_or(0, |k| k + 1));
+    let len = bytes.len();
+    let mut list = list(bytes)?;
+    // A name can have a line end in it, and be cut there.
+    list.entries.pop();
+    index(list, len)
+}
+
+/// `list`, from `len` bytes, as an index.
+fn index(list: efu::List, len: usize) -> Result<Index, String> {
     let mut out = Build::new()?;
     for e in &list.entries {
         out.tails(shown(&e.path).as_bytes())?;

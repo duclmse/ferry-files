@@ -12,6 +12,7 @@ const DATES_FROM: f32 = 420.;
 const PACKED_FROM: f32 = 300.;
 const SIZE: f32 = 72.;
 const DATE: f32 = 118.;
+const ROW: f32 = 26.;
 /// Between two columns.
 const GAP: f32 = 8.;
 /// The most of an index on another device that's copied here to show it.
@@ -133,6 +134,8 @@ pub(super) struct IndexTree {
     tree: Arc<fsid::Tree>,
     rows: Vec<IndexRow>,
     summary: String,
+    /// What's still to be read, when this is only what's known at once.
+    rest: Option<fsid::Rest>,
 }
 
 struct IndexRow {
@@ -169,20 +172,28 @@ impl IndexRow {
 }
 
 impl IndexTree {
-    fn new(tree: fsid::Tree) -> Result<Self, String> {
-        let tree = Arc::new(tree);
+    fn new(tree: fsid::Tree, rest: Option<fsid::Rest>) -> Result<Self, String> {
+        IndexTree::of(Arc::new(tree), rest)
+    }
+
+    fn of(tree: Arc<fsid::Tree>, rest: Option<fsid::Rest>) -> Result<Self, String> {
         let count = |n: u64, what: &str| {
             let s = if n == 1 { "" } else { "s" };
             format!("{} {what}{s}", crate::pane::grouped(n))
         };
         let mut summary = count(tree.count(), "item");
-        if tree.skipped() > 0 {
+        if rest.is_some() && tree.is_list() {
+            summary = "Still reading…".into();
+        } else if rest.is_some() {
+            summary.push_str(" · still reading…");
+        } else if tree.skipped() > 0 {
             let left_out = count(tree.skipped(), "line");
             summary.push_str(&format!(" · {left_out} couldn't be read"));
         }
         let mut t = IndexTree {
             rows: vec![],
             summary,
+            rest,
             tree: tree.clone(),
         };
         t.rows = tree
@@ -199,6 +210,53 @@ impl IndexTree {
             t.fill(node, tree.open_down(node)?);
         }
         Ok(t)
+    }
+
+    /// The folders open, and whether the only row at the top was closed.
+    fn opened(&self) -> (Vec<u32>, bool) {
+        let open = self.rows.iter().filter(|r| r.open).map(|r| r.row.node);
+        (open.collect(), self.rows.len() == 1 && !self.rows[0].open)
+    }
+
+    /// `whole`, with the folders open that were in this one, by their paths: `opened` is what
+    /// this one's was then.
+    fn carried_to(
+        old: &fsid::Tree,
+        opened: &(Vec<u32>, bool),
+        whole: &Arc<fsid::Tree>,
+    ) -> Result<Self, String> {
+        let mut t = IndexTree::of(whole.clone(), None)?;
+        if opened.1 && t.rows.first().is_some_and(|r| r.open) && t.is_one() {
+            t.toggle(0);
+        }
+        let open = old.with_folders(&opened.0)?;
+        let mut at = 0;
+        while let Some(r) = t.rows.get(at) {
+            if r.row.opens && !r.open && whole.is_among(r.row.node, &open)? {
+                let node = r.row.node;
+                t.toggle(at);
+                t.fill(node, whole.open_down(node)?);
+            }
+            at += 1;
+        }
+        Ok(t)
+    }
+
+    /// Whether it all is in one folder.
+    fn is_one(&self) -> bool {
+        self.rows.iter().filter(|r| r.depth == 0).count() == 1
+    }
+
+    /// Where in `whole` the first entry shown at the row `at` or after is, and how many rows
+    /// after `at` it was.
+    fn moved(&self, at: usize, whole: &IndexTree) -> Option<(usize, usize)> {
+        let places: std::collections::HashMap<u32, usize> = (0..)
+            .zip(&whole.rows)
+            .filter_map(|(i, r)| Some((whole.tree.entry(r.row.node)?, i)))
+            .collect();
+        let rows = self.rows.get(at..)?.iter().enumerate();
+        let mut entries = rows.filter_map(|(k, r)| Some((k, self.tree.entry(r.row.node)?)));
+        entries.find_map(|(k, e)| Some((*places.get(&e)?, k)))
     }
 
     /// Opens or closes the row at `at`; the node to read when it's opened.
@@ -244,15 +302,16 @@ fn at_depth(row: fsid::Row, depth: usize) -> IndexRow {
     }
 }
 
-/// Reads the index or list `e`. One on another device is copied here first, unless it's big.
+/// Reads the index or list `e`, or what's known of a big one at once (`index_rest`). One on
+/// another device is copied here first, unless it's big.
 pub(super) fn index(key: &str, dev: &Device, e: Entry) -> Shown {
     let here = key == "pc" && !ferry_core::inside::is_inside(&e.path);
     if !here && e.size > COPY_MAX {
         return Shown::About(e);
     }
     let tree = ferry_core::files::local_copy(dev, key == "pc", &e.path)
-        .and_then(|file| fsid::Tree::open(&file))
-        .and_then(IndexTree::new);
+        .and_then(|file| fsid::Tree::start(&file))
+        .and_then(|(tree, rest)| IndexTree::new(tree, rest));
     match tree {
         Ok(tree) => Shown::Index { name: e.name, tree },
         Err(why) => Shown::Failed(why),
@@ -350,7 +409,7 @@ fn row(
         );
     let row = div()
         .id(i)
-        .h(px(26.))
+        .h(px(ROW))
         .px_2()
         .rounded(crate::theme::size::r8())
         .flex()
@@ -575,6 +634,80 @@ impl Preview {
             .child(line(tree.summary.clone(), t).flex_1().min_w_0().pb_0())
             .children(db);
         table(over, rows, &self.tree_width, false, t, cx.entity_id()).into_any_element()
+    }
+
+    /// Reads the rest of the index shown, if there is any, and puts the whole tree in place of
+    /// what's shown, with the same folders open and the same rows in view.
+    pub(super) fn index_rest(&mut self, cx: &mut Context<Self>) {
+        let Shown::Index { tree, .. } = &mut self.shown else {
+            return;
+        };
+        let Some(rest) = tree.rest.take() else {
+            return;
+        };
+        let old = tree.tree.clone();
+        cx.spawn(async move |this, cx| {
+            let read = cx.background_executor().spawn(async move { rest.read() });
+            let whole = read.await.map(Arc::new);
+            loop {
+                // None when something else is shown by now.
+                let opened = this.update(cx, |this, _| this.index_of(&old).map(|t| t.opened()));
+                let Ok(Some(opened)) = opened else {
+                    return;
+                };
+                let made = match &whole {
+                    Ok(whole) => {
+                        let (old, whole, opened) = (old.clone(), whole.clone(), opened.clone());
+                        let carry = async move { IndexTree::carried_to(&old, &opened, &whole) };
+                        cx.background_executor().spawn(carry).await
+                    }
+                    Err(why) => Err(why.clone()),
+                };
+                let done = this.update(cx, |this, cx| {
+                    let Some(now) = this.index_of(&old) else {
+                        return true;
+                    };
+                    match made {
+                        // A folder was opened or closed meanwhile: that too.
+                        Ok(_) if now.opened() != opened => return false,
+                        Ok(whole) => this.index_whole(whole),
+                        Err(why) => this.shown = Shown::Failed(why),
+                    }
+                    cx.notify();
+                    true
+                });
+                match done {
+                    Ok(false) => {}
+                    _ => return,
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The index shown, while it's still `tree`.
+    fn index_of(&self, tree: &Arc<fsid::Tree>) -> Option<&IndexTree> {
+        match &self.shown {
+            Shown::Index { tree: t, .. } if Arc::ptr_eq(&t.tree, tree) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn index_whole(&mut self, whole: IndexTree) {
+        let Shown::Index { tree, .. } = &mut self.shown else {
+            return;
+        };
+        let scroll = self.tree_scroll.0.borrow().base_handle.clone();
+        let mut at = scroll.offset();
+        let top = (-f32::from(at.y) / ROW).floor().max(0.) as usize;
+        // At the very top it stays there.
+        if at.y < px(0.)
+            && let Some((now, after)) = tree.moved(top, &whole)
+        {
+            at.y -= px((now as f32 - (top + after) as f32) * ROW);
+            scroll.set_offset(at);
+        }
+        *tree = whole;
     }
 
     /// The row `at` of the index's tree was clicked: what's in it is read as it opens.
@@ -930,7 +1063,7 @@ mod tests {
         let file = dir.path().join("list.efu");
         let list = "Filename\nC:\\a\\b\\c\\x.txt\nC:\\a\\b\\c\\y.txt\nC:\\z.txt\nD:\\1.txt\n";
         std::fs::write(&file, list).unwrap();
-        let mut t = IndexTree::new(fsid::Tree::open(&file).unwrap()).unwrap();
+        let mut t = IndexTree::new(fsid::Tree::start(&file).unwrap().0, None).unwrap();
         let rows = |t: &IndexTree| -> Vec<(String, usize)> {
             let plain = |r: &IndexRow| r.label.replace('\u{2009}', "");
             t.rows.iter().map(|r| (plain(r), r.depth)).collect()
@@ -966,5 +1099,74 @@ mod tests {
         assert_eq!(rows(&t)[1..3], [row("a", 1), row("z.txt", 1)]);
         assert_eq!(t.toggle(0), None);
         assert_eq!(rows(&t), shut);
+    }
+
+    /// A long list shows its first rows before it's all read, and then the rest around them: the
+    /// folders opened stay open, and the rows in view stay where they were.
+    #[gpui::test]
+    fn a_long_list_shows_its_start_then_all_of_it(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("long.efu");
+        let mut list = String::from("Filename\n");
+        for i in 0..30_000 {
+            list += &format!("/x/m/one/in/a file with quite a long name, {i}.txt\n");
+        }
+        list += "/x/m/one/a.txt\n/x/k/b.txt\n";
+        std::fs::write(&file, &list).unwrap();
+        let (view, cx) = shown(&dir.path().join("long.efu"), cx);
+        // Read whole by now; this starts it again.
+        let (start, rest) = fsid::Tree::start(&file).unwrap();
+        assert!(rest.is_some(), "it's long enough to be read in parts");
+        view.update(cx, |p, _| {
+            let tree = IndexTree::new(start, rest).unwrap();
+            assert_eq!(tree.summary, "Still reading…");
+            p.shown = Shown::Index {
+                name: "long.efu".into(),
+                tree,
+            };
+        });
+        let rows = |p: &Preview| -> Vec<(String, usize)> {
+            let Shown::Index { tree, .. } = &p.shown else {
+                panic!("not shown as a tree");
+            };
+            tree.rows
+                .iter()
+                .map(|r| (r.label.clone(), r.depth))
+                .collect()
+        };
+        cx.simulate_resize(gpui::size(px(700.), px(500.)));
+        cx.run_until_parked();
+        let before = view.read_with(cx, |p, _| rows(p));
+        assert_eq!(before[0], ("/x/m/one/in".to_string(), 0));
+        let row = 500;
+        let scroll = view.read_with(cx, |p, _| p.tree_scroll.0.borrow().base_handle.clone());
+        scroll.set_offset(gpui::point(px(0.), px(-(row as f32 * ROW + 7.))));
+        view.update(cx, |p, cx| p.index_rest(cx));
+        cx.run_until_parked();
+        let after = view.read_with(cx, |p, _| rows(p));
+        let over: Vec<_> = after[..4].iter().map(|r| (r.0.as_str(), r.1)).collect();
+        let joined = format!("/x/m{}one", folder::BETWEEN);
+        assert_eq!(over[..3], [("/x/k", 0), (&joined, 0), ("in", 1)]);
+        assert_eq!(over[3].1, 2);
+        let at = (-f32::from(scroll.offset().y) / ROW).floor() as usize;
+        assert_eq!(after[at].0, before[row].0);
+        view.read_with(cx, |p, _| {
+            let Shown::Index { tree, .. } = &p.shown else {
+                panic!("not shown as a tree");
+            };
+            assert_eq!(tree.summary, "30,002 items");
+        });
+        // Something else picked meanwhile stays.
+        view.update(cx, |p, cx| {
+            let (start, rest) = fsid::Tree::start(&file).unwrap();
+            p.shown = Shown::Index {
+                name: "long.efu".into(),
+                tree: IndexTree::new(start, rest).unwrap(),
+            };
+            p.index_rest(cx);
+            p.shown = Shown::Nothing;
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |p, _| matches!(p.shown, Shown::Nothing)));
     }
 }

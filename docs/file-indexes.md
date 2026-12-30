@@ -177,9 +177,13 @@ The preview shows a `.fsid` or `.efu` file as a tree: name, size and date
 changed, folders opened in place. Its entries are only listed; none opens. Its
 Open in Databases button is for queries. `db/fsid/index/tree.rs` reads every
 entry once to find what's in which folder, keeping 8 bytes for each, and makes a
-folder's rows when it's opened. A folder that has no entry of its own (all of
-them, in a list of files alone) is made up from the paths, and one with a single
-item is on that item's row. Windows paths part at `\` (`C:\`, `\\server\share`),
+folder's rows when it's opened. Before that's done, a big one shows what's known
+at once: a version 6 `.fsid` the folders as it links them itself, without some of
+what fsd met before its folder, and an `.efu` its first megabyte. The whole
+tree then takes its place, with the same folders open and the same rows in view.
+A version 5 `.fsid` still has to be unpacked first. A folder that has no entry
+of its own (all of them, in a list of files alone) is made up from the paths,
+and an open one with only a folder in it is on that one's row. Windows paths part at `\` (`C:\`, `\\server\share`),
 others at `/`, whichever computer reads them. An index on another device is
 copied to this computer to be read, up to 64 MB.
 
