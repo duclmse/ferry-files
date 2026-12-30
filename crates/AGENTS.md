@@ -1,4 +1,5 @@
-# AGENTS.md - fs
+# AGENTS.md - crates
 
-The rules for the fs crates (build and test commands, structure, conventions,
-gotchas) are in [CLAUDE.md](CLAUDE.md).
+Ferry's crates follow the root [AGENTS.md](../AGENTS.md). The fs crates
+(`fs-*` and `ext/fs-ext-sftpd`) also follow
+[docs/agents/fs.md](../docs/agents/fs.md): read it before changing one.

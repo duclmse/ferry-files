@@ -2,7 +2,7 @@
 
 Building, running, testing and benchmarking the fs crates. What the code does:
 [overview](overview.md) and the [reference docs](reference/). The rules every
-change follows: [`crates/CLAUDE.md`](../../crates/CLAUDE.md).
+change follows: [`docs/agents/fs.md`](../agents/fs.md).
 
 ## 1. Toolchain
 

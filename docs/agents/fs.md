@@ -1,4 +1,4 @@
-# CLAUDE.md - fs
+# The fs crates
 
 These rules cover the fs crates, `crates/fs-*` and `crates/ext/fs-ext-sftpd`.
 `crates/db/*`, `crates/ext/ferry-ext-archive`, `crates/ferry-core`,
@@ -70,7 +70,7 @@ cargo bench -p fs-daemon
 `fs-common` (logger, errors, serving the extension protocol), `fs-protocol`
 (IPC wire format and client, and the extension protocol's messages), `fs-cli`
 (`fs` and its TUI), `fs-daemon` (`fsd`) and `fs-ext-sftpd`. What each of fsd's modules does:
-[docs/fs/reference/fs-daemon-modules.md](../docs/fs/reference/fs-daemon-modules.md).
+[docs/fs/reference/fs-daemon-modules.md](../fs/reference/fs-daemon-modules.md).
 sftpd's `jail.rs` maps client paths and refuses escapes (`..`, symlinks);
 `exec.rs` runs only `sha256sum` and `rm -f`, no shell.
 

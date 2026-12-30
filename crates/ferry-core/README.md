@@ -46,4 +46,5 @@ cargo run -p ferry-core --example smoke [-- adb|mtp]   # a connected phone, scra
 ```
 
 The rules every change follows (writes through `Device`, platform code in
-`platform.rs`, EPUB splicing) are in the root [AGENTS.md](../../AGENTS.md).
+`platform.rs`) are in the root [AGENTS.md](../../AGENTS.md), which says where each
+subject's own are (EPUB splicing: [documents.md](../../docs/agents/documents.md)).

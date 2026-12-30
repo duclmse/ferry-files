@@ -88,4 +88,4 @@ from [vendor](../vendor/README.md). Its candle-core still brings in the `zip`
 crate, which none of the crates here use.
 
 Rules for changes: the root [AGENTS.md](../AGENTS.md) for Ferry's crates,
-[CLAUDE.md](CLAUDE.md) and [docs/fs](../docs/fs/README.md) for the fs crates.
+[docs/agents/fs.md](../docs/agents/fs.md) and [docs/fs](../docs/fs/README.md) for the fs crates.

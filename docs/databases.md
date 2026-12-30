@@ -125,7 +125,7 @@ Tests:
 `cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis`;
 the server tests do nothing unless `FERRY_TEST_PG`, `FERRY_TEST_MYSQL` or
 `FERRY_TEST_REDIS` names a server, and the app's test on a real index unless
-`FERRY_TEST_FSID` names it (see `AGENTS.md`).
+`FERRY_TEST_FSID` names it (see `docs/agents/testing.md`).
 
 ## SQL scripts
 

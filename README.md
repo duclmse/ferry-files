@@ -286,7 +286,7 @@ folder elsewhere). The build script fetches into `libs/` what a plain
 - **libmtp and libusb** from Homebrew, in the macOS bundle.
 
 More commands, and the rules for changing the code, are in
-[AGENTS.md](AGENTS.md).
+[AGENTS.md](AGENTS.md) and [docs/agents](docs/agents).
 
 ## Layout
 
