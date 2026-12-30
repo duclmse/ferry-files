@@ -1,13 +1,18 @@
 //! Find in folder: the lines under a folder of the computer's that have a text, grouped by file
 //! as they're found. The search is ferry-core's (`find_in`), run off the UI thread; the window
-//! opens the line asked for and hands over the tabs' texts not saved.
+//! opens the line asked for and hands over the tabs' texts not saved. With Replace shown, each
+//! line is listed as it is and as it will be, to be ticked; the window asks and does the
+//! replacing (`app/replace.rs`) with what `plan` hands it.
 
 use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{size, theme};
-use crate::widgets::{Named as _, icon, icon_button, toggle_button};
+use crate::widgets::{
+    Named as _, check_box, check_box_partly, icon, icon_button, toggle_button, word_button,
+};
 use ferry_core::find::FindOpts;
+use ferry_core::find_in::replace::Replace;
 use ferry_core::find_in::{self, Ask, Done, Found, Query, Unsaved};
 use ferry_core::walk;
 use futures::StreamExt as _;
@@ -23,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-actions!(find_in, [Up, Down, OpenPicked, Fold, Unfold, Back]);
+actions!(find_in, [Up, Down, OpenPicked, Fold, Unfold, Back, Tick]);
 
 /// The view, and its keys that work while no field has the keyboard.
 const CONTEXT: &str = "FindInFolder";
@@ -39,6 +44,7 @@ pub fn bind_keys(cx: &mut App) {
         crate::keys::key("left", Fold, Some(LIST), cx),
         crate::keys::key("right", Unfold, Some(LIST), cx),
         crate::keys::key("escape", Back, Some(LIST), cx),
+        crate::keys::key("space", Tick, Some(LIST), cx),
     ]);
 }
 
@@ -52,18 +58,38 @@ pub enum FindInEvent {
         line: usize,
         cols: Range<usize>,
     },
+    /// Replace… was pressed: the window asks, then replaces what `plan` gives.
+    Replace,
+}
+
+/// What Replace is asked to do: the lines ticked, as they were listed.
+pub struct Plan {
+    /// The folder searched, which the files' paths are from.
+    pub root: String,
+    pub ask: Ask,
+    pub with: String,
+    pub files: Vec<Found>,
+    pub matches: usize,
+    /// Lines listed and left unticked.
+    pub unticked: usize,
+    /// How the search ended; None when it was stopped before its end.
+    pub done: Option<Done>,
 }
 
 /// A file's lines, and whether they're folded away.
 struct Group {
     found: Found,
     closed: bool,
+    /// For each line: whether Replace changes it.
+    ticked: Vec<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Row {
     File(usize),
     Line(usize, usize),
+    /// That line as Replace would leave it, under it.
+    After(usize, usize),
 }
 
 pub struct FindInView {
@@ -74,6 +100,15 @@ pub struct FindInView {
     text: Entity<TextField>,
     include: Entity<TextField>,
     exclude: Entity<TextField>,
+    with: Entity<TextField>,
+    /// Replace's field and ticks are shown.
+    replace_on: bool,
+    /// What the files listed were searched for.
+    searched: Option<Ask>,
+    /// `searched` and what's typed in `with`, while Replace is shown.
+    replacer: Option<Replace>,
+    /// A replacement is running: not another one meanwhile.
+    busy: bool,
     opts: FindOpts,
     /// Files git ignores are searched too.
     ignored: bool,
@@ -137,7 +172,8 @@ impl FindInView {
         let text = field("Text to find", cx);
         let include = field("Only these names, e.g. *.rs, src", cx);
         let exclude = field("Leave out, e.g. *.lock, docs/*.md", cx);
-        let subs = [&text, &include, &exclude]
+        let with = field("Replace with", cx);
+        let subs = [&text, &include, &exclude, &with]
             .map(|f| cx.subscribe_in(f, window, Self::field_event))
             .into();
         Self {
@@ -146,6 +182,11 @@ impl FindInView {
             text,
             include,
             exclude,
+            with,
+            replace_on: false,
+            searched: None,
+            replacer: None,
+            busy: false,
             opts: FindOpts::default(),
             ignored: false,
             groups: vec![],
@@ -174,15 +215,149 @@ impl FindInView {
 
     fn field_event(
         &mut self,
-        _: &Entity<TextField>,
+        f: &Entity<TextField>,
         ev: &FieldEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What takes the matches' place changes what's shown, not what's searched for.
+        if *f == self.with {
+            match ev {
+                FieldEvent::Changed(_) => self.preview(cx),
+                FieldEvent::Submit(_) => self.ask_replace(cx),
+                FieldEvent::Cancel => self.back(cx),
+            }
+            return;
+        }
         match ev {
             FieldEvent::Changed(_) => self.changed(cx),
             FieldEvent::Submit(_) => self.submit(cx),
             FieldEvent::Cancel => self.back(cx),
+        }
+    }
+
+    /// Makes what the lines will be shown by, and lists them under the lines they are.
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        let with = self.with.read(cx).text().to_string();
+        self.replacer = self
+            .searched
+            .as_ref()
+            .filter(|_| self.replace_on)
+            .and_then(|ask| Replace::new(ask, &with).ok());
+        self.list_rows();
+        cx.notify();
+    }
+
+    /// How the search ended, when Replace may be asked: None while it runs.
+    fn ended(&self) -> Option<Option<Done>> {
+        match &self.end {
+            Some(Ok(done)) => Some(Some(*done)),
+            None if self.stopped && self.running.is_none() && self.waiting.is_none() => Some(None),
+            _ => None,
+        }
+    }
+
+    /// The matches ticked, and in how many files: what Replace… would change now. None while
+    /// the search runs, or with nothing ticked.
+    fn to_replace(&self) -> Option<(usize, usize)> {
+        self.ended()?;
+        self.replacer.as_ref()?;
+        let (mut matches, mut files) = (0, 0);
+        for group in &self.groups {
+            let of_file: usize = group
+                .found
+                .lines
+                .iter()
+                .zip(&group.ticked)
+                .filter(|(_, on)| **on)
+                .map(|(l, _)| l.matches.len())
+                .sum();
+            matches += of_file;
+            files += usize::from(of_file > 0);
+        }
+        (files > 0).then_some((matches, files))
+    }
+
+    /// `to_replace` in full, for the window to do.
+    pub fn plan(&self, cx: &App) -> Option<Plan> {
+        let (matches, _) = self.to_replace()?;
+        let (mut files, mut unticked) = (vec![], 0);
+        for group in &self.groups {
+            let found = &group.found;
+            let lines: Vec<_> = found
+                .lines
+                .iter()
+                .zip(&group.ticked)
+                .filter(|(_, on)| **on)
+                .map(|(l, _)| l.clone())
+                .collect();
+            unticked += found.lines.len() - lines.len();
+            if !lines.is_empty() {
+                files.push(Found {
+                    path: found.path.clone(),
+                    encoding: found.encoding,
+                    stamp: found.stamp,
+                    unsaved: found.unsaved,
+                    lines,
+                });
+            }
+        }
+        Some(Plan {
+            root: self.root.clone(),
+            ask: self.searched.clone()?,
+            with: self.with.read(cx).text().to_string(),
+            files,
+            matches,
+            unticked,
+            done: self.ended()?,
+        })
+    }
+
+    fn ask_replace(&mut self, cx: &mut Context<Self>) {
+        if !self.busy && self.to_replace().is_some() {
+            cx.emit(FindInEvent::Replace);
+        }
+    }
+
+    pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    /// Whether a replacement is running, during which no other is started.
+    pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.busy = busy;
+        cx.notify();
+    }
+
+    /// Searches again if something is searched for: the files have changed.
+    pub fn again(&mut self, cx: &mut Context<Self>) {
+        self.search_now(cx);
+    }
+
+    /// Ticks or unticks line `l` of file `g`, or with no line all of them: all ticked, unless
+    /// they all are.
+    fn tick(&mut self, g: usize, l: Option<usize>, cx: &mut Context<Self>) {
+        let Some(group) = self.groups.get_mut(g) else {
+            return;
+        };
+        match l {
+            Some(l) => group.ticked[l] = !group.ticked[l],
+            None => {
+                let on = !group.ticked.iter().all(|&on| on);
+                group.ticked.fill(on);
+            }
+        }
+        cx.notify();
+    }
+
+    fn tick_current(&mut self, cx: &mut Context<Self>) {
+        if !self.replace_on {
+            return;
+        }
+        match self.current().and_then(|at| self.rows.get(at).copied()) {
+            Some(Row::File(g)) => self.tick(g, None, cx),
+            Some(Row::Line(g, l) | Row::After(g, l)) => self.tick(g, Some(l), cx),
+            None => {}
         }
     }
 
@@ -214,6 +389,8 @@ impl FindInView {
         self.lines = 0;
         self.end = None;
         self.stopped = false;
+        self.searched = None;
+        self.replacer = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
@@ -274,6 +451,8 @@ impl FindInView {
                 return;
             }
         };
+        self.searched = Some(ask);
+        self.preview(cx);
         let stop = Arc::new(AtomicBool::new(false));
         let (root, how) = (self.root.clone(), options(self.hidden, self.ignored));
         let (tx, mut rx) = mpsc::unbounded();
@@ -310,6 +489,7 @@ impl FindInView {
                     self.lines += found.lines.len();
                     let at = self.groups.partition_point(|g| g.found.path < found.path);
                     let group = Group {
+                        ticked: vec![true; found.lines.len()],
                         found,
                         closed: false,
                     };
@@ -328,11 +508,16 @@ impl FindInView {
 
     fn list_rows(&mut self) {
         self.rows.clear();
+        let after = self.replacer.is_some();
         for (g, group) in self.groups.iter().enumerate() {
             self.rows.push(Row::File(g));
             if !group.closed {
-                self.rows
-                    .extend((0..group.found.lines.len()).map(|l| Row::Line(g, l)));
+                for l in 0..group.found.lines.len() {
+                    self.rows.push(Row::Line(g, l));
+                    if after {
+                        self.rows.push(Row::After(g, l));
+                    }
+                }
             }
         }
     }
@@ -340,7 +525,7 @@ impl FindInView {
     fn key_of(&self, row: Row) -> (String, Option<usize>) {
         match row {
             Row::File(g) => (self.groups[g].found.path.clone(), None),
-            Row::Line(g, l) => {
+            Row::Line(g, l) | Row::After(g, l) => {
                 let found = &self.groups[g].found;
                 (found.path.clone(), Some(found.lines[l].number))
             }
@@ -384,9 +569,11 @@ impl FindInView {
         if n == 0 {
             return;
         }
+        // What a line becomes is part of it, not a row to stop at.
+        let stops = |at: &usize| !matches!(self.rows[*at], Row::After(..));
         let to = match self.current() {
-            Some(at) if back => at.saturating_sub(1),
-            Some(at) => (at + 1).min(n - 1),
+            Some(at) if back => (0..at).rev().find(stops).unwrap_or(at),
+            Some(at) => (at + 1..n).find(stops).unwrap_or(at),
             None => 0,
         };
         self.pick(to, cx);
@@ -397,7 +584,7 @@ impl FindInView {
     fn open_row(&mut self, at: usize, cx: &mut Context<Self>) {
         match self.rows.get(at) {
             Some(&Row::File(g)) => self.fold(g, !self.groups[g].closed, cx),
-            Some(&Row::Line(g, l)) => {
+            Some(&Row::Line(g, l) | &Row::After(g, l)) => {
                 let found = &self.groups[g].found;
                 let line = &found.lines[l];
                 let path = format!("{}/{}", self.root.trim_end_matches('/'), found.path);
@@ -429,7 +616,7 @@ impl FindInView {
         let Some(&row) = self.current().and_then(|at| self.rows.get(at)) else {
             return;
         };
-        let (Row::File(g) | Row::Line(g, _)) = row;
+        let (Row::File(g) | Row::Line(g, _) | Row::After(g, _)) = row;
         self.fold(g, closed, cx);
     }
 
@@ -451,6 +638,9 @@ impl FindInView {
                 };
                 if done.full {
                     s = format!("Stopped at {}: there are more. Narrow the search.", found());
+                    if self.replace_on {
+                        s.push_str(" Replace changes only those listed.");
+                    }
                 }
                 if done.limited {
                     s.push_str(" The folder has too many files to search them all.");
@@ -504,6 +694,26 @@ impl FindInView {
             )
             .aria_expanded(open)
             .gap_1p5()
+            .when(self.replace_on, |d| {
+                let all = group.ticked.iter().all(|&on| on);
+                let some = group.ticked.iter().any(|&on| on);
+                d.child(
+                    div()
+                        .id(("found-file-tick", at))
+                        .debug_selector(move || format!("found-tick-{at}"))
+                        .check_named(format!("Replace in {path}"), all)
+                        .flex_none()
+                        .child(if some && !all {
+                            check_box_partly(t).into_any_element()
+                        } else {
+                            check_box(all, t).into_any_element()
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.tick(g, None, cx);
+                        })),
+                )
+            })
             .child(icon(if open { Icon::Down } else { Icon::Right }, t.muted))
             .child(
                 div()
@@ -545,10 +755,13 @@ impl FindInView {
         let t = theme(cx);
         let found = &self.groups[g].found;
         let line = &found.lines[l];
-        let mark = HighlightStyle {
-            background_color: Some(t.text_sel.into()),
-            ..Default::default()
+        // Replacing: what goes is struck through, as what comes is marked below it.
+        let mark = if self.replacer.is_some() {
+            gone(t)
+        } else {
+            marked(t)
         };
+        let ticked = self.groups[g].ticked[l];
         row(at, on, t)
             .named(
                 gpui::Role::ListBoxOption,
@@ -556,6 +769,23 @@ impl FindInView {
             )
             .aria_selected(on)
             .gap_2()
+            .when(self.replace_on, |d| {
+                d.child(
+                    div()
+                        .id(("found-line-tick", at))
+                        .debug_selector(move || format!("found-tick-{at}"))
+                        .check_named(
+                            format!("Replace in {}, line {}", found.path, line.number + 1),
+                            ticked,
+                        )
+                        .flex_none()
+                        .child(check_box(ticked, t))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.tick(g, Some(l), cx);
+                        })),
+                )
+            })
             .child(
                 div()
                     .w(px(56.))
@@ -585,6 +815,77 @@ impl FindInView {
     }
 }
 
+impl FindInView {
+    /// Line `l` of file `g` as Replace would leave it, under the line as it is.
+    fn after_row(
+        &self,
+        at: usize,
+        (g, l): (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let t = theme(cx);
+        let found = &self.groups[g].found;
+        let line = &found.lines[l];
+        let ticked = self.groups[g].ticked[l];
+        let (text, marks) = match &self.replacer {
+            Some(r) if ticked => r.preview(line),
+            _ => ("Left as it is".to_string(), vec![]),
+        };
+        let words = format!("{}, line {} becomes: {text}", found.path, line.number + 1);
+        row(at, false, t)
+            .named(gpui::Role::ListBoxOption, words)
+            .gap_2()
+            // Under the line's text: past the tick box and the number.
+            .child(div().w(px(16.)).flex_none())
+            .child(
+                div()
+                    .w(px(56.))
+                    .flex_none()
+                    .text_right()
+                    .text_xs()
+                    .text_color(t.subtle)
+                    .child("→"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(crate::theme::code_font(cx))
+                    .when(!ticked, |d| d.text_color(t.subtle))
+                    .child(
+                        StyledText::new(text)
+                            .with_highlights(marks.into_iter().map(|r| (r, marked(t)))),
+                    ),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.open_row(at, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+fn marked(t: crate::theme::Theme) -> HighlightStyle {
+    HighlightStyle {
+        background_color: Some(t.text_sel.into()),
+        ..Default::default()
+    }
+}
+
+fn gone(t: crate::theme::Theme) -> HighlightStyle {
+    let mut back = t.danger;
+    back.a = 0.25;
+    HighlightStyle {
+        background_color: Some(back.into()),
+        strikethrough: Some(gpui::StrikethroughStyle {
+            thickness: px(1.),
+            color: Some(t.danger.into()),
+        }),
+        ..Default::default()
+    }
+}
+
 /// What the search sends.
 enum Step {
     File(Found),
@@ -610,11 +911,16 @@ fn shown_name(name: &str) -> String {
 }
 
 /// `n` with its thousands apart.
-fn grouped(n: usize) -> String {
+pub(crate) fn grouped(n: usize) -> String {
     crate::pane::grouped(n as u64)
 }
 
-fn count(n: usize, what: &str) -> String {
+pub(crate) fn matches(n: usize) -> String {
+    let es = if n == 1 { "" } else { "es" };
+    format!("{} match{es}", grouped(n))
+}
+
+pub(crate) fn count(n: usize, what: &str) -> String {
     let s = if n == 1 { "" } else { "s" };
     format!("{} {what}{s}", grouped(n))
 }
@@ -676,11 +982,46 @@ impl Render for FindInView {
         };
         let (state, bad) = self.state();
         let n = self.rows.len();
-        let fields = vec![
-            self.text.clone(),
-            self.include.clone(),
-            self.exclude.clone(),
-        ];
+        let replace_on = self.replace_on;
+        let mut fields = vec![self.text.clone()];
+        fields.extend(replace_on.then(|| self.with.clone()));
+        fields.extend([self.include.clone(), self.exclude.clone()]);
+        let show_replace = toggle_button(
+            "findin-replace",
+            "⇄",
+            "Replace",
+            replace_on,
+            t,
+            cx.listener(|this, _, window, cx| {
+                this.replace_on = !this.replace_on;
+                if this.replace_on {
+                    window.focus(&this.with.focus_handle(cx), cx);
+                } else {
+                    this.focus_text(window, cx);
+                }
+                this.preview(cx);
+            }),
+        );
+        let replace_row = replace_on.then(|| {
+            let ticked = self.to_replace().filter(|_| !self.busy);
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .child(boxed(&self.with, "Replace with", window, cx))
+                .when_some(ticked, |d, (n, files)| {
+                    let label = format!("Replace {} in {}…", matches(n), count(files, "file"));
+                    d.child(word_button(
+                        "findin-do-replace",
+                        None,
+                        label,
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| this.ask_replace(cx)),
+                    ))
+                })
+        });
         let top = div()
             .flex_none()
             .flex()
@@ -726,8 +1067,14 @@ impl Render for FindInView {
                         .child(boxed(&self.text, "Find", window, cx))
                         .child(case)
                         .child(word)
-                        .child(regex),
+                        .child(regex)
+                        .child(
+                            div()
+                                .debug_selector(|| "findin-replace".into())
+                                .child(show_replace),
+                        ),
                 )
+                .children(replace_row)
                 .child(
                     div()
                         .flex()
@@ -778,6 +1125,7 @@ impl Render for FindInView {
             .on_action(cx.listener(|this, _: &Fold, _, cx| this.fold_current(true, cx)))
             .on_action(cx.listener(|this, _: &Unfold, _, cx| this.fold_current(false, cx)))
             .on_action(cx.listener(|this, _: &Back, _, cx| this.back(cx)))
+            .on_action(cx.listener(|this, _: &Tick, _, cx| this.tick_current(cx)))
             .child(
                 div()
                     .flex_none()
@@ -820,6 +1168,7 @@ impl Render for FindInView {
                                         Some(match *this.rows.get(i)? {
                                             Row::File(g) => this.file_row(i, g, on, cx),
                                             Row::Line(g, l) => this.line_row(i, (g, l), on, cx),
+                                            Row::After(g, l) => this.after_row(i, (g, l), cx),
                                         })
                                     })
                                     .collect::<Vec<_>>()

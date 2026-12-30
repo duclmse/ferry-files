@@ -17,12 +17,14 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 /// How many matching lines a search stops at, and how many matches in them.
 pub const MOST_LINES: usize = 10_000;
 pub const MOST_MATCHES: usize = 100_000;
+/// And at how many bytes of matching lines, which are kept for Replace to show and check.
+pub const MOST_TEXT: usize = 32 << 20;
 /// A file bigger than this isn't read.
 pub const TOO_BIG: u64 = 2 << 20;
 /// How much of a long line is shown, in bytes, and how much of that before its first match.
@@ -177,6 +179,8 @@ pub struct Match {
 pub struct Line {
     /// From 0.
     pub number: usize,
+    /// All of it, without its ending.
+    pub text: Arc<str>,
     /// What's shown of the line: all of it, or the part around its first match.
     pub shown: String,
     /// The matches in `shown`.
@@ -212,7 +216,8 @@ pub struct Done {
     pub cloud: usize,
     /// Folders that couldn't be read.
     pub unread_folders: usize,
-    /// It stopped at `MOST_LINES` lines or `MOST_MATCHES` matches, with more there.
+    /// It stopped at `MOST_LINES` lines, `MOST_MATCHES` matches or `MOST_TEXT` bytes of lines,
+    /// with more there.
     pub full: bool,
     /// The folder has more files than the walk lists, and the rest weren't looked in.
     pub limited: bool,
@@ -330,8 +335,8 @@ fn run(
     let top = platform::native(root);
     let files = Mutex::new(files);
     let counts = Counts::default();
-    // Lines and matches passed on.
-    let taken = Mutex::new((0usize, 0usize));
+    // Lines, matches and bytes of lines passed on.
+    let taken = Mutex::new((0usize, 0usize, 0usize));
     let halt = || stop.load(Ordering::Relaxed) || full.load(Ordering::Relaxed);
     let work = || {
         while !halt() {
@@ -380,7 +385,7 @@ fn run(
                 let mut fit = 0;
                 for l in &mut lines {
                     let room = MOST_MATCHES - taken.1;
-                    if taken.0 >= MOST_LINES || room == 0 {
+                    if taken.0 >= MOST_LINES || room == 0 || taken.2 + l.text.len() > MOST_TEXT {
                         full.store(true, Ordering::Relaxed);
                         break;
                     }
@@ -391,6 +396,7 @@ fn run(
                     }
                     taken.0 += 1;
                     taken.1 += l.matches.len();
+                    taken.2 += l.text.len();
                     fit += 1;
                 }
                 lines.truncate(fit);
@@ -495,9 +501,10 @@ fn matching(text: &str, query: &Query, stop: &AtomicBool) -> Vec<Line> {
             }
         }
         if !found.is_empty() {
-            let (shown, marks) = show(line, &found);
+            let (shown, marks) = show(line, found.iter().map(|m| m.cols.clone()));
             out.push(Line {
                 number,
+                text: line.into(),
                 shown,
                 marks,
                 matches: found,
@@ -519,8 +526,9 @@ fn matching(text: &str, query: &Query, stop: &AtomicBool) -> Vec<Line> {
 
 /// What's shown of `line`, without its indent and no longer than `SHOWN`, around its first
 /// match, and where the matches are in that.
-fn show(line: &str, found: &[Match]) -> (String, Vec<Range<usize>>) {
-    let first = found.first().map_or(0, |m| m.cols.start);
+fn show(line: &str, found: impl Iterator<Item = Range<usize>>) -> (String, Vec<Range<usize>>) {
+    let mut found = found.peekable();
+    let first = found.peek().map_or(0, |m| m.start);
     let indent = (line.len() - line.trim_start().len()).min(first);
     let mut from = indent;
     if first - from > BEFORE {
@@ -542,13 +550,13 @@ fn show(line: &str, found: &[Match]) -> (String, Vec<Range<usize>>) {
         shown.push('…');
     }
     let marks = found
-        .iter()
-        .map(|m| &m.cols)
         .take_while(|c| c.start < to)
         .map(|c| c.start - from + lead..c.end.min(to) - from + lead)
         .collect();
     (shown, marks)
 }
+
+pub mod replace;
 
 #[cfg(test)]
 mod tests;

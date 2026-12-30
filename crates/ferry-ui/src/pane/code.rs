@@ -176,7 +176,7 @@ impl Pane {
     }
 
     /// The text files open in the Editor view.
-    pub(super) fn editors(&self) -> impl Iterator<Item = &Entity<FileEditor>> {
+    pub(crate) fn editors(&self) -> impl Iterator<Item = &Entity<FileEditor>> {
         self.docs.iter().filter_map(|d| match d {
             Doc::Text { ed: e, .. } => Some(e),
             Doc::File(..) => None,

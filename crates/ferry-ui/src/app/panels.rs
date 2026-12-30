@@ -414,6 +414,7 @@ impl Ferry {
                 }
                 v.update(cx, |v, cx| v.run(unsaved, cx));
             }
+            FindInEvent::Replace => self.ask_replace(v, cx),
             FindInEvent::Open { path, line, cols } => {
                 let root = v.read(cx).root().to_string();
                 self.open_found(v, &root, path.clone(), (*line, cols.clone()), window, cx);
@@ -459,7 +460,7 @@ impl Ferry {
     }
 
     /// Closes Find in folder `v`'s tab; the last tab shows its folder instead.
-    fn close_find_in(
+    pub(super) fn close_find_in(
         &mut self,
         v: &gpui::Entity<FindInView>,
         window: &mut Window,

@@ -187,6 +187,44 @@ impl FileEditor {
         folder_of(&self.dev, &self.path).is_some()
     }
 
+    /// Whether it's being saved or read again.
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    /// Ferry changed the file on the disk: shows what it is now, unless there are changes here
+    /// not saved, whose save will ask.
+    pub fn changed_on_disk(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.is_dirty(cx) {
+            return;
+        }
+        let (dev, path, picked) = (self.dev.clone(), self.path.clone(), self.read_as);
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { Self::read_as(&dev, &path, picked) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Typed in, or saved, while it was read.
+                if this.busy || this.is_dirty(cx) {
+                    return;
+                }
+                if let Ok((Decoded { text, encoding }, version)) = read
+                    && version != this.version
+                {
+                    this.version = version;
+                    this.text.update(cx, |e, cx| {
+                        e.actions = None;
+                        e.load_text(text, cx);
+                        e.encoding = encoding;
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Its path and its text as it would be saved, when it has changes not saved and is on the
     /// computer's disk.
     pub fn unsaved(&self, cx: &App) -> Option<(String, ferry_core::find_in::Unsaved)> {

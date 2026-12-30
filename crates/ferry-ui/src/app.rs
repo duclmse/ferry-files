@@ -48,6 +48,7 @@ mod history;
 mod nearby;
 mod notes;
 mod panels;
+mod replace;
 mod servers;
 mod sidebar;
 mod tabs;
@@ -524,6 +525,8 @@ pub struct Ferry {
     picks: u64,
     doing_seen: std::collections::HashMap<gpui::EntityId, String>,
     next_job: u32,
+    /// Replace in folder is writing files.
+    replacing: bool,
     /// Copies and moves not finished when Ferry last quit, offered under the panes to resume.
     paused: Vec<crate::pane::Again>,
     /// Quitting: what was remembered for it stays, whatever finishes after.
@@ -978,6 +981,7 @@ impl Ferry {
             picks: 0,
             doing_seen: Default::default(),
             next_job: 1,
+            replacing: false,
             paused: saved.unfinished.clone(),
             quitting: false,
             clip: None,

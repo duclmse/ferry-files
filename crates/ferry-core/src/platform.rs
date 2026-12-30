@@ -818,6 +818,25 @@ fn fixed_disk(path: &Path) -> bool {
     unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) == DRIVE_FIXED }
 }
 
+/// Whether this user may write file `p`: not one marked read-only (which a save would still
+/// take the place of), nor one the system refuses (another's, locked, a disk only read).
+pub fn writable(p: &Path) -> bool {
+    if !std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly()) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: a C string that outlives the call.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    true
+}
+
 /// Opens the file at the native path `p` to read it, never waiting: a pipe or a device put where a
 /// file was opens at once, and its metadata says what it is.
 pub fn open_to_read(p: &Path) -> std::io::Result<std::fs::File> {

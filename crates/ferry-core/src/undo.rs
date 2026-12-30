@@ -4,6 +4,7 @@
 
 use crate::device::{Device, basename, dirname, join};
 use crate::files::tags::{self, Tag};
+use crate::find_in::replace::{self, Swapped};
 use crate::state::AppState;
 use crate::transfer::{Opts, run_transfer};
 use std::sync::atomic::AtomicBool;
@@ -42,6 +43,8 @@ pub enum Undo {
     },
     /// Files deleted from a ZIP, or added to it, in one go.
     Archive(Zipped),
+    /// Text replaced in the computer's files (Replace in folder).
+    Replaced { items: Vec<Swapped> },
     /// Files moved into a ZIP or out of one: each part taken back in turn, so nothing is gone
     /// from both places meanwhile.
     Several(Vec<Undo>),
@@ -145,11 +148,26 @@ impl Undo {
                 .map(|dir| (z.src.clone(), dir))
                 .into()
             }
+            Undo::Replaced { items } => items
+                .iter()
+                .map(|i| ("pc".to_string(), dirname(&i.path)))
+                .collect(),
             Undo::Several(parts) => parts.iter().flat_map(Undo::folders).collect(),
         };
         out.sort();
         out.dedup();
         out
+    }
+}
+
+#[cfg(test)]
+impl Redo {
+    /// The backups taking a replacement back made, for the tests to remove.
+    pub(crate) fn backups(&self) -> Vec<String> {
+        match &self.act {
+            Act::Replaced { items } => items.iter().map(|i| i.backup.clone()).collect(),
+            _ => vec![],
+        }
     }
 }
 
@@ -199,6 +217,10 @@ enum Act {
         items: Vec<(String, Vec<Tag>, Vec<Tag>)>,
     },
     Archive(Zipped),
+    /// As in `Undo::Replaced`, the other way round.
+    Replaced {
+        items: Vec<Swapped>,
+    },
     /// In the order undo took them back: done again from the last.
     Several(Vec<Act>),
 }
@@ -235,6 +257,28 @@ fn seen(d: &Device, path: &str) -> Result<Seen, String> {
     })
 }
 
+/// "1 file", or "3 files".
+fn files(n: usize) -> String {
+    match n {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    }
+}
+
+/// The files a replacement couldn't be taken back (or made again) in, named, and why.
+fn left_as_is(left: &[(String, String)]) -> Option<String> {
+    const NAMED: usize = 5;
+    let mut said: Vec<String> = left
+        .iter()
+        .take(NAMED)
+        .map(|(name, why)| format!("{name} {why}"))
+        .collect();
+    if left.len() > NAMED {
+        said.push(format!("{} more couldn't be either", left.len() - NAMED));
+    }
+    (!said.is_empty()).then(|| format!("Left as it is: {}.", said.join("; ")))
+}
+
 /// "a.txt", or "3 items".
 fn named<'a>(mut paths: impl ExactSizeIterator<Item = &'a String>) -> String {
     match (paths.len(), paths.next()) {
@@ -259,6 +303,7 @@ impl Act {
                 .collect(),
             Act::Tags { items } => items.iter().map(|x| on(&"pc".into(), &x.0)).collect(),
             Act::Archive(z) => vec![on(&z.src, &z.changed.archive)],
+            Act::Replaced { items } => items.iter().map(|i| on(&"pc".into(), &i.path)).collect(),
             Act::Several(parts) => parts.iter().flat_map(Act::paths).collect(),
         }
     }
@@ -411,6 +456,17 @@ fn do_again(st: &AppState, act: &Act, undo: &mut Option<Undo>) -> Result<String,
             });
             let what = named(items.iter().map(|x| &x.0));
             Ok(format!("Changed the tags of {what} again."))
+        }
+        Act::Replaced { items } => {
+            let (done, left) = replace::put_back(&st.pc, items);
+            let n = done.len();
+            if n > 0 {
+                *undo = Some(Undo::Replaced { items: done });
+            }
+            match left_as_is(&left) {
+                None => Ok(format!("Replaced the text again in {}.", files(n))),
+                Some(why) => Err(why),
+            }
         }
         Act::Archive(z) => {
             *undo = Some(Undo::Archive(swap(st, z)?));
@@ -626,6 +682,18 @@ fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
                 }
             );
             Ok((said, Act::Tags { items: now }))
+        }
+        Undo::Replaced { items } => {
+            let (done, left) = replace::put_back(&st.pc, items);
+            let n = done.len();
+            if let Some(why) = left_as_is(&left) {
+                return Err(match n {
+                    0 => why,
+                    _ => format!("put the text back in {}. {why}", files(n)),
+                });
+            }
+            let said = format!("Put the text back in {}.", files(n));
+            Ok((said, Act::Replaced { items: done }))
         }
         Undo::Archive(z) => {
             let now = swap(st, z)?;

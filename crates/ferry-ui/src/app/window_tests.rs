@@ -718,3 +718,172 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
     assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The text in the Editor tab that has `name` open, and whether it's saved.
+fn open_text(app: &Entity<Ferry>, name: &str, cx: &mut VisualTestContext) -> (String, bool) {
+    app.read_with(cx, |a, cx| {
+        for p in a.every() {
+            for ed in p.read(cx).editors() {
+                let e = ed.read(cx);
+                if e.path().ends_with(name) {
+                    return (e.text.read(cx).saved_text(), !e.is_dirty(cx));
+                }
+            }
+        }
+        panic!("{name} isn't open");
+    })
+}
+
+#[gpui::test]
+fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("replacein", cx);
+    let inner = "one needle\r\nsecond\r\nNeedle too needle";
+    std::fs::write(dir.join("b/inner.txt"), inner).unwrap();
+    std::fs::write(dir.join("clean.rs"), "let needle = 1;\n").unwrap();
+    std::fs::write(dir.join("dirty.rs"), "// top\nlet needle = 2;\n").unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let said = |cx: &mut VisualTestContext| nodes(&tree(cx)).join("\n");
+    let has = |cx: &mut VisualTestContext, what: &str| {
+        let all = said(cx);
+        assert!(all.contains(what), "{what}: {all}");
+    };
+    // Two files open in the Editor, one with a change not saved.
+    for name in ["clean.rs", "dirty.rs"] {
+        let path = ferry_core::platform::app_path(&dir.join(name));
+        app.update_in(cx, |a, window, cx| {
+            let p = a.add_tab(cx);
+            p.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+            p.update(cx, |p, cx| p.focus(window, cx));
+        });
+        draw(cx);
+    }
+    cx.simulate_input("x");
+    draw(cx);
+    assert!(!open_text(&app, "dirty.rs", cx).1);
+
+    // In the Editor the key is its own replace.
+    cx.update(|window, cx| window.dispatch_action(Box::new(super::FindInFolder), cx));
+    draw(cx);
+    cx.simulate_input("needle");
+    rest(cx);
+    has(cx, "Status 4 lines in 3 files, of 4 files searched.");
+    let at = cx.debug_bounds("findin-replace").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    cx.simulate_input("pin");
+    draw(cx);
+    all_named(&tree(cx));
+    has(cx, "ListBoxOption b/inner.txt, line 3 becomes: pin too pin");
+    has(cx, "ListBoxOption dirty.rs, line 2 becomes: let pin = 2;");
+
+    let view = app.read_with(cx, |a, cx| {
+        a.active_pane().read(cx).find_in_view().unwrap().clone()
+    });
+    let plan = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let p = v.plan(cx).expect("something to replace");
+            (p.matches, p.unticked, p.files.len())
+        })
+    };
+    assert_eq!(plan(cx), (5, 0, 3));
+    // The first line listed is unticked.
+    let at = cx.debug_bounds("found-tick-1").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    has(cx, "becomes: Left as it is");
+    let (matches, unticked, files) = plan(cx);
+    assert_eq!(unticked, 1);
+    // And ticked again.
+    let at = cx.debug_bounds("found-tick-1").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(plan(cx), (5, 0, 3));
+    assert!(matches < 5 && files <= 3);
+
+    // A file's box takes all its lines, and gives them all back.
+    let at = cx.debug_bounds("found-tick-0").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(plan(cx).2, 2);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    assert_eq!(plan(cx), (5, 0, 3));
+
+    // Space ticks and unticks the line picked in the list.
+    cx.simulate_keystrokes("down down space");
+    draw(cx);
+    assert_eq!(plan(cx).1, 1);
+    cx.simulate_keystrokes("space");
+    draw(cx);
+    assert_eq!(plan(cx), (5, 0, 3));
+
+    // The button asks, and nothing is written before the answer.
+    let at = cx
+        .debug_bounds("word-Replace 5 matches in 3 files…")
+        .unwrap()
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx);
+    let asked = cx.update(|_, cx| crate::ask::asked(cx));
+    assert_eq!(asked.as_deref(), Some("Replace 5 matches in 3 files?"));
+    assert_eq!(read("b/inner.txt"), inner);
+    cx.update(crate::ask::say_yes);
+    // While it writes, another isn't started.
+    app.update(cx, |a, cx| {
+        assert!(a.replacing);
+        a.ask_replace(&view, cx);
+    });
+    assert_eq!(cx.update(|_, cx| crate::ask::asked(cx)), None);
+    rest(cx);
+    assert!(!app.read_with(cx, |a, _| a.replacing));
+
+    assert_eq!(read("b/inner.txt"), "one pin\r\nsecond\r\npin too pin");
+    assert_eq!(read("clean.rs"), "let pin = 1;\n");
+    assert_eq!(
+        open_text(&app, "clean.rs", cx),
+        ("let pin = 1;\n".into(), true)
+    );
+    // The one with a change not saved is changed in its tab, not on the disk.
+    assert_eq!(read("dirty.rs"), "// top\nlet needle = 2;\n");
+    let (text, saved) = open_text(&app, "dirty.rs", cx);
+    assert!(
+        text.contains("pin") && !text.contains("needle") && !saved,
+        "{text}"
+    );
+
+    // ⌘Z right after takes it back, and ⇧⌘Z does it again.
+    cx.simulate_keystrokes("secondary-z");
+    rest(cx);
+    assert_eq!(read("b/inner.txt"), inner);
+    cx.simulate_keystrokes("shift-secondary-z");
+    rest(cx);
+    assert_eq!(read("clean.rs"), "let pin = 1;\n");
+    assert_eq!(
+        open_text(&app, "clean.rs", cx),
+        ("let pin = 1;\n".into(), true)
+    );
+
+    // Taken back after the results are closed: the files, and the clean tab.
+    let backups: Vec<String> = app.read_with(cx, |a, _| {
+        let Some((what, ferry_core::undo::Undo::Replaced { items })) = a.undos.last() else {
+            panic!("no undo");
+        };
+        assert_eq!(what, "Replaced “needle” in 2 files");
+        items.iter().map(|i| i.backup.clone()).collect()
+    });
+    assert_eq!(backups.len(), 2);
+    app.update_in(cx, |a, window, cx| a.close_find_in(&view, window, cx));
+    draw(cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(super::UndoLast), cx));
+    rest(cx);
+    assert_eq!(read("b/inner.txt"), inner);
+    assert_eq!(read("clean.rs"), "let needle = 1;\n");
+    assert_eq!(
+        open_text(&app, "clean.rs", cx),
+        ("let needle = 1;\n".into(), true)
+    );
+    for b in backups {
+        let _ = std::fs::remove_file(b);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -70,6 +70,54 @@ impl Finder {
         None
     }
 
+    /// Each match in `t`, as `next` gives them one after the other, with what Replace puts in
+    /// its place: `with`, its $1 and the rest filled in for a regular expression (`regex`).
+    pub fn replacements<'a>(
+        &'a self,
+        t: &'a str,
+        with: &'a str,
+        regex: bool,
+    ) -> impl Iterator<Item = (usize, usize, String)> + 'a {
+        let o = FindOpts {
+            regex,
+            ..FindOpts::default()
+        };
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let (a, b) = self.next(t, at)?;
+            at = b;
+            let caps = OnceCell::new();
+            let group = |n: &str| self.group(t, a, b, &caps, n);
+            Some((a, b, replacement(with, o, false, &group)))
+        })
+    }
+
+    /// Group `n` (a number or a name) of the match from `a` to `b`: None when the expression has
+    /// no such group, Some(None) when it took no part. `caps` keeps them, worked out when asked.
+    fn group<'t>(
+        &self,
+        t: &'t str,
+        a: usize,
+        b: usize,
+        caps: &OnceCell<Option<regex::Captures<'t>>>,
+        n: &str,
+    ) -> Option<Option<String>> {
+        if n == "0" {
+            return Some(Some(t[a..b].to_string()));
+        }
+        let c = caps.get_or_init(|| self.re.captures_at(t, a));
+        let c = c.as_ref()?;
+        match n.parse::<usize>() {
+            Ok(k) => (k < self.re.captures_len()).then(|| c.get(k).map(|g| g.as_str().to_string())),
+            Err(_) => self
+                .re
+                .capture_names()
+                .flatten()
+                .any(|x| x == n)
+                .then(|| c.name(n).map(|g| g.as_str().to_string())),
+        }
+    }
+
     /// Whether the text searched for is anywhere in `t`, whole words or not.
     pub fn anywhere(&self, t: &str) -> bool {
         self.re.is_match(t)
@@ -88,26 +136,11 @@ fn each(
         return Ok(());
     }
     let finder = Finder::new(q, o)?;
-    let re = &finder.re;
     let mut at = 0;
     while let Some((a, b)) = finder.next(t, at) {
         // The groups are only worked out when Replace asks for one.
         let caps = OnceCell::new();
-        let group = |n: &str| -> Option<Option<String>> {
-            if n == "0" {
-                return Some(Some(t[a..b].to_string()));
-            }
-            let c = caps.get_or_init(|| re.captures_at(t, a));
-            let c = c.as_ref()?;
-            match n.parse::<usize>() {
-                Ok(k) => (k < re.captures_len()).then(|| c.get(k).map(|g| g.as_str().to_string())),
-                Err(_) => re
-                    .capture_names()
-                    .flatten()
-                    .any(|x| x == n)
-                    .then(|| c.name(n).map(|g| g.as_str().to_string())),
-            }
-        };
+        let group = |n: &str| finder.group(t, a, b, &caps, n);
         if !f(a, b, &group) {
             break;
         }

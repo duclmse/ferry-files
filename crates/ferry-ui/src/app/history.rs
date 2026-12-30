@@ -100,7 +100,7 @@ impl Ferry {
     }
 
     /// Lists again the folders `u` changed, where they're shown.
-    fn show_changed(&self, u: &Undo, cx: &mut Context<Self>) {
+    pub(super) fn show_changed(&self, u: &Undo, cx: &mut Context<Self>) {
         let dirs = u.folders();
         for p in self.every() {
             p.update(cx, |p, cx| {
@@ -109,6 +109,30 @@ impl Ferry {
                 }
             });
         }
+        self.reload_editors(u, cx);
         cx.notify();
+    }
+
+    /// The files whose text `u` changed, where they're open in the Editor without changes of
+    /// their own, show what they are now.
+    fn reload_editors(&self, u: &Undo, cx: &mut Context<Self>) {
+        let Undo::Replaced { items } = u else {
+            return;
+        };
+        let id = |path: &str| ferry_core::platform::file_id(&ferry_core::platform::native(path));
+        let paths: HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+        let ids: HashSet<(u64, u64)> = items.iter().filter_map(|i| id(&i.path)).collect();
+        for p in self.every() {
+            let editors: Vec<_> = p.read(cx).editors().cloned().collect();
+            for ed in editors {
+                let e = ed.read(cx);
+                let path = e.path();
+                if e.on_computer()
+                    && (paths.contains(path) || id(path).is_some_and(|i| ids.contains(&i)))
+                {
+                    ed.update(cx, |e, cx| e.changed_on_disk(cx));
+                }
+            }
+        }
     }
 }

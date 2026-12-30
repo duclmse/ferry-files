@@ -507,3 +507,15 @@ fn timing() {
         );
     }
 }
+
+#[test]
+fn stops_at_the_limit_of_text_kept() {
+    let folder = Folder::new("text");
+    let line = format!("needle{}", " ".repeat(TOO_BIG as usize - 6));
+    for i in 0..18 {
+        folder.write(&format!("{i}.txt"), &line);
+    }
+    let (found, done) = find(&folder.path(), &ask("needle"));
+    assert!(done.full);
+    assert_eq!(found.len(), MOST_TEXT / TOO_BIG as usize);
+}
