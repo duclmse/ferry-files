@@ -14,6 +14,8 @@ impl Preview {
         }
         self.showing = Some(id.clone());
         self.asked += 1;
+        // Another file was picked meanwhile.
+        self.look = self.look.take().filter(|(path, _)| *path == e.path);
         if let Some(stop) = self.dir_stop.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             // Stopped part way, it's counted again when asked.
@@ -53,6 +55,7 @@ impl Preview {
             return;
         }
         if self.pdf_back(&key, &e, cx) {
+            self.look_now(cx);
             return;
         }
         if !self.holding {
@@ -130,6 +133,7 @@ impl Preview {
                     Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
                     other => other,
                 };
+                this.look_now(cx);
                 if let Shown::Text { lines, .. } = &this.shown {
                     this.wrapped.reset(lines.len() + 1);
                     this.text_shown(cx);

@@ -211,6 +211,9 @@ impl Replace {
         path: &str,
         found: &Found,
     ) -> Result<Option<(Swapped, usize)>, String> {
+        if found.document {
+            return Err("is a document, which is only searched".into());
+        }
         if found.unsaved {
             let why = "was searched with changes not saved, which have been saved or closed since";
             return Err(why.into());

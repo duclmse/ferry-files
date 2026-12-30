@@ -22,11 +22,15 @@ pub fn in_folder_indexed(
     };
     // A tab's text not saved is searched whatever the index says of its file.
     let files = answer.files.into_iter().chain(answer.unread);
-    let only = walk::Only::new(files.chain(unsaved.keys().cloned()), answer.unread_folders);
+    let mut only = walk::Only::new(files.chain(unsaved.keys().cloned()), answer.unread_folders);
+    // The index has documents as binary files, not what's written in them.
+    if query.documents {
+        only = only.and_also(documents::is_document);
+    }
     let mut done = listed(root, options, Some(only), unsaved, query, stop, emit)?;
     // fsd counts the binary files but doesn't name them, so with names asked for or left out it
-    // isn't known how many the search would take.
-    if query.include.is_none() && query.exclude.is_empty() {
+    // isn't known how many the search would take. Nor how many of them are documents.
+    if !query.documents && query.include.is_none() && query.exclude.is_empty() {
         done.binary += answer.binary as usize;
     }
     done.how = how;

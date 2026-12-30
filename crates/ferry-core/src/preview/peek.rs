@@ -85,10 +85,15 @@ pub fn find_in(size: u64, read: &mut Read, query: &Query) -> Result<Found, Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn book() -> Vec<u8> {
+        book_with("<html><body><p>Hi</p></body></html>")
+    }
+
+    /// A book of one chapter, "First", which is `chapter`.
+    pub(crate) fn book_with(chapter: &str) -> Vec<u8> {
         let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Peeked</dc:title><meta name="cover" content="cv"/></metadata>
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="cv" href="c.png" media-type="image/png" properties="cover-image"/></manifest>
 <spine><itemref idref="a"/></spine></package>"#;
@@ -101,7 +106,7 @@ mod tests {
             ),
             ("content.opf", opf),
             ("nav.xhtml", nav),
-            ("a.xhtml", "<html><body><p>Hi</p></body></html>"),
+            ("a.xhtml", chapter),
             ("c.png", "PNG"),
         ];
         ferry_zip::write(files.map(|(n, d)| (n, d.as_bytes(), true))).unwrap()

@@ -4,7 +4,7 @@ use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 
 /// A book of two chapters: a short one, then a long one whose only match is near its end.
-fn book() -> Vec<u8> {
+pub(crate) fn book() -> Vec<u8> {
     let long: String = (0..80)
         .map(|i| {
             if i == 40 {
@@ -37,6 +37,12 @@ fn book() -> Vec<u8> {
         .iter()
         .map(|(name, text)| (*name, text.as_bytes(), false));
     ferry_zip::write([mimetype].into_iter().chain(files)).unwrap()
+}
+
+/// The chapter in view, the paragraph at the top, and which match of its chapter is picked.
+pub(crate) fn place(v: &EpubPeek) -> (Option<usize>, usize, Option<usize>) {
+    let top = v.list.logical_scroll_top().item_ix;
+    (v.at, top, v.hit.as_ref().map(|h| h.1))
 }
 
 struct Host(gpui::Entity<EpubPeek>);

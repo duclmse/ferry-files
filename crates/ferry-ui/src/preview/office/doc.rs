@@ -15,6 +15,7 @@
 use super::{Body, OfficeView};
 use crate::books::{PICTURE_PX, Picture, glyph_starts, picture_of_format, runs_in, wrap_indented};
 use crate::theme::Theme;
+use ferry_core::books::epub::{Book, Query, match_ranges};
 use ferry_core::preview::office::{Align, Block, Doc, Line, Para, Pic, Run, Table};
 use ferry_core::preview::pdf::pdfium::openable;
 use gpui::{
@@ -33,6 +34,8 @@ const PX_PT: f32 = 4.0 / 3.0;
 const TEXT_MIN: f32 = 0.75;
 /// The desk around the pages.
 const GAP: f32 = 16.0;
+/// What's left above a line scrolled to.
+const ABOVE: f32 = 96.0;
 /// Word's single spacing, against the font's size.
 const SINGLE: f32 = 1.2;
 /// Word's tab stops, every half inch, and the space either side of a table cell's text.
@@ -167,6 +170,8 @@ pub(super) struct DocView {
     shapes: Option<Rc<Vec<Shaped>>>,
     layout: Option<Rc<Layout>>,
     sel: Option<Sel>,
+    /// The place to scroll to once the pages are laid out.
+    go: Option<At>,
     /// While the mouse is down: the link it went down on, if any.
     dragging: Option<Option<String>>,
     pressed: Option<Point<Pixels>>,
@@ -195,6 +200,7 @@ impl DocView {
             shapes: None,
             layout: None,
             sel: None,
+            go: None,
             dragging: None,
             pressed: None,
             over_link: false,
@@ -232,6 +238,51 @@ impl DocView {
             out.push_str(unit.text.get(from..to).unwrap_or(""));
         }
         out
+    }
+
+    /// Selects the match Find in folder found, and has it scrolled to.
+    pub(super) fn show_match(&mut self, look: &crate::find_in::Look) {
+        let q = Query {
+            find: look.text.clone(),
+            replace: String::new(),
+            match_case: look.opts.case,
+            whole_word: look.opts.word,
+            regex: look.opts.regex,
+            preserve_case: false,
+        };
+        let Ok(re) = Book::regex(&q) else {
+            return;
+        };
+        let found = self.units.iter().enumerate().flat_map(|(u, unit)| {
+            let all = match_ranges(&q, re.as_ref(), &unit.text);
+            all.into_iter().map(move |(a, b)| (u, a, b))
+        });
+        // The last one, should fewer be found here.
+        let Some((u, a, b)) = found.take(look.nth + 1).last() else {
+            return;
+        };
+        self.sel = Some(Sel {
+            anchor: (u, a),
+            focus: (u, b),
+        });
+        self.go = Some((u, a));
+    }
+
+    /// Scrolls to the line `go` is on, a little below the top.
+    fn go_there(&mut self) {
+        let Some(lay) = &self.layout else { return };
+        let Some((u, i)) = self.go.take() else { return };
+        let on = |l: &LineLay| l.unit == u && l.range.start <= i && i < l.range.end;
+        let at = lay.pages.iter().enumerate().find_map(|(n, p)| {
+            let line = p.lines.iter().find(|l| on(l))?;
+            Some((n, line.top))
+        });
+        if let Some((n, top)) = at {
+            self.list.scroll_to(ListOffset {
+                item_ix: n,
+                offset_in_item: px((top - ABOVE).max(0.)),
+            });
+        }
     }
 
     pub(super) fn select_all(&mut self) {
@@ -1247,6 +1298,7 @@ pub(super) fn view(
         return div().into_any_element();
     };
     v.lay_out(window);
+    v.go_there();
     v.spots.borrow_mut().clear();
     let page = match (&v.layout, &v.shapes) {
         (Some(lay), Some(shapes)) => Some(PageCx {
@@ -1544,6 +1596,29 @@ mod tests {
             focus: (0, 2),
         });
         assert_eq!(v.selected_text(), "tle\na");
+    }
+
+    #[test]
+    fn a_match_found_is_selected() {
+        let doc = Doc {
+            blocks: vec![para("A needle"), para("nothing"), para("Needle, needle")],
+            ..Default::default()
+        };
+        let mut v = DocView::new(doc, vec![]);
+        let look = |nth| crate::find_in::Look {
+            text: "needle".into(),
+            opts: Default::default(),
+            place: ferry_core::find_in::Place::Paragraph(3),
+            nth,
+        };
+        v.show_match(&look(2));
+        assert_eq!(v.go, Some((2, 8)));
+        assert_eq!(v.selected_text(), "needle");
+        // Fewer than when it was searched: the last.
+        v.show_match(&look(7));
+        assert_eq!(v.go, Some((2, 8)));
+        v.show_match(&look(1));
+        assert_eq!((v.go, v.selected_text()), (Some((2, 0)), "Needle".into()));
     }
 
     #[test]

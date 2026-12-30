@@ -72,6 +72,13 @@ impl PdfView {
                 self.view_y = 0.0;
             }
             self.failed.clear();
+            if self.look.is_some_and(|at| at.found) {
+                // Not while drawing: it moves the pages.
+                cx.spawn(async move |this, cx| {
+                    let _ = this.update(cx, |this, cx| this.land(cx));
+                })
+                .detach();
+            }
         } else {
             let top = self.list.logical_scroll_top();
             self.view_y = self.layout.y_of(top.item_ix, top.offset_in_item.into());

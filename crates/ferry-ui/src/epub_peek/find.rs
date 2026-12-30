@@ -11,6 +11,36 @@ impl EpubPeek {
         cx.notify();
     }
 
+    /// Finds what Find in folder found, and goes to that match of its chapter.
+    pub fn look(&mut self, look: &crate::find_in::Look, cx: &mut Context<Self>) {
+        let ferry_core::find_in::Place::Chapter { path, .. } = &look.place else {
+            return;
+        };
+        self.finding = true;
+        self.info_open = false;
+        self.opts = (look.opts.case, look.opts.word, look.opts.regex);
+        self.find.update(cx, |f, cx| f.set_text(&look.text, cx));
+        self.search(look.text.clone(), cx);
+        self.look = Some((path.clone(), look.nth));
+    }
+
+    /// Goes to the match `look` asked for, once the chapters are read and it's found.
+    pub(super) fn land(&mut self, cx: &mut Context<Self>) {
+        if self.chapters.is_empty() || self.searching {
+            return;
+        }
+        let (Some((path, nth)), Some(Ok(found))) = (self.look.take(), &self.found) else {
+            return;
+        };
+        match found.hits.iter().find(|h| h.path == path && h.count > 0) {
+            Some(h) => self.pick(path, nth.min(h.count - 1), cx),
+            None => {
+                let i = self.chapters.iter().position(|c| c.path == path);
+                self.show(i, cx);
+            }
+        }
+    }
+
     /// Hides the Find panel, and the marks with it.
     pub(super) fn close_find(&mut self, cx: &mut Context<Self>) {
         self.finding = false;
@@ -24,6 +54,7 @@ impl EpubPeek {
         self.asked_find += 1;
         let n = self.asked_find;
         self.hit = None;
+        self.look = None;
         if text.trim().is_empty() {
             self.query = None;
             self.found = None;
@@ -49,6 +80,7 @@ impl EpubPeek {
                     Ok((q, f)) => {
                         this.query = Some(q);
                         this.found = Some(Ok(f));
+                        this.land(cx);
                     }
                     Err(e) => {
                         this.query = None;

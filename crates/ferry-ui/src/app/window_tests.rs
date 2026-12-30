@@ -738,6 +738,62 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+fn find_in_folder_looks_in_documents_when_asked(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("findindocs", cx);
+    std::fs::write(dir.join("b/inner.txt"), "one needle\n").unwrap();
+    std::fs::write(dir.join("book.epub"), crate::epub_peek::find_tests::book()).unwrap();
+    let said = |cx: &mut VisualTestContext| nodes(&tree(cx)).join("\n");
+    let has = |cx: &mut VisualTestContext, what: &str| {
+        let all = said(cx);
+        assert!(all.contains(what), "{what}: {all}");
+    };
+    let press = |cx: &mut VisualTestContext, id: &'static str| {
+        let at = cx.debug_bounds(id).expect(id).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        rest(cx);
+    };
+    cx.simulate_keystrokes("alt-secondary-f");
+    draw(cx);
+    cx.simulate_input("needle");
+    rest(cx);
+    has(cx, "Status 1 line in 1 file");
+    assert!(!said(cx).contains("book.epub, "), "{}", said(cx));
+
+    press(cx, "findin-documents");
+    all_named(&tree(cx));
+    has(cx, "Status 2 lines in 2 files");
+    has(cx, "ListBoxOption book.epub, chapter 2");
+    has(cx, "Here is the needle.");
+
+    // Replace leaves it out, and says so.
+    press(cx, "findin-replace");
+    all_named(&tree(cx));
+    has(cx, "Documents are only searched, not changed.");
+    let all = said(cx);
+    assert!(all.contains("Replace in b/inner.txt"), "{all}");
+    assert!(!all.contains("Replace in book.epub"), "{all}");
+
+    // It opens in the preview, at the match, the results staying in their tab.
+    let v = app.read_with(cx, |a, cx| {
+        a.active_pane().read(cx).find_in_view().unwrap().clone()
+    });
+    v.update_in(cx, |v, window, cx| v.focus_text(window, cx));
+    cx.simulate_keystrokes("down down");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    rest(cx);
+    rest(cx);
+    let place = app.read_with(cx, |a, cx| {
+        let p = a.active_pane().read(cx);
+        let book = p.preview().read(cx).shown_book().expect("the book shown");
+        crate::epub_peek::find_tests::place(book.read(cx))
+    });
+    assert_eq!((place.0, place.2), (Some(1), Some(0)));
+    assert!(place.1 > 0, "scrolled to the match: {place:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The text in the Editor tab that has `name` open, and whether it's saved.
 fn open_text(app: &Entity<Ferry>, name: &str, cx: &mut VisualTestContext) -> (String, bool) {
     app.read_with(cx, |a, cx| {

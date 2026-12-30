@@ -72,6 +72,47 @@ impl PdfView {
         cx.notify();
     }
 
+    /// Finds what Find in folder found, and goes to that match of its page.
+    pub fn look(&mut self, look: &crate::find_in::Look, cx: &mut Context<Self>) {
+        let ferry_core::find_in::Place::Page(page) = look.place else {
+            return;
+        };
+        self.find_on = true;
+        self.outline_on = true;
+        self.side = Side::Search;
+        self.opts = Opts {
+            case: look.opts.case,
+            word: look.opts.word,
+            regex: look.opts.regex,
+        };
+        self.typing += 1;
+        self.find.update(cx, |f, cx| f.set_text(&look.text, cx));
+        self.search(look.text.clone(), cx);
+        self.look = Some(LookAt {
+            page,
+            nth: look.nth,
+            found: false,
+        });
+        cx.notify();
+    }
+
+    /// Goes to the match `look` asked for, once it's found and the pages are laid out.
+    pub(super) fn land(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.look.as_mut().filter(|at| at.found) else {
+            return;
+        };
+        if self.laid.is_none() {
+            return;
+        }
+        let LookAt { page, nth, .. } = *at;
+        self.look = None;
+        let counts = self.page_counts();
+        match counts.iter().find(|(p, n)| *p == page && *n > 0) {
+            Some((_, n)) => self.goto_match(first_from(&counts, page) + nth.min(n - 1), cx),
+            None => self.go_page(page, cx),
+        }
+    }
+
     /// Ends find, with its marks and matches, and gives the keys back to the pages.
     pub(super) fn close_find(&mut self, cx: &mut Context<Self>) {
         self.find_on = false;
@@ -87,6 +128,7 @@ impl PdfView {
         self.hits.clear();
         self.total = 0;
         self.cur = None;
+        self.look = None;
         self.pending = false;
         self.listed = MATCHES_AT_ONCE;
         self.marks.clear();
@@ -165,7 +207,10 @@ impl PdfView {
                             })
                             .collect();
                         this.total = this.hits.iter().map(|h| h.count).sum();
-                        if this.total > 0 {
+                        if let Some(at) = &mut this.look {
+                            at.found = true;
+                            this.land(cx);
+                        } else if this.total > 0 {
                             let k = first_from(&this.page_counts(), this.page_now());
                             this.goto_match(k, cx);
                         }

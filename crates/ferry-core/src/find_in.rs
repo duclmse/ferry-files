@@ -6,7 +6,8 @@
 //! it, and `^` and `$` are a line's ends. Empty matches aren't listed. Upper and lower case match
 //! each other beyond ASCII too (é and É), but not where one letter is two (ß and SS), nor do a
 //! letter with an accent and one typed as two characters. Binary files, files over `TOO_BIG` and
-//! files whose bytes are still in the cloud aren't read, and are counted.
+//! files whose bytes are still in the cloud aren't read, and are counted. PDFs, books and Office
+//! documents are searched for their words only when that's asked for (`documents`).
 
 use crate::encoding::Encoding;
 use crate::find::{FindOpts, Finder};
@@ -40,6 +41,9 @@ pub struct Ask {
     /// with commas between them.
     pub include: String,
     pub exclude: String,
+    /// PDFs, books, Word documents and spreadsheets are searched for the words the preview shows,
+    /// not left out as binary files.
+    pub documents: bool,
 }
 
 /// An `Ask` made ready to search with.
@@ -51,6 +55,9 @@ pub struct Query {
     finder: Finder,
     /// The text is looked for as it is, not as a regular expression.
     plain: bool,
+    text: String,
+    opts: FindOpts,
+    documents: bool,
     include: Option<GlobSet>,
     exclude: GlobSet,
     /// What to ask fsd's code index for. None: every file is to be read.
@@ -83,6 +90,9 @@ impl Query {
             lines,
             finder,
             plain: !ask.opts.regex,
+            text: ask.text.clone(),
+            opts: ask.opts,
+            documents: ask.documents,
             include: (!include.is_empty()).then_some(include),
             exclude: names(&ask.exclude)?,
             #[cfg(feature = "fsd")]
@@ -193,8 +203,10 @@ pub struct Match {
 /// A line with matches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
-    /// From 0.
+    /// From 0. In a document, where it comes among the lines of its text.
     pub number: usize,
+    /// Where it is in a document; None in any other file.
+    pub place: Option<Place>,
     /// All of it, without its ending.
     pub text: Arc<str>,
     /// What's shown of the line: all of it, or the part around its first match.
@@ -215,6 +227,8 @@ pub struct Found {
     pub stamp: Stamp,
     /// The lines are of a tab's text not saved, not of the file.
     pub unsaved: bool,
+    /// The lines are of a document's words: Replace leaves it alone.
+    pub document: bool,
     pub lines: Vec<Line>,
 }
 
@@ -225,7 +239,10 @@ pub struct Done {
     pub files: usize,
     /// Their bytes.
     pub bytes: u64,
-    /// Not looked in: over `TOO_BIG`, binary, not readable, or still in the cloud.
+    /// Documents among them of which only a part could be read.
+    pub partly: usize,
+    /// Not looked in: over `TOO_BIG` (a document: over the preview's own limit), binary, not
+    /// readable, or still in the cloud.
     pub big: usize,
     pub binary: usize,
     pub unreadable: usize,
@@ -355,6 +372,7 @@ pub fn search(
 struct Counts {
     files: AtomicUsize,
     bytes: AtomicUsize,
+    partly: AtomicUsize,
     big: AtomicUsize,
     binary: AtomicUsize,
     unreadable: AtomicUsize,
@@ -395,14 +413,21 @@ fn run(
                 continue;
             }
             let native = top.join(&path);
-            let (text, encoding, stamp, edited) = match unsaved.get(&path) {
+            let looked = match unsaved.get(&path) {
                 Some(u) => {
                     let stamp = std::fs::metadata(&native).map(|m| Stamp::of(&m));
-                    let text = std::borrow::Cow::Borrowed(u.text.as_str());
-                    (text, u.encoding, stamp.unwrap_or_default(), true)
+                    Looked {
+                        lines: matching(&u.text, query, stop),
+                        encoding: u.encoding,
+                        stamp: stamp.unwrap_or_default(),
+                        bytes: u.text.len() as u64,
+                        unsaved: true,
+                        document: false,
+                        partly: false,
+                    }
                 }
-                None => match read(&native) {
-                    Ok((text, encoding, stamp)) => (text.into(), encoding, stamp, false),
+                None => match look(&path, &native, query, stop) {
+                    Ok(looked) => looked,
                     Err(why) => {
                         let count = match why {
                             Passed::Big => &counts.big,
@@ -416,13 +441,13 @@ fn run(
                 },
             };
             counts.files.fetch_add(1, Ordering::Relaxed);
-            let size = if edited {
-                text.len() as u64
-            } else {
-                stamp.size
-            };
-            counts.bytes.fetch_add(size as usize, Ordering::Relaxed);
-            let mut lines = matching(&text, query, stop);
+            counts
+                .bytes
+                .fetch_add(looked.bytes as usize, Ordering::Relaxed);
+            counts
+                .partly
+                .fetch_add(looked.partly.into(), Ordering::Relaxed);
+            let mut lines = looked.lines;
             if lines.is_empty() {
                 continue;
             }
@@ -450,9 +475,10 @@ fn run(
             if !lines.is_empty() && !stop.load(Ordering::Relaxed) {
                 emit(Found {
                     path,
-                    encoding,
-                    stamp,
-                    unsaved: edited,
+                    encoding: looked.encoding,
+                    stamp: looked.stamp,
+                    unsaved: looked.unsaved,
+                    document: looked.document,
                     lines,
                 });
             }
@@ -467,6 +493,7 @@ fn run(
     Done {
         files: counts.files.into_inner(),
         bytes: counts.bytes.into_inner() as u64,
+        partly: counts.partly.into_inner(),
         big: counts.big.into_inner(),
         binary: counts.binary.into_inner(),
         unreadable: counts.unreadable.into_inner(),
@@ -478,9 +505,57 @@ fn run(
     }
 }
 
-/// The file at the native path `p` as text, or why it isn't searched. What isn't a regular file
-/// (a pipe would never end) and what's still in the cloud (reading downloads it) aren't read.
-fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
+/// A file read and looked in.
+struct Looked {
+    lines: Vec<Line>,
+    encoding: Encoding,
+    stamp: Stamp,
+    /// How much was looked in.
+    bytes: u64,
+    unsaved: bool,
+    document: bool,
+    partly: bool,
+}
+
+/// Looks for `query` in the file at `path`, which is `native` on the disk.
+fn look(path: &str, native: &Path, query: &Query, stop: &AtomicBool) -> Result<Looked, Passed> {
+    let kind = documents::kind(path).filter(|_| query.documents);
+    if let Some(kind) = kind {
+        match documents::look(native, kind, query, stop) {
+            Ok(d) => {
+                return Ok(Looked {
+                    lines: d.lines,
+                    encoding: Encoding::default(),
+                    stamp: d.stamp,
+                    bytes: d.stamp.size,
+                    unsaved: false,
+                    document: true,
+                    partly: d.partly,
+                });
+            }
+            // It may be a text file with a document's name.
+            Err(Passed::Unreadable) => {}
+            Err(why) => return Err(why),
+        }
+    }
+    let (text, encoding, stamp) = read(native).map_err(|why| match why {
+        Passed::Big | Passed::Binary if kind.is_some() => Passed::Unreadable,
+        why => why,
+    })?;
+    Ok(Looked {
+        lines: matching(&text, query, stop),
+        encoding,
+        stamp,
+        bytes: stamp.size,
+        unsaved: false,
+        document: false,
+        partly: false,
+    })
+}
+
+/// The file at the native path `p`, opened, or why it isn't: over `most` bytes, not a regular
+/// file (a pipe would never end), or still in the cloud (reading downloads it).
+fn readable(p: &Path, most: u64) -> Result<(std::fs::File, std::fs::Metadata), Passed> {
     let unreadable = |_| Passed::Unreadable;
     let m = std::fs::symlink_metadata(p).map_err(unreadable)?;
     if !m.is_file() {
@@ -489,7 +564,7 @@ fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
     if platform::says_only_in_cloud(&m) {
         return Err(Passed::Cloud);
     }
-    if m.len() > TOO_BIG {
+    if m.len() > most {
         return Err(Passed::Big);
     }
     let file = platform::open_to_read(p).map_err(unreadable)?;
@@ -497,10 +572,16 @@ fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
     if !m.is_file() {
         return Err(Passed::Unreadable);
     }
+    Ok((file, m))
+}
+
+/// The file at the native path `p` as text, or why it isn't searched.
+fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
+    let (file, m) = readable(p, TOO_BIG)?;
     let mut data = Vec::with_capacity(m.len().min(TOO_BIG) as usize + 1);
     file.take(TOO_BIG + 1)
         .read_to_end(&mut data)
-        .map_err(unreadable)?;
+        .map_err(|_| Passed::Unreadable)?;
     if data.len() as u64 > TOO_BIG {
         return Err(Passed::Big);
     }
@@ -551,6 +632,7 @@ fn matching(text: &str, query: &Query, stop: &AtomicBool) -> Vec<Line> {
         let (shown, marks) = show(line, found.iter().map(|m| m.cols.clone()));
         out.push(Line {
             number,
+            place: None,
             text: line.into(),
             shown,
             marks,
@@ -592,11 +674,13 @@ fn show(line: &str, found: impl Iterator<Item = Range<usize>>) -> (String, Vec<R
     (shown, marks)
 }
 
+mod documents;
 #[cfg(feature = "fsd")]
 mod indexed;
 #[cfg(feature = "fsd")]
 pub mod pieces;
 pub mod replace;
+pub use documents::Place;
 #[cfg(feature = "fsd")]
 pub use indexed::in_folder_indexed;
 

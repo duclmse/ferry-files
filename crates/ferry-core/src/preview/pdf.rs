@@ -308,7 +308,7 @@ pub fn links(doc: &Doc, n: usize) -> Result<Vec<pdfium::Link>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use lopdf::{Bookmark, Document, Object, ObjectId, dictionary};
 
     #[test]
@@ -333,7 +333,7 @@ mod tests {
     }
 
     /// These need PDFium (scripts/ferry.sh libs); without it there's nothing to test.
-    fn no_pdfium() -> bool {
+    pub(crate) fn no_pdfium() -> bool {
         super::pdfium::pdfium().is_none()
     }
 
@@ -393,7 +393,7 @@ mod tests {
     }
 
     /// A PDF with one page per text, in Courier.
-    fn with_text(texts: &[&str]) -> Vec<u8> {
+    pub(crate) fn with_text(texts: &[&str]) -> Vec<u8> {
         use lopdf::content::{Content, Operation};
         let mut doc = Document::with_version("1.5");
         let pages: ObjectId = doc.new_object_id();

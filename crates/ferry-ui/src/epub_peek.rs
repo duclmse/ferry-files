@@ -32,7 +32,7 @@ mod draw;
 use draw::*;
 mod find;
 #[cfg(test)]
-mod find_tests;
+pub(crate) mod find_tests;
 mod panels;
 mod select;
 #[cfg(test)]
@@ -202,6 +202,8 @@ pub struct EpubPeek {
     spots: Spots,
     /// The match picked in the results: its chapter's path and which match in that chapter.
     hit: Option<(String, usize)>,
+    /// The match to pick once the chapters are read and the search under way ends.
+    look: Option<(String, usize)>,
     /// Scroll to the picked match once its chapter has been read.
     to_hit: bool,
     /// ⌘F, while the book has the focus (it takes it when clicked).
@@ -378,6 +380,7 @@ impl EpubPeek {
                         this.meta = c.meta;
                         this.chapters = c.chapters;
                         this.check_place(cx);
+                        this.land(cx);
                         this.retired
                             .extend(std::mem::replace(&mut this.cover, cover));
                     }
@@ -468,6 +471,7 @@ impl EpubPeek {
             searching: false,
             asked_find: 0,
             hit: None,
+            look: None,
             to_hit: false,
             focus: cx.focus_handle(),
             _sub: sub,

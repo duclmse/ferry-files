@@ -90,6 +90,11 @@ fn asks() -> Vec<Ask> {
             exclude: "*.txt".into(),
             ..plain("needle")
         },
+        // Documents are read whether the index has the words or not.
+        Ask {
+            documents: true,
+            ..plain("needle")
+        },
         // Nothing to look up: read.
         plain("ne"),
         with(r"\w+le", false, false, true),
@@ -114,7 +119,7 @@ fn agree(root: &str, unsaved: &HashMap<String, Unsaved>, when: &str) -> usize {
             if f.how == How::Indexed {
                 indexed += 1;
                 // With names picked, the index can't say which binary files were among them.
-                if ask.include.is_empty() && ask.exclude.is_empty() {
+                if ask.include.is_empty() && ask.exclude.is_empty() && !ask.documents {
                     assert_eq!(f.binary, p.binary, "{what}");
                 }
             } else {
@@ -172,6 +177,14 @@ fn an_indexed_search_finds_what_reading_does() {
         w("latin1.txt", b"caf\xe9 needle\n");
         w("other.txt", b"nothing here but thread\n");
         w("binary.bin", b"needle\0\0\0\x01\x02");
+        w(
+            "docs/deep/book.epub",
+            &crate::preview::peek::tests::book_with(
+                "<html><body><p>A needle in a book</p></body></html>",
+            ),
+        );
+        w("docs/not-one.docx", b"a needle in plain text\n");
+        w("docs/broken.xlsx", b"PK\x03\x04\0\0needle\0");
         let mut big = b"needle\n".to_vec();
         big.resize(TOO_BIG as usize + 10, b'x');
         w("big.txt", &big);

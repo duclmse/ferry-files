@@ -214,6 +214,32 @@ impl Pane {
         self.preview_as(Some(how), cx);
     }
 
+    #[cfg(test)]
+    pub fn preview(&self) -> &gpui::Entity<crate::preview::Preview> {
+        &self.preview
+    }
+
+    /// Shows the computer's document `path` selected in its folder and in the preview, at what
+    /// Find in folder found.
+    pub fn show_document(
+        &mut self,
+        path: String,
+        look: crate::find_in::Look,
+        cx: &mut Context<Self>,
+    ) {
+        // The Editor has no room for the files' preview.
+        if self.view == View::Code {
+            self.set_view(View::List, cx);
+        }
+        if !self.preview_on {
+            self.preview_on = true;
+            cx.emit(PaneEvent::Moved);
+        }
+        self.preview
+            .update(cx, |p, cx| p.look_for(path.clone(), look, cx));
+        self.show_file("pc", path, cx);
+    }
+
     /// The one file picked, shown in the preview as `how` (`None`: as usual); the preview is
     /// turned on for it.
     pub(super) fn preview_as(&mut self, how: Option<crate::preview::As>, cx: &mut Context<Self>) {

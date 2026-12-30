@@ -105,6 +105,8 @@ pub(crate) struct Only {
     folders: HashSet<String>,
     /// The folders on the way to those.
     above: HashSet<String>,
+    /// And the files anywhere whose paths this takes.
+    also: Option<fn(&str) -> bool>,
 }
 
 impl Only {
@@ -125,6 +127,16 @@ impl Only {
             files,
             folders,
             above,
+            also: None,
+        }
+    }
+
+    /// And the files `also` takes, in any folder.
+    #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
+    pub(crate) fn and_also(self, also: fn(&str) -> bool) -> Only {
+        Only {
+            also: Some(also),
+            ..self
         }
     }
 
@@ -139,9 +151,9 @@ impl Only {
             return true;
         }
         if dir {
-            self.above.contains(path)
+            self.also.is_some() || self.above.contains(path)
         } else {
-            self.files.contains(path)
+            self.files.contains(path) || self.also.is_some_and(|also| also(path))
         }
     }
 }

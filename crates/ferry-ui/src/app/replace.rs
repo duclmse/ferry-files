@@ -320,6 +320,7 @@ fn copy(f: &Found) -> Found {
         encoding: f.encoding,
         stamp: f.stamp,
         unsaved: f.unsaved,
+        document: f.document,
         lines: f.lines.clone(),
     }
 }

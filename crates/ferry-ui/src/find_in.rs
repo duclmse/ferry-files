@@ -2,7 +2,8 @@
 //! as they're found. The search is ferry-core's (`find_in`), run off the UI thread; the window
 //! opens the line asked for and hands over the tabs' texts not saved. With Replace shown, each
 //! line is listed as it is and as it will be, to be ticked; the window asks and does the
-//! replacing (`app/replace.rs`) with what `plan` hands it.
+//! replacing (`app/replace.rs`) with what `plan` hands it. PDFs, books, Word documents and
+//! spreadsheets are searched only when asked for, and never replaced in.
 
 use crate::icons::Icon;
 use crate::scrollbar::WheelOnAxis;
@@ -15,7 +16,7 @@ use ferry_core::find::FindOpts;
 #[cfg(not(feature = "fsd"))]
 use ferry_core::find_in;
 use ferry_core::find_in::replace::Replace;
-use ferry_core::find_in::{Ask, Done, Found, How, Query, Unsaved};
+use ferry_core::find_in::{Ask, Done, Found, How, Place, Query, Unsaved};
 use ferry_core::walk;
 #[cfg(feature = "fsd")]
 use fs_protocol::code::CodeState;
@@ -65,6 +66,16 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Where in a document a line was found, for its reader to find the same text and go there.
+#[derive(Clone)]
+pub struct Look {
+    pub text: String,
+    pub opts: FindOpts,
+    pub place: Place,
+    /// Which match there (`Found::before`).
+    pub nth: usize,
+}
+
 pub enum FindInEvent {
     Close,
     /// What's to be searched for changed: the window answers with [`FindInView::run`].
@@ -74,6 +85,11 @@ pub enum FindInEvent {
         path: String,
         line: usize,
         cols: Range<usize>,
+    },
+    /// Opens the document `path` in the preview, at what was found.
+    OpenDocument {
+        path: String,
+        look: Look,
     },
     /// Replace… was pressed: the window asks, then replaces what `plan` gives.
     Replace,
@@ -102,7 +118,7 @@ pub struct Plan {
 struct Group {
     found: Found,
     closed: bool,
-    /// For each line: whether Replace changes it.
+    /// For each line: whether Replace changes it. Never a document's.
     ticked: Vec<bool>,
 }
 
@@ -136,6 +152,8 @@ pub struct FindInView {
     opts: FindOpts,
     /// Files git or an `.ignore` file leaves out are searched too.
     ignored: bool,
+    /// Documents are searched too.
+    documents: bool,
     /// By path.
     groups: Vec<Group>,
     rows: Vec<Row>,
@@ -217,6 +235,7 @@ impl FindInView {
             busy: false,
             opts: FindOpts::default(),
             ignored: false,
+            documents: false,
             groups: vec![],
             rows: vec![],
             picked: None,
@@ -313,7 +332,7 @@ impl FindInView {
     pub fn plan(&self, cx: &App) -> Option<Plan> {
         let (matches, _) = self.to_replace()?;
         let (mut files, mut unticked) = (vec![], 0);
-        for group in &self.groups {
+        for group in self.groups.iter().filter(|g| !g.found.document) {
             let found = &group.found;
             let lines: Vec<_> = found
                 .lines
@@ -329,6 +348,7 @@ impl FindInView {
                     encoding: found.encoding,
                     stamp: found.stamp,
                     unsaved: found.unsaved,
+                    document: false,
                     lines,
                 });
             }
@@ -382,7 +402,7 @@ impl FindInView {
     /// Ticks or unticks line `l` of file `g`, or with no line all of them: all ticked, unless
     /// they all are.
     fn tick(&mut self, g: usize, l: Option<usize>, cx: &mut Context<Self>) {
-        let Some(group) = self.groups.get_mut(g) else {
+        let Some(group) = self.groups.get_mut(g).filter(|g| !g.found.document) else {
             return;
         };
         match l {
@@ -414,6 +434,7 @@ impl FindInView {
             opts: self.opts,
             include: text(&self.include),
             exclude: text(&self.exclude),
+            documents: self.documents,
         }
     }
 
@@ -545,7 +566,7 @@ impl FindInView {
                     self.lines += found.lines.len();
                     let at = self.groups.partition_point(|g| g.found.path < found.path);
                     let group = Group {
-                        ticked: vec![true; found.lines.len()],
+                        ticked: vec![!found.document; found.lines.len()],
                         found,
                         closed: false,
                     };
@@ -647,7 +668,7 @@ impl FindInView {
             if !group.closed {
                 for l in 0..group.found.lines.len() {
                     self.rows.push(Row::Line(g, l));
-                    if after {
+                    if after && !group.found.document {
                         self.rows.push(Row::After(g, l));
                     }
                 }
@@ -721,6 +742,16 @@ impl FindInView {
                 let found = &self.groups[g].found;
                 let line = &found.lines[l];
                 let path = format!("{}/{}", self.root.trim_end_matches('/'), found.path);
+                if let (Some(place), Some(ask)) = (&line.place, &self.searched) {
+                    let look = Look {
+                        text: ask.text.clone(),
+                        opts: ask.opts,
+                        place: place.clone(),
+                        nth: found.before(l),
+                    };
+                    cx.emit(FindInEvent::OpenDocument { path, look });
+                    return;
+                }
                 cx.emit(FindInEvent::Open {
                     path,
                     line: line.number,
@@ -782,11 +813,19 @@ impl FindInView {
                         s.push_str(" Replace changes only those listed.");
                     }
                 }
+                if self.replace_on && self.groups.iter().any(|g| g.found.document) {
+                    s.push_str(" Documents are only searched, not changed.");
+                }
                 if done.limited {
                     s.push_str(" The folder has too many files to search them all.");
                 }
+                let big = if self.documents {
+                    "too big"
+                } else {
+                    "over 2 MB"
+                };
                 let skipped: Vec<String> = [
-                    (done.big, "over 2 MB"),
+                    (done.big, big),
                     (done.binary, "binary"),
                     (done.unreadable, "not readable"),
                     (done.cloud, "still in the cloud"),
@@ -797,6 +836,10 @@ impl FindInView {
                 .collect();
                 if !skipped.is_empty() {
                     s.push_str(&format!(" Skipped: {}.", skipped.join(", ")));
+                }
+                if done.partly > 0 {
+                    let of = count(done.partly, "document");
+                    s.push_str(&format!(" {of} searched only in part."));
                 }
                 if done.unread_folders > 0 {
                     s.push_str(&format!(
@@ -834,7 +877,10 @@ impl FindInView {
             )
             .aria_expanded(open)
             .gap_1p5()
-            .when(self.replace_on, |d| {
+            .when(self.replace_on && group.found.document, |d| {
+                d.child(no_tick())
+            })
+            .when(self.replace_on && !group.found.document, |d| {
                 let all = group.ticked.iter().all(|&on| on);
                 let some = group.ticked.iter().any(|&on| on);
                 d.child(
@@ -896,20 +942,30 @@ impl FindInView {
         let found = &self.groups[g].found;
         let line = &found.lines[l];
         // Replacing: what goes is struck through, as what comes is marked below it.
-        let mark = if self.replacer.is_some() {
+        let mark = if self.replacer.is_some() && !found.document {
             gone(t)
         } else {
             marked(t)
         };
         let ticked = self.groups[g].ticked[l];
+        let (number, words) = match &line.place {
+            Some(place) => (place.short(), place.words()),
+            None => {
+                let n = line.number + 1;
+                (n.to_string(), format!("line {n}"))
+            }
+        };
+        let part = line.place.as_ref().and_then(Place::name);
+        let part = part.filter(|name| !name.is_empty()).map(shown_name);
         row(at, on, t)
             .named(
                 gpui::Role::ListBoxOption,
-                format!("{}, line {}: {}", found.path, line.number + 1, line.shown),
+                format!("{}, {words}: {}", found.path, line.shown),
             )
             .aria_selected(on)
             .gap_2()
-            .when(self.replace_on, |d| {
+            .when(self.replace_on && found.document, |d| d.child(no_tick()))
+            .when(self.replace_on && !found.document, |d| {
                 d.child(
                     div()
                         .id(("found-line-tick", at))
@@ -933,8 +989,17 @@ impl FindInView {
                     .text_right()
                     .text_xs()
                     .text_color(t.subtle)
-                    .child(format!("{}", line.number + 1)),
+                    .child(number),
             )
+            .children(part.map(|name| {
+                div()
+                    .flex_none()
+                    .max_w(px(160.))
+                    .truncate()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(name)
+            }))
             .child(
                 div()
                     .flex_1()
@@ -1043,6 +1108,11 @@ fn row(at: usize, on: bool, t: crate::theme::Theme) -> gpui::Stateful<gpui::Div>
         .items_center()
         .when(on, |d| d.bg(t.selected))
         .when(!on, |d| d.hover(|s| s.bg(t.hover)))
+}
+
+/// Room as wide as a tick box, in a row that has none.
+fn no_tick() -> gpui::Div {
+    div().w(px(16.)).flex_none()
 }
 
 /// A name can have a new line in it: shown as spaces.
@@ -1203,7 +1273,25 @@ impl Render for FindInView {
                 t,
                 cx.listener(|_, _, _, cx| cx.emit(FindInEvent::Close)),
             ));
-        let ignored = self.ignored;
+        // What else is searched, besides the project's own text files.
+        let more = |id: &'static str, words: &'static str, on: bool| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .toggle_named(words, on)
+                .flex_none()
+                .h(px(size::CTL_SM))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded(size::r6())
+                .border_1()
+                .border_color(if on { t.accent } else { t.line_strong })
+                .when(on, |d| d.bg(t.selected))
+                .text_xs()
+                .cursor_pointer()
+                .child(words)
+        };
         let ask = crate::text_field::tab_between(
             div()
                 .flex_none()
@@ -1237,23 +1325,24 @@ impl Render for FindInView {
                         .child(boxed(&self.include, "Names to look in", window, cx))
                         .child(boxed(&self.exclude, "Names to leave out", window, cx))
                         .child(
-                            div()
-                                .id("findin-ignored")
-                                .toggle_named("Include ignored files", ignored)
-                                .flex_none()
-                                .h(px(size::CTL_SM))
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .rounded(size::r6())
-                                .border_1()
-                                .border_color(if ignored { t.accent } else { t.line_strong })
-                                .when(ignored, |d| d.bg(t.selected))
-                                .text_xs()
-                                .cursor_pointer()
-                                .child("Include ignored files")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            more("findin-ignored", "Include ignored files", self.ignored).on_click(
+                                cx.listener(|this, _, _, cx| {
                                     this.ignored = !this.ignored;
+                                    this.search_now(cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            more("findin-documents", "Include documents", self.documents)
+                                .tooltip(|_, cx| {
+                                    crate::widgets::Tip::view(
+                                        "Look in PDF, EPUB, Word and Excel files too: slower"
+                                            .into(),
+                                        cx,
+                                    )
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.documents = !this.documents;
                                     this.search_now(cx);
                                 })),
                         ),

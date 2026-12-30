@@ -348,6 +348,8 @@ pub struct Preview {
     showing: Option<(String, String, u64, i64)>,
     /// What's shown, to show again another way.
     last: Option<(String, Arc<Device>, Entry)>,
+    /// What to go to in this file of the computer's once it's shown: Find in folder found it.
+    look: Option<(String, crate::find_in::Look)>,
     /// The way it's shown, when the user picked one; forgotten with the next file.
     forced: Option<As>,
     /// The text's lines when they wrap (their heights differ), and one more under them.
@@ -466,6 +468,7 @@ impl Preview {
             asked: 0,
             showing: None,
             last: None,
+            look: None,
             forced: None,
             wrapped: ListState::new(0, ListAlignment::Top, px(400.)),
             colour_jobs: Default::default(),
@@ -642,6 +645,42 @@ impl Preview {
         self.zip_back(cx);
         if self.last.is_some() && self.forced != how {
             self.show_as(how, cx);
+        }
+    }
+
+    /// Goes to what Find in folder found in the computer's document `path`: now if it's the one
+    /// shown, else once it is.
+    pub fn look_for(&mut self, path: String, look: crate::find_in::Look, cx: &mut Context<Self>) {
+        self.look = Some((path, look));
+        self.look_now(cx);
+    }
+
+    #[cfg(test)]
+    pub fn shown_book(&self) -> Option<&gpui::Entity<crate::epub_peek::EpubPeek>> {
+        match &self.shown {
+            Shown::Epub(_, v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn look_now(&mut self, cx: &mut Context<Self>) {
+        let ours = matches!((&self.look, &self.last), (Some((path, _)), Some((key, _, e)))
+            if key == "pc" && e.path == *path);
+        let shown = matches!(
+            self.shown,
+            Shown::Pdf(..) | Shown::Epub(..) | Shown::Office(..)
+        );
+        if !ours || !shown || self.context.is_some() {
+            return;
+        }
+        let Some((_, look)) = self.look.take() else {
+            return;
+        };
+        match &self.shown {
+            Shown::Pdf(_, v) => v.update(cx, |v, cx| v.look(&look, cx)),
+            Shown::Epub(_, v) => v.update(cx, |v, cx| v.look(&look, cx)),
+            Shown::Office(_, v) => v.update(cx, |v, cx| v.look(&look, cx)),
+            _ => {}
         }
     }
 

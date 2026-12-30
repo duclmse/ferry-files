@@ -425,7 +425,46 @@ impl Ferry {
                 let root = v.read(cx).root().to_string();
                 self.open_found(v, &root, path.clone(), (*line, cols.clone()), window, cx);
             }
+            FindInEvent::OpenDocument { path, look } => {
+                self.open_found_document(v, path.clone(), look.clone(), window, cx);
+            }
         }
+    }
+
+    /// Shows a document Find in folder `v` found, in the preview: of the computer's files beside
+    /// the results, else of a tab with some, else of a new one.
+    fn open_found_document(
+        &mut self,
+        v: &gpui::Entity<FindInView>,
+        path: String,
+        look: crate::find_in::Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let files =
+            |p: &Pane| p.kind() == crate::pane::TabKind::Files && !p.covered(cx) && p.src == "pc";
+        let all = self.all_tabs();
+        let mine = all
+            .iter()
+            .find(|&&(side, tab)| self.tabs[side][tab].read(cx).find_in_view() == Some(v))
+            .map(|at| at.0);
+        let beside = (0..self.panes.len())
+            .find(|&side| Some(side) != mine && files(self.panes[side].read(cx)))
+            .map(|side| (side, self.tab_on[side]));
+        let at = beside.or_else(|| {
+            all.iter()
+                .copied()
+                .find(|&(side, tab)| files(self.tabs[side][tab].read(cx)))
+        });
+        let pane = match at {
+            Some((side, tab)) => {
+                self.show_tab(side, tab, window, cx);
+                self.tabs[side][tab].clone()
+            }
+            None => self.add_tab(cx),
+        };
+        pane.update(cx, |p, cx| p.show_document(path, look, cx));
+        cx.notify();
     }
 
     /// Opens a line Find in folder `v` found: in the tab that has the file open, else the

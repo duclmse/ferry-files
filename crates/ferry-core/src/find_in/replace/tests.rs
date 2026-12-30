@@ -605,3 +605,26 @@ fn the_case_of_each_match_can_be_kept() {
     assert_eq!(report.changed, [("a.txt".to_string(), 5)]);
     assert_eq!(lab.read("a.txt"), b"Bar bar BAR\nnothing\nbarbar Bar\n");
 }
+
+#[test]
+fn a_document_searched_is_never_changed() {
+    let mut lab = Lab::new("document");
+    let book = crate::preview::peek::tests::book_with("<html><body><p>one</p></body></html>");
+    lab.write("b.epub", &book);
+    lab.write("a.txt", "one");
+    let ask = Ask {
+        documents: true,
+        ..ask("one")
+    };
+    let found = lab.search(&ask);
+    assert_eq!(found.len(), 2);
+    let report = lab.apply(&ask, "two", &found);
+    assert_eq!(lab.read("a.txt"), b"two");
+    assert!(lab.read("b.epub") == book);
+    assert_eq!(report.left.len(), 1);
+    assert!(
+        report.left[0].1.contains("only searched"),
+        "{:?}",
+        report.left
+    );
+}

@@ -13,6 +13,7 @@ use crate::widgets::Named as _;
 use crate::widgets::icon_button;
 use doc::DocView;
 use ferry_core::device::{Device, Entry};
+use ferry_core::find_in::Place;
 use ferry_core::preview::office::{self, Doc, Sheet, Workbook};
 use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -97,6 +98,16 @@ impl OfficeView {
             body,
             focus: cx.focus_handle(),
         }
+    }
+
+    /// Selects what Find in folder found: a sheet's row, or the words in a Word document.
+    pub fn look(&mut self, look: &crate::find_in::Look, cx: &mut Context<Self>) {
+        match (&mut self.body, &look.place) {
+            (Body::Sheets(v), Place::Row { sheet, row }) => v.show_row(sheet, *row),
+            (Body::Doc(v), Place::Paragraph(_)) => v.show_match(look),
+            _ => {}
+        }
+        cx.notify();
     }
 
     /// The document's pictures, to free when it's no longer shown.
@@ -255,6 +266,23 @@ impl SheetsView {
         self.x = 0.0;
         self.sel = None;
         self.scroll = UniformListScrollHandle::new();
+    }
+
+    /// Selects row `row` (from 1) of the sheet called `name`, and scrolls to it.
+    fn show_row(&mut self, name: &str, row: usize) {
+        let Some(i) = self.book.sheets.iter().position(|s| s.name == name) else {
+            return;
+        };
+        if i != self.at {
+            self.switch(i);
+        }
+        let (rows, cols) = (self.sheet().rows.len(), self.sheet().cols);
+        if rows == 0 || cols == 0 {
+            return;
+        }
+        let r = row.saturating_sub(1).min(rows - 1);
+        self.sel = Some(((r, 0), (r, cols - 1)));
+        self.scroll.scroll_to_item(r, gpui::ScrollStrategy::Center);
     }
 
     fn scroll_x(&mut self, by: f32) {
@@ -984,6 +1012,22 @@ mod tests {
         assert_eq!(tsv(&s, ((1, 1), (0, 1))), "b x\nd");
         assert_eq!(range_name(((1, 1), (0, 0))), "A1:B2");
         assert_eq!(range_name(((2, 27), (2, 27))), "AB3");
+    }
+
+    #[test]
+    fn a_row_found_is_selected_in_its_sheet() {
+        let mut other = sheet();
+        other.name = "t".into();
+        let mut v = SheetsView::new(Workbook {
+            sheets: vec![sheet(), other],
+        });
+        v.show_row("t", 2);
+        assert_eq!((v.at, v.sel), (1, Some(((1, 0), (1, 1)))));
+        // Fewer rows than when it was found.
+        v.show_row("s", 9);
+        assert_eq!((v.at, v.sel), (0, Some(((1, 0), (1, 1)))));
+        v.show_row("gone", 1);
+        assert_eq!(v.at, 0);
     }
 
     #[test]

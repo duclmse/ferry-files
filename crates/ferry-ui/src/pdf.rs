@@ -106,6 +106,8 @@ use std::sync::Arc;
 
 mod draw;
 mod find;
+#[cfg(test)]
+mod find_tests;
 mod geom;
 #[cfg(test)]
 pub(crate) mod link_tests;
@@ -218,6 +220,15 @@ struct Opts {
     case: bool,
     word: bool,
     regex: bool,
+}
+
+/// A match to go to: which on its page (from 1).
+#[derive(Clone, Copy)]
+struct LookAt {
+    page: usize,
+    nth: usize,
+    /// The matches are found, and only the pages aren't laid out yet.
+    found: bool,
 }
 
 /// A page's matches.
@@ -341,6 +352,8 @@ pub struct PdfView {
     total: usize,
     /// The match gone to last, counting from the first.
     cur: Option<usize>,
+    /// Where the search under way goes, in place of the first match from the page in view.
+    look: Option<LookAt>,
     /// The page's marks come in before the view goes to the match.
     pending: bool,
     /// How many matches the Search panel lists.
@@ -496,6 +509,7 @@ impl PdfView {
             hits: vec![],
             total: 0,
             cur: None,
+            look: None,
             pending: false,
             listed: MATCHES_AT_ONCE,
             marks: HashMap::new(),

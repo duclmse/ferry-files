@@ -45,6 +45,11 @@ stream
 endstream",
         text.len()
     ));
+    pdf_of(&objs)
+}
+
+/// A PDF of these objects, numbered from 1, the first being its catalog.
+fn pdf_of(objs: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.5\n".to_vec();
     let mut at = vec![];
     for (i, o) in objs.iter().enumerate() {
@@ -64,6 +69,35 @@ endstream",
         .bytes(),
     );
     out
+}
+
+/// A PDF of Letter pages, each with its line of text.
+pub(crate) fn text_pdf(pages: &[&str]) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", 4 + 2 * i))
+        .collect();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for (i, text) in pages.iter().enumerate() {
+        objs.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+             /Resources << /Font << /F1 3 0 R >> >> >>",
+            5 + 2 * i
+        ));
+        let text = format!("BT /F1 20 Tf 80 200 Td ({text}) Tj ET");
+        objs.push(format!(
+            "<< /Length {} >>\nstream\n{text}\nendstream",
+            text.len()
+        ));
+    }
+    pdf_of(&objs)
 }
 
 #[gpui::test]

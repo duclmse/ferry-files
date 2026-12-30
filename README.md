@@ -144,12 +144,14 @@
   them: in any folder, and before git's own), build
   folders (`node_modules`, `target`), binary files and files over 2 MB are left out, and it stops at 10,000 lines. On this computer
   only; in the Editor on a Mac, where ⌥⌘F is find and replace, it's in the command
-  palette.
+  palette. **Include documents** (off until asked, as it's slower) looks in the words of
+  PDF, EPUB, Word and Excel files too, says the page, chapter, paragraph or row, and opens
+  one in the preview at its match. A locked or damaged one is counted as not readable.
 - **Replace in folder**: the ⇄ button in Find in folder. Each line shows as it is and as
   it will be, files and lines can be unticked, and `$1` works with a regular
   expression. Preserve case (⌥⌘P) puts in Bar for Foo and BAR for FOO. Only the matches change, each file is backed up, and one changed since the
   search is left and named. A file with changes not saved is changed in its tab instead.
-  ⌘Z takes it all back.
+  Documents (PDF, EPUB, Word, Excel) are never changed. ⌘Z takes it all back.
 - **Code folders**: fsd can index the code in folders you pick, so Find in folder
   reads only the files that can match, and finds what it would without. Pick one
   in a folder's menu (**Index code in this folder**), in Settings > Search, or when

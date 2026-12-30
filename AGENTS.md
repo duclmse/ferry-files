@@ -377,6 +377,8 @@ isn't the user's own session.
   search didn't list is never changed. Each file gets a backup of its own
   (`Device::backup_anew`), which Undo puts back only over what was written. A file with
   changes not saved is changed in its tab, never on disk (`ferry-ui/src/app/replace.rs`).
+  A document's lines (`find_in/documents.rs`, searched only when asked) are its words, not
+  its bytes: Replace refuses them.
 - **Tags** (`files/tags.rs`) are the file's own attributes, never a list of
   Ferry's. Setting one goes through `Device::set_tags`.
 - **ffmpeg** (`preview/media/ffmpeg.rs`) plays and decodes what the app can't itself.
