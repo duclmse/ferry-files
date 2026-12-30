@@ -299,6 +299,20 @@ pub async fn next_notice(rx: &mut tokio::sync::broadcast::Receiver<Notice>) -> O
     }
 }
 
+// ---------------------------------------------------------------------------
+// IndexEvent
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexEvent {
+    Created(PathBuf),
+    Modified(PathBuf),
+    Deleted(PathBuf),
+    Renamed { from: PathBuf, to: PathBuf },
+    ArchiveModified(PathBuf),
+    ArchiveDeleted(PathBuf),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,18 +446,4 @@ mod tests {
             })
         );
     }
-}
-
-// ---------------------------------------------------------------------------
-// IndexEvent
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndexEvent {
-    Created(PathBuf),
-    Modified(PathBuf),
-    Deleted(PathBuf),
-    Renamed { from: PathBuf, to: PathBuf },
-    ArchiveModified(PathBuf),
-    ArchiveDeleted(PathBuf),
 }
