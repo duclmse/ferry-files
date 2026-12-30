@@ -120,6 +120,8 @@ jobs:
           [api]
           rest_port    = 17700
           grpc_enabled = false
+          # Without it every search needs a sign-in.
+          auth_mode    = "writes"
           "@ | Set-Content -Path "$dir\config.toml" -Encoding UTF8
           $fsd = (Resolve-Path target\release\fsd.exe).Path
           & $fsd --config "$dir\config.toml" validate-config
