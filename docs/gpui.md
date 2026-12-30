@@ -86,7 +86,7 @@ Things to know:
   changing a cell, adding and deleting rows. A database's tree (tables, views,
   columns, SQL scripts) is in the Developer view, under its connection (or, for
   a file, its own row): `Ferry::dbs` lists the `DbView`s open in panes, and the
-  sidebar draws each one's `DbView::side_rows`. A click on a kept connection
+  sidebar draws each one's `DbView::side_tree`. A click on a kept connection
   only picks it; Connect in its menu shows the view already open for it, and
   connects again only when that session no longer answers.
 - **Notices are in one panel, Notifications** (`app/notes.rs`), at the bottom
@@ -393,7 +393,12 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   ...): GPUI holds it while laying the list out, and reading it there panics
   ("RefCell already mutably borrowed"). Keep what the rows need in a field set
   in `render` before the list, as the PDF reader keeps the top page
-  (`PdfView::top`, set in `lay_out`).
+  (`PdfView::top`, set in `lay_out`). A long tree among other rows in a column that
+  scrolls, where a list of its own can't be, uses `sticky::rows` (the database's
+  tree in the sidebar): rows of one height, only those in view built, the open
+  ones they're in staying at the top as `sticky::nest` has them. A field typed
+  in a row out of view isn't drawn, so it gets no keys: scroll to it when it
+  opens.
 - **Scroll bars**: everything that scrolls has the slim bar from `scrollbar.rs`,
   shown while it scrolls and faded when still. End a scrolling div or
   `uniform_list` with `.scrollbars()` (`use crate::scrollbar::Scrollbars`). When

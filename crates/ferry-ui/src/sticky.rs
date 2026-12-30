@@ -3,15 +3,15 @@
 //! it out. A click on one that stays scrolls to where it is, so a folder closed there is still in
 //! view.
 //!
-//! [`under`] and [`nest`] are for rows in a scrolling column, [`tree`] for a uniform list, which
-//! has only the rows in view.
+//! [`under`] and [`nest`] are for rows in a scrolling column, [`rows`] for a long tree in one, of
+//! which only the rows in view are built, and [`tree`] for a uniform list, which has only those.
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    MouseButton, MouseUpEvent, ParentElement, Pixels, Point, Rgba, ScrollHandle, ScrollStrategy,
-    Styled, UniformList, UniformListDecoration, UniformListScrollHandle, Window, div, fill, point,
-    px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, DispatchPhase, Element, ElementId,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,
+    LayoutId, MouseButton, MouseUpEvent, ParentElement, Pixels, Point, Rgba, ScrollHandle,
+    ScrollStrategy, Styled, UniformList, UniformListDecoration, UniformListScrollHandle, Window,
+    div, fill, point, px, size,
 };
 use std::cell::Cell;
 use std::marker::PhantomData;
@@ -174,7 +174,7 @@ impl Element for Sticky {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _: Bounds<Pixels>,
         _: &mut LayoutId,
         stuck: &mut Option<Stuck>,
         window: &mut Window,
@@ -194,15 +194,204 @@ impl Element for Sticky {
             }
         });
         self.head.paint(window, cx);
-        // Under the last of those staying alone.
-        if self.held.low.get() <= head.bottom() {
+        self.held.stays(by, head, hitbox, window, cx);
+    }
+}
+
+/// The rows of a long tree in a scrolling column, all `high`: only those in view are built, and
+/// the open ones they're in stay at the top as [`nest`] has them. `depth` tells how deep a row
+/// is, and `row` makes it.
+pub fn rows(
+    id: impl Into<ElementId>,
+    count: usize,
+    high: Pixels,
+    held: &Held,
+    depth: impl Fn(usize) -> usize + 'static,
+    row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> Rows {
+    Rows {
+        id: id.into(),
+        count,
+        high,
+        held: held.clone(),
+        depth: Box::new(depth),
+        row: Box::new(row),
+    }
+}
+
+type MakeRow = dyn Fn(usize, &mut Window, &mut App) -> AnyElement;
+
+pub struct Rows {
+    id: ElementId,
+    count: usize,
+    high: Pixels,
+    held: Held,
+    depth: Box<dyn Fn(usize) -> usize>,
+    row: Box<MakeRow>,
+}
+
+/// The rows built for a frame: those that stay, each with what it's seen through, and those
+/// scrolled, seen below them.
+pub struct Built {
+    stuck: Vec<(AnyElement, ContentMask<Pixels>, Stuck)>,
+    rows: Vec<AnyElement>,
+    below: ContentMask<Pixels>,
+}
+
+impl Rows {
+    /// Row `i`, laid out with its top left at `at`.
+    fn build(
+        &self,
+        i: usize,
+        at: Point<Pixels>,
+        wide: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        // In a box, for a row with margins.
+        let mut row = div()
+            .w_full()
+            .h(self.high)
+            .flex()
+            .flex_col()
+            .child((self.row)(i, window, cx))
+            .into_any_element();
+        let room = size(
+            AvailableSpace::Definite(wide),
+            AvailableSpace::Definite(self.high),
+        );
+        row.prepaint_as_root(at, room, window, cx);
+        row
+    }
+}
+
+impl Element for Rows {
+    type RequestLayoutState = ();
+    type PrepaintState = Built;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = gpui::Style {
+            size: size(
+                gpui::relative(1.).into(),
+                (self.high * self.count as f32).into(),
+            ),
+            flex_shrink: 0.,
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Built {
+        let (high, wide) = (self.high, bounds.size.width);
+        // What's in view is below the headings over this tree that stay.
+        let seen = window.content_mask().bounds;
+        let top = seen.top() - bounds.top();
+        let mut built = Built {
+            stuck: vec![],
+            rows: vec![],
+            below: window.content_mask(),
+        };
+        if top > px(0.) {
+            let view = self.held.scroll.bounds();
+            let room = (view.size.height / 3.).min(high * (MOST + 1) as f32);
+            let most = ((view.top() + room - seen.top()) / high).max(0.) as usize;
+            for (i, y) in stuck(top / high, most, self.count, &self.depth) {
+                let head = Bounds::new(
+                    point(bounds.left(), seen.top() + high * y),
+                    size(wide, high),
+                );
+                let mask = built.below;
+                let row = window.with_content_mask(Some(mask), |window| {
+                    self.build(i, head.origin, wide, window, cx)
+                });
+                built.below = Sticky::below(head, window);
+                self.held.low.set(self.held.low.get().max(head.bottom()));
+                let stays = Stuck {
+                    by: head.top() - (bounds.top() + high * i as f32),
+                    head,
+                    hitbox: window.insert_hitbox(head, HitboxBehavior::Normal),
+                };
+                built.stuck.push((row, mask, stays));
+            }
+        }
+        let from = (built.below.bounds.top() - bounds.top()) / high;
+        let to = (seen.bottom() - bounds.top()) / high;
+        // A float below 0 is 0 as a usize.
+        let shown = from.floor() as usize..(to.ceil() as usize).min(self.count);
+        built.rows = window.with_content_mask(Some(built.below), |window| {
+            shown
+                .map(|i| {
+                    let at = point(bounds.left(), bounds.top() + high * i as f32);
+                    self.build(i, at, wide, window, cx)
+                })
+                .collect()
+        });
+        built
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(built.below), |window| {
+            for r in &mut built.rows {
+                r.paint(window, cx);
+            }
+        });
+        for (mut row, mask, Stuck { by, head, hitbox }) in built.stuck.drain(..) {
+            window.with_content_mask(Some(mask), |window| row.paint(window, cx));
+            self.held.stays(by, head, hitbox, window, cx);
+        }
+    }
+}
+
+impl Held {
+    /// For a heading painted at `head`, `by` further down than its place: the line under it when
+    /// it's the last of those staying, and a click on it going to its place.
+    fn stays(
+        &self,
+        by: Pixels,
+        head: Bounds<Pixels>,
+        hitbox: Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.low.get() <= head.bottom() {
             let line = Bounds::new(
-                point(bounds.left(), head.bottom()),
-                size(bounds.size.width, px(1.)),
+                point(head.left(), head.bottom()),
+                size(head.size.width, px(1.)),
             );
             window.paint_quad(fill(line, crate::theme::theme(cx).line));
         }
-        let (scroll, view) = (self.held.scroll.clone(), window.current_view());
+        let (scroll, view) = (self.scroll.clone(), window.current_view());
         window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture
                 && ev.button == MouseButton::Left
@@ -345,7 +534,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::stuck;
+    use super::*;
+    use gpui::{Context, Render, StatefulInteractiveElement};
+    use std::cell::RefCell;
 
     /// a { b { c d } e } f
     const DEPTHS: [usize; 6] = [0, 1, 2, 2, 1, 0];
@@ -377,5 +568,95 @@ mod tests {
         assert_eq!(stuck(0., 5, 0, |_| 0), []);
         // A list scrolled past its end, as rows go.
         assert_eq!(stuck(9., 5, 6, |i| DEPTHS[i]), []);
+    }
+
+    /// A column with a heading and a tree of 200 folders under it, each with 49 rows.
+    struct Column(Held, Rc<RefCell<Vec<usize>>>, Rc<Cell<usize>>);
+
+    impl Render for Column {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.begin();
+            self.1.borrow_mut().clear();
+            let (built, clicked) = (self.1.clone(), self.2.clone());
+            let tree = rows(
+                "tree",
+                10_000,
+                px(20.),
+                &self.0,
+                |i| usize::from(i % 50 > 0),
+                move |i, _, _| {
+                    built.borrow_mut().push(i);
+                    let clicked = clicked.clone();
+                    div()
+                        .id(i)
+                        .debug_selector(move || format!("row-{i}"))
+                        .h(px(20.))
+                        .mx_1()
+                        .on_click(move |_, _, _| clicked.set(i))
+                        .into_any_element()
+                },
+            );
+            let head = div().h(px(20.)).flex_none();
+            div()
+                .id("column")
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.0.scroll)
+                .child(under(head, vec![tree.into_any_element()], px(0.), &self.0))
+                .child(
+                    div()
+                        .debug_selector(|| "after".into())
+                        .h(px(500.))
+                        .flex_none(),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_tree_in_a_column_builds_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ))
+        });
+        let (held, built, clicked) = (Held::default(), Rc::default(), Rc::default());
+        let column = Column(held.clone(), Rc::clone(&built), Rc::clone(&clicked));
+        let (v, cx) = cx.add_window_view(|_, _| column);
+        cx.simulate_resize(size(px(300.), px(400.)));
+        let to = |y: f32, cx: &mut gpui::VisualTestContext| {
+            held.scroll.set_offset(point(px(0.), px(-y)));
+            v.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            built.borrow().clone()
+        };
+        assert_eq!(to(0., cx), (0..19).collect::<Vec<_>>());
+        let row = cx.debug_bounds("row-3").unwrap();
+        assert_eq!(row.origin, point(px(4.), px(80.)));
+        assert_eq!(row.size, size(px(292.), px(20.)));
+        // Row 1010 is at the top, under the heading and row 1000, the folder it's in: that one
+        // is built once, though it's far above.
+        let rows = to(20. * 1009., cx);
+        assert_eq!(rows[0], 1000);
+        assert_eq!(rows[1..], (1010..1028).collect::<Vec<_>>());
+        assert_eq!(cx.debug_bounds("row-1000").unwrap().top(), px(20.));
+        assert_eq!(cx.debug_bounds("row-1010").unwrap().top(), px(40.));
+        // The last row in it takes it along, and the next folder comes.
+        to(20. * 1049.5, cx);
+        assert_eq!(cx.debug_bounds("row-1000").unwrap().top(), px(10.));
+        assert_eq!(cx.debug_bounds("row-1050").unwrap().top(), px(30.));
+        // A click on the one that stays goes to it, and is a click on it.
+        to(20. * 1009., cx);
+        let at = cx.debug_bounds("row-1000").unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(clicked.get(), 1000);
+        assert_eq!(held.scroll.offset().y, px(-20. * 1000.));
+        assert_eq!(cx.debug_bounds("row-1000").unwrap().top(), px(20.));
+        // Past the tree: none of it.
+        assert!(to(20. * 10_001., cx).is_empty());
+        assert_eq!(cx.debug_bounds("after").unwrap().top(), px(0.));
     }
 }

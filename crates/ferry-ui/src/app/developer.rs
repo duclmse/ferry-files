@@ -1011,12 +1011,11 @@ fn db_tree(
     cx: &mut Context<Ferry>,
 ) -> gpui::AnyElement {
     // Its rows' twisties under the database's icon (the tree's own rows start 8 px in).
-    let rows = view.update(cx, |v, cx| v.side_rows(0, cx));
     div()
         .id(id)
         .flex()
         .flex_col()
         .pl(px(super::sidebar::side_at(2) - 8.))
-        .children(sticky::nest(rows, held))
+        .children(crate::db::DbView::side_tree(view, held, cx))
         .into_any_element()
 }
