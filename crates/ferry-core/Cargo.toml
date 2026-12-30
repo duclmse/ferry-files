@@ -88,6 +88,8 @@ fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
 rayon = "1"
 # Quick open's files (`walk`): folders read side by side, git's rules when they're asked for.
 ignore = "0.4"
+# Find in folder's names to include and leave out (`find_in`).
+globset = "0.4"
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",

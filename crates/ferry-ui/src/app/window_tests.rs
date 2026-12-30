@@ -597,3 +597,124 @@ fn the_sidebars_headings_stay_at_the_top(cx: &mut TestAppContext) {
     assert!(now.top() >= scroll.bounds().top() && now.bottom() <= scroll.bounds().bottom());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Editor shown in any tab: its file's name and the text selected in it.
+fn selected_in_editor(app: &Entity<Ferry>, cx: &mut VisualTestContext) -> (String, String) {
+    app.read_with(cx, |a, cx| {
+        let p = a.active_pane();
+        let ed = p.read(cx).shown_editor().expect("an editor shown").read(cx);
+        let text = ed.text.read(cx);
+        let all = text.all_text();
+        (
+            ferry_core::device::basename(ed.path()).to_string(),
+            all[text.selected_range()].to_string(),
+        )
+    })
+}
+
+/// Lets typing rest, and the search and what it opens finish.
+fn rest(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    draw(cx);
+}
+
+/// Goes on with Tab until the keyboard is in the group of fields called `name`.
+fn tab_to_field(name: &str, cx: &mut VisualTestContext) {
+    let n = ["Find", "Names to look in", "Names to leave out"]
+        .iter()
+        .position(|x| *x == name)
+        .unwrap();
+    for _ in 0..n {
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+    }
+}
+
+#[gpui::test]
+fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("findin", cx);
+    std::fs::write(
+        dir.join("b/inner.txt"),
+        "one needle\nsecond\nNeedle too needle\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("c.rs"), "    let needle = 1;\n").unwrap();
+    let said = |cx: &mut VisualTestContext| nodes(&tree(cx)).join("\n");
+    let has = |cx: &mut VisualTestContext, what: &str| {
+        let all = said(cx);
+        assert!(all.contains(what), "{what}: {all}");
+    };
+
+    cx.simulate_keystrokes("alt-secondary-f");
+    draw(cx);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 2);
+    cx.simulate_input("needle");
+    rest(cx);
+    all_named(&tree(cx));
+    has(cx, "Status 3 lines in 2 files, of 3 files searched.");
+    has(cx, "ListBoxOption b/inner.txt, 2 lines");
+    has(cx, "ListBoxOption b/inner.txt, line 3: Needle too needle");
+    has(cx, "ListBoxOption c.rs, line 1: let needle = 1;");
+    has(cx, "Group Names to look in");
+    has(cx, "Button Include ignored files");
+
+    // The names to leave out take a file away.
+    app.update_in(cx, |a, window, cx| {
+        let v = a.active_pane().read(cx).find_in_view().unwrap().clone();
+        v.update(cx, |v, cx| v.focus_text(window, cx));
+    });
+    tab_to_field("Names to leave out", cx);
+    cx.simulate_input("*.rs");
+    rest(cx);
+    has(cx, "Status 2 lines in 1 file, of 2 files searched.");
+    assert!(!said(cx).contains("c.rs, line 1"), "{}", said(cx));
+
+    // Down and Enter from the field: the second line found, opened with its match selected,
+    // the results staying in their tab.
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    rest(cx);
+    assert_eq!(
+        selected_in_editor(&app, cx),
+        ("inner.txt".into(), "Needle".into())
+    );
+    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+
+    // Typed in the Editor and not saved, it's searched as typed. The key again shows the same
+    // results' tab.
+    cx.simulate_input("thimble");
+    draw(cx);
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(super::FindInFolder), cx);
+    });
+    draw(cx);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+    cx.simulate_input("thimble");
+    rest(cx);
+    // The names to leave out are still there.
+    has(cx, "Status 1 line in 1 file");
+    has(cx, "ListBoxOption b/inner.txt, line 3: thimble too needle");
+    cx.simulate_keystrokes("enter");
+    rest(cx);
+    assert_eq!(
+        selected_in_editor(&app, cx),
+        ("inner.txt".into(), "thimble".into())
+    );
+    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+
+    // A folder's menu opens the same results for its project; Escape closes them.
+    let inner = ferry_core::platform::app_path(&dir.join("b"));
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(super::FindInDir(inner)), cx);
+    });
+    draw(cx);
+    // Not a git project: the folder itself, in a tab of its own.
+    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 4);
+    has(cx, "Tab Find in b");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}

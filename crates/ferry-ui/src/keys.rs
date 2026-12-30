@@ -61,6 +61,7 @@ impl Command {
     pub fn defaults(&self) -> Vec<String> {
         std::iter::once(self.key)
             .chain(self.extra.iter().map(|(k, _)| *k))
+            .filter(|k| !k.is_empty())
             .map(String::from)
             .collect()
     }
@@ -217,10 +218,19 @@ pub const COMMANDS: &[Command] = &[
         "Pane",
         "secondary-r",
     ),
+    // Once ⌥⌘F for replacing in names, which "replace" above has. No key of its own now: it's
+    // listed for who gave it one (`retired`).
     c(
         "replace_names",
         "Find and replace in names",
         "pane::ReplaceNames",
+        "Pane",
+        "",
+    ),
+    c(
+        "find_in",
+        "Find in folder",
+        "ferry::FindInFolder",
         "Pane",
         "alt-secondary-f",
     ),
@@ -590,11 +600,15 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     crate::db::bind_keys(cx);
     crate::file_editor::requests::bind_keys(cx);
     crate::dupes::bind_keys(cx);
+    crate::find_in::bind_keys(cx);
     crate::dupes::bind_preview_keys(&keys_of(p, "preview"), cx);
     let mut extra = vec![];
     for (cmd, keys) in changes(p) {
         // Its own keys do nothing where each was bound now.
         for (k, ctx) in std::iter::once((cmd.key, cmd.context)).chain(cmd.extra.iter().copied()) {
+            if k.is_empty() {
+                continue;
+            }
             let Ok(pred) = KeyBindingContextPredicate::parse(ctx) else {
                 continue;
             };
@@ -643,6 +657,7 @@ fn changes(p: &crate::settings::Prefs) -> Vec<(&'static Command, Vec<(String, St
         } else {
             std::iter::once((cmd.key, cmd.context))
                 .chain(cmd.extra.iter().copied())
+                .filter(|(k, _)| !k.is_empty())
                 .map(|(k, ctx)| (k.to_string(), place(ctx)))
                 .collect()
         };
@@ -665,6 +680,12 @@ pub fn keys_of(p: &crate::settings::Prefs, id: &str) -> Vec<String> {
         Some((_, keys)) => keys.into_iter().map(|(k, _)| k).collect(),
         None => cmd.defaults(),
     }
+}
+
+/// Whether command `c` is no longer listed in Settings: it has no key of its own, and `p` gives
+/// it none.
+pub fn retired(p: &crate::settings::Prefs, c: &Command) -> bool {
+    c.defaults().is_empty() && keys_of(p, c.id).is_empty()
 }
 
 /// Where command `c`'s keys work, as `p` has it: the context given it (`key_context`), else
@@ -1039,7 +1060,9 @@ mod tests {
             let keymap = keymap.borrow();
             let mut wrong = vec![];
             for c in COMMANDS {
-                for (key, ctx) in std::iter::once((c.key, c.context)).chain(c.extra.iter().copied())
+                for (key, ctx) in std::iter::once((c.key, c.context))
+                    .chain(c.extra.iter().copied())
+                    .filter(|(k, _)| !k.is_empty())
                 {
                     // As the computer sends it: ⌘ or Ctrl spelled out, not left to GPUI's
                     // `secondary`, and on a Mac with Shift folded into the key (⌘}).
@@ -1177,12 +1200,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn find_in_folder_has_replace_in_names_old_key_unless_given(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let old = COMMANDS.iter().find(|c| c.id == "replace_names").unwrap();
+            let first = |cx: &mut App| {
+                let keys = [gpui::Keystroke::parse(if cfg!(target_os = "macos") {
+                    "cmd-alt-f"
+                } else {
+                    "ctrl-alt-f"
+                })
+                .unwrap()];
+                let stack = ["Ferry", "Pane"].map(|c| gpui::KeyContext::parse(c).unwrap());
+                let keymap = cx.key_bindings();
+                let keymap = keymap.borrow();
+                let found = keymap.bindings_for_input(&keys, &stack).0;
+                found.first().map(|b| b.action().name())
+            };
+            let mut p = crate::settings::Prefs::default();
+            bind_all(&p, cx);
+            assert!(retired(&p, old));
+            assert_eq!(first(cx), Some("ferry::FindInFolder"));
+            // A key the user set for it stays, and so does its row in Settings.
+            p.keys
+                .insert("replace_names".into(), "alt-secondary-f".into());
+            bind_all(&p, cx);
+            assert!(!retired(&p, old));
+            assert_eq!(first(cx), Some("pane::ReplaceNames"));
+        });
+    }
+
+    #[gpui::test]
     fn every_command_binds(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             for c in COMMANDS {
                 let p: Rc<KeyBindingContextPredicate> =
                     KeyBindingContextPredicate::parse(c.context).unwrap().into();
-                assert!(load(c.key, Box::new(NoAction), &p, cx).is_ok(), "{}", c.id);
+                if !c.key.is_empty() {
+                    assert!(load(c.key, Box::new(NoAction), &p, cx).is_ok(), "{}", c.id);
+                }
             }
         });
     }

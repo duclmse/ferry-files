@@ -351,6 +351,7 @@ impl SettingsView {
         let commands: Vec<(usize, &keys::Command)> = COMMANDS
             .iter()
             .enumerate()
+            .filter(|(_, c)| !keys::retired(&p, c))
             .filter(|(_, c)| {
                 let shown: Vec<String> = keys_of(&p, c.id).iter().map(|k| keys::shown(k)).collect();
                 shows(

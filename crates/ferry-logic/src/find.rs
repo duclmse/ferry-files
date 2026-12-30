@@ -40,6 +40,42 @@ fn compiled(q: &str, o: FindOpts) -> Result<Regex, String> {
         })
 }
 
+/// What to find, made once to look in many texts (Find in folder's).
+#[derive(Clone, Debug)]
+pub struct Finder {
+    re: Regex,
+    word: bool,
+}
+
+impl Finder {
+    /// Err is what's wrong with a regular expression.
+    pub fn new(q: &str, o: FindOpts) -> Result<Finder, String> {
+        Ok(Finder {
+            re: compiled(q, o)?,
+            word: o.word,
+        })
+    }
+
+    /// The first match in `t` from byte `at` on, never an empty one.
+    pub fn next(&self, t: &str, mut at: usize) -> Option<(usize, usize)> {
+        while at <= t.len() {
+            let m = self.re.find_at(t, at)?;
+            let (a, b) = (m.start(), m.end());
+            if a != b && (!self.word || whole_word(t, a, b)) {
+                return Some((a, b));
+            }
+            // Not one: looked for again from the next character.
+            at = a + t[a..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    }
+
+    /// Whether the text searched for is anywhere in `t`, whole words or not.
+    pub fn anywhere(&self, t: &str) -> bool {
+        self.re.is_match(t)
+    }
+}
+
 /// Calls `f` with each match of `q` in `t` (byte ranges, in order, none empty) and its groups,
 /// until `f` returns false. Err is what's wrong with a regular expression.
 fn each(
@@ -51,16 +87,10 @@ fn each(
     if q.is_empty() {
         return Ok(());
     }
-    let re = compiled(q, o)?;
+    let finder = Finder::new(q, o)?;
+    let re = &finder.re;
     let mut at = 0;
-    while at <= t.len() {
-        let Some(m) = re.find_at(t, at) else { break };
-        let (a, b) = (m.start(), m.end());
-        if a == b || (o.word && !whole_word(t, a, b)) {
-            // Not one: looked for again from the next character.
-            at = a + t[a..].chars().next().map_or(1, char::len_utf8);
-            continue;
-        }
+    while let Some((a, b)) = finder.next(t, at) {
         // The groups are only worked out when Replace asks for one.
         let caps = OnceCell::new();
         let group = |n: &str| -> Option<Option<String>> {

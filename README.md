@@ -134,6 +134,14 @@
 - **Filter the open folder** (⌘F) as you type: by name, pattern or regular
   expression, match case, whole word, kind, size and date. Replace with (⌘R)
   renames what it shows.
+- **Find in folder** (⌥⌘F, Ctrl+Alt+F on Windows and Linux): the words inside the
+  files of the project (the git root, else the folder), with match case, whole
+  word, a regular expression and names to look in or leave out. Lines come grouped
+  by file as they're found, and one opens with its match selected; unsaved tabs
+  are searched as on screen. It needs no index. Files git ignores, build
+  folders (`node_modules`, `target`), binary files and files over 2 MB are left out, and it stops at 10,000 lines. On this computer
+  only; in the Editor on a Mac, where ⌥⌘F is find and replace, it's in the command
+  palette.
 - **Find anything on the computer** (⌘⇧F) from the index of fsd, the search
   daemon in this repo ([docs/fs](docs/fs/README.md)). It speaks Everything's
   syntax (`ext:`, `size:`, `dm:`, `regex:`, `case:`, `|`, `!` …), adds `fuzzy:`,

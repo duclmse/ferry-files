@@ -1113,6 +1113,20 @@ impl Pane {
                 [e] if e.dir => Some(e.path.clone()),
                 _ => None,
             };
+            if let Some(dir) = at
+                .clone()
+                .filter(|_| self.src == "pc" && !ferry_core::inside::is_inside(&self.path))
+            {
+                parts.push(Some(item(
+                    "m-find-in-item",
+                    Icon::Search,
+                    "Find in folder…",
+                    "",
+                    true,
+                    Box::new(crate::app::FindInDir(dir)),
+                    cx,
+                )));
+            }
             parts.push(Some(self.script_menu("m-script-item", at, cx)));
             parts.push(None);
             if one_dir.is_some() && !ferry_core::inside::is_inside(&self.path) {
@@ -1275,9 +1289,20 @@ impl Pane {
                     "m-replace",
                     Icon::Replace,
                     "Find and replace in names…",
-                    keys("⌥⌘F", "Ctrl+Alt+F"),
+                    keys("⌘R", "Ctrl+R"),
                     !self.entries.is_empty() && self.found.is_none(),
                     Box::new(ReplaceNames),
+                    cx,
+                )));
+            }
+            if self.src == "pc" && !self.is_search() && !ferry_core::inside::is_inside(&self.path) {
+                parts.push(Some(item(
+                    "m-find-in",
+                    Icon::Search,
+                    "Find in folder…",
+                    keys("⌥⌘F", "Ctrl+Alt+F"),
+                    true,
+                    Box::new(crate::app::FindInFolder),
                     cx,
                 )));
             }

@@ -8,10 +8,14 @@ impl Ferry {
     pub(super) fn snapshot(&self, name: String, cx: &gpui::App) -> Workspace {
         let saved = |p: &Entity<Pane>| self.saved_pane(p, cx);
         // Find duplicates' tabs aren't kept: their results are, and come back when it's opened.
+        // Nor Find in folder's.
         let kept = |t: &Vec<Entity<Pane>>| -> Vec<bool> {
             let keep: Vec<bool> = t
                 .iter()
-                .map(|p| p.read(cx).dupes_view().is_none())
+                .map(|p| {
+                    let p = p.read(cx);
+                    p.dupes_view().is_none() && p.find_in_view().is_none()
+                })
                 .collect();
             if keep.contains(&true) {
                 keep

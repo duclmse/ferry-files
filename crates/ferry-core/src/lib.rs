@@ -15,6 +15,7 @@ pub mod devices;
 pub mod diff;
 pub mod dupes;
 pub mod files;
+pub mod find_in;
 pub use ferry_logic::find;
 #[cfg(feature = "fsd")]
 pub mod fsd;

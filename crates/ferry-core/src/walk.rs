@@ -39,6 +39,9 @@ pub struct Options {
     /// Folders not gone into, by name.
     pub skip: &'static [&'static str],
     pub max_files: usize,
+    /// Links are followed, to files and into folders, wherever they lead. Without, they're left
+    /// out, and so is all that's not a regular file (a pipe, a socket, a device).
+    pub follow_links: bool,
 }
 
 impl Options {
@@ -49,6 +52,7 @@ impl Options {
             git_rules: false,
             skip: SKIPPED,
             max_files: MOST_FILES,
+            follow_links: true,
         }
     }
 }
@@ -94,6 +98,8 @@ impl Batch {
 pub struct Walked {
     /// There were more than the limit, and the rest weren't listed.
     pub limited: bool,
+    /// How many folders (or files) under the root couldn't be read.
+    pub unread: usize,
 }
 
 /// One thread's files, passed on when there are enough or they've waited.
@@ -127,9 +133,9 @@ impl Drop for Filling<'_> {
 }
 
 /// The files under the computer's folder `root` (an app path), read on several threads until
-/// all are listed, the limit is reached or `stop` is set. Links are followed, as a folder's
-/// listing follows them, but not back to a folder they're in. Fails when `root` can't be read;
-/// a folder further down that can't be is passed over.
+/// all are listed, the limit is reached or `stop` is set. Links are followed or left out as
+/// `options` say; followed, as a folder's listing follows them, but not back to a folder they're
+/// in. Fails when `root` can't be read; a folder further down that can't be is passed over.
 pub fn on_disk(
     root: &str,
     options: Options,
@@ -142,11 +148,13 @@ pub fn on_disk(
     std::fs::read_dir(&top).map_err(fail)?;
     let (files, dirs) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let limited = AtomicBool::new(false);
+    let unread = AtomicUsize::new(0);
     let Options {
         hidden,
         git_rules,
         skip,
         max_files,
+        follow_links,
     } = options;
     WalkBuilder::new(&top)
         .hidden(false)
@@ -155,7 +163,7 @@ pub fn on_disk(
         .git_ignore(git_rules)
         .git_exclude(git_rules)
         .git_global(git_rules)
-        .follow_links(true)
+        .follow_links(follow_links)
         .filter_entry(move |e| {
             let name = e.file_name().as_encoded_bytes();
             if e.file_type().is_some_and(|t| t.is_dir())
@@ -177,18 +185,23 @@ pub fn on_disk(
                 emit,
             };
             let (top, files, dirs, limited) = (&top, &files, &dirs, &limited);
+            let unread = &unread;
             Box::new(move |entry| {
                 if stop.load(Ordering::Relaxed) || limited.load(Ordering::Relaxed) {
                     return WalkState::Quit;
                 }
                 // A broken link, or a folder that can't be read.
                 let Ok(entry) = entry else {
+                    unread.fetch_add(1, Ordering::Relaxed);
                     return WalkState::Continue;
                 };
                 let over = if entry.file_type().is_some_and(|t| t.is_dir()) {
                     filling.due();
                     dirs.fetch_add(1, Ordering::Relaxed) >= max_files
                 } else {
+                    if !follow_links && !entry.file_type().is_some_and(|t| t.is_file()) {
+                        return WalkState::Continue;
+                    }
                     let Ok(path) = entry.path().strip_prefix(top) else {
                         return WalkState::Continue;
                     };
@@ -208,6 +221,7 @@ pub fn on_disk(
         });
     Ok(Walked {
         limited: limited.into_inner(),
+        unread: unread.into_inner(),
     })
 }
 
@@ -228,7 +242,10 @@ pub fn through(
             break;
         }
         if read >= DEVICE_DIRS || files >= DEVICE_FILES {
-            return Ok(Walked { limited: true });
+            return Ok(Walked {
+                limited: true,
+                unread: 0,
+            });
         }
         let list = match dev.listdir(&dir) {
             Ok(list) => list,
@@ -413,6 +430,12 @@ mod tests {
         let (got, end) = walk(&f.path(), Options::quick(true));
         assert_eq!(got, ["a/one.txt", "a/same", "b/two.txt", "out/far.txt"]);
         assert!(!end.limited);
+        // Left out: each file is found where it is, and nothing outside.
+        let stay = Options {
+            follow_links: false,
+            ..Options::quick(true)
+        };
+        assert_eq!(walk(&f.path(), stay).0, ["a/one.txt", "b/two.txt"]);
         // A folder that is a link is read.
         symlink(&out.0, f.0.join("link")).unwrap();
         let link = format!("{}/link", f.path());

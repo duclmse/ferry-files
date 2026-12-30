@@ -313,6 +313,30 @@ impl Pane {
         }
     }
 
+    /// The file the Editor shows, if it's shown.
+    #[cfg(test)]
+    pub(crate) fn shown_editor(&self) -> Option<&Entity<FileEditor>> {
+        self.doc().filter(|_| self.view == View::Code)
+    }
+
+    /// The computer's files in the Editor with changes not saved: their paths and text.
+    pub fn unsaved_texts(&self, cx: &App) -> Vec<(String, ferry_core::find_in::Unsaved)> {
+        self.docs
+            .iter()
+            .filter_map(|d| match d {
+                Doc::Text { ed, .. } => ed.read(cx).unsaved(cx),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether `path`, a file of the computer's, is open in the Editor here.
+    pub fn has_open(&self, path: &str, cx: &App) -> bool {
+        self.docs.iter().any(|d| {
+            matches!(d, Doc::Text { ed, .. } if ed.read(cx).on_computer() && ed.read(cx).path() == path)
+        })
+    }
+
     /// Shows the first file with changes not saved, in the Editor, or the PDF in the preview, when
     /// there is one: closing the pane or quitting was refused because of it.
     pub fn show_unsaved(&mut self, cx: &mut Context<Self>) {
@@ -1002,6 +1026,20 @@ impl Pane {
                         |this, _, cx| this.changed(cx),
                         cx,
                     )));
+                    if self.src == "pc" && real {
+                        let p = p.clone();
+                        parts.push(Some(self.tree_item(
+                            "t-find-in",
+                            Icon::Search,
+                            "Find in folder…",
+                            true,
+                            move |_, window, cx| {
+                                window
+                                    .dispatch_action(Box::new(crate::app::FindInDir(p.clone())), cx)
+                            },
+                            cx,
+                        )));
+                    }
                     parts.push(None);
                     parts.push(Some(self.tree_item(
                         "t-tab",

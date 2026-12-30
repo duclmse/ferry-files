@@ -20,6 +20,7 @@ mod dupes;
 mod editor;
 mod epub_peek;
 mod file_editor;
+mod find_in;
 mod fitted;
 mod folder;
 mod hex;

@@ -76,6 +76,17 @@ impl Editor {
         p
     }
 
+    /// Selects the bytes `cols` of line `line` (from 0), in the middle of the view when it isn't
+    /// in it already: what Find in folder found there.
+    pub fn select_at(&mut self, line: usize, cols: Range<usize>, cx: &mut Context<Self>) {
+        let from = text::clamp_pos(&self.lines, (line, cols.start));
+        let to = text::clamp_pos(&self.lines, (line, cols.end));
+        self.history.seal();
+        self.move_to(from, false, cx);
+        self.move_to(to, true, cx);
+        self.reveal_center();
+    }
+
     /// The cursor moved to `to`; with `extend`, the selection grows to it.
     pub(super) fn move_to(&mut self, to: Pos, extend: bool, cx: &mut Context<Self>) {
         if extend {

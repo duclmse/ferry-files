@@ -1,0 +1,554 @@
+//! Find in folder: a text looked for in every file under one of the computer's folders. `search`
+//! reads the files it's given, several at a time, and passes on each file's matching lines as
+//! they're found; `in_folder` gives it the files of a walk (`walk`).
+//!
+//! A match is within one line: the file is split at `\n`, `\r\n` and `\r`, as the editor splits
+//! it, and `^` and `$` are a line's ends. Empty matches aren't listed. Upper and lower case match
+//! each other beyond ASCII too (é and É), but not where one letter is two (ß and SS), nor do a
+//! letter with an accent and one typed as two characters. Binary files, files over `TOO_BIG` and
+//! files whose bytes are still in the cloud aren't read, and are counted.
+
+use crate::encoding::Encoding;
+use crate::find::{FindOpts, Finder};
+use crate::{platform, walk};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use std::collections::HashMap;
+use std::io::Read;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, SystemTime};
+
+/// How many matching lines a search stops at, and how many matches in them.
+pub const MOST_LINES: usize = 10_000;
+pub const MOST_MATCHES: usize = 100_000;
+/// A file bigger than this isn't read.
+pub const TOO_BIG: u64 = 2 << 20;
+/// How much of a long line is shown, in bytes, and how much of that before its first match.
+const SHOWN: usize = 240;
+const BEFORE: usize = 40;
+
+/// What's asked for: the text, how it matches, and which names are looked in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ask {
+    pub text: String,
+    pub opts: FindOpts,
+    /// Names to look in, and names to leave out: globs, or files' and folders' whole names,
+    /// with commas between them.
+    pub include: String,
+    pub exclude: String,
+}
+
+/// An `Ask` made ready to search with.
+#[derive(Debug)]
+pub struct Query {
+    finder: Finder,
+    /// The text is looked for as it is: a file without it anywhere needs no reading by lines.
+    plain: bool,
+    include: Option<GlobSet>,
+    exclude: GlobSet,
+}
+
+impl Query {
+    /// Err says what's wrong, in words to show.
+    pub fn new(ask: &Ask) -> Result<Query, String> {
+        if ask.text.is_empty() {
+            return Err("Type what to look for.".into());
+        }
+        if ask.text.contains(['\n', '\r']) || (ask.opts.regex && breaks_lines(&ask.text)) {
+            return Err(
+                "Find in folder looks at one line at a time: take the line break out.".into(),
+            );
+        }
+        let finder = Finder::new(&ask.text, ask.opts)
+            .map_err(|e| format!("That regular expression doesn't work: {e}."))?;
+        let include = names(&ask.include)?;
+        Ok(Query {
+            finder,
+            plain: !ask.opts.regex,
+            include: (!include.is_empty()).then_some(include),
+            exclude: names(&ask.exclude)?,
+        })
+    }
+
+    /// Whether the file at `path`, from the folder searched, is looked in.
+    pub fn takes(&self, path: &str) -> bool {
+        self.include.as_ref().is_none_or(|s| s.is_match(path)) && !self.exclude.is_match(path)
+    }
+}
+
+/// Whether the regular expression `q` asks for a line break (`\n` or `\r` outside a class).
+fn breaks_lines(q: &str) -> bool {
+    let mut chars = q.chars();
+    let mut class = 0usize;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if matches!(chars.next(), Some('n' | 'r')) && class == 0 {
+                    return true;
+                }
+            }
+            '[' => class += 1,
+            ']' => class = class.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The globs in `list`, its commas outside braces between them. One without a "/" is a name
+/// anywhere, one with is from the folder searched; a folder's takes in all that's in it.
+fn names(list: &str) -> Result<GlobSet, String> {
+    let mut set = GlobSetBuilder::new();
+    let (mut depth, mut from) = (0usize, 0);
+    let mut parts = vec![];
+    for (i, c) in list.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&list[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&list[from..]);
+    for part in parts {
+        let part = part.trim();
+        let p = part.strip_prefix("./").unwrap_or(part);
+        let rooted = p.starts_with('/') || p.trim_end_matches('/').contains('/');
+        let p = p.trim_start_matches('/').trim_end_matches('/');
+        if p.is_empty() {
+            continue;
+        }
+        let p = if rooted || p.starts_with("**/") {
+            p.to_string()
+        } else {
+            format!("**/{p}")
+        };
+        for glob in [format!("{p}/**"), p] {
+            let glob = GlobBuilder::new(&glob)
+                .case_insensitive(true)
+                .literal_separator(true)
+                .build()
+                .map_err(|_| format!("\"{part}\" isn't a name or a pattern of names."))?;
+            set.add(glob);
+        }
+    }
+    set.build()
+        .map_err(|_| "Those names are more than can be matched.".to_string())
+}
+
+/// A file as it was when searched, to know later that it has changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stamp {
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(m: &std::fs::Metadata) -> Stamp {
+        Stamp {
+            size: m.len(),
+            modified: m.modified().ok(),
+        }
+    }
+}
+
+/// A tab's text with changes not saved, searched in place of its file: as it would be saved.
+#[derive(Clone, Debug)]
+pub struct Unsaved {
+    pub text: String,
+    pub encoding: Encoding,
+}
+
+/// One match: where it is in its line, and in the file's whole text as `Encoding::decode` gives
+/// it (a byte order mark counted), both in bytes. The line's columns don't count the mark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    pub cols: Range<usize>,
+    pub bytes: Range<usize>,
+}
+
+/// A line with matches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// From 0.
+    pub number: usize,
+    /// What's shown of the line: all of it, or the part around its first match.
+    pub shown: String,
+    /// The matches in `shown`.
+    pub marks: Vec<Range<usize>>,
+    /// The matches in the line, all of them.
+    pub matches: Vec<Match>,
+}
+
+/// A file with matches.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// From the folder searched, "/" between names.
+    pub path: String,
+    pub encoding: Encoding,
+    /// The file on the disk.
+    pub stamp: Stamp,
+    /// The lines are of a tab's text not saved, not of the file.
+    pub unsaved: bool,
+    pub lines: Vec<Line>,
+}
+
+/// How a search went.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Done {
+    /// Files read and looked in.
+    pub files: usize,
+    /// Their bytes.
+    pub bytes: u64,
+    /// Not looked in: over `TOO_BIG`, binary, not readable, or still in the cloud.
+    pub big: usize,
+    pub binary: usize,
+    pub unreadable: usize,
+    pub cloud: usize,
+    /// Folders that couldn't be read.
+    pub unread_folders: usize,
+    /// It stopped at `MOST_LINES` lines or `MOST_MATCHES` matches, with more there.
+    pub full: bool,
+    /// The folder has more files than the walk lists, and the rest weren't looked in.
+    pub limited: bool,
+}
+
+/// The folder a search from `dir` looks in: its git project's top, else itself.
+pub fn project(dir: &str) -> String {
+    crate::git::repo_of(dir).unwrap_or_else(|| dir.to_string())
+}
+
+/// Looks for `query` in the files under the computer's folder `root` (an app path) that a walk
+/// with `options` lists. See `search` for the rest.
+pub fn in_folder(
+    root: &str,
+    options: walk::Options,
+    unsaved: &HashMap<String, Unsaved>,
+    query: &Query,
+    stop: &AtomicBool,
+    emit: &(dyn Fn(Found) + Sync),
+) -> Result<Done, String> {
+    let (send, batches) = mpsc::channel();
+    // The walk ends with the search, however that ended.
+    let over = AtomicBool::new(false);
+    let full = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let (over, full) = (&over, &full);
+        let walk = s.spawn(move || {
+            walk::on_disk(root, options, over, &|batch| {
+                let _ = send.send(batch);
+            })
+        });
+        let files = Paths {
+            batches,
+            batch: walk::Batch::default(),
+            at: 0,
+            done: &|| stop.load(Ordering::Relaxed) || full.load(Ordering::Relaxed),
+        };
+        let mut done = run(root, files, unsaved, query, stop, full, emit);
+        over.store(true, Ordering::Relaxed);
+        let walked = walk.join().map_err(|_| "Listing the files failed.")??;
+        // A search that filled up ended the walk itself.
+        done.limited = walked.limited && !done.full;
+        done.unread_folders = walked.unread;
+        Ok(done)
+    })
+}
+
+/// The walk's files one by one.
+struct Paths<'a> {
+    batches: mpsc::Receiver<walk::Batch>,
+    batch: walk::Batch,
+    at: usize,
+    done: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl Iterator for Paths<'_> {
+    type Item = String;
+
+    fn next(&mut self) -> Option<String> {
+        while self.at >= self.batch.len() {
+            match self.batches.recv_timeout(Duration::from_millis(50)) {
+                Ok(batch) => (self.batch, self.at) = (batch, 0),
+                Err(mpsc::RecvTimeoutError::Timeout) if !(self.done)() => {}
+                Err(_) => return None,
+            }
+        }
+        self.at += 1;
+        Some(self.batch.get(self.at - 1).to_string())
+    }
+}
+
+/// Looks for `query` in `files`, paths from the computer's folder `root`, reading several at a
+/// time and passing each file with matches to `emit`, in no order. A file in `unsaved` (by that
+/// same path) is searched as the text given. Ends when the files do, when the limits are reached,
+/// or soon after `stop` is set.
+pub fn search(
+    root: &str,
+    files: impl Iterator<Item = String> + Send,
+    unsaved: &HashMap<String, Unsaved>,
+    query: &Query,
+    stop: &AtomicBool,
+    emit: &(dyn Fn(Found) + Sync),
+) -> Done {
+    let full = AtomicBool::new(false);
+    run(root, files, unsaved, query, stop, &full, emit)
+}
+
+#[derive(Default)]
+struct Counts {
+    files: AtomicUsize,
+    bytes: AtomicUsize,
+    big: AtomicUsize,
+    binary: AtomicUsize,
+    unreadable: AtomicUsize,
+    cloud: AtomicUsize,
+}
+
+/// What a file that isn't searched is counted as.
+enum Passed {
+    Big,
+    Binary,
+    Unreadable,
+    Cloud,
+}
+
+fn run(
+    root: &str,
+    files: impl Iterator<Item = String> + Send,
+    unsaved: &HashMap<String, Unsaved>,
+    query: &Query,
+    stop: &AtomicBool,
+    full: &AtomicBool,
+    emit: &(dyn Fn(Found) + Sync),
+) -> Done {
+    let top = platform::native(root);
+    let files = Mutex::new(files);
+    let counts = Counts::default();
+    // Lines and matches passed on.
+    let taken = Mutex::new((0usize, 0usize));
+    let halt = || stop.load(Ordering::Relaxed) || full.load(Ordering::Relaxed);
+    let work = || {
+        while !halt() {
+            let next = files.lock().unwrap_or_else(|e| e.into_inner()).next();
+            let Some(path) = next else { break };
+            if halt() {
+                break;
+            }
+            if !query.takes(&path) {
+                continue;
+            }
+            let native = top.join(&path);
+            let (text, encoding, stamp, edited) = match unsaved.get(&path) {
+                Some(u) => {
+                    let stamp = std::fs::metadata(&native).map(|m| Stamp::of(&m));
+                    let text = std::borrow::Cow::Borrowed(u.text.as_str());
+                    (text, u.encoding, stamp.unwrap_or_default(), true)
+                }
+                None => match read(&native) {
+                    Ok((text, encoding, stamp)) => (text.into(), encoding, stamp, false),
+                    Err(why) => {
+                        let count = match why {
+                            Passed::Big => &counts.big,
+                            Passed::Binary => &counts.binary,
+                            Passed::Unreadable => &counts.unreadable,
+                            Passed::Cloud => &counts.cloud,
+                        };
+                        count.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                },
+            };
+            counts.files.fetch_add(1, Ordering::Relaxed);
+            let size = if edited {
+                text.len() as u64
+            } else {
+                stamp.size
+            };
+            counts.bytes.fetch_add(size as usize, Ordering::Relaxed);
+            let mut lines = matching(&text, query, stop);
+            if lines.is_empty() {
+                continue;
+            }
+            {
+                let mut taken = taken.lock().unwrap_or_else(|e| e.into_inner());
+                let mut fit = 0;
+                for l in &mut lines {
+                    let room = MOST_MATCHES - taken.1;
+                    if taken.0 >= MOST_LINES || room == 0 {
+                        full.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    if l.matches.len() > room {
+                        l.matches.truncate(room);
+                        l.marks.truncate(room);
+                        full.store(true, Ordering::Relaxed);
+                    }
+                    taken.0 += 1;
+                    taken.1 += l.matches.len();
+                    fit += 1;
+                }
+                lines.truncate(fit);
+            }
+            if !lines.is_empty() && !stop.load(Ordering::Relaxed) {
+                emit(Found {
+                    path,
+                    encoding,
+                    stamp,
+                    unsaved: edited,
+                    lines,
+                });
+            }
+        }
+    };
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(work);
+        }
+    });
+    Done {
+        files: counts.files.into_inner(),
+        bytes: counts.bytes.into_inner() as u64,
+        big: counts.big.into_inner(),
+        binary: counts.binary.into_inner(),
+        unreadable: counts.unreadable.into_inner(),
+        cloud: counts.cloud.into_inner(),
+        unread_folders: 0,
+        full: full.load(Ordering::Relaxed),
+        limited: false,
+    }
+}
+
+/// The file at the native path `p` as text, or why it isn't searched. What isn't a regular file
+/// (a pipe would never end) and what's still in the cloud (reading downloads it) aren't read.
+fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
+    let unreadable = |_| Passed::Unreadable;
+    let m = std::fs::symlink_metadata(p).map_err(unreadable)?;
+    if !m.is_file() {
+        return Err(Passed::Unreadable);
+    }
+    if platform::says_only_in_cloud(&m) {
+        return Err(Passed::Cloud);
+    }
+    if m.len() > TOO_BIG {
+        return Err(Passed::Big);
+    }
+    let file = platform::open_to_read(p).map_err(unreadable)?;
+    let m = file.metadata().map_err(unreadable)?;
+    if !m.is_file() {
+        return Err(Passed::Unreadable);
+    }
+    let mut data = Vec::with_capacity(m.len().min(TOO_BIG) as usize + 1);
+    file.take(TOO_BIG + 1)
+        .read_to_end(&mut data)
+        .map_err(unreadable)?;
+    if data.len() as u64 > TOO_BIG {
+        return Err(Passed::Big);
+    }
+    let (text, encoding) = match Encoding::guess(&data, false) {
+        None => return Err(Passed::Binary),
+        Some(Encoding::Utf8) => (
+            String::from_utf8(data).map_err(|_| Passed::Binary)?,
+            Encoding::Utf8,
+        ),
+        Some(_) => Encoding::decode(data).ok_or(Passed::Binary)?,
+    };
+    Ok((text, encoding, Stamp::of(&m)))
+}
+
+/// The lines of `text` that `query` matches, no more than a search takes, and one over.
+fn matching(text: &str, query: &Query, stop: &AtomicBool) -> Vec<Line> {
+    let mut out = vec![];
+    // No match can be where the text isn't at all.
+    if query.plain && !query.finder.anywhere(text) {
+        return out;
+    }
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let (mut at, mut number, mut matches_in) = (bom, 0, 0);
+    let bytes = text.as_bytes();
+    while at <= text.len() && out.len() <= MOST_LINES && matches_in <= MOST_MATCHES {
+        if number % 4096 == 0 && stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let end = bytes[at..]
+            .iter()
+            .position(|&b| b == b'\n' || b == b'\r')
+            .map_or(text.len(), |i| at + i);
+        let line = &text[at..end];
+        let mut found = vec![];
+        let mut from = 0;
+        while let Some((a, b)) = query.finder.next(line, from) {
+            found.push(Match {
+                cols: a..b,
+                bytes: at + a..at + b,
+            });
+            from = b;
+            matches_in += 1;
+            if matches_in > MOST_MATCHES {
+                break;
+            }
+        }
+        if !found.is_empty() {
+            let (shown, marks) = show(line, &found);
+            out.push(Line {
+                number,
+                shown,
+                marks,
+                matches: found,
+            });
+        }
+        if end == text.len() {
+            break;
+        }
+        at = end
+            + if bytes[end..].starts_with(b"\r\n") {
+                2
+            } else {
+                1
+            };
+        number += 1;
+    }
+    out
+}
+
+/// What's shown of `line`, without its indent and no longer than `SHOWN`, around its first
+/// match, and where the matches are in that.
+fn show(line: &str, found: &[Match]) -> (String, Vec<Range<usize>>) {
+    let first = found.first().map_or(0, |m| m.cols.start);
+    let indent = (line.len() - line.trim_start().len()).min(first);
+    let mut from = indent;
+    if first - from > BEFORE {
+        from = line.floor_char_boundary(first - BEFORE);
+    }
+    let to = line.floor_char_boundary(from.saturating_add(SHOWN).min(line.len()));
+    let mut shown = String::new();
+    if from > indent {
+        shown.push('…');
+    }
+    let lead = shown.len();
+    // A tab or another control code as a space, so the matches stay where they are.
+    shown.extend(
+        line[from..to]
+            .chars()
+            .map(|c| if c.is_ascii_control() { ' ' } else { c }),
+    );
+    if to < line.len() {
+        shown.push('…');
+    }
+    let marks = found
+        .iter()
+        .map(|m| &m.cols)
+        .take_while(|c| c.start < to)
+        .map(|c| c.start - from + lead..c.end.min(to) - from + lead)
+        .collect();
+    (shown, marks)
+}
+
+#[cfg(test)]
+mod tests;

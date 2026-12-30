@@ -182,6 +182,24 @@ impl FileEditor {
         self.text.update(cx, |x, cx| x.focus(window, cx));
     }
 
+    /// Whether the file is on the computer's disk.
+    pub fn on_computer(&self) -> bool {
+        folder_of(&self.dev, &self.path).is_some()
+    }
+
+    /// Its path and its text as it would be saved, when it has changes not saved and is on the
+    /// computer's disk.
+    pub fn unsaved(&self, cx: &App) -> Option<(String, ferry_core::find_in::Unsaved)> {
+        let e = self.text.read(cx);
+        (e.is_dirty() && self.on_computer()).then(|| {
+            let unsaved = ferry_core::find_in::Unsaved {
+                text: e.saved_text(),
+                encoding: e.encoding,
+            };
+            (self.path.clone(), unsaved)
+        })
+    }
+
     /// Whether there are changes not saved.
     pub fn is_dirty(&self, cx: &App) -> bool {
         self.text.read(cx).is_dirty()

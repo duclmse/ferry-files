@@ -331,6 +331,156 @@ impl Ferry {
         }
     }
 
+    /// Find in folder, over the project `dir` (else the active pane's folder) is in, in a tab of
+    /// its own: the one open for it, if there is.
+    pub(super) fn open_find_in(
+        &mut self,
+        dir: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let act = self.active_pane();
+        let (src, at, hidden) = {
+            let p = act.read(cx);
+            // From Find in folder itself: the same one again.
+            if dir.is_none()
+                && let Some(v) = p.find_in_view().cloned()
+            {
+                v.update(cx, |v, cx| v.focus_text(window, cx));
+                return;
+            }
+            (p.src.clone(), p.path.clone(), p.hidden())
+        };
+        let dir = dir.unwrap_or(at);
+        if src != "pc"
+            || ferry_core::inside::is_inside(&dir)
+            || ferry_core::platform::lists_drives(&dir)
+        {
+            let why = format!(
+                "Find in folder looks only in folders on {}. Go to one, then try again.",
+                ferry_core::platform::COMPUTER
+            );
+            act.update(cx, |p, cx| p.tell(why, true, cx));
+            return;
+        }
+        let root = ferry_core::find_in::project(&dir);
+        let open = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
+            let at = tabs.iter().position(|p| {
+                p.read(cx)
+                    .find_in_view()
+                    .is_some_and(|v| v.read(cx).root() == root)
+            })?;
+            Some((side, at))
+        });
+        if let Some((side, at)) = open {
+            self.show_tab(side, at, window, cx);
+            let pane = self.tabs[side][at].clone();
+            pane.update(cx, |p, cx| p.focus(window, cx));
+            return;
+        }
+        let v = cx.new(|cx| FindInView::new(root.clone(), hidden, window, cx));
+        let sub = cx.subscribe_in(&v, window, Self::find_in_event);
+        let tab = self.open_tab(Some((src, dir)), window, cx);
+        tab.update(cx, |p, cx| p.show_find_in(v, sub, cx));
+        tab.update(cx, |p, cx| p.focus(window, cx));
+    }
+
+    fn find_in_event(
+        &mut self,
+        v: &gpui::Entity<FindInView>,
+        ev: &FindInEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev {
+            FindInEvent::Close => {
+                // Later: closing the tab drops the subscription, which is running.
+                let (handle, me, v) = (self.window, cx.entity(), v.clone());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| this.close_find_in(&v, window, cx))
+                    });
+                });
+            }
+            FindInEvent::Search => {
+                let top = format!("{}/", v.read(cx).root().trim_end_matches('/'));
+                let mut unsaved = HashMap::new();
+                for (side, tab) in self.all_tabs() {
+                    for (path, text) in self.tabs[side][tab].read(cx).unsaved_texts(cx) {
+                        if let Some(rel) = path.strip_prefix(&top) {
+                            unsaved.insert(rel.to_string(), text);
+                        }
+                    }
+                }
+                v.update(cx, |v, cx| v.run(unsaved, cx));
+            }
+            FindInEvent::Open { path, line, cols } => {
+                let root = v.read(cx).root().to_string();
+                self.open_found(v, &root, path.clone(), (*line, cols.clone()), window, cx);
+            }
+        }
+    }
+
+    /// Opens a line Find in folder `v` found: in the tab that has the file open, else the
+    /// computer's files beside the results, else a tab already in the Editor, else a new one.
+    fn open_found(
+        &mut self,
+        v: &gpui::Entity<FindInView>,
+        root: &str,
+        path: String,
+        (line, cols): (usize, std::ops::Range<usize>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let all = self.all_tabs();
+        let of = |f: &dyn Fn(usize, &Pane) -> bool| {
+            all.iter()
+                .copied()
+                .find(|&(side, tab)| f(side, self.tabs[side][tab].read(cx)))
+        };
+        let mine = of(&|_, p| p.find_in_view() == Some(v)).map(|(side, _)| side);
+        let files = |p: &Pane| p.kind() == crate::pane::TabKind::Files && !p.covered(cx);
+        let beside = (0..self.panes.len()).find(|&side| {
+            let p = self.panes[side].read(cx);
+            Some(side) != mine && files(p) && p.src == "pc"
+        });
+        let at = of(&|_, p| files(p) && p.has_open(&path, cx))
+            .or_else(|| beside.map(|side| (side, self.tab_on[side])))
+            .or_else(|| of(&|_, p| files(p) && p.src == "pc" && p.view == crate::pane::View::Code));
+        let pane = match at {
+            Some((side, tab)) => {
+                self.show_tab(side, tab, window, cx);
+                self.tabs[side][tab].clone()
+            }
+            None => self.add_tab(cx),
+        };
+        pane.update(cx, |p, cx| p.open_line(root, path, line, cols, cx));
+        cx.notify();
+    }
+
+    /// Closes Find in folder `v`'s tab; the last tab shows its folder instead.
+    fn close_find_in(
+        &mut self,
+        v: &gpui::Entity<FindInView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
+            let tab = tabs
+                .iter()
+                .position(|p| p.read(cx).find_in_view() == Some(v))?;
+            Some((side, tab))
+        });
+        let Some((side, tab)) = at else { return };
+        if self.tabs[side].len() > 1 || self.panes.len() > 1 {
+            self.close_tab_at(side, tab, window, cx);
+        } else {
+            let pane = self.tabs[side][tab].clone();
+            pane.update(cx, |p, cx| p.drop_find_in(cx));
+            pane.update(cx, |p, cx| p.focus(window, cx));
+        }
+    }
+
     /// What takes space in the active pane's folder, on the computer.
     pub(super) fn open_space(&mut self, cx: &mut Context<Self>) {
         let act = self.active_pane();

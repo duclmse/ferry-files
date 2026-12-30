@@ -617,6 +617,7 @@ impl Ferry {
                     crate::pane::TabKind::Database => Icon::Database,
                     crate::pane::TabKind::Search => Icon::Search,
                     crate::pane::TabKind::Duplicates => Icon::Copy,
+                    crate::pane::TabKind::FindIn => Icon::Search,
                 };
                 let shown = i == on;
                 // The shown tab of the side that has the keyboard is on a light wash of the

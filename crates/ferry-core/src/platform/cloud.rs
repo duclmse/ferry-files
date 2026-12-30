@@ -92,19 +92,25 @@ fn cloud_names(raw: &[&str]) -> Vec<String> {
 /// Whether the file at the native path `p` is only listed here, its bytes still in the cloud:
 /// reading it would download it. Asking reads only its details.
 pub fn only_in_cloud(p: &Path) -> bool {
+    cfg!(any(target_os = "macos", windows))
+        && std::fs::symlink_metadata(p).is_ok_and(|m| says_only_in_cloud(&m))
+}
+
+/// The same, of a file whose own details (`symlink_metadata`) are at hand.
+pub fn says_only_in_cloud(m: &std::fs::Metadata) -> bool {
     #[cfg(target_os = "macos")]
     {
         use std::os::macos::fs::MetadataExt;
-        std::fs::symlink_metadata(p).is_ok_and(|m| flags_say_cloud(m.st_flags()))
+        flags_say_cloud(m.st_flags())
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        std::fs::symlink_metadata(p).is_ok_and(|m| flags_say_cloud(m.file_attributes()))
+        flags_say_cloud(m.file_attributes())
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = p;
+        let _ = m;
         false
     }
 }

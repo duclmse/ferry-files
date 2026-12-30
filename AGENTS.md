@@ -15,6 +15,7 @@ what the app does and how the code is laid out.
 ```sh
 cargo test -p ferry-core                      # the backend
 cargo test -p ferry-core quick::tests::time -- --ignored --nocapture   # quick open's time for a key, and with FERRY_TEST_FOLDER=/folder its listing of that folder (only read)
+FERRY_TEST_TREE=/folder cargo test -p ferry-core --release find_in::tests::timing -- --ignored --nocapture   # Find in folder timed on a folder's files (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::outline -- --ignored --nocapture   # the contents editor on your own PDFs (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::unlock -- --ignored --nocapture   # taking passwords off, and that they look the same (only read)

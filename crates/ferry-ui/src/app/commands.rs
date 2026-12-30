@@ -80,8 +80,14 @@ impl Ferry {
             act(
                 "Here",
                 "Find and replace in names…",
-                k("⌥⌘F", "Ctrl+Alt+F"),
+                k("⌘R", "Ctrl+R"),
                 Box::new(p::ReplaceNames),
+            ),
+            act(
+                "Here",
+                "Find in folder…",
+                k("⌥⌘F", "Ctrl+Alt+F"),
+                Box::new(FindInFolder),
             ),
             act(
                 "Here",

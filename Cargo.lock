@@ -2985,6 +2985,7 @@ dependencies = [
  "fs-protocol",
  "futures-core",
  "getrandom 0.3.4",
+ "globset",
  "h2",
  "hex",
  "hmac 0.13.0",

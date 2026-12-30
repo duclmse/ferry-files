@@ -4,6 +4,7 @@
 
 use crate::batch::{BatchEvent, BatchView};
 use crate::dupes::{DupesEvent, DupesView};
+use crate::find_in::{FindInEvent, FindInView};
 use crate::icons::Icon;
 use crate::import::{ImportEvent, ImportView};
 use crate::palette::{Choice, Cmd, PaletteEvent, PaletteView};
@@ -67,6 +68,11 @@ mod workspaces;
 #[action(namespace = ferry, no_json)]
 pub struct RunPair(pub usize);
 
+/// Find in folder, over the project the folder `.0` of the computer is in: a folder's menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ferry, no_json)]
+pub struct FindInDir(pub String);
+
 actions!(
     ferry,
     [
@@ -82,6 +88,7 @@ actions!(
         UndoLast,
         RedoLast,
         FindDupes,
+        FindInFolder,
         FindSimilarPictures,
         ShowSpace,
         ShowChanges,
@@ -1291,6 +1298,12 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
             .on_action(cx.listener(|this, _: &FindDupes, window, cx| {
                 this.open_dupes(crate::dupes::Look::Same, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindInFolder, window, cx| {
+                this.open_find_in(None, window, cx)
+            }))
+            .on_action(cx.listener(|this, a: &FindInDir, window, cx| {
+                this.open_find_in(Some(a.0.clone()), window, cx)
             }))
             .on_action(cx.listener(|this, _: &FindSimilarPictures, window, cx| {
                 this.open_dupes(crate::dupes::Look::Pictures, window, cx)

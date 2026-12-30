@@ -128,7 +128,7 @@ pub fn bind_keys(cx: &mut App) {
         crate::keys::key("secondary-r", ReplaceNames, c, cx),
         crate::keys::key("left", ArrowLeft, c, cx),
         crate::keys::key("right", ArrowRight, c, cx),
-        crate::keys::key("alt-secondary-f", ReplaceNames, c, cx),
+        crate::keys::key("alt-secondary-f", crate::app::FindInFolder, c, cx),
     ]);
     // Going around and deleting: not while a field has the keyboard, whose own keys (by words,
     // to the line's ends, deleting) are these with a modifier, and a key it doesn't take would

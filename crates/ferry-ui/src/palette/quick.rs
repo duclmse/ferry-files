@@ -533,7 +533,13 @@ mod tests {
         let (dir, from) = set_up("limit", &["a"], cx);
         let ((v, cx), _) = view(from, cx);
         v.update(cx, |v, cx| {
-            v.listed(vec![Step::End(Ok(Walked { limited: true }))], cx)
+            v.listed(
+                vec![Step::End(Ok(Walked {
+                    limited: true,
+                    unread: 0,
+                }))],
+                cx,
+            )
         });
         assert_eq!(says(&v, cx), "Only the first 1 files are looked through.");
         cx.simulate_input("q");

@@ -818,5 +818,18 @@ fn fixed_disk(path: &Path) -> bool {
     unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) == DRIVE_FIXED }
 }
 
+/// Opens the file at the native path `p` to read it, never waiting: a pipe or a device put where a
+/// file was opens at once, and its metadata says what it is.
+pub fn open_to_read(p: &Path) -> std::io::Result<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    how.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        how.custom_flags(libc::O_NONBLOCK);
+    }
+    how.open(p)
+}
+
 #[cfg(test)]
 mod tests;

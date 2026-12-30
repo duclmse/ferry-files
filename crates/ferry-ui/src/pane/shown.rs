@@ -92,6 +92,44 @@ impl Pane {
         self.preview_text(path, cx);
     }
 
+    /// Opens `path`, in the folder `root` or one under it, in the Editor's preview tab, with the
+    /// bytes `cols` of line `line` (from 0) selected. The folder shown stays if the file is in it.
+    pub fn open_line(
+        &mut self,
+        root: &str,
+        path: String,
+        line: usize,
+        cols: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let under = |dir: &str| {
+            path.strip_prefix(dir.trim_end_matches('/'))
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        if self.src != "pc" || !under(&self.path) {
+            self.open_place("pc", root.to_string(), cx);
+        }
+        self.go_to = Some((path.clone(), line, cols));
+        self.preview_text(path, cx);
+    }
+
+    /// Selects what `open_line` asked for, once its file is the one shown.
+    fn select_found(&mut self, cx: &mut Context<Self>) {
+        let Some(Doc::Text { ed, .. }) = self.docs.get(self.doc_at) else {
+            return;
+        };
+        if self
+            .go_to
+            .as_ref()
+            .is_some_and(|g| g.0 == ed.read(cx).path())
+        {
+            let text = ed.read(cx).text.clone();
+            if let Some((_, line, cols)) = self.go_to.take() {
+                text.update(cx, |e, cx| e.select_at(line, cols, cx));
+            }
+        }
+    }
+
     /// Edits the selected file as text, in the pane.
     /// ⌃`: shows the terminal (a shell on the pane's device, in its folder) or hides it.
     pub(super) fn toggle_terminal(
@@ -833,6 +871,7 @@ impl Pane {
             }
             self.show_editor(cx);
             self.show_doc(i, cx);
+            self.select_found(cx);
             return;
         }
         let dev = self.dev.clone();
@@ -859,6 +898,7 @@ impl Pane {
                             }
                             this.show_editor(cx);
                             this.show_doc(i, cx);
+                            this.select_found(cx);
                             cx.notify();
                             return;
                         }
@@ -898,9 +938,13 @@ impl Pane {
                         }
                         this.peek_on = false;
                         this.show_editor(cx);
+                        this.select_found(cx);
                         this.focus_next = true;
                     }
-                    Err(e) => this.notice = Some(Notice::Error(e)),
+                    Err(e) => {
+                        this.go_to = None;
+                        this.notice = Some(Notice::Error(e))
+                    }
                 }
                 cx.notify();
             });

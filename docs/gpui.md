@@ -13,9 +13,10 @@ feature. The root `AGENTS.md` applies here too.
 The root `README.md` lists what the app does. A few things that aren't obvious
 from it:
 
-- **Tabs** are a folder's files, a database or a Search tab (`TabKind`); each
-  comes back at launch (`Reopen`) when it's first shown. A search or database
-  opens in a new tab, and what goes to a folder from outside a pane uses
+- **Tabs** are a folder's files, a database, a Search tab, Find duplicates or
+  Find in folder (`TabKind`). The first three come back at launch (`Reopen`) when
+  they're first shown; the last two aren't kept. A search or database opens in a
+  new tab, and what goes to a folder from outside a pane uses
   `Ferry::files_pane`, which leaves those, a book and a preview filling the pane
   as they are. A folder opened from a search's results takes the Search tab's
   place, and Back runs the search again (`Past`). Words searched for from the
@@ -233,6 +234,7 @@ like). Add one there when the app gets another.
 | `keys.rs`                                                                  | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                                                                                |
 | `search.rs`                                                                | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                                                                           |
 | `palette.rs`, `palette/quick.rs`                                           | The command palette (⇧⌘P): actions, places, and fsd's search; in `palette/quick.rs`, quick open (⌘O), its files listed and searched off the UI thread (ferry-core's `walk` and `quick`).                                                                                                                                                                                                                                                                 |
+| `find_in.rs`                                                               | Find in folder (⌥⌘F), in a pane's tab of its own: the fields, the lines found grouped by file, and opening one (`Pane::open_line`); the search is ferry-core's `find_in`, run off the UI thread and stopped by dropping it. |
 | `ask.rs`, `ask/`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's or PDF's password (`ask::password`); the name of a file about to be made (`ask::name`).                                                                                                                                                                                                                                                                                              |
 | `servers.rs`                                                               | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `text_field.rs`                                                            | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -260,7 +262,7 @@ like). Add one there when the app gets another.
   the ways to do it and the button, the one it's synced into what changes in it.
   The folder synced is always on the left: Swap exchanges the two tabs. It ends
   when one of the two tabs closes (`stop_sync`).
-- **In a pane** (the editor, a book, a database) a view replaces the pane's
+- **In a pane** (the editor, a book, a database, Find in folder) a view replaces the pane's
   files while it's open: the pane holds `Option<(Entity<…>, Subscription)>` and
   its `render` returns that view instead.
 - **Over the window**: Settings, the palette and the server form, in an
