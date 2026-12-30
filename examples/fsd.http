@@ -1,0 +1,451 @@
+# Every route of fsd's HTTP API (crates/fs-daemon/src/api), one or more requests each.
+# What they do in full: docs/fs/USAGE.md, section 9.2, and 10 for the archives.
+# How Ferry sends this file, its variables and its Lua scripts: docs/requests.md.
+#
+# Before the first run:
+#   1. fsd generate-token, and put the digest it prints in fsd's config:
+#        [api]
+#        auth_token_hash = "..."
+#   2. Put the token in `token` below. Don't commit it: a copy of this file outside the repo
+#      is the safest place for it.
+#
+# The requests that change files stay in `dir`, a scratch folder the first of them makes and
+# the last of them deletes. Run them in order. Those that change the index or the config say so.
+#
+# A value a script takes from one answer (env.set) reaches only the requests sent after it in
+# the same run: select such requests together.
+
+@host = http://127.0.0.1:7700
+@token = PASTE-YOUR-TOKEN
+@dir = /tmp/fsd-example
+
+# A picture and a zip of your own, for the thumbnail and /fs/zip.
+@picture = /path/to/picture.jpg
+@zip = /path/to/archive.zip
+
+
+### ---- Health and signing in ----
+
+### @name Health
+# Never needs the token. sign_in says which ways of signing in fsd takes.
+GET {{host}}/health
+
+> {
+  expect(response.status).toBe(200)
+  expect(response.json().status).toBe("ok")
+}
+
+### @name Who am I
+# "token", "account", "user" or "anonymous", and whether it may change files. With api.http_user
+# or api.os_login set, `Authorization: Basic ...` works in place of the token.
+GET {{host}}/session
+Authorization: Bearer {{token}}
+
+### @name Sign in for a cookie
+# As a browser does: the answer's cookie stands for the token.
+POST {{host}}/session
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  local cookie = response.headers["set-cookie"]
+  env.set("session", string.match(cookie, "^[^;]+"))
+}
+
+### @name Read with the cookie
+# Run with "Sign in for a cookie".
+GET {{host}}/session
+Cookie: {{session}}
+
+### @name Sign out
+# Run with "Sign in for a cookie". On a cookie, anything but a read needs X-Fsd-Session too.
+DELETE {{host}}/session
+Cookie: {{session}}
+X-Fsd-Session: 1
+
+> {
+  expect(response.status).toBe(204)
+}
+
+
+### ---- Changing files (always needs the token) ----
+
+### @name Make a folder
+# Makes the folders above it too.
+POST {{host}}/fs/mkdir?path={{dir}}/notes
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Write a new file
+# The body is the file. 409 if there's one at the path already.
+PUT {{host}}/fs/write?path={{dir}}/notes/hello.txt
+Authorization: Bearer {{token}}
+Content-Type: text/plain
+
+Hello from fsd's HTTP API.
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Write over a file
+PUT {{host}}/fs/write
+    ?path={{dir}}/notes/hello.txt
+    &replace=true
+Authorization: Bearer {{token}}
+Content-Type: text/plain
+
+Hello again from fsd's HTTP API.
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Copy a file or folder
+# 409 if `to` is taken; ?replace=true replaces it.
+POST {{host}}/fs/copy
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"from": "{{dir}}/notes/hello.txt", "to": "{{dir}}/notes/copy.txt"}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Copy with progress
+# Server-sent events: processed, total, current, done, error, bytes_done, bytes_total.
+POST {{host}}/fs/copy?stream=true&replace=true
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"from": "{{dir}}/notes", "to": "{{dir}}/notes-copy"}
+
+> {
+  expect(response.status).toBe(200)
+  expect(response.body).toContain('"done":true')
+}
+
+### @name Move or rename
+# Takes ?replace=true and ?stream=true as a copy does.
+POST {{host}}/fs/move
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"from": "{{dir}}/notes/copy.txt", "to": "{{dir}}/notes/renamed.txt"}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Move to the Trash
+# The Trash of the account fsd runs as.
+DELETE {{host}}/fs/delete
+    ?path={{dir}}/notes/renamed.txt
+    &trash=true
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Put back from the Trash
+# The item last moved to the Trash from this path. On macOS, only one this fsd moved since it
+# started.
+POST {{host}}/fs/restore?path={{dir}}/notes/renamed.txt
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+
+### ---- Reading files ----
+
+### @name File details
+# In headers alone: size, ETag, X-File-Mtime, X-File-Is-Dir and X-File-Mode.
+HEAD {{host}}/fs/read?path={{dir}}/notes/hello.txt
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  env.set("etag", response.headers["etag"])
+}
+
+### @name Read a file
+# 403 where api.downloads is off.
+GET {{host}}/fs/read?path={{dir}}/notes/hello.txt
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Read a part of a file
+# Up to 64 ranges, as bytes=0-4,10-14: several come as multipart/byteranges.
+GET {{host}}/fs/read?path={{dir}}/notes/hello.txt
+Authorization: Bearer {{token}}
+Range: bytes=0-4
+
+> {
+  expect(response.status).toBe(206)
+  expect(response.body).toBe("Hello")
+}
+
+### @name Read only if it hasn't changed
+# Run with "File details", which sets the ETag. 412 once the file has changed.
+GET {{host}}/fs/read?path={{dir}}/notes/hello.txt
+Authorization: Bearer {{token}}
+If-Match: {{etag}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name List a folder
+GET {{host}}/fs/read?path={{dir}}/notes
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Thumbnail
+# A JPEG, or a PNG with transparency. size is its longest side, 16 to 1024 (256 without it).
+GET {{host}}/fs/thumb?path={{picture}}&size=256
+Authorization: Bearer {{token}}
+
+### @name List a zip
+# Any zip's entries. fsd unpacks nothing here: read an entry's bytes with /fs/read.
+GET {{host}}/fs/zip?path={{zip}}
+Authorization: Bearer {{token}}
+
+### @name Drives
+# Windows' drives; an empty list elsewhere.
+GET {{host}}/fs/drives
+Authorization: Bearer {{token}}
+
+### @name Volumes
+# The disks holding / and the watch paths, with their space.
+GET {{host}}/fs/volumes
+Authorization: Bearer {{token}}
+
+
+### ---- The index ----
+
+### @name Watch paths
+GET {{host}}/watch_paths
+Authorization: Bearer {{token}}
+
+### @name Add a watch path
+# Changes the config: fsd indexes the folder from now on. 400 if a folder above it is watched
+# already. "Remove a watch path" undoes it.
+POST {{host}}/watch_paths
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"path": "{{dir}}"}
+
+### @name Search
+# The query language is in docs/fs/USAGE.md, section 6. limit and offset are optional. A folder
+# just added is found once its crawl is done.
+GET {{host}}/search
+    ?q=hello.txt
+    &limit=20
+    &offset=0
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  local first = response.json().result[1]
+  if first then env.set("found", first.path) end
+}
+
+### @name An indexed file's details
+# Run with "Search", which sets the path to its first result. 404 for a path not in the index.
+GET {{host}}/file?path={{found}}
+Authorization: Bearer {{token}}
+
+### @name Open a file
+# Run with "Search". Opens it in its program, on the computer fsd runs on.
+POST {{host}}/open
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"path": "{{found}}"}
+
+### @name Index statistics
+GET {{host}}/stats
+Authorization: Bearer {{token}}
+
+### @name Ask for a crawl
+# "full": true asks for a full one, which can take long.
+POST {{host}}/reindex
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"full": false}
+
+### @name Metrics
+# The archive scheduler's, as Prometheus text.
+GET {{host}}/metrics
+Authorization: Bearer {{token}}
+
+### @name Remove a watch path
+# Changes the config. forget=true drops its entries from the index too.
+DELETE {{host}}/watch_paths
+    ?path={{dir}}
+    &forget=true
+Authorization: Bearer {{token}}
+
+
+### ---- The config (always needs the token) ----
+
+### @name One key of the config
+GET {{host}}/config?key=api.auth_mode
+Authorization: Bearer {{token}}
+
+### @name Set a key
+# value is TOML, so a string has quotes of its own. This one adds a search macro, `example:`.
+PATCH {{host}}/config
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"key": "macros.example", "value": "\"ext:txt\""}
+
+### @name Remove a key
+# Its default holds again.
+DELETE {{host}}/config?key=macros.example
+Authorization: Bearer {{token}}
+
+### @name The whole config
+GET {{host}}/config
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  env.set("config", response.json().text)
+}
+
+### @name Replace the whole config
+# Run with "The whole config": it puts back the text that one read. The body, TOML, replaces the
+# whole file.
+PUT {{host}}/config
+Authorization: Bearer {{token}}
+Content-Type: application/toml
+
+{{config}}
+
+### @name Apply the config after an edit by hand
+POST {{host}}/config/reload
+Authorization: Bearer {{token}}
+
+
+### ---- Archives (404 unless [archive_service] enabled = true, read as fsd starts) ----
+
+### @name Archives
+# The zips fsd has indexed. The five below use the first one: run them with this.
+GET {{host}}/archive
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  local first = response.json()[1]
+  if first then env.set("archive", first.id) end
+}
+
+### @name A folder in an archive
+# node=0 is the archive's top folder. Sets the node of the first file in it.
+GET {{host}}/archive/{{archive}}/dir?node=0
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  for _, entry in ipairs(response.json()) do
+    if entry.kind == "file" then
+      env.set("node", entry.id)
+      break
+    end
+  end
+}
+
+### @name A file in an archive
+# Run with "A folder in an archive" too.
+GET {{host}}/archive/{{archive}}/file?node={{node}}
+Authorization: Bearer {{token}}
+
+### @name A part of a file in an archive
+# 206 for a stored entry, or a deflated one with a .dzx sidecar; else the whole file, with 200.
+GET {{host}}/archive/{{archive}}/file?node={{node}}
+Authorization: Bearer {{token}}
+Range: bytes=0-99
+
+### @name Search in an archive
+# Without q, everything in it.
+GET {{host}}/archive/{{archive}}/search?q=txt&limit=20&offset=0
+Authorization: Bearer {{token}}
+
+### @name An archive's index
+# The raw .zidx file (binary).
+GET {{host}}/archive/{{archive}}/index
+Authorization: Bearer {{token}}
+
+
+### ---- The web page ----
+
+### @name fsd's page
+# Or the files of api.web_dir, when it's set. Needs no token.
+GET {{host}}/
+
+### @name The page's WebAssembly
+GET {{host}}/logic.wasm
+
+
+### ---- The terminal (off unless terminal = true under [api], set in the file) ----
+
+### @name A ticket for a shell
+# 403 while the terminal is off. The ticket is good once, for 30 s. dir is optional.
+#
+# The shell itself is a WebSocket, which Ferry's editor can't open. With websocat:
+#   websocat --binary "ws://127.0.0.1:7700/terminal/ws?ticket=TICKET"
+# Binary messages are what is typed and printed; {"rows": 40, "cols": 120} as text resizes it.
+POST {{host}}/terminal
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"rows": 24, "cols": 80, "dir": "{{dir}}"}
+
+
+### ---- Cleaning up, and what never ends ----
+
+### @name Delete with progress
+# For good, not to the Trash.
+DELETE {{host}}/fs/delete
+    ?path={{dir}}/notes-copy
+    &stream=true
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+  expect(response.body).toContain('"done":true')
+}
+
+### @name Delete the scratch folder
+# For good, with all that's in it.
+DELETE {{host}}/fs/delete?path={{dir}}
+Authorization: Bearer {{token}}
+
+> {
+  expect(response.status).toBe(200)
+}
+
+### @name Follow changes
+# Server-sent events, until the client leaves. kinds is optional: watch_paths, root, applied.
+# Ferry's editor waits for an answer's end, so here it gives up after 60 s. To watch them:
+#   curl -N -H "Authorization: Bearer TOKEN" "http://127.0.0.1:7700/events"
+GET {{host}}/events?kinds=watch_paths,root,applied
+Authorization: Bearer {{token}}
+Accept: text/event-stream

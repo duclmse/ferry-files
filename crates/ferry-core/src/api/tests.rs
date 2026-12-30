@@ -191,7 +191,7 @@ fn reads_a_bruno_file() {
 }
 
 /// A server on 127.0.0.1 that answers one request with what it got: its first line and body.
-fn echo() -> (String, std::thread::JoinHandle<()>) {
+pub(super) fn echo() -> (String, std::thread::JoinHandle<()>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let t = std::thread::spawn(move || {
@@ -345,8 +345,8 @@ GET {{{{two}}}}/two?s={{{{seen}}}}
 "#
     );
     let r = read(Format::Http, &text, None).unwrap();
-    assert!(matches!(r.list[0].pre, Some(Script::Lua { .. })));
-    let mut vars = r.vars.clone();
+    assert!(matches!(r.list[0].pre, Some(Script::Lua(_))));
+    let mut vars = Vars::new(r.vars.clone(), HashMap::new(), None);
     let first = run(&r.list[0], &mut vars);
     // A request that wasn't sent would leave its server waiting.
     assert!(first.got.is_ok(), "{:?}", first.got);
@@ -360,7 +360,7 @@ GET {{{{two}}}}/two?s={{{{seen}}}}
     assert_eq!(first.request.body.as_deref(), Some(r#"{"a":[1,2]}"#));
     assert_eq!(first.pre.unwrap().unwrap().logs, ["pre\tPOST\tfile"]);
     assert_eq!(first.post.unwrap().unwrap().failures, Vec::<String>::new());
-    assert_eq!(vars["seen"], "abc");
+    assert_eq!(vars.all()["seen"], "abc");
     let second = run(&r.list[1], &mut vars);
     assert!(second.got.is_ok(), "{:?}", second.got);
     s2.join().unwrap();
@@ -375,7 +375,10 @@ GET {{{{two}}}}/two?s={{{{seen}}}}
 fn a_failed_pre_script_stops_its_request() {
     let text = "< {\n  local x = 1\n  error(\"no token\")\n}\nGET http://127.0.0.1:9/\n";
     let r = read(Format::Http, text, None).unwrap();
-    let got = run(&r.list[0], &mut r.vars.clone());
+    let got = run(
+        &r.list[0],
+        &mut Vars::new(r.vars.clone(), HashMap::new(), None),
+    );
     assert_eq!(
         got.got.unwrap_err(),
         "The pre-script failed on line 3: no token"
@@ -388,12 +391,163 @@ fn a_failed_pre_script_stops_its_request() {
         "GET http://h.test/\n\n> check.lua\n\n###\nGET http://h.test/\n\n> {% client.test(); %}\n";
     let r = read(Format::Http, text, Some(&dir)).unwrap();
     assert!(
-        matches!(&r.list[0].post, Some(Script::Lua { name, line: 1, .. }) if name == "check.lua")
+        matches!(&r.list[0].post, Some(Script::Lua(c)) if c.name == "check.lua" && c.line == 1)
     );
     assert!(!r.list[0].js() && r.list[1].js());
     let r = read(Format::Http, text, None).unwrap();
     assert!(matches!(&r.list[0].post, Some(Script::Unread(_))));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Lua script's `require`: files in the request file's folder, each run once for a script.
+#[test]
+fn lua_scripts_require_files_beside_the_request_file() {
+    let top = std::env::temp_dir().join(format!("ferry-api-require-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    let dir = top.join("requests");
+    std::fs::create_dir_all(dir.join("lib/deep")).unwrap();
+    let put = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    put(
+        "lib/sign.lua",
+        "local key = require('./key')\nruns = (runs or 0) + 1\n\
+         return { sign = function(s) return s .. key.of() end, later = function() return require('./key') end }\n",
+    );
+    put(
+        "lib/key.lua",
+        "local M = {}\nfunction M.of() return env.get('k') .. require('../top').n end\nreturn M\n",
+    );
+    put("top.lua", "return { n = 7 }\n");
+    put("nothing.lua", "print('ran')\n");
+    put("lib/a.lua", "return require('lib.b')\n");
+    put("lib/b.lua", "\nreturn require('./a')\n");
+    put("lib/bad.lua", "local x\n\nreturn x.y\n");
+    put("lib/odd.lua", "return 1\nlocal = 2\n");
+    put("lib/uses_bad.lua", "return require './bad'\n");
+    put("notes.txt", "secret");
+    put("chunk.lua", "\u{1b}Lua");
+    std::fs::write(top.join("outside.lua"), "return 'out'").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(top.join("outside.lua"), dir.join("link.lua")).unwrap();
+    let long = format!("lib/deep/{}é{}.lua", "a".repeat(50), "b".repeat(38));
+    put(&long, "local x\nreturn x.y\n");
+    for n in 0..250 {
+        put(
+            &format!("lib/deep/n{n}.lua"),
+            &format!("return require('./n{}')\n", n + 1),
+        );
+    }
+
+    let run_in = |dir: Option<&Path>, code: &str| {
+        let text = format!("@k = K\n\n< {{\n{code}\n}}\nGET http://127.0.0.1:9/\n");
+        let r = read(Format::Http, &text, dir).unwrap();
+        run(
+            &r.list[0],
+            &mut Vars::new(r.vars.clone(), HashMap::new(), None),
+        )
+        .pre
+        .unwrap()
+        .map(|ran| ran.logs)
+    };
+    let script = |code: &str| run_in(Some(&dir), code);
+    let logs = script(
+        "local s = require('lib.sign')\n\
+         print(s.sign('x'), s == require('./lib/sign.lua'), s == require('lib/sign'), runs)\n\
+         print(s.later() == require('lib.key'), require('nothing'), require('nothing'))\n\
+         print(package, io, os, debug)\n\
+         print(pcall(require, 'none'))\n\
+         local ok, load_it = pcall(load, \"return require('./top').n\")\nprint(load_it())",
+    )
+    .unwrap();
+    assert_eq!(logs[0], "xK7\ttrue\ttrue\t1");
+    assert_eq!(logs[1], "ran");
+    assert_eq!(logs[2], "true\ttrue\ttrue");
+    assert_eq!(logs[3], "nil\tnil\tnil\tnil");
+    assert!(logs[4].starts_with("false\t") && logs[4].contains("can't import none"));
+    assert_eq!(logs[5], "7");
+
+    let e = |code: &str| script(code).unwrap_err();
+    assert!(
+        e("require('lib.a')").starts_with(
+            "The pre-script failed in lib/b.lua, line 2: lib/a.lua requires itself, or"
+        ),
+        "{}",
+        e("require('lib.a')")
+    );
+    for code in ["require('lib.bad')", "require('lib.uses_bad')"] {
+        assert!(
+            e(code).starts_with("The pre-script failed in lib/bad.lua, line 3: attempt to index"),
+            "{}",
+            e(code)
+        );
+    }
+    let odd = e("require('lib.odd')");
+    assert!(
+        odd.starts_with("The pre-script failed in lib/odd.lua, line 2: "),
+        "{odd}"
+    );
+    let far = e(&format!("require('./{long}')"));
+    assert!(
+        far.starts_with(&format!("The pre-script failed in {long}, line 2: ")),
+        "{far}"
+    );
+    // Its own errors still name the request file's line.
+    let own = e("require('top')\nerror('no')");
+    assert_eq!(own, "The pre-script failed on line 5: no");
+    for path in ["../outside", "link", "missing", "/etc/hosts", "lib"] {
+        assert_eq!(
+            e(&format!("local x\nrequire('{path}')")),
+            format!(
+                "The pre-script failed on line 5: A script can't import {path}: there's no such file in the request file's folder."
+            )
+        );
+    }
+    assert!(e("require('./notes.txt')").ends_with("it isn't a .lua file."));
+    assert!(
+        e("require('chunk')").contains("binary"),
+        "{}",
+        e("require('chunk')")
+    );
+    // Too deep, or too many, is an error like another.
+    assert!(script("require('lib.deep.n0')").is_err());
+    let many = e("for n = 250, 0, -1 do pcall(require, 'lib.deep.n' .. n) end\nrequire('top')");
+    assert!(
+        many.ends_with("A script can require 200 files, no more."),
+        "{many}"
+    );
+    assert!(
+        run_in(None, "require('top')")
+            .unwrap_err()
+            .ends_with("only for .http files on this computer.")
+    );
+    // One in a file looks from its own folder with ./, from the request file's without.
+    put(
+        "lib/main.lua",
+        "print(require('./key') == require('lib.key'))\n",
+    );
+    let r = read(
+        Format::Http,
+        "< lib/main.lua\nGET http://127.0.0.1:9/\n",
+        Some(&dir),
+    )
+    .unwrap();
+    let ran = run(&r.list[0], &mut Vars::default());
+    assert_eq!(ran.pre.unwrap().unwrap().logs, ["true"]);
+    let _ = std::fs::remove_dir_all(&top);
+}
+
+/// JetBrains' `client.global` gives way to the environment, as there, and hides the file's own.
+#[test]
+fn the_environment_beats_client_global() {
+    let one = |v: &str| HashMap::from([("v".to_string(), v.to_string())]);
+    let mut vars = Vars::new(one("file"), HashMap::new(), None);
+    vars.client = one("client");
+    assert_eq!(vars.all()["v"], "client");
+    vars.environment = one("env");
+    assert_eq!(vars.all()["v"], "env");
+    vars.runtime = one("runtime");
+    assert_eq!(vars.all()["v"], "runtime");
+    vars.set("v", "lua");
+    assert_eq!(vars.all()["v"], "lua");
 }
 
 #[test]
@@ -479,17 +633,17 @@ fn runs_a_flow() {
     // A cursor in a step picks it.
     let at = text.find("entry: Register").unwrap();
     assert_eq!(picked(&r.list, at..at), [0]);
-    let mut vars = r.vars.clone();
+    let mut vars = Vars::new(r.vars.clone(), HashMap::new(), None);
     let first = run(&r.list[0], &mut vars);
     assert!(first.got.is_ok(), "{:?}", first.got);
     s1.join().unwrap();
     assert!(first.request.url.ends_with("/register?who=flow"));
-    assert_eq!(vars["code"], "404");
-    assert_eq!(vars["x"], "POST /register?who=flow HTTP/1.1");
-    assert_eq!(vars["kind"], "application/json");
+    assert_eq!(vars.all()["code"], "404");
+    assert_eq!(vars.all()["x"], "POST /register?who=flow HTTP/1.1");
+    assert_eq!(vars.all()["kind"], "application/json");
     assert_eq!(first.captured.last().unwrap(), &("none".to_string(), None));
-    vars.insert("base".into(), two);
-    vars.insert("x".into(), "y".into());
+    vars.set("base", &two);
+    vars.set("x", "y");
     let second = run(&r.list[1], &mut vars);
     assert!(second.got.is_ok(), "{:?}", second.got);
     s2.join().unwrap();

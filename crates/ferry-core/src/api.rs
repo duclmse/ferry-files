@@ -2,16 +2,19 @@
 //! OpenAPI/Swagger and HAR files, and curl commands, read with `ferry-request`'s
 //! parsers. `read` lists a file's requests with where each is written, `picked` the ones a
 //! selection covers, `send` sends one (blocking: off the UI thread), and `run` sends one with its
-//! Lua scripts (`lua.rs`). JavaScript scripts (Postman's, Bruno's, `> {% … %}`) need hello_api's
-//! V8 and aren't run. gRPC requests are sent with the `grpc` feature (`grpc.rs`). hello_api's
-//! `.flow` files (`flow.rs`) run requests of other files in order, passing values of one's answer
-//! to the next.
+//! Lua scripts (`lua.rs`) or, with the `bun` feature, its JavaScript ones (Postman's, Bruno's,
+//! `> {% … %}`) in the Bun installed here (`bun.rs`). gRPC requests are sent with the `grpc`
+//! feature (`grpc.rs`). hello_api's `.flow` files (`flow.rs`) run requests of other files in order,
+//! passing values of one's answer to the next.
 
+#[cfg(feature = "bun")]
+mod bun;
 pub mod flow;
 #[cfg(feature = "grpc")]
 mod grpc;
+mod imports;
 mod lua;
-pub use lua::{Ran, Script};
+pub use lua::{Code, Ran, Script};
 
 use ferry_request::client_parser::{RequestSpans, request_collection_with_spans};
 use ferry_request::{
@@ -257,11 +260,11 @@ pub struct Request {
 }
 
 impl Request {
-    /// It has a script Ferry can't run (JavaScript).
+    /// It has a JavaScript script, which isn't run everywhere (`js_refusal`).
     pub fn js(&self) -> bool {
         [&self.pre, &self.post]
             .iter()
-            .any(|s| matches!(s, Some(Script::Js)))
+            .any(|s| matches!(s, Some(Script::Js(_))))
     }
 }
 
@@ -429,6 +432,16 @@ fn place(
 }
 
 fn from_case(t: &TestCase) -> Request {
+    let js = |s: &Option<String>, name: &str| {
+        s.as_ref().map(|code| {
+            Script::Js(Code {
+                name: name.into(),
+                code: code.clone(),
+                line: 0,
+                dir: None,
+            })
+        })
+    };
     let (method, url, headers, body, protocol) = match &t.request {
         ProtocolRequest::Http(h) => (
             h.method.clone(),
@@ -464,8 +477,8 @@ fn from_case(t: &TestCase) -> Request {
         protocol,
         at: 0..0,
         // Postman's, Bruno's and OpenCollection's scripts are JavaScript.
-        pre: t.pre_script.as_ref().map(|_| Script::Js),
-        post: t.post_script.as_ref().map(|_| Script::Js),
+        pre: js(&t.pre_script, "pre-script"),
+        post: js(&t.post_script, "post-script"),
         capture: vec![],
         proto: match &t.request {
             ProtocolRequest::Grpc(g) => g.proto_file.clone(),
@@ -674,27 +687,27 @@ fn http_entry(entry: RequestEntry<'_>, src: &str, dir: Option<&Path>) -> Result<
         let at: PathBuf = dir.join(p.trim());
         std::fs::read_to_string(&at).map_err(|e| format!("Can't read {}: {e}", at.display()))
     };
+    let made = |name: &str, code: &str, line: usize| Code {
+        name: name.into(),
+        code: code.into(),
+        line,
+        dir: dir.map(Path::to_path_buf),
+    };
     let script = |s: &Option<ferry_request::Script>, name: &str| -> Option<Script> {
-        Some(match s.as_ref()? {
-            ferry_request::Script::LuaInline(code) => {
-                let at = (code.as_ptr() as usize).wrapping_sub(src.as_ptr() as usize);
-                Script::Lua {
-                    name: name.into(),
-                    code: code.to_string(),
-                    line: src.get(..at).map_or(1, |b| b.matches('\n').count() + 1),
+        let line = |code: &str| {
+            let at = (code.as_ptr() as usize).wrapping_sub(src.as_ptr() as usize);
+            src.get(..at).map_or(1, |b| b.matches('\n').count() + 1)
+        };
+        Some(match *s.as_ref()? {
+            ferry_request::Script::LuaInline(code) => Script::Lua(made(name, code, line(code))),
+            ferry_request::Script::Inline(code) => Script::Js(made(name, code, line(code))),
+            ferry_request::Script::File(p) => match file(p) {
+                Ok(code) if p.trim().to_ascii_lowercase().ends_with(".lua") => {
+                    Script::Lua(made(p.trim(), &code, 1))
                 }
-            }
-            ferry_request::Script::File(p) if p.trim().to_ascii_lowercase().ends_with(".lua") => {
-                match file(p) {
-                    Ok(code) => Script::Lua {
-                        name: p.trim().to_string(),
-                        code,
-                        line: 1,
-                    },
-                    Err(e) => Script::Unread(e),
-                }
-            }
-            _ => Script::Js,
+                Ok(code) => Script::Js(made(p.trim(), &code, 1)),
+                Err(e) => Script::Unread(e),
+            },
         })
     };
     let (pre, post) = (
@@ -1110,6 +1123,24 @@ pub fn filled(r: &Request, vars: &HashMap<String, String>) -> Request {
     r
 }
 
+/// `r`, a script's version of `was`, with the parts the script left alone as `written`, which
+/// `was` was filled in from.
+fn as_written(r: &Request, was: &Request, written: &Request) -> Request {
+    let mut r = r.clone();
+    if r.url == was.url {
+        r.url = written.url.clone();
+    }
+    if r.body == was.body {
+        r.body = written.body.clone();
+    }
+    for h in &mut r.headers {
+        if let Some(n) = was.headers.iter().position(|w| w == h) {
+            *h = written.headers[n].clone();
+        }
+    }
+    r
+}
+
 /// JetBrains' environment files: each holds environments by name, the private one's values
 /// winning.
 const JETBRAINS_ENV: [&str; 2] = ["http-client.private.env.json", "http-client.env.json"];
@@ -1232,41 +1263,157 @@ pub struct Sent {
     /// The request as it was sent: filled in, and as its pre-script changed it.
     pub request: Request,
     pub got: Result<Response, String>,
-    /// What its Lua scripts did, or why one failed (a pre-script failing, the request wasn't
-    /// sent); None without one.
+    /// What its scripts did, or why one failed (a pre-script failing, the request wasn't sent);
+    /// None without one, or with one that isn't run here (`js_refusal`).
     pub pre: Option<Result<Ran, String>>,
     pub post: Option<Result<Ran, String>>,
     /// A flow step's variables taken from its answer, and those its answer hasn't.
     pub captured: Vec<(String, Option<String>)>,
 }
 
-/// Runs request `r`: fills it in from `vars`, runs its Lua pre-script, sends it and runs its
+/// Why JavaScript scripts (Postman's, Bruno's, `> {% … %}`) aren't run here, if they aren't:
+/// requests are then sent without them. Looks for programs on the disk.
+pub fn js_refusal() -> Option<String> {
+    #[cfg(feature = "bun")]
+    return bun::refusal();
+    #[cfg(not(feature = "bun"))]
+    Some("this Ferry was built without what runs them.".into())
+}
+
+/// Variables for one request only, set by its pre-script (`pm.variables`).
+type Local = HashMap<String, String>;
+
+/// What a run's requests are filled in from, and what their scripts keep for those after them.
+/// Where a name is in several, the later here wins, as in Postman, Bruno and
+/// JetBrains.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Vars {
+    /// `pm.globals`.
+    globals: HashMap<String, String>,
+    /// The file's own (`@name = value`, a collection's variables): `pm.collectionVariables`.
+    file: HashMap<String, String>,
+    /// JetBrains' `client.global`, which its environment beats too.
+    client: HashMap<String, String>,
+    /// The environment's, and Lua's `env`: `pm.environment`.
+    environment: HashMap<String, String>,
+    /// Bruno's `bru.setVar`.
+    runtime: HashMap<String, String>,
+    /// `sandbox:kv`.
+    kv: serde_json::Map<String, serde_json::Value>,
+    /// Headers for every request after (`client.global.headers`).
+    headers: Vec<(String, String)>,
+    /// The environment's name; empty without one.
+    env_name: String,
+}
+
+impl Vars {
+    /// A file's variables, and those of the environment picked for it (`environment`).
+    pub fn new(
+        file: HashMap<String, String>,
+        environment: HashMap<String, String>,
+        env_name: Option<&str>,
+    ) -> Vars {
+        Vars {
+            file,
+            environment,
+            env_name: env_name.unwrap_or_default().into(),
+            ..Vars::default()
+        }
+    }
+
+    /// Every variable, with the value that wins.
+    pub fn all(&self) -> HashMap<String, String> {
+        let mut all = self.globals.clone();
+        for more in [&self.file, &self.client, &self.environment, &self.runtime] {
+            all.extend(more.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        all
+    }
+
+    /// Sets a variable so that this value wins.
+    fn set(&mut self, name: &str, value: &str) {
+        self.runtime.remove(name);
+        self.environment.insert(name.into(), value.into());
+    }
+}
+
+/// Runs a pre-script on `r`, filled in (`raw` as it's written): what it did, the request as it
+/// changed it, and its request's own variables; what it keeps goes into `vars`. None when it
+/// can't be run here.
+#[cfg_attr(not(feature = "bun"), allow(unused_variables))]
+fn before(
+    script: &Script,
+    raw: &Request,
+    r: &Request,
+    vars: &mut Vars,
+) -> Option<Result<(Ran, Request, Local), String>> {
+    Some(match script {
+        Script::Lua(code) => {
+            let got = lua::pre(code, r, &vars.all());
+            got.map(|(ran, r)| {
+                keep(&ran, vars);
+                (ran, r, Local::new())
+            })
+        }
+        #[cfg(feature = "bun")]
+        Script::Js(js) if js_refusal().is_none() => bun::pre(js, raw, r, vars),
+        Script::Js(_) => return None,
+        Script::Unread(e) => Err(format!("Its pre-script wasn't run: {e}")),
+    })
+}
+
+/// Runs a post-script on `r`'s answer; what it keeps goes into `vars`. None when it can't be run
+/// here.
+#[cfg_attr(not(feature = "bun"), allow(unused_variables))]
+fn after(
+    script: &Script,
+    r: &Request,
+    resp: &Response,
+    vars: &mut Vars,
+    local: &Local,
+) -> Option<Result<Ran, String>> {
+    Some(match script {
+        Script::Lua(code) => {
+            let got = lua::post(code, r, resp, &vars.all());
+            got.inspect(|ran| keep(ran, vars))
+        }
+        #[cfg(feature = "bun")]
+        Script::Js(js) if js_refusal().is_none() => bun::post(js, r, resp, vars, local),
+        Script::Js(_) => return None,
+        Script::Unread(e) => Err(format!("Its post-script wasn't run: {e}")),
+    })
+}
+
+/// Keeps what a Lua script set.
+fn keep(ran: &Ran, vars: &mut Vars) {
+    for (name, value) in &ran.set {
+        vars.set(name, value);
+    }
+}
+
+/// Runs request `r`: fills it in from `vars`, runs its pre-script, sends it and runs its
 /// post-script on the answer, blocking. The variables the scripts set go into `vars`, for the
 /// requests after it. A pre-script that fails stops the request.
-pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
-    let mut request = filled(r, vars);
+pub fn run(r: &Request, vars: &mut Vars) -> Sent {
+    let mut written = r.clone();
+    for (name, value) in &vars.headers {
+        if !r.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            written.headers.push((name.clone(), value.clone()));
+        }
+    }
+    let mut request = filled(&written, &vars.all());
+    let mut local = Local::new();
     let mut pre = None;
-    match &r.pre {
-        Some(Script::Lua { name, code, line }) => match lua::pre(name, code, *line, &request, vars)
-        {
-            Ok((ran, changed)) => {
-                vars.extend(ran.set.iter().cloned());
-                // What it set fills in what was still `{{name}}`, as hello_api does.
-                request = filled(&changed, vars);
-                pre = Some(Ok(ran));
-            }
-            Err(e) => {
-                return Sent {
-                    request,
-                    got: Err(e.clone()),
-                    pre: Some(Err(e)),
-                    post: None,
-                    captured: vec![],
-                };
-            }
-        },
-        Some(Script::Unread(e)) => {
-            let e = format!("Its pre-script wasn't run: {e}");
+    match r.pre.as_ref().and_then(|s| before(s, r, &request, vars)) {
+        Some(Ok((ran, changed, own))) => {
+            local = own;
+            // What it set fills in the parts it left alone, a value it replaced too.
+            let mut all = vars.all();
+            all.extend(local.clone());
+            request = filled(&as_written(&changed, &request, &written), &all);
+            pre = Some(Ok(ran));
+        }
+        Some(Err(e)) => {
             return Sent {
                 request,
                 got: Err(e.clone()),
@@ -1275,18 +1422,11 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
                 captured: vec![],
             };
         }
-        _ => {}
+        None => {}
     }
     let got = send(&request);
     let post = match (&r.post, &got) {
-        (Some(Script::Lua { name, code, line }), Ok(resp)) => {
-            let ran = lua::post(name, code, *line, &request, resp, vars);
-            if let Ok(ran) = &ran {
-                vars.extend(ran.set.iter().cloned());
-            }
-            Some(ran)
-        }
-        (Some(Script::Unread(e)), Ok(_)) => Some(Err(format!("Its post-script wasn't run: {e}"))),
+        (Some(s), Ok(resp)) => after(s, &request, resp, vars, &local),
         _ => None,
     };
     let mut captured = vec![];
@@ -1294,7 +1434,7 @@ pub fn run(r: &Request, vars: &mut HashMap<String, String>) -> Sent {
         for (var, c) in &r.capture {
             let v = c.of(resp);
             if let Some(v) = &v {
-                vars.insert(var.clone(), v.clone());
+                vars.set(var, v);
             }
             captured.push((var.clone(), v));
         }
@@ -1395,5 +1535,7 @@ pub fn send(r: &Request) -> Result<Response, String> {
     })
 }
 
+#[cfg(all(test, feature = "bun"))]
+mod bun_tests;
 #[cfg(test)]
 mod tests;

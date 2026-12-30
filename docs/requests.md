@@ -83,6 +83,7 @@ own, with Lua's string, table, math and utf8 libraries and:
 | `env.get(name)`, `env.set(name, value)`                      | the file's variables; those set reach the requests after it                           |
 | `json.encode(v)`, `json.decode(text)`                        | JSON, a table numbered 1 to n being an array                                          |
 | `print(…)`                                                   | a line under **Script**                                                               |
+| `require(path)`                                              | what another `.lua` file returns (below)                                              |
 | `response` (post-scripts)                                    | `status`, `ok` (2xx), `body`, `headers`, `response_time_ms`, `json()`                 |
 | `expect`, `test`, `it`, `describe`, `results` (post-scripts) | hello_api's assertions                                                                |
 
@@ -118,8 +119,68 @@ Assertions are Jest's and Chai's: `toBe`, `toEqual`, `toContain`, `toMatch` (a
 Lua pattern), `toBeGreaterThan` and the like, `toBeTruthy`, `toBeNil`,
 `toHaveLength`; `equal`, `include`, `above`, `below`, `least`, `most`, `a`,
 `lengthOf`, `ok`, `exist`, `["true"]`, `["nil"]`; and `["not"]` before any. A
-script is stopped after 10 s or 256 MB, and has no files, programs or network
-(no `io`, `os`, `require`, `dofile` or `loadfile`; `load` takes only text).
+script is stopped after 10 s or 256 MB, and has no other files, no programs and no
+network (no `io`, `os`, `package`, `dofile` or `loadfile`; `load` takes only text).
+
+`require` shares code between scripts:
+
+```lua
+local sign = require("lib.sign") -- lib/sign.lua in the .http file's folder
+local key = require("./key")     -- key.lua beside the script that says this
+```
+
+A path that starts with `./` or `../` is looked for from the folder of the file
+it's in, and any other from the `.http` file's; `.lua` may be left out. The file
+has to be in the `.http` file's folder or below it, and to be text. It sees the
+same `env`, `req`, `response` and globals as the script, runs once however often
+it's required, and gives what it returns (`true` when that's nothing). Up to 200
+files, of 4 MB each. An error in one names it and its line. This
+`require` is Ferry's own, so hello_api may not run a file that uses it.
+
+### JavaScript and TypeScript
+
+`> {% … %}` and `< {% … %}`, `.js` and `.ts` files, and the scripts of Postman
+and Bruno collections run in [Bun](https://bun.com), when it's installed (on the
+PATH, or in `~/.bun/bin`). This is the `bun` feature: on in ferry-ui, off in
+ferry-core. Where they can't run, the requests are sent all the same and the
+status line says why.
+
+A script can use `pm` (Postman's), `bru`, `req` and `res` (Bruno's), `test`,
+`expect`, `fetch` and `console`, and import them from `sandbox:pm`,
+`sandbox:test`, `sandbox:http` and `sandbox:crypto`, as in hello_api. In a script
+that names `pm.`, `expect` is Chai's, and stops at the first failure; in others
+it's Jest's, and goes on. JetBrains' `client`, `request`, `response` and `crypto`
+hashes are there without an import.
+
+- Variables are kept apart by where they're set, for the run and as text. Where a
+  name is in several, the later here wins: `pm.globals`, the file's or
+  collection's (`pm.collectionVariables`), JetBrains' `client.global`, the
+  environment's (`pm.environment`, and what Lua's `env.set` sets),
+  Bruno's `bru.setVar`, then the request's own (`pm.variables`,
+  `request.variables`). A value a pre-script replaces is used in the parts of the
+  request it left alone.
+- `import … from "./x"` takes `.js`, `.ts`, `.mjs` and `.mts` files (the ending
+  may be left out) in the `.http` file's folder or below it, read by Ferry: up to
+  200, of 4 MB each. A script can read, and so send away, any such file there
+  whose name it knows. Dynamic `import()` of files, `.json` files, packages and
+  imports in collections' scripts don't work.
+- `sandbox:kv` lasts for the run, in memory; `sandbox:sqlite` is an empty
+  database in memory for each script.
+- `pm.sendRequest` and `fetch` are sent by Ferry, up to 20 for a script, and
+  listed under **Script**.
+- A script is stopped after 10 s, not counting its own requests, 64 MB of output,
+  or when it holds 512 MB of memory. Bun has no such limit to set, so Ferry looks
+  every 25 ms, and a script can go over it for that long.
+- Not there: `pm.visualizer` (it says so under **Script**), JetBrains'
+  `TextStreamResponse`, `jwt` and common blocks (`={% … %}`).
+
+Bun can't keep a script from the computer's files, programs or network, so the
+system does: `sandbox-exec` on macOS, and bubblewrap (`bwrap`, to be installed)
+on Linux. Apple calls `sandbox-exec` deprecated, without another that confines a
+program that isn't Ferry's. Windows would need an AppContainer, which Ferry
+doesn't make yet, so scripts aren't run there. Ferry tries Bun confined once
+before it runs a script, and where that fails (some Linuxes let no program do
+what bubblewrap needs) it runs none: never one unconfined.
 
 ## How they're sent
 
@@ -194,11 +255,10 @@ A flow runs only from the computer's files, as its steps are files beside it.
 
 ## What isn't done
 
-- JavaScript and TypeScript scripts (`> {% … %}`, `.js` files, Postman's and
-  Bruno's) aren't run: the status line says so. hello_api runs them in V8
-  (`hello_sandbox`), too big a piece to put in Ferry. Lua scripts run in Ferry's
-  own Lua 5.4, not hello_api's Luau, so Luau's own syntax (types, `+=`,
-  `continue`) isn't understood.
+- JavaScript and TypeScript scripts aren't run on Windows, nor without Bun.
+  hello_api runs them in V8 (`hello_sandbox`), too big a piece to put in Ferry.
+- Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
+  syntax (types, `+=`, `continue`) isn't understood.
 - gRPC streams (from either side) aren't sent, nor calls found by the server's
   reflection rather than a `.proto` file.
 - A `parallel` group's steps run one after another, not at once as hello_api
@@ -211,7 +271,7 @@ A flow runs only from the computer's files, as its steps are files beside it.
 `ferry_core::api` reads a file (`format`, `read`), picks requests by a
 selection's byte range (`picked`), fills in variables (`filled`) and sends one
 (`send`, blocking, with ureq), or runs one with its scripts (`run`, the scripts
-in `api/lua.rs`; gRPC in `api/grpc.rs`, with protox and prost-reflect), and
+in `api/lua.rs`, what they import in `api/imports.rs`, and in `api/bun.rs` with its runner `api/bun.js`; gRPC in `api/grpc.rs`, with protox and prost-reflect), and
 reads flows (`api/flow.rs`, its own reader, as hello_api's knows no places in
 the text); its tests send to a server on 127.0.0.1. The parsers and the scripts'
 assertions (`assert_framework.lua`) are in `crates/ferry-request`. The editor

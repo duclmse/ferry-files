@@ -27,6 +27,7 @@ FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch
 FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc -- --ignored a_live_fsd_downloads_from_the_web   # and files it downloads itself (web_downloads on in its config; FERRY_WEB_URL: another file than a small page)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc,ai -- --ignored hashes_pictures_on_a_live_fsd   # and its AI vectors (fsd built with ai, the model in its data folder's models)
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
+cargo test -p ferry-core --features bun api::   # and request scripts in JavaScript (needs Bun, and bwrap on Linux: without them the tests say "not checked" and pass, or fail with FERRY_TEST_BUN=1)
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-zip                       # zip files, read and written
 cargo test -p ferry-zip --features aes,fast   # and with AES-locked files, on zlib-rs, as Ferry and fsd have it
@@ -380,6 +381,15 @@ isn't the user's own session.
   and Lua's string, table, math, utf8 and coroutine libraries. Don't give them
   `io`, `os`, `package` or `debug`: their writes must go through `Device`, like
   everything else.
+- **Request scripts in Lua** (`api/lua.rs`) have the same limits, without
+  `coroutine`. Their `require` is Ferry's own and takes only `.lua` text from the
+  request file's folder (`api/imports.rs`): don't load Lua's `package` for it.
+- **Request scripts in JavaScript** (`api/bun.rs`, feature `bun`, on in ferry-ui and
+  off in ferry-core) run in the installed `bun`, which has no permissions of its
+  own: start it only through `platform::confined`, and where that refuses, don't
+  run them. Their requests are sent by Ferry (`send_for`), never by Bun, and the
+  files they import are read by Ferry (`api/imports.rs`), from the request file's
+  folder only. Ferry also watches the memory Bun holds (`platform::memory_of`).
 - **Format** (`crates/ferry-core/src/code/tools.rs`) runs installed formatters
   only, never a program or settings that run code from the file's folder. The
   user's own commands (`code/own.rs`, Settings > Formatters) are run as typed,

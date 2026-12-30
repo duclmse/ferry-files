@@ -10,16 +10,21 @@
 //! - After the request: `response` `{status, ok, body, headers, response_time_ms, json()}`, and
 //!   hello_api's assertions (`expect(x).toBe(y)`, `test(name, fn)`, `results()`), its
 //!   `assert_framework.lua` (`ferry_request::LUA_ASSERTIONS`).
+//! - `require("./sign")`, `require("lib.sign")`: a `.lua` file in the request file's folder, which
+//!   Ferry reads (`imports.rs`). It runs once for a script, and gives what the file returns.
 //!
-//! A script stops after 10 seconds or 256 MB of memory. It gets no files, programs or network.
+//! A script stops after 10 seconds or 256 MB of memory. It gets no other files, no programs and
+//! no network: `require` is Ferry's own, without Lua's `package` library.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use mlua::chunk::ChunkMode;
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 
-use super::{Request, Response};
+use super::{Request, Response, imports};
 
 use ferry_request::LUA_ASSERTIONS as FRAMEWORK;
 const MEMORY: usize = 256 << 20;
@@ -28,17 +33,23 @@ const TIME: Duration = Duration::from_secs(10);
 /// A script of a request, before or after it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Script {
-    /// Lua, which Ferry runs; `name` is what its errors call it ("pre-script", "check.lua").
-    /// `line` is the file's line it starts on, for its errors.
-    Lua {
-        name: String,
-        code: String,
-        line: usize,
-    },
-    /// JavaScript or TypeScript: hello_api runs it in V8, which Ferry doesn't have.
-    Js,
+    /// Lua, which Ferry runs.
+    Lua(Code),
+    /// JavaScript or TypeScript, which Bun runs (`bun.rs`), where it can (`js_refusal`).
+    Js(Code),
     /// A script file that couldn't be read: why.
     Unread(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Code {
+    /// What its errors call it ("pre-script", "check.lua").
+    pub name: String,
+    pub code: String,
+    /// The file's line it starts on, for its errors; 0 when it isn't known (a collection's).
+    pub line: usize,
+    /// The request file's folder on the computer, which it may import scripts from.
+    pub dir: Option<PathBuf>,
 }
 
 /// What a script did.
@@ -48,14 +59,127 @@ pub struct Ran {
     pub logs: Vec<String>,
     /// The variables it set with `env.set`, in order.
     pub set: Vec<(String, String)>,
+    /// Those it took away (JavaScript's `unset`).
+    pub unset: Vec<String>,
     /// A post-script's failed assertions; none when all passed.
     pub failures: Vec<String>,
 }
 
 type Shared<T> = Arc<Mutex<T>>;
 
-/// A Lua with the libraries scripts get, `print`, `json` and `env`, stopped at `TIME`.
+/// A file `require` read.
+#[derive(Clone)]
+struct Module {
+    /// From the request file's folder: "lib/sign.lua".
+    name: String,
+    /// What Lua's errors call it, as they cut a long name.
+    label: String,
+    running: bool,
+}
+
+/// `name` as Lua's errors show it whole: they keep 59 bytes.
+fn label(name: &str, n: usize) -> String {
+    if name.len() < 60 {
+        return name.into();
+    }
+    let mut at = name.len() - 40;
+    while !name.is_char_boundary(at) {
+        at += 1;
+    }
+    format!("{n}…{}", &name[at..])
+}
+
+/// Where the running `require` was called: the chunk's label and line.
+fn caller(lua: &Lua) -> Option<(String, usize)> {
+    (1..100)
+        .map_while(|level| {
+            lua.inspect_stack(level, |d| {
+                let chunk = d.source().source?.strip_prefix('=')?.to_string();
+                Some((chunk, d.current_line()?))
+            })
+        })
+        .flatten()
+        .next()
+}
+
+/// The table of what each file `require` ran returned, by its name.
+const LOADED: &str = "ferry.loaded";
+
+/// `require(path)`. A path that starts with `./` or `../` is from the folder of the file it's in,
+/// any other ("lib.sign", "lib/sign") from the request file's, as Lua's own is from one place.
+fn require(
+    lua: &Lua,
+    script: &Code,
+    modules: &Shared<Vec<Module>>,
+    path: &str,
+) -> mlua::Result<Value> {
+    let known = || modules.lock().unwrap_or_else(|e| e.into_inner());
+    let at = caller(lua);
+    let fail = |e: String| {
+        mlua::Error::runtime(match &at {
+            Some((label, line)) => format!("{label}:{line}: {e}"),
+            None => e,
+        })
+    };
+    let near = path.starts_with("./") || path.starts_with("../");
+    let from = match &at {
+        _ if !near => String::new(),
+        Some((label, _)) => known()
+            .iter()
+            .find(|m| m.label == *label)
+            .map_or_else(|| script.name.clone(), |m| m.name.clone()),
+        None => script.name.clone(),
+    };
+    let file = if near || path.contains('/') || path.ends_with(".lua") {
+        path.to_string()
+    } else {
+        path.replace('.', "/")
+    };
+    let (dir, folder) = (script.dir.as_deref(), imports::folder(&from));
+    let (name, code) = imports::read(dir, folder, &file, &[".lua"]).map_err(&fail)?;
+    let loaded: Table = lua.named_registry_value(LOADED)?;
+    let was: Value = loaded.raw_get(name.as_str())?;
+    if !was.is_nil() {
+        return Ok(was);
+    }
+    let n = {
+        let mut known = known();
+        if known.iter().any(|m| m.name == name && m.running) {
+            return Err(fail(format!(
+                "{name} requires itself, or a file that does."
+            )));
+        }
+        if known.len() >= imports::FILES {
+            let most = imports::FILES;
+            return Err(fail(format!("A script can require {most} files, no more.")));
+        }
+        let n = known.len();
+        known.push(Module {
+            label: label(&name, n),
+            name: name.clone(),
+            running: true,
+        });
+        n
+    };
+    let chunk = format!("={}", known()[n].label);
+    let got = lua
+        .load(code)
+        .set_name(chunk)
+        .set_mode(ChunkMode::Text)
+        .eval::<Value>();
+    known()[n].running = false;
+    let got = match got? {
+        Value::Nil => Value::Boolean(true),
+        v => v,
+    };
+    loaded.raw_set(name, &got)?;
+    Ok(got)
+}
+
+/// A Lua with the libraries scripts get, `print`, `json`, `env` and `require`, stopped at `TIME`.
 fn state(
+    script: &Code,
+    modules: &Shared<Vec<Module>>,
     vars: &HashMap<String, String>,
     logs: &Shared<Vec<String>>,
     set: &Shared<Vec<(String, String)>>,
@@ -140,6 +264,12 @@ fn state(
         })?,
     )?;
     g.set("env", env)?;
+    lua.set_named_registry_value(LOADED, lua.create_table()?)?;
+    let (script, modules) = (script.clone(), modules.clone());
+    g.set(
+        "require",
+        lua.create_function(move |lua, path: String| require(lua, &script, &modules, &path))?,
+    )?;
     Ok(lua)
 }
 
@@ -242,19 +372,24 @@ fn taken<T: Default>(s: &Shared<T>) -> T {
     std::mem::take(&mut *s.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Runs `code` before request `r` (filled in). Gives what it did and `r` as it returned it.
+fn main(lua: &Lua, script: &Code) -> mlua::Result<Value> {
+    lua.load(script.code.as_str())
+        .set_name(format!("={}", label(&script.name, 0)))
+        .set_mode(ChunkMode::Text)
+        .eval()
+}
+
+/// Runs `script` before request `r` (filled in). Gives what it did and `r` as it returned it.
 pub fn pre(
-    name: &str,
-    code: &str,
-    line: usize,
+    script: &Code,
     r: &Request,
     vars: &HashMap<String, String>,
 ) -> Result<(Ran, Request), String> {
-    let (logs, set) = (Shared::default(), Shared::default());
+    let (logs, set, modules) = (Shared::default(), Shared::default(), Shared::default());
     let run = || -> mlua::Result<Request> {
-        let lua = state(vars, &logs, &set)?;
+        let lua = state(script, &modules, vars, &logs, &set)?;
         lua.globals().set("req", req_table(&lua, r)?)?;
-        let got: Value = lua.load(code).set_name(format!("={name}")).eval()?;
+        let got: Value = main(&lua, script)?;
         let mut r = r.clone();
         if let Value::Table(t) = got {
             if let Some(url) = t.get::<Option<String>>("url")? {
@@ -282,29 +417,28 @@ pub fn pre(
         }
         Ok(r)
     };
-    let got = run().map_err(|e| said(name, line, e))?;
+    let got = run().map_err(|e| said(script, &taken(&modules), e))?;
     Ok((
         Ran {
             logs: taken(&logs),
             set: taken(&set),
+            unset: vec![],
             failures: vec![],
         },
         got,
     ))
 }
 
-/// Runs `code` after request `r` got answer `resp`, with the assertions.
+/// Runs `script` after request `r` got answer `resp`, with the assertions.
 pub fn post(
-    name: &str,
-    code: &str,
-    line: usize,
+    script: &Code,
     r: &Request,
     resp: &Response,
     vars: &HashMap<String, String>,
 ) -> Result<Ran, String> {
-    let (logs, set) = (Shared::default(), Shared::default());
+    let (logs, set, modules) = (Shared::default(), Shared::default(), Shared::default());
     let run = || -> mlua::Result<Vec<String>> {
-        let lua = state(vars, &logs, &set)?;
+        let lua = state(script, &modules, vars, &logs, &set)?;
         let g = lua.globals();
         g.set("req", req_table(&lua, r)?)?;
         let t = lua.create_table()?;
@@ -328,7 +462,7 @@ pub fn post(
             let (k, v) = pair?;
             g.set(k, v)?;
         }
-        let got: Value = lua.load(code).set_name(format!("={name}")).eval()?;
+        let got: Value = main(&lua, script)?;
         // `return results()` gives {pass, failures}; else what's still recorded is asked for.
         let results = match got {
             Value::Table(t) if t.contains_key("pass")? => t,
@@ -340,31 +474,41 @@ pub fn post(
             None => vec![],
         })
     };
-    let failures = run().map_err(|e| said(name, line, e))?;
+    let failures = run().map_err(|e| said(script, &taken(&modules), e))?;
     Ok(Ran {
         logs: taken(&logs),
         set: taken(&set),
+        unset: vec![],
         failures,
     })
 }
 
 /// A script's error in a line, without mlua's stack of callbacks: "The pre-script failed on
 /// line 3: attempt to index a nil value".
-fn said(name: &str, line: usize, e: mlua::Error) -> String {
+fn said(script: &Code, modules: &[Module], mut e: mlua::Error) -> String {
+    let name = &script.name;
+    // One a required file made is inside its `require`'s.
+    while let mlua::Error::CallbackError { cause, .. } = &e {
+        e = (**cause).clone();
+    }
     let words = match &e {
         mlua::Error::RuntimeError(m) | mlua::Error::SyntaxError { message: m, .. } => m.clone(),
-        mlua::Error::CallbackError { cause, .. } => cause.to_string(),
         mlua::Error::MemoryError(_) => "it used over 256 MB of memory and was stopped.".into(),
         e => e.to_string(),
     };
     let words = words.lines().next().unwrap_or_default();
-    let at = words
-        .strip_prefix(name)
-        .and_then(|w| w.strip_prefix(':'))
-        .and_then(|w| w.split_once(':'))
-        .and_then(|(n, w)| Some((n.parse::<usize>().ok()?, w)));
-    match at {
-        Some((n, w)) => format!("The {name} failed on line {}: {}", line + n - 1, w.trim()),
+    let at = |label: &str| {
+        let (n, w) = words
+            .strip_prefix(label)?
+            .strip_prefix(':')?
+            .split_once(':')?;
+        Some((n.parse::<usize>().ok()?, w.trim()))
+    };
+    if let Some((n, w)) = at(&label(name, 0)) {
+        return format!("The {name} failed on line {}: {w}", script.line + n - 1);
+    }
+    match modules.iter().find_map(|m| Some((&m.name, at(&m.label)?))) {
+        Some((file, (n, w))) => format!("The {name} failed in {file}, line {n}: {w}"),
         None => format!("The {name} failed: {words}"),
     }
 }

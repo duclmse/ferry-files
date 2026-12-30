@@ -371,7 +371,7 @@ mod sent {
             "@at = grpc://127.0.0.1:{port}\n\n### Hello\n### @grpc-proto-file greet.proto\n### @grpc-metadata-x-token abc\nGRPC {{{{at}}}}/t.Greeter/SayHello\n\n{{\"name\": \"ann\", \"times\": 3}}\n\n### Fail\n### @grpc-proto-file greet.proto\n### @grpc-service t.Greeter\nGRPC {{{{at}}}}/other.Thing/Fail\n\n{{}}\n\n### Many\n### @grpc-proto-file greet.proto\nGRPC {{{{at}}}}/t.Greeter/Many\n\n### Wrong\n### @grpc-proto-file greet.proto\nGRPC {{{{at}}}}/t.Greeter/SayHello\n\n{{\"nope\": 1}}\n\n### None\nGRPC {{{{at}}}}/t.Greeter/SayHello\n"
         );
         let r = read(Format::Http, &text, Some(&dir)).unwrap();
-        let mut vars: HashMap<String, String> = r.vars.clone();
+        let mut vars = crate::api::Vars::new(r.vars.clone(), HashMap::new(), None);
         let hello = run(&r.list[0], &mut vars);
         let fail = run(&r.list[1], &mut vars);
         // Checked before the server is waited for: a request that failed never connected.

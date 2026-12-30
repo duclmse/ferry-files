@@ -267,6 +267,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     dirs.push(home.join(".cargo").join("bin"));
     dirs.push(home.join("go").join("bin"));
+    dirs.push(home.join(".bun").join("bin"));
     if cfg!(windows) {
         dirs.extend(dirs::config_dir().map(|d| d.join("npm")));
         dirs.push(home.join("scoop").join("shims"));

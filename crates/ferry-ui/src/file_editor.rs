@@ -688,6 +688,77 @@ mod tests {
         });
     }
 
+    /// A request's JavaScript runs from the editor, its logs and failed checks shown; where
+    /// it can't run here, the request is sent all the same.
+    #[cfg(feature = "bun")]
+    #[gpui::test]
+    fn a_requests_javascript_runs_from_the_editor(cx: &mut gpui::TestAppContext) {
+        use std::io::{BufRead, BufReader, Write};
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                local_history: false,
+                ..Default::default()
+            });
+        });
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut first = String::new();
+            BufReader::new(s.try_clone().unwrap())
+                .read_line(&mut first)
+                .unwrap();
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            )
+            .unwrap();
+            first
+        });
+        let text = format!(
+            "@id = 1\n\n### @name js\n< {{% pm.collectionVariables.set('id', 2); %}}\n\
+             GET http://127.0.0.1:{port}/{{{{id}}}}\n\n\
+             > {{%\nconsole.log('got', pm.response.text());\n\
+             test('status', () => pm.expect(pm.response.code).to.equal(201));\n%}}\n"
+        );
+        let path = ferry_core::platform::app_path(&std::env::temp_dir().join("ferry-js.http"));
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let ed = cx.update(|cx| cx.new(|cx| FileEditor::new(dev, path, text, "v".into(), cx)));
+        ed.update(cx, |e, cx| e.run_requests(cx));
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            let done = ed.read_with(cx, |e, _| {
+                e.answers
+                    .as_ref()
+                    .is_some_and(|a| a.list.iter().all(|a| a.got.is_some()))
+            });
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        ed.read_with(cx, |e, _| {
+            let a = &e.answers.as_ref().unwrap().list[0];
+            assert!(matches!(a.got, Some(Ok(_))), "{:?}", a.script);
+            let sent = server.join().unwrap();
+            if let Some(why) = ferry_core::api::js_refusal() {
+                eprintln!("sent without its scripts: {why}");
+                assert!(sent.starts_with("GET /1 ") && a.script.is_none());
+                return;
+            }
+            assert!(sent.starts_with("GET /2 "), "{sent}");
+            let script = a.script.as_ref().unwrap();
+            assert!(script.contains("got ok"), "{script}");
+            assert!(script.contains("Expected 200 to equal 201"), "{script}");
+            assert_eq!(a.failed, 1);
+        });
+    }
+
     /// Of several requests, the one at the cursor is marked; the one chosen is sent alone, and
     /// all of them when asked.
     #[gpui::test]

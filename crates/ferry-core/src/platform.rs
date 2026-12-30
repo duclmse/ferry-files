@@ -69,6 +69,123 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     c
 }
 
+/// The memory that process `pid`, one Ferry started, and those it started hold, in bytes; 0 when
+/// it isn't known.
+#[cfg(feature = "bun")]
+pub fn memory_of(pid: u32) -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        // Only itself: `confined` lets it start no others.
+        let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
+        // SAFETY: the buffer is a rusage_info_v4, the flavor asked for, zeroed before.
+        unsafe {
+            libc::proc_pid_rusage(
+                pid as libc::c_int,
+                libc::RUSAGE_INFO_V4,
+                info.as_mut_ptr().cast(),
+            );
+            info.assume_init().ri_phys_footprint
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Each process's parent and resident memory.
+        let mut all = vec![];
+        for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            let Ok(status) = std::fs::read_to_string(e.path().join("status")) else {
+                continue;
+            };
+            let field = |name: &str| {
+                let line = status.lines().find_map(|l| l.strip_prefix(name))?;
+                line.split_whitespace().next()?.parse::<u64>().ok()
+            };
+            all.push((
+                id,
+                field("PPid:").unwrap_or(0) as u32,
+                field("VmRSS:").unwrap_or(0) << 10,
+            ));
+        }
+        let mut family = vec![pid];
+        let mut n = 0;
+        while let Some(&parent) = family.get(n) {
+            family.extend(all.iter().filter(|p| p.1 == parent).map(|p| p.0));
+            n += 1;
+        }
+        all.iter()
+            .filter(|p| family.contains(&p.0))
+            .map(|p| p.2)
+            .sum()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = pid;
+        0
+    }
+}
+
+/// `exe` (its own path, not a link to it) run where the system gives it no files but its own and
+/// the system's libraries, no other programs, no network and no environment: macOS's sandbox, or
+/// bubblewrap on Linux. Why not, where there's nothing that can: it's never run without.
+#[cfg(feature = "bun")]
+pub fn confined(exe: &Path) -> Result<Command, String> {
+    #[cfg(target_os = "macos")]
+    {
+        // The last rule that matches counts. system.sb is what any program needs to start.
+        const PROFILE: &str = r#"(version 1)
+(deny default)
+(import "system.sb")
+(deny file-read* (literal "/private/etc/passwd"))
+(allow process-exec (literal (param "EXE")))
+(allow file-read* (literal (param "EXE")))
+"#;
+        let mut param = std::ffi::OsString::from("EXE=");
+        param.push(exe);
+        // Apple calls it deprecated: a macOS without it runs no scripts.
+        const SANDBOX: &str = "/usr/bin/sandbox-exec";
+        if !Path::new(SANDBOX).is_file() {
+            return Err("This macOS has no sandbox-exec to keep them from your files.".into());
+        }
+        let mut c = command(SANDBOX);
+        c.arg("-D").arg(param).args(["-p", PROFILE]).arg(exe);
+        c.env_clear().current_dir("/");
+        Ok(c)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let bwrap = ["/usr/bin/bwrap", "/usr/local/bin/bwrap", "/bin/bwrap"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())
+            .ok_or(
+                "Install bubblewrap (bwrap) with your package manager: it keeps them from your \
+                 files and the network.",
+            )?;
+        let mut c = command(bwrap);
+        c.args(["--unshare-all", "--die-with-parent", "--new-session"]);
+        c.args(["--ro-bind", "/usr", "/usr"]);
+        for dir in ["/lib", "/lib64", "/bin", "/nix/store"] {
+            c.args(["--ro-bind-try", dir, dir]);
+        }
+        c.args(["--proc", "/proc", "--dev", "/dev", "--ro-bind"])
+            .arg(exe)
+            .arg("/ferry-program");
+        // What's left to write is in memory, which `memory_of` wouldn't count.
+        c.args(["--remount-ro", "/dev", "--remount-ro", "/"]);
+        c.args(["--chdir", "/", "/ferry-program"]);
+        c.env_clear().current_dir("/");
+        Ok(c)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = exe;
+        Err(format!(
+            "Ferry can't keep them from your files and the network on a {COMPUTER} yet."
+        ))
+    }
+}
+
 /// The program at `found`, once it's sure that running it is all that happens. On a Mac the
 /// tools in /usr/bin (git) stand in for those of Apple's developer tools, and without these ask
 /// to install them: the tool itself then, or None.

@@ -53,7 +53,7 @@ pub(crate) fn without_files(lua: &Lua) -> mlua::Result<()> {
     lua.load(
         "dofile, loadfile = nil, nil
          local load = load
-         _G.load = function(chunk, name, _, env) return load(chunk, name, 't', env) end",
+         _G.load = function(chunk, name, _, ...) return load(chunk, name, 't', ...) end",
     )
     .set_name("=sandbox")
     .exec()

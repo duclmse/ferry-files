@@ -7,7 +7,7 @@ use std::path::Path;
 
 mod js;
 mod own;
-mod tools;
+pub(crate) mod tools;
 
 pub use own::Formatter;
 pub(crate) use tools::find;

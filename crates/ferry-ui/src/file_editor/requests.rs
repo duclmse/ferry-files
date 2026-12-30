@@ -94,6 +94,7 @@ fn script_words(sent: &api::Sent) -> (Option<String>, usize) {
             Ok(ran) => {
                 out.extend(ran.logs.iter().cloned());
                 out.extend(ran.set.iter().map(|(k, v)| format!("set {k} = {v}")));
+                out.extend(ran.unset.iter().map(|k| format!("took {k} away")));
             }
             Err(e) => {
                 failed += 1;
@@ -128,8 +129,8 @@ pub struct Answers {
     body: Option<Entity<Editor>>,
     /// Counts the runs, so one run over doesn't fill in the next one's answers.
     run: u64,
-    /// The requests have JavaScript scripts, which Ferry doesn't run.
-    js: bool,
+    /// Why the requests' JavaScript scripts aren't run, when they have some and they aren't.
+    js: Option<String>,
     /// The environments beside the file, and the one used (None: hello_api's files together).
     envs: Vec<String>,
     env: Option<String>,
@@ -137,8 +138,14 @@ pub struct Answers {
 
 /// What was read of a file to be run.
 enum Read {
-    /// Its requests, which of them to send, the environments beside it and the one used.
-    Send(api::Requests, Vec<usize>, Vec<String>, Option<String>),
+    /// Its requests and variables, which of them to send, the environments beside it and the one used.
+    Send(
+        Vec<api::Request>,
+        Box<api::Vars>,
+        Vec<usize>,
+        Vec<String>,
+        Option<String>,
+    ),
     /// Several, at these places in `text`: which one is asked.
     Choose {
         text: String,
@@ -215,7 +222,7 @@ impl FileEditor {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut got = api::read(format, &text, dir.as_deref())?;
+                    let got = api::read(format, &text, dir.as_deref())?;
                     let all = || (0..got.list.len()).collect::<Vec<_>>();
                     let picked = match which {
                         Which::In(at) => api::picked(&got.list, at),
@@ -237,14 +244,16 @@ impl FileEditor {
                     // An environment's values beat the file's own, as in hello_api.
                     let envs = dir.as_deref().map(api::environments).unwrap_or_default();
                     let env = env.filter(|e| envs.contains(e));
-                    if let Some(dir) = &dir {
-                        got.vars.extend(api::environment(dir, env.as_deref()));
-                    }
-                    Ok::<_, String>(Read::Send(got, picked, envs, env))
+                    let beside = dir
+                        .as_deref()
+                        .map(|d| api::environment(d, env.as_deref()))
+                        .unwrap_or_default();
+                    let vars = api::Vars::new(got.vars, beside, env.as_deref());
+                    Ok::<_, String>(Read::Send(got.list, Box::new(vars), picked, envs, env))
                 })
                 .await;
-            let (got, picked, envs, env) = match read {
-                Ok(Read::Send(got, picked, envs, env)) => (got, picked, envs, env),
+            let (list, vars, picked, envs, env) = match read {
+                Ok(Read::Send(list, vars, picked, envs, env)) => (list, vars, picked, envs, env),
                 Ok(Read::Choose { text, at, flow }) => {
                     let _ = this.update(cx, |this, cx| this.choose_request(text, at, flow, cx));
                     return;
@@ -264,16 +273,23 @@ impl FileEditor {
                 });
                 return;
             }
-            let sent: Vec<api::Request> = picked.iter().map(|&n| got.list[n].clone()).collect();
-            let js = sent.iter().any(|r| r.js());
+            let sent: Vec<api::Request> = picked.iter().map(|&n| list[n].clone()).collect();
+            let js = match sent.iter().any(|r| r.js()) {
+                true => {
+                    let why = cx.background_executor().spawn(async { api::js_refusal() });
+                    why.await
+                }
+                false => None,
+            };
             // What scripts set reaches the requests after them, for this run.
-            let vars = std::sync::Arc::new(std::sync::Mutex::new(got.vars.clone()));
+            let all = vars.all();
+            let vars = std::sync::Arc::new(std::sync::Mutex::new(vars));
             let ok = this.update(cx, |this, cx| {
                 this.answers = Some(Answers {
                     list: sent
                         .iter()
                         .map(|r| {
-                            let r = api::filled(r, &got.vars);
+                            let r = api::filled(r, &all);
                             Answer {
                                 name: r.name,
                                 method: r.method,
@@ -362,13 +378,9 @@ impl FileEditor {
                     1 => format!("{words} 1 check failed: see Script."),
                     n => format!("{words} {n} checks failed: see Script."),
                 };
-                let words = if a.js {
-                    format!(
-                        "{words} Their JavaScript scripts weren't run: Ferry runs Lua scripts \
-                         only."
-                    )
-                } else {
-                    words
+                let words = match &a.js {
+                    Some(why) => format!("{words} Their JavaScript scripts weren't run: {why}"),
+                    None => words,
                 };
                 this.tell(words, failed + checks > 0, cx);
             });
