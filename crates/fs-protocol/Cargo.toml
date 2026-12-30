@@ -48,6 +48,7 @@ ai       = ["pictures", "dep:candle-core", "dep:candle-nn", "dep:half", "dep:sha
 cuda     = ["ai", "candle-core/cuda", "candle-nn/cuda", "dep:cudarc"]
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
 serde_json = { workspace = true }
 tempfile   = "3"
 # The case folding test holds `code::fold` to what this matches.

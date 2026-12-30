@@ -245,4 +245,74 @@ mod tests {
             assert!(!v.to_string().is_empty(), "Display empty for {v:?}");
         }
     }
+
+    /// Serves `pages` one after another to `code_files`, and gives what it made of them.
+    #[cfg(unix)]
+    async fn paged(
+        pages: Vec<crate::ipc_protocol::CodePage>,
+    ) -> Result<crate::code::CodeAnswer, IpcClientError> {
+        let (near, far) = tokio::net::UnixStream::pair().unwrap();
+        // The daemon's end reads and writes the same frames.
+        let mut daemon = IpcClient { stream: far };
+        let served = tokio::spawn(async move {
+            let mut from = 0;
+            for page in pages {
+                let env = daemon.read_envelope().await.unwrap();
+                match env.message {
+                    IpcMessage::Request(IpcRequest::CodeFiles { .. }) => assert_eq!(from, 0),
+                    IpcMessage::Request(IpcRequest::CodeFilesMore { from: asked }) => {
+                        assert_eq!(asked, from)
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+                from = page.next.unwrap_or_default();
+                let response = IpcMessage::Response(IpcResponse::CodeFiles(page));
+                let frame = encode_frame(&IpcEnvelope::new(env.request_id, response)).unwrap();
+                daemon.stream.write_all(&frame).await.unwrap();
+            }
+        });
+        let answer = IpcClient { stream: near }
+            .code_files("/code".into(), vec!["abc".into()], vec![], false)
+            .await;
+        served.await.unwrap();
+        answer
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_answer_of_several_pages_comes_whole() {
+        use crate::code::{CodeAnswer, CodeState};
+        use crate::ipc_protocol::CodePage;
+        let part = |files: &[&str], unread: &[&str], unread_folders: &[&str], next| {
+            let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            CodePage {
+                answer: CodeAnswer {
+                    state: CodeState::Ready,
+                    files: own(files),
+                    unread: own(unread),
+                    unread_folders: own(unread_folders),
+                    binary: 7,
+                },
+                next,
+            }
+        };
+        let whole = paged(vec![
+            part(&["a", "b"], &[], &[], Some(2)),
+            part(&["c"], &["d"], &[], Some(4)),
+            part(&[], &["e"], &["f"], None),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(
+            whole,
+            part(&["a", "b", "c"], &["d", "e"], &["f"], None).answer
+        );
+        // One that doesn't move on ends it, rather than asking without end.
+        let stuck = paged(vec![
+            part(&["a"], &[], &[], Some(1)),
+            part(&["a"], &[], &[], Some(1)),
+        ])
+        .await;
+        assert!(matches!(stuck, Err(IpcClientError::UnexpectedMessage)));
+    }
 }

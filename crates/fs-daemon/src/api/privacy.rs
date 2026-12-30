@@ -46,7 +46,7 @@ impl Hidden {
 
     /// `homes` are the folders holding users' home folders, each with the
     /// shared folders in it that every user may see; `own` is the user's.
-    fn new(homes: &[(&str, &[&str])], own: Option<&str>) -> Self {
+    pub(super) fn new(homes: &[(&str, &[&str])], own: Option<&str>) -> Self {
         let own = own.map(|o| o.trim_end_matches(['/', '\\']));
         let rules = homes
             .iter()

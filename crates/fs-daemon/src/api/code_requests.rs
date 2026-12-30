@@ -192,4 +192,77 @@ mod tests {
         assert_eq!((last.answer.files.len(), last.next), (1, None));
         assert!(held.is_none());
     }
+
+    /// Another user's code folder isn't named, asked about or counted; one's own is.
+    #[tokio::test]
+    async fn another_users_code_folder_is_not_told_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (homes, data) = (base.join("homes"), base.join("data"));
+        let (mine, theirs) = (homes.join("me/code"), homes.join("them/code"));
+        for d in [&mine, &theirs, &data] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(mine.join("a.rs"), "needle").unwrap();
+        std::fs::write(theirs.join("b.rs"), "needle").unwrap();
+        let toml = format!(
+            "watch_paths = ['{0}']\ndata_dir = '{1}'\nlog_dir = '{1}'\n[code]\nfolders = ['{2}', '{3}', '{0}']\n",
+            homes.display(),
+            data.display(),
+            mine.display(),
+            theirs.display(),
+        );
+        let cfg = crate::config::from_text(&toml, &data.join("config.toml")).unwrap();
+        let code = CodeIndex::start(
+            Arc::new(tokio::sync::RwLock::new(cfg)),
+            crate::code_index::Timing::default(),
+        );
+        let text = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let question = |folder: &std::path::Path| Question {
+            folder: folder.to_path_buf(),
+            all_of: vec!["nee".into(), "eed".into()],
+            any_of: vec![],
+            hidden: false,
+        };
+        let stop = CancellationToken::new();
+        let me = Arc::new(Hidden::new(
+            &[(&text(&homes), &[])],
+            Some(&text(&homes.join("me"))),
+        ));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let all = ask(
+                Arc::clone(&code),
+                question(&theirs),
+                Arc::new(Hidden::none()),
+                &stop,
+            );
+            let own = ask(Arc::clone(&code), question(&mine), Arc::clone(&me), &stop);
+            let (all, own) = (all.await.unwrap(), own.await.unwrap());
+            // Files just written are named as unread till they've settled.
+            if all.files == ["b.rs"] && own.files == ["a.rs"] {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "never read");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        for folder in [&theirs, &homes] {
+            let told = ask(Arc::clone(&code), question(folder), Arc::clone(&me), &stop)
+                .await
+                .unwrap();
+            let nothing = CodeAnswer {
+                state: CodeState::NotIndexed,
+                ..Default::default()
+            };
+            assert_eq!(told, nothing, "{folder:?}");
+        }
+        let listed = folders(Arc::clone(&code), me).await.unwrap();
+        assert!(listed.iter().all(|f| f.path != text(&theirs)), "{listed:?}");
+        let own = listed.iter().find(|f| f.path == text(&mine)).unwrap();
+        assert_eq!(own.files, 1);
+        for f in listed.iter().filter(|f| f.path == text(&homes)) {
+            assert_eq!((f.files, f.bytes, f.disk_bytes), (0, 0, 0));
+        }
+        code.stop();
+    }
 }

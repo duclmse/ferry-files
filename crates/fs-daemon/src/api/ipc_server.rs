@@ -429,45 +429,10 @@ where
 // ---------------------------------------------------------------------------
 
 async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
-    // The daemon's account may read folders the client cannot, and the
-    // index would then show their names to every user.
-    if matches!(
-        req,
-        IpcRequest::WatchAdd { .. } | IpcRequest::WatchRemove { .. }
-    ) && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
-    {
-        return error_response(request_id, "NOT_ALLOWED", SHARED_WATCH_REFUSAL);
-    }
-    // The config may hold passwords (archive and extension settings), and
-    // a change acts as the daemon's account; the same rule as watch paths.
-    if matches!(
-        req,
-        IpcRequest::ConfigGet { .. } | IpcRequest::ConfigChange { .. }
-    ) && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
-    {
-        return error_response(request_id, "NOT_ALLOWED", SHARED_CONFIG_REFUSAL);
-    }
-    // Tidying drops entries every user's searches see, as removing a watch
-    // path with `forget` does: the same rule.
-    if matches!(req, IpcRequest::Tidy)
+    if let Some(why) = admins_only(&req)
         && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
     {
-        return error_response(request_id, "NOT_ALLOWED", SHARED_TIDY_REFUSAL);
-    }
-    // An extension acts as the daemon's account too (Ferry's rules run scripts as it): only an
-    // administrator, who could change the config to the same end, asks a shared daemon's.
-    if matches!(req, IpcRequest::Extension { .. })
-        && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
-    {
-        return error_response(request_id, "NOT_ALLOWED", SHARED_EXTENSION_REFUSAL);
-    }
-    // A code folder has the daemon read its files' text: the same rule as watch paths.
-    if matches!(
-        req,
-        IpcRequest::CodeAdd { .. } | IpcRequest::CodeRemove { .. }
-    ) && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
-    {
-        return error_response(request_id, "NOT_ALLOWED", SHARED_CODE_REFUSAL);
+        return error_response(request_id, "NOT_ALLOWED", why);
     }
     match req {
         IpcRequest::Search {
@@ -827,6 +792,29 @@ const SHARED_TIDY_REFUSAL: &str = "fsd runs as a system service for all users, s
 
 const SHARED_CODE_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator changes its code folders over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or edit [code] folders in its config file";
 const SHARED_WATCH_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator changes its watch paths over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or edit its config file, or use REST or gRPC with the token";
+
+/// What a shared daemon says to anyone but an administrator asking `req`; None when everyone may.
+fn admins_only(req: &IpcRequest) -> Option<&'static str> {
+    match req {
+        // The daemon's account may read folders the client cannot, and the
+        // index would then show their names to every user.
+        IpcRequest::WatchAdd { .. } | IpcRequest::WatchRemove { .. } => Some(SHARED_WATCH_REFUSAL),
+        // The config may hold passwords (archive and extension settings), and
+        // a change acts as the daemon's account; the same rule as watch paths.
+        IpcRequest::ConfigGet { .. } | IpcRequest::ConfigChange { .. } => {
+            Some(SHARED_CONFIG_REFUSAL)
+        }
+        // Tidying drops entries every user's searches see, as removing a watch
+        // path with `forget` does: the same rule.
+        IpcRequest::Tidy => Some(SHARED_TIDY_REFUSAL),
+        // An extension acts as the daemon's account too (Ferry's rules run scripts as it): only
+        // an administrator, who could change the config to the same end, asks a shared daemon's.
+        IpcRequest::Extension { .. } => Some(SHARED_EXTENSION_REFUSAL),
+        // A code folder has the daemon read its files' text: the same rule as watch paths.
+        IpcRequest::CodeAdd { .. } | IpcRequest::CodeRemove { .. } => Some(SHARED_CODE_REFUSAL),
+        _ => None,
+    }
+}
 
 /// Changing the watch paths makes the daemon's account read what it may
 /// read and show its names to every user, so a shared daemon takes it only
@@ -1374,6 +1362,29 @@ mod tests {
             my_gid,
             "fs-no-such-group-here"
         ));
+    }
+
+    #[test]
+    fn a_shared_daemons_code_folders_are_an_administrators_to_change_and_everyones_to_ask() {
+        let path = "/code".to_string();
+        for req in [
+            IpcRequest::CodeAdd { path: path.clone() },
+            IpcRequest::CodeRemove { path: path.clone() },
+        ] {
+            assert_eq!(admins_only(&req), Some(SHARED_CODE_REFUSAL), "{req:?}");
+        }
+        for req in [
+            IpcRequest::CodeFolders,
+            IpcRequest::CodeFilesMore { from: 1 },
+            IpcRequest::CodeFiles {
+                folder: path,
+                all_of: vec!["abc".into()],
+                any_of: vec![],
+                hidden: false,
+            },
+        ] {
+            assert_eq!(admins_only(&req), None, "{req:?}");
+        }
     }
 
     #[test]
