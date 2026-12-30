@@ -2,7 +2,6 @@ use super::*;
 use crate::find::FindOpts;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Instant;
 
 type Places = Vec<(String, bool, Vec<(usize, String)>)>;
 
@@ -313,7 +312,7 @@ fn an_indexed_search_finds_what_reading_does() {
         let _listener = std::os::unix::net::UnixListener::bind(&silent).unwrap();
         // SAFETY: as above.
         unsafe { std::env::set_var("FERRY_FSD_IPC", &silent) };
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let (found, done) = search(true, &path, &asks()[0], false, &none);
         let took = started.elapsed();
         assert_eq!(done.how, How::NoAnswer);
@@ -321,7 +320,7 @@ fn an_indexed_search_finds_what_reading_does() {
         assert!(took < Duration::from_secs(6), "{took:?}");
         // Stop, while it's still being asked.
         let stop = AtomicBool::new(false);
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         std::thread::scope(|s| {
             s.spawn(|| {
                 std::thread::sleep(Duration::from_millis(200));

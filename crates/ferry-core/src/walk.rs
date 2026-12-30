@@ -342,7 +342,7 @@ pub fn through(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     /// A scratch folder holding `files`, removed when dropped.
@@ -522,6 +522,7 @@ mod tests {
     #[test]
     fn links_are_followed_but_not_round() {
         use std::os::unix::fs::symlink;
+        use std::path::Path;
         let out = Folder::new("outside", &["far.txt"]);
         let f = Folder::new("links", &["a/one.txt", "b/two.txt"]);
         symlink(&out.0, f.0.join("out")).unwrap();
