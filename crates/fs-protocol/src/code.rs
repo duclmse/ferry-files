@@ -22,6 +22,9 @@ pub const SKIPPED: &[&str] = &[
     ".venv",
 ];
 
+/// ripgrep's own ignore file, read by both beside `.gitignore` and `.ignore`, and before them.
+pub const RGIGNORE: &str = ".rgignore";
+
 /// The version of how text is read and cut into pieces: an index made by another is made anew.
 /// A change to it also bumps `PROTOCOL_VERSION`, so that Ferry and fsd agree.
 pub const RULES: u32 = 1;

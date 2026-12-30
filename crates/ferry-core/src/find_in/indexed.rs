@@ -40,8 +40,8 @@ fn ask_index(
     query: &Query,
     stop: &AtomicBool,
 ) -> (How, Option<fs_protocol::code::CodeAnswer>) {
-    // The index leaves out what git ignores and the folders Find in folder does.
-    let usual = options.git_rules && !options.follow_links && options.skip == walk::SKIPPED;
+    // The index leaves out what's ignored and the folders Find in folder does.
+    let usual = options.ignore_rules && !options.follow_links && options.skip == walk::SKIPPED;
     let Some(wanted) = query.wanted.clone().filter(|_| usual) else {
         return (How::Unasked, None);
     };

@@ -28,8 +28,10 @@ pub struct Options {
     /// Hidden files and folders too: a dot name, or marked hidden by the system.
     pub hidden: bool,
     /// What git ignores is left out: `.gitignore`, `.git/info/exclude` and the user's own list,
-    /// in a git project.
-    pub git_rules: bool,
+    /// in a git project. So is what `.ignore` and `.rgignore` files leave out, in any folder,
+    /// as ripgrep reads them: they come before git's, and can let back in what git ignores
+    /// (`!name`). fsd's code index does the same: change them together.
+    pub ignore_rules: bool,
     /// Folders not gone into, by name.
     pub skip: &'static [&'static str],
     pub max_files: usize,
@@ -43,7 +45,7 @@ impl Options {
     pub fn quick(hidden: bool) -> Options {
         Options {
             hidden,
-            git_rules: false,
+            ignore_rules: false,
             skip: SKIPPED,
             max_files: MOST_FILES,
             follow_links: true,
@@ -205,19 +207,22 @@ pub(crate) fn on_disk_of(
     let unread = AtomicUsize::new(0);
     let Options {
         hidden,
-        git_rules,
+        ignore_rules,
         skip,
         max_files,
         follow_links,
     } = options;
     let from = top.clone();
-    WalkBuilder::new(&top)
-        .hidden(false)
-        .ignore(false)
-        .parents(git_rules)
-        .git_ignore(git_rules)
-        .git_exclude(git_rules)
-        .git_global(git_rules)
+    let mut walk = WalkBuilder::new(&top);
+    if ignore_rules {
+        walk.add_custom_ignore_filename(fs_protocol::code::RGIGNORE);
+    }
+    walk.hidden(false)
+        .ignore(ignore_rules)
+        .parents(ignore_rules)
+        .git_ignore(ignore_rules)
+        .git_exclude(ignore_rules)
+        .git_global(ignore_rules)
         .follow_links(follow_links)
         .filter_entry(move |e| {
             if let Some(only) = &only
@@ -420,7 +425,7 @@ mod tests {
             ["all".to_string()],
         );
         let options = Options {
-            git_rules: true,
+            ignore_rules: true,
             ..Options::quick(false)
         };
         let out = Mutex::new(vec![]);
@@ -470,7 +475,7 @@ mod tests {
             ["kept-out.rs", "out/made.rs", "src/kept.rs", "src/target"]
         );
         let git = Options {
-            git_rules: true,
+            ignore_rules: true,
             ..Options::quick(true)
         };
         assert_eq!(
@@ -485,6 +490,33 @@ mod tests {
             walk(&format!("{root}/target"), Options::quick(false)).0,
             ["debug/x"]
         );
+    }
+
+    #[test]
+    fn ignore_files_hold_outside_git_and_come_before_it() {
+        let f = Folder::new("ignore", &["a.log", "b.log", "c.txt", "d/a.log", "d/e.txt"]);
+        f.write(".ignore", "*.log\n");
+        f.write("d/.rgignore", "!a.log\ne.txt\n");
+        let root = f.path();
+        let by_rules = Options {
+            ignore_rules: true,
+            ..Options::quick(false)
+        };
+        // git's own are for a git project alone.
+        f.write(".gitignore", "c.txt\n");
+        assert_eq!(walk(&root, by_rules).0, ["c.txt", "d/a.log"]);
+        std::fs::create_dir_all(f.0.join(".git")).unwrap();
+        assert_eq!(walk(&root, by_rules).0, ["d/a.log"]);
+        f.write(".ignore", "!c.txt\n");
+        assert_eq!(
+            walk(&root, by_rules).0,
+            ["a.log", "b.log", "c.txt", "d/a.log"]
+        );
+        // The rules of the folders above hold too.
+        f.write(".ignore", "d/x.txt\n");
+        f.write("d/x.txt", "");
+        assert_eq!(walk(&format!("{root}/d"), by_rules).0, ["a.log"]);
+        assert_eq!(walk(&root, Options::quick(false)).0.len(), 6);
     }
 
     #[test]

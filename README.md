@@ -139,7 +139,8 @@
   word, a regular expression and names to look in or leave out. Lines come grouped
   by file as they're found, and one opens with its match selected; unsaved tabs
   are searched as on screen. It needs no index, and can use one (**Code folders**,
-  below). Files git ignores, build
+  below). What git ignores, what `.ignore` and `.rgignore` files name (as ripgrep reads
+  them: in any folder, and before git's own), build
   folders (`node_modules`, `target`), binary files and files over 2 MB are left out, and it stops at 10,000 lines. On this computer
   only; in the Editor on a Mac, where ⌥⌘F is find and replace, it's in the command
   palette.

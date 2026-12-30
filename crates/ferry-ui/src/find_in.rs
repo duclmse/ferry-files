@@ -120,7 +120,7 @@ pub struct FindInView {
     /// A replacement is running: not another one meanwhile.
     busy: bool,
     opts: FindOpts,
-    /// Files git ignores are searched too.
+    /// Files git or an `.ignore` file leaves out are searched too.
     ignored: bool,
     /// By path.
     groups: Vec<Group>,
@@ -162,11 +162,11 @@ impl Drop for FindInView {
     }
 }
 
-/// What the walk lists: git's own rules, unless the files it ignores are asked for.
+/// What the walk lists: by git's rules and `.ignore` files, unless what they leave out is asked for.
 fn options(hidden: bool, ignored: bool) -> walk::Options {
     walk::Options {
         hidden,
-        git_rules: !ignored,
+        ignore_rules: !ignored,
         skip: if ignored { &[".git"] } else { walk::SKIPPED },
         max_files: walk::MOST_FILES,
         follow_links: false,

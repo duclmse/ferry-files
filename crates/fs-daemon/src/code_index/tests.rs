@@ -164,8 +164,8 @@ fn plain(root: &Path, needle: &str) -> BTreeSet<String> {
         .build()
         .unwrap();
     ignore::WalkBuilder::new(root)
+        .add_custom_ignore_filename(fs_protocol::code::RGIGNORE)
         .hidden(false)
-        .ignore(false)
         .filter_entry(|e| {
             !e.file_type().is_some_and(|t| t.is_dir())
                 || !SKIPPED.iter().any(|s| e.file_name() == *s)
@@ -316,7 +316,7 @@ fn a_file_written_again_and_again_is_never_lost() {
 }
 
 #[test]
-fn what_git_ignores_follows_its_files_at_any_depth() {
+fn what_is_ignored_follows_its_files_at_any_depth() {
     let set = Set::ready(|root| {
         fs::create_dir_all(root.join(".git/info")).unwrap();
         write(root, "a/b/kept.txt", b"needle");
@@ -335,7 +335,15 @@ fn what_git_ignores_follows_its_files_at_any_depth() {
         set.event(IndexEvent::Modified(set.root.join(path)));
         set.settle("needle").files
     };
-    for file in [".gitignore", "a/.gitignore", "a/b/.gitignore"] {
+    for file in [
+        ".gitignore",
+        "a/.gitignore",
+        "a/b/.gitignore",
+        ".ignore",
+        "a/b/.ignore",
+        ".rgignore",
+        "a/.rgignore",
+    ] {
         assert!(
             !change(file, Some("*.log\n")).contains(&all[1].to_owned()),
             "{file}"
@@ -360,6 +368,11 @@ fn what_git_ignores_follows_its_files_at_any_depth() {
         assert!(Instant::now() < until, "still held");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Let back in by a file that comes before git's.
+    assert!(change(".ignore", Some("!made.log\n")).contains(&all[1].to_owned()));
+    assert!(!change(".rgignore", Some("made.log\n")).contains(&all[1].to_owned()));
+    assert!(change(".rgignore", None).contains(&all[1].to_owned()));
+    assert!(!change(".ignore", None).contains(&all[1].to_owned()));
     assert!(change(".git/info/exclude", Some("")).contains(&all[1].to_owned()));
 }
 

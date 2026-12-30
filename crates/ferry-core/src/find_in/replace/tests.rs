@@ -49,7 +49,7 @@ impl Lab {
         let out = Mutex::new(vec![]);
         let options = walk::Options {
             hidden: false,
-            git_rules: true,
+            ignore_rules: true,
             skip: walk::SKIPPED,
             max_files: walk::MOST_FILES,
             follow_links: false,

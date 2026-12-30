@@ -14,7 +14,7 @@ fn search(
 ) -> (Places, Done) {
     let options = walk::Options {
         hidden,
-        git_rules: true,
+        ignore_rules: true,
         skip: walk::SKIPPED,
         max_files: walk::MOST_FILES,
         follow_links: false,
@@ -137,10 +137,15 @@ fn write(root: &Path, file: &str, data: impl AsRef<[u8]>) {
 fn an_indexed_search_finds_what_reading_does() {
     let fsd = crate::fsd::scratch::Scratch::start(|root| {
         let w = |file: &str, data: &[u8]| write(root, file, data);
-        // A git project, so git's rules apply.
+        // A git project, so git's rules apply too.
         w(".git/HEAD", b"ref: refs/heads/main\n");
         w(".git/info/exclude", b"excluded.txt\n");
-        w(".gitignore", b"ignored.txt\nout/\n");
+        w(".gitignore", b"ignored.txt\nout/\nback.txt\n");
+        w(".ignore", b"kept-out.txt\n!back.txt\nboth.txt\n");
+        w(".rgignore", b"!both.txt\nrg.txt\n");
+        for name in ["back.txt", "kept-out.txt", "both.txt", "rg.txt"] {
+            w(name, b"needle by an ignore file\n");
+        }
         w(
             "a.txt",
             b"a needle in a haystack\nNeedle 42\na.b(c two words\n",
@@ -271,6 +276,8 @@ fn an_indexed_search_finds_what_reading_does() {
     agree(&path, &none, "just deleted");
     write(&root, ".gitignore", "other.txt\n");
     agree(&path, &none, "the ignore file just changed");
+    write(&root, ".ignore", "!back.txt\nmoved/\n");
+    agree(&path, &none, "the .ignore just changed");
     fsd.wait("index the changes", &|| {
         let done = search(true, &path, &rare, false, &none).1;
         done.how == How::Indexed && done.files <= 2
@@ -337,7 +344,7 @@ fn an_indexed_search_finds_what_reading_does() {
             )
             .unwrap();
             let options = walk::Options {
-                git_rules: true,
+                ignore_rules: true,
                 follow_links: false,
                 ..walk::Options::quick(false)
             };

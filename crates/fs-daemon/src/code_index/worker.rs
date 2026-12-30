@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use fs_protocol::code::{Encoding, SKIPPED, TOO_BIG, folded};
+use fs_protocol::code::{Encoding, RGIGNORE, SKIPPED, TOO_BIG, folded};
 use tokio::sync::RwLock as Shared;
 
 use super::store::{Entry, Store};
@@ -48,9 +48,12 @@ pub(super) fn concerns(folders: &[PathBuf], path: &Path) -> bool {
     }
 }
 
-/// The folder whose files `path` says to leave out, when it's one of git's files for that.
+/// The folder whose files `path` says to leave out, when it's a file for that.
 fn ignore_rules_of(path: &Path) -> Option<&Path> {
-    if path.file_name().is_some_and(|n| n == ".gitignore") {
+    if path
+        .file_name()
+        .is_some_and(|n| n == ".gitignore" || n == ".ignore" || n == RGIGNORE)
+    {
         return path.parent();
     }
     if path.ends_with(".git/info/exclude") {

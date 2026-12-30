@@ -1,5 +1,5 @@
 //! The files of a folder as Ferry's Find in folder lists them (ferry-core's `walk::on_disk`
-//! with git's rules on), or more of them: never fewer, or a search would lose a file. The
+//! with its ignore rules on), or more of them: never fewer, or a search would lose a file. The
 //! same walk is used to fill the index and to answer for it.
 
 use std::collections::HashSet;
@@ -205,8 +205,9 @@ impl Walk<'_> {
         let (hidden, engine, only) = (self.hidden, Arc::clone(&self.engine), self.only.clone());
         let left_out = Arc::clone(&excluded);
         WalkBuilder::new(self.root)
+            .add_custom_ignore_filename(fs_protocol::code::RGIGNORE)
             .hidden(false)
-            .ignore(false)
+            .ignore(true)
             .parents(true)
             .git_ignore(true)
             .git_exclude(true)

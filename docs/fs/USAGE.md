@@ -357,8 +357,8 @@ from an administrator only. There's no REST or gRPC route.
 
 - **What's indexed.** Regular text files of at most `max_file_bytes` (2 MB),
   hidden ones too. Left out, as Find in folder leaves them out: `.git`,
-  `node_modules`, `target`, `.build`, `__pycache__`, `.venv`, what `.gitignore`
-  and `.git/info/exclude` name, and links. fsd's own exclusions apply too; a
+  `node_modules`, `target`, `.build`, `__pycache__`, `.venv`, what `.gitignore`,
+  `.git/info/exclude`, `.ignore` and `.rgignore` name, and links. fsd's own exclusions apply too; a
   folder they keep out is named in answers, for Ferry to read itself.
 - **It only narrows.** An answer lists the folder's files as they are then, by
   name and details. A file is left out only when the index holds what it has

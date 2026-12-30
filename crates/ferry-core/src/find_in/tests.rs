@@ -39,7 +39,7 @@ fn ask(text: &str) -> Ask {
 fn options() -> walk::Options {
     walk::Options {
         hidden: false,
-        git_rules: true,
+        ignore_rules: true,
         skip: walk::SKIPPED,
         max_files: walk::MOST_FILES,
         follow_links: false,
@@ -292,7 +292,7 @@ fn ignored_files_and_unsaved_tabs() {
     let paths = |found: Vec<Found>| found.into_iter().map(|f| f.path).collect::<Vec<_>>();
     assert_eq!(paths(find(&root, &ask("needle")).0), ["a.txt"]);
     let all = walk::Options {
-        git_rules: false,
+        ignore_rules: false,
         skip: &[".git"],
         ..options()
     };
