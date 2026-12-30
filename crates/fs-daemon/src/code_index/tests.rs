@@ -447,7 +447,11 @@ fn a_crash_before_a_commit_loses_nothing() {
     fs::create_dir_all(left.join(DIR)).unwrap();
     for entry in fs::read_dir(set.data.join(DIR)).unwrap().flatten() {
         if !entry.file_name().to_string_lossy().ends_with(".lock") {
-            fs::copy(entry.path(), left.join(DIR).join(entry.file_name())).unwrap();
+            // One the index's own clean-up takes away meanwhile isn't left either.
+            match fs::copy(entry.path(), left.join(DIR).join(entry.file_name())) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                copied => drop(copied.unwrap()),
+            }
         }
     }
     let cfg = Arc::new(RwLock::new(config(&left, &[&set.root])));
@@ -494,7 +498,7 @@ fn a_damaged_or_deleted_index_is_made_again() {
     set.restart();
     set.settle("needle");
     // Deleted while it runs.
-    fs::remove_dir_all(&dir).unwrap();
+    super::store::Store::delete(&dir).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     while !dir.join("meta.json").exists() {
         assert!(Instant::now() < until);
@@ -502,6 +506,34 @@ fn a_damaged_or_deleted_index_is_made_again() {
         std::thread::sleep(Duration::from_millis(20));
     }
     set.settle("needle");
+    // And with a change to write before that's noticed.
+    for n in 0..5 {
+        let name = format!("b{n}");
+        set.write(&name, "needle");
+        set.event(IndexEvent::Created(set.root.join(&name)));
+        fs::remove_dir_all(&dir).unwrap_or_default();
+        set.settle("needle");
+    }
+}
+
+#[test]
+fn an_index_still_being_written_is_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = dir.path().join(DIR);
+    fs::create_dir(&index).unwrap();
+    let to = index.clone();
+    let writer = std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_millis(300);
+        let mut n = 0;
+        while Instant::now() < until {
+            n += 1;
+            // Put back as long as it's there, as a merge that ends late does.
+            let _ = fs::write(to.join(n.to_string()), "x");
+        }
+    });
+    super::store::Store::delete(&index).unwrap();
+    writer.join().unwrap();
+    assert!(!index.exists());
 }
 
 #[test]

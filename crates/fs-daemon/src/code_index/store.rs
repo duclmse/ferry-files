@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use tantivy::collector::DocSetCollector;
 use tantivy::indexer::IndexWriterOptions;
@@ -21,6 +22,8 @@ use crate::error::{AppError, Result};
 /// other rules, is made anew.
 const SHAPE: u32 = 1;
 const TOKENIZER: &str = "pieces";
+/// Holds what `format` gives.
+const FORMAT: &str = "format";
 /// What the writer may hold before it writes a segment out.
 const WRITER_BYTES: usize = 40 << 20;
 
@@ -114,7 +117,7 @@ impl Store {
     /// The index in `dir`, with the files it holds. One that's damaged or of another format is
     /// deleted and made anew, which is no error.
     pub fn open(dir: &Path) -> Result<(Self, HashMap<PathBuf, Entry>)> {
-        if std::fs::read_to_string(dir.join("format")).is_ok_and(|f| f == format()) {
+        if std::fs::read_to_string(dir.join(FORMAT)).is_ok_and(|f| f == format()) {
             match Self::open_as_is(dir) {
                 Ok(open) => return Ok(open),
                 Err(e) => tracing::warn!("The code index is damaged, so it's made anew: {e}"),
@@ -130,14 +133,29 @@ impl Store {
         }
         let (schema, _) = schema();
         Index::create_in_dir(dir, schema).map_err(AppError::Tantivy)?;
-        std::fs::write(dir.join("format"), format())?;
+        std::fs::write(dir.join(FORMAT), format())?;
         Self::open_as_is(dir)
     }
 
+    /// Whether the index in `dir` is still there. Told by the file only `open` writes, as Tantivy
+    /// can put its own back into a folder that's being deleted.
+    pub fn is_there(dir: &Path) -> bool {
+        dir.join(FORMAT).exists()
+    }
+
+    /// Deletes the index. A writer just closed doesn't wait for its merges and clean-up, which
+    /// may still make files in `dir` or hold them open, so it's tried for a while.
     pub fn delete(dir: &Path) -> Result<()> {
-        match std::fs::remove_dir_all(dir) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            match std::fs::remove_dir_all(dir) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.exists() => {
+                    return Ok(());
+                }
+                Err(e) if Instant::now() >= until => return Err(e.into()),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
         }
     }
 

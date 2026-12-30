@@ -103,6 +103,8 @@ struct Worker {
     rescanned: Instant,
     /// Not before this, after the index couldn't be written.
     broken_until: Option<Instant>,
+    /// When the index last couldn't be opened or written.
+    failed: Option<Instant>,
 }
 
 pub(super) fn run(cfg: Arc<Shared<Config>>, inner: Arc<Inner>) {
@@ -124,6 +126,7 @@ pub(super) fn run(cfg: Arc<Shared<Config>>, inner: Arc<Inner>) {
         staged_since: Instant::now(),
         rescanned: Instant::now(),
         broken_until: None,
+        failed: None,
     };
     let mut looked = Instant::now();
     while !worker.inner.stop.load(Ordering::Relaxed) {
@@ -154,7 +157,7 @@ impl Worker {
         self.current = self.cfg.blocking_read().clone();
         let next = Settings::of(&self.current);
         // Deleted under it: the index is made anew.
-        if self.store.is_some() && !self.settings.dir.join("meta.json").exists() {
+        if self.store.is_some() && !Store::is_there(&self.settings.dir) {
             tracing::warn!("The code index was deleted, so it's made anew");
             self.reset(Duration::ZERO);
         }
@@ -175,7 +178,10 @@ impl Worker {
         if self.settings.folders.is_empty() {
             self.clear();
             if let Err(e) = Store::delete(&self.settings.dir) {
-                tracing::warn!("The code index couldn't be deleted: {e}");
+                // It says a lot about the files, so it mustn't stay.
+                tracing::warn!("The code index couldn't be deleted, so it's tried again: {e}");
+                self.applied = false;
+                self.broken_until = Some(Instant::now() + Duration::from_secs(5));
             }
             return;
         }
@@ -263,7 +269,8 @@ impl Worker {
             }
             Err(e) => {
                 tracing::warn!("The code index couldn't be opened: {e}");
-                self.reset(Duration::from_secs(60));
+                let wait = self.after_failure();
+                self.reset(wait);
                 false
             }
         }
@@ -288,6 +295,30 @@ impl Worker {
         }
         self.applied = false;
         self.broken_until = Some(Instant::now() + wait);
+    }
+
+    /// How long to wait after a failure: not at all after the first, which may only be the index
+    /// being deleted just then, and a minute after another soon after it, as on a full disk.
+    fn after_failure(&mut self) -> Duration {
+        let minute = Duration::from_secs(60);
+        let before = self.failed.replace(Instant::now());
+        if before.is_some_and(|t| t.elapsed() < minute * 2) {
+            minute
+        } else {
+            Duration::ZERO
+        }
+    }
+
+    /// Makes the index again after it couldn't be written: at once when it was deleted.
+    fn unwritable(&mut self, e: &crate::error::AppError) {
+        tracing::warn!("The code index couldn't be written: {e}");
+        let deleted = !Store::is_there(&self.settings.dir);
+        let wait = if deleted {
+            Duration::ZERO
+        } else {
+            self.after_failure()
+        };
+        self.reset(wait);
     }
 
     /// Takes what the watcher and the questions told of.
@@ -585,8 +616,7 @@ impl Worker {
         match store.put(name, &entry, text) {
             Ok(()) => self.stage(path, Some(entry), bytes),
             Err(e) => {
-                tracing::warn!("The code index couldn't be written: {e}");
-                self.reset(Duration::from_secs(60));
+                self.unwritable(&e);
             }
         }
     }
@@ -615,8 +645,7 @@ impl Worker {
         let searcher = match store.commit() {
             Ok(searcher) => searcher,
             Err(e) => {
-                tracing::warn!("The code index couldn't be written: {e}");
-                return self.reset(Duration::from_secs(60));
+                return self.unwritable(&e);
             }
         };
         let mut published = self.inner.write_published();
