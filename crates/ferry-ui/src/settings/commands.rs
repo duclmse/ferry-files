@@ -66,6 +66,14 @@ pub(super) const PREF_FLAGS: &[(Tab, Flag<Prefs>)] = &[
     ),
     (
         Tab::General,
+        flag!(
+            "p-blame",
+            "In the editor's status bar, say who last changed the line (git blame)",
+            blame
+        ),
+    ),
+    (
+        Tab::General,
         flag!("p-verify", "Check copies by reading them back", verify),
     ),
     (

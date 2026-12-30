@@ -1,4 +1,5 @@
-//! What `git status --porcelain=v2 -z` says, by path. ferry-core's `git` runs it.
+//! What `git status --porcelain=v2 -z` says, by path, and `git blame --incremental` by line.
+//! ferry-core's `git` runs them.
 //!
 //! After rustyfiles (`rf-win/src/git.rs`), MIT, Copyright (c) 2026 Özer Güzel (gelenmedya): the
 //! notice is in `licenses/rustyfiles-LICENSE.txt`.
@@ -183,6 +184,107 @@ impl Status {
     }
 }
 
+/// A commit as blame tells of it. Its words are someone else's, each made a line of plain text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Commit {
+    pub id: String,
+    pub author: String,
+    /// When it was written, in seconds since 1970.
+    pub time: i64,
+    /// The message's first line.
+    pub summary: String,
+}
+
+/// Which commit last changed each line of a file.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Blame {
+    commits: Vec<Commit>,
+    /// Each line's commit, by its place in `commits`.
+    lines: Vec<Option<u32>>,
+}
+
+/// More lines than any file blamed has; a number past it is nonsense.
+const MOST_LINES: usize = 1 << 24;
+
+impl Blame {
+    /// The commit of line `i` (from 0, ended by `\n` as git counts them).
+    pub fn line(&self, i: usize) -> Option<&Commit> {
+        self.commits.get((*self.lines.get(i)?)? as usize)
+    }
+
+    /// Reads git's `--incremental` output. What it doesn't know is skipped.
+    pub fn parse(raw: &[u8]) -> Blame {
+        let mut blame = Blame::default();
+        let mut known: HashMap<&[u8], u32> = HashMap::new();
+        // The commit whose details are being told.
+        let mut at = None;
+        for line in raw.split(|&b| b == b'\n') {
+            let (word, rest) = match line.iter().position(|&b| b == b' ') {
+                Some(i) => (&line[..i], &line[i + 1..]),
+                None => (line, &line[..0]),
+            };
+            if matches!(word.len(), 40 | 64) && word.iter().all(u8::is_ascii_hexdigit) {
+                // "<id> <line in it> <line here> <how many>", the lines from 1.
+                let mut numbers = rest
+                    .split(|&b| b == b' ')
+                    .map(|n| std::str::from_utf8(n).ok()?.parse::<usize>().ok());
+                let (_, Some(Some(first)), Some(Some(count))) =
+                    (numbers.next(), numbers.next(), numbers.next())
+                else {
+                    continue;
+                };
+                let commits = &mut blame.commits;
+                let n = *known.entry(word).or_insert_with(|| {
+                    commits.push(Commit {
+                        id: String::from_utf8_lossy(word).into_owned(),
+                        ..Default::default()
+                    });
+                    (commits.len() - 1) as u32
+                });
+                at = Some(n as usize);
+                let from = first.saturating_sub(1);
+                if let Some(to) = from.checked_add(count).filter(|&to| to <= MOST_LINES) {
+                    if to > blame.lines.len() {
+                        blame.lines.resize(to, None);
+                    }
+                    blame.lines[from..to].fill(Some(n));
+                }
+                continue;
+            }
+            let Some(commit) = at.and_then(|i| blame.commits.get_mut(i)) else {
+                continue;
+            };
+            match word {
+                b"author" => commit.author = one_line(rest),
+                b"author-time" => {
+                    let time = std::str::from_utf8(rest).ok().and_then(|t| t.parse().ok());
+                    commit.time = time.unwrap_or_default();
+                }
+                b"summary" => commit.summary = one_line(rest),
+                // The last of a group's lines.
+                b"filename" => at = None,
+                _ => {}
+            }
+        }
+        blame
+    }
+}
+
+/// `bytes` as one line of plain text: no control characters, nothing that turns the writing
+/// round, and not too long.
+pub fn one_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .chars()
+        .map(|c| if c == '\t' { ' ' } else { c })
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}')
+                && !matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(200)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +366,29 @@ mod tests {
         assert_eq!(gone[""], BTreeMap::from([("src", true), ("top.rs", false)]));
         assert_eq!(gone["src"], BTreeMap::from([("gone", true)]));
         assert_eq!(gone["src/gone"], BTreeMap::from([("x.rs", false)]));
+    }
+
+    #[test]
+    fn blame_by_line() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let raw = format!(
+            "{b} 2 2 1\nauthor Bo\nauthor-time 5\nsummary two\nfilename f\n\
+             {a} 1 1 1\nauthor A\r\x1b\u{202e}l\tx\nauthor-time no\nsummary one\nfilename f\n\
+             {a} 3 3 2\nprevious {b} f\nfilename f\n\
+             {a} 1 0\n{a} 1 99999999999999999999 1\n{a} 1 2 18446744073709551615\ngarbage\n"
+        );
+        let blame = Blame::parse(raw.as_bytes());
+        let line = |i| {
+            let c = blame.line(i)?;
+            Some((c.author.as_str(), c.time, c.summary.as_str()))
+        };
+        assert_eq!(line(0), Some(("Al x", 0, "one")));
+        assert_eq!(line(1), Some(("Bo", 5, "two")));
+        assert_eq!(line(2), line(0));
+        assert_eq!(line(3), line(0));
+        assert_eq!(line(4), None);
+        assert_eq!(Blame::parse(b"author x\n\0\xff"), Blame::default());
+        assert_eq!(one_line(&[b'x'; 999]).len(), 200);
     }
 }

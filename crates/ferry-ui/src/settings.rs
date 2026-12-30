@@ -78,6 +78,9 @@ pub struct Prefs {
     /// The editor (the code view, a book's Raw content, scripts) wraps long lines.
     #[serde(default)]
     pub wrap_code: bool,
+    /// The editor's status bar says who last changed the caret's line (git blame).
+    #[serde(default)]
+    pub blame: bool,
     /// The text preview numbers its lines.
     #[serde(default = "yes")]
     pub line_numbers: bool,
@@ -305,6 +308,7 @@ impl Default for Prefs {
             colour: true,
             wrap_text: true,
             wrap_code: false,
+            blame: false,
             line_numbers: true,
             local_history: true,
             diff_split: false,
@@ -682,6 +686,7 @@ impl SettingsView {
             .child(self.pref_check("p-hidden", cx))
             .child(self.pref_check("p-colour", cx))
             .child(self.pref_check("p-local-history", cx))
+            .child(self.pref_check("p-blame", cx))
             .child(div().pt_2().text_color(t.muted).child("Copies"))
             .child(self.pref_check("p-verify", cx))
             .child(self.pref_check("p-stream-copies", cx).tooltip(|_, cx| {

@@ -299,4 +299,64 @@ mod tests {
         assert_eq!(is, Some(State::Modified));
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Asked while the keyboard is elsewhere in the pane, as the palette asks: the text shown
+    /// goes to its change.
+    #[gpui::test]
+    fn the_pane_goes_to_the_texts_next_change(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("ferry-pane-change-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        if !run(&["init", "-q"]) {
+            return;
+        }
+        std::fs::write(dir.join("f.txt"), "a\nb\nc\n").unwrap();
+        assert!(run(&["add", "."]) && run(&["commit", "-q", "-m", "x"]));
+        std::fs::write(dir.join("f.txt"), "a\nb\nC\n").unwrap();
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+        });
+        cx.executor().allow_parking();
+        let at = ferry_core::platform::app_path(&dir);
+        let path = format!("{at}/f.txt");
+        let (pane, cx) = cx.add_window_view(|_, cx| {
+            let mut p = Pane::new(Default::default(), at, cx);
+            p.view = View::Code;
+            p.preview_on = false;
+            p
+        });
+        pane.update(cx, |p, cx| p.preview_text(path, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(LOOK);
+        cx.run_until_parked();
+        cx.update(|window, cx| pane.update(cx, |p, cx| p.focus(window, cx)));
+        cx.dispatch_action(crate::editor::NextChange);
+        cx.run_until_parked();
+        let text = pane.read_with(cx, |p, cx| p.doc().unwrap().read(cx).text.clone());
+        assert_eq!(text.read_with(cx, |t, _| t.cursor_line()), 2);
+        // Turned on, the pane's own status bar asks for the blame and says it.
+        cx.update(|_, cx| {
+            let mut p = crate::settings::prefs(cx);
+            p.blame = true;
+            cx.set_global(p);
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ed-who").is_some());
+        assert!(text.read_with(cx, |t, _| t.blame_asked()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

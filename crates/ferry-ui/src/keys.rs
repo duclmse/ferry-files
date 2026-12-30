@@ -433,6 +433,20 @@ pub const COMMANDS: &[Command] = &[
         "Editor || EditorFind",
         "alt-secondary-m",
     ),
+    c(
+        "next_change",
+        "Next change since the last commit (the editor)",
+        "editor::NextChange",
+        "Editor || EditorFind",
+        "f7",
+    ),
+    c(
+        "prev_change",
+        "Previous change since the last commit (the editor)",
+        "editor::PrevChange",
+        "Editor || EditorFind",
+        "shift-f7",
+    ),
     ce(
         "run_sql",
         "Run the SQL selected, or the statement at the cursor",

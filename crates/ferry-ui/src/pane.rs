@@ -1685,6 +1685,12 @@ impl Render for Pane {
                 .on_action(cx.listener(Self::view_thumbs))
                 .on_action(cx.listener(Self::view_columns))
                 .on_action(cx.listener(Self::view_code))
+                .on_action(cx.listener(|this, _: &crate::editor::NextChange, w, cx| {
+                    this.go_to_change(false, w, cx)
+                }))
+                .on_action(cx.listener(|this, _: &crate::editor::PrevChange, w, cx| {
+                    this.go_to_change(true, w, cx)
+                }))
                 .on_action(cx.listener(Self::type_path))
                 .on_action(cx.listener(Self::toggle_terminal))
                 .on_action(cx.listener(Self::toggle_hidden))

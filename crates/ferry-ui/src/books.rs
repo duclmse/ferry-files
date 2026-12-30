@@ -564,8 +564,8 @@ impl BookView {
                 }
                 this.note = Some(("Kept in the book. Save the book to write it.".into(), false));
             }
-            // A book's chapters are UTF-8: only a file's editor offers it.
-            EditorEvent::ReadAs(_) => {}
+            // A book's chapters are UTF-8 and in no repository: only a file's editor has these.
+            EditorEvent::ReadAs(_) | EditorEvent::WantBlame => {}
             EditorEvent::Closed => {
                 this.editor = None;
                 this.mode = Mode::Read;

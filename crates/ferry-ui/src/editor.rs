@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
+mod changes;
 mod choose;
 mod draw;
 mod edits;
@@ -32,6 +33,8 @@ mod moves;
 mod text;
 mod whole;
 mod wrap;
+
+pub use changes::Blamed;
 
 pub use self::choose::{Chosen, Pieces};
 use self::history::{History, bytes_of};
@@ -90,7 +93,9 @@ actions!(
         DeleteWordRight,
         DeleteLineLeft,
         Format,
-        Minify
+        Minify,
+        NextChange,
+        PrevChange
     ]
 );
 
@@ -197,6 +202,8 @@ pub fn bind_keys(cx: &mut App) {
             crate::keys::key("secondary-s", Save, c, cx),
             crate::keys::key("alt-secondary-l", Format, c, cx),
             crate::keys::key("alt-secondary-m", Minify, c, cx),
+            crate::keys::key("f7", NextChange, c, cx),
+            crate::keys::key("shift-f7", PrevChange, c, cx),
             crate::keys::key("secondary-f", Find, c, cx),
             crate::keys::key("alt-secondary-c", FindCase, c, cx),
             crate::keys::key("alt-secondary-w", FindWord, c, cx),
@@ -225,6 +232,9 @@ pub enum EditorEvent {
     ReadAs(ferry_core::encoding::Encoding),
     /// Done with: the owner shows something else.
     Closed,
+    /// The status bar is to say who changed the caret's line: the owner reads the blame
+    /// (`set_blame`).
+    WantBlame,
 }
 
 /// A place in the text: a line, and a byte in it.
@@ -282,6 +292,8 @@ pub struct Editor {
     stale: Option<(usize, usize)>,
     /// Counts edits, so colours made for an older text are dropped.
     edits: u64,
+    /// What differs from the last commit (`changes.rs`).
+    changes: changes::Changes,
     scroll: UniformListScrollHandle,
     /// A character's width (the font is monospaced), and where the text is on the screen.
     char_w: Rc<Cell<f32>>,
@@ -407,6 +419,7 @@ impl Editor {
             stale: Some((0, usize::MAX)),
             colours: vec![],
             edits: 0,
+            changes: Default::default(),
             scroll: UniformListScrollHandle::new(),
             char_w: Rc::new(Cell::new(8.0)),
             scale: Cell::new(1.0),
@@ -981,7 +994,9 @@ impl Render for Editor {
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_doc_start))
-            .on_action(cx.listener(Self::select_doc_end));
+            .on_action(cx.listener(Self::select_doc_end))
+            .on_action(cx.listener(|this, _: &NextChange, _, cx| this.go_to_change(false, cx)))
+            .on_action(cx.listener(|this, _: &PrevChange, _, cx| this.go_to_change(true, cx)));
         // What changes the text, left out of a log.
         let body = if self.read_only {
             body

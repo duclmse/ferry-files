@@ -17,6 +17,7 @@ use gpui::{
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod changes;
 pub mod requests;
 
 /// Bigger files open in their own app instead.
@@ -57,6 +58,10 @@ pub struct FileEditor {
     read_as: Option<Encoding>,
     /// A request file's answers, under the text, once its requests were run.
     answers: Option<requests::Answers>,
+    /// The git repository the file is in, as last looked.
+    repo: Option<String>,
+    /// Watches what its last commit has of the file (`changes.rs`).
+    following: Option<gpui::Task<()>>,
     _sub: Subscription,
 }
 
@@ -138,8 +143,9 @@ impl FileEditor {
             EditorEvent::Save => this.write(true, cx),
             EditorEvent::ReadAs(e) => this.pick_encoding(*e, cx),
             EditorEvent::Closed => cx.emit(FileEvent::Closed),
+            EditorEvent::WantBlame => this.read_blame(cx),
         });
-        FileEditor {
+        let mut this = FileEditor {
             text,
             dev,
             path,
@@ -147,8 +153,12 @@ impl FileEditor {
             busy: false,
             read_as: None,
             answers: None,
+            repo: None,
+            following: None,
             _sub: sub,
-        }
+        };
+        this.follow(cx);
+        this
     }
 
     pub fn path(&self) -> &str {
@@ -164,6 +174,7 @@ impl FileEditor {
             e.folder = folder;
             e.rename(name, cx);
         });
+        self.follow(cx);
         cx.notify();
     }
 

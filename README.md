@@ -156,11 +156,14 @@
 - **Editor**: any text file, whatever its name, on any device in tabs, with a
   folder tree, find and replace, and a timeline of earlier saves. Files in
   UTF-16 or an older encoding (Latin-1, Cyrillic, Shift_JIS, GBK…) are saved in
-  their own, which the status bar can change. Format (⌥⌘L) lays out JSON, XML,
-  CSS and SQL, and other languages with their own formatter when it's installed
-  (rustfmt, gofmt, prettier, clang-format, ruff…) or a command of yours
-  (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML, CSS, JavaScript and SQL
-  small.
+  their own, which the status bar can change. In a git repository, the lines
+  added, edited or removed since the last commit are marked beside their numbers
+  as you type, F7 and ⇧F7 go from change to change, and the status bar can say
+  who last changed the caret's line (Settings > General, off at first). Format
+  (⌥⌘L) lays out JSON, XML, CSS and SQL, and other languages with their own
+  formatter when it's installed (rustfmt, gofmt, prettier, clang-format, ruff…)
+  or a command of yours (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML,
+  CSS, JavaScript and SQL small.
 - **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
   PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,
   when allowed, change data ([docs/databases.md](docs/databases.md)).

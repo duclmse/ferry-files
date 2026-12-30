@@ -474,13 +474,16 @@ impl Editor {
             )
             .child(
                 div()
+                    .relative()
                     .w(px(GUTTER))
+                    .h(px(line_h()))
                     .flex_none()
                     .pr_3()
                     .text_right()
                     .text_color(if current { t.muted } else { t.subtle })
                     // A wrapped line's number is on its first row only.
-                    .when(k == 0, |d| d.child((i + 1).to_string())),
+                    .when(k == 0, |d| d.child((i + 1).to_string()))
+                    .children(self.change_marks(i, k, last_row, &t)),
             )
             .child(
                 div()
@@ -544,6 +547,7 @@ impl Editor {
     pub fn status_line(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let actions = self.actions.clone().map(|f| f(cx));
+        let who = self.who(cx);
         let (words, bad) = match &self.note {
             Some((w, bad)) => (w.clone(), *bad),
             None if self.is_dirty() => ("Unsaved changes".to_string(), false),
@@ -600,6 +604,20 @@ impl Editor {
                     .child(words),
             )
             .children(actions)
+            .children(who.map(|who| {
+                let more = who.more;
+                div()
+                    .id("ed-who")
+                    .debug_selector(|| "ed-who".into())
+                    // Shares the room with what happened last: a long message pushes nothing.
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_right()
+                    .text_color(t.muted)
+                    .child(who.words)
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(more.clone().into(), cx))
+            }))
             .when(self.size > COLOUR_MAX, |d| {
                 d.child(seg(
                     "Plain: big file".into(),

@@ -1,4 +1,5 @@
-//! What git says changed in the repositories of the computer's folders. Read only.
+//! What git says of the computer's folders: what changed, a file as the last commit has it, and
+//! who last changed its lines. Read only.
 //!
 //! A repository's own settings can name programs for git to run: a file monitor, filters that
 //! read files, a transport to fetch with. A folder someone else made must not start them by
@@ -13,13 +14,19 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, SystemTime};
 
-pub use ferry_logic::git::{State, Status};
+pub use ferry_logic::git::{Blame, Commit, State, Status};
 
 /// A repository that takes longer isn't asked again in this run.
 const LONGEST: Duration = Duration::from_secs(30);
+/// Blame goes through a file's whole history.
+const LONGEST_BLAME: Duration = Duration::from_secs(60);
+/// The most read of what git prints.
+const MOST: u64 = 64 * 1024 * 1024;
+/// A file bigger than this in the commit isn't compared: the editor opens none so big.
+const MOST_FILE: u64 = 16 * 1024 * 1024;
 
 /// The git to run; None: there isn't one.
 fn program() -> Option<PathBuf> {
@@ -127,6 +134,169 @@ fn read(git: &Path, root: &Path) -> Result<Status, Failed> {
     Ok(Status::parse(&output(c)?))
 }
 
+/// What the last commit has of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InCommit {
+    /// Its contents there, as git keeps them: under `path`, which is another when the file was
+    /// renamed since (and the rename staged).
+    At {
+        commit: String,
+        path: String,
+        bytes: Arc<Vec<u8>>,
+    },
+    /// Added to the index, not committed yet.
+    New,
+    /// Not tracked, or ignored.
+    Untracked,
+}
+
+/// The file at `file` in the repository at `root` (app paths) as the last commit has it. Waits
+/// for git: not for the UI thread. None when there's nothing to say (no git, a symbolic link,
+/// settings that can't be made safe, contents a partial clone doesn't have...).
+pub fn committed(root: &str, file: &str) -> Option<InCommit> {
+    let git = program()?;
+    let path = inside(root, file)?;
+    // git has a link's target as its contents, the editor the file it points to.
+    if std::fs::symlink_metadata(platform::native(file)).is_ok_and(|m| m.is_symlink()) {
+        return None;
+    }
+    let root = platform::native(root);
+    let own = own_settings(&git, &root).ok()?;
+    let command = |args: &[&str]| {
+        let mut c = base(&git, &root);
+        c.args(&own.args).arg("--literal-pathspecs").args(args);
+        c
+    };
+    let run = |args: &[&str]| output(command(args)).ok();
+
+    // None in a repository without commits.
+    let commit = run(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .and_then(|out| String::from_utf8(out).ok())
+        .map(|out| out.trim().to_string())
+        .filter(|id| is_id(id));
+    // The blob at `path` in the commit; Some(None) when it has no such file.
+    let at = |commit: &str, path: &str| -> Option<Option<InCommit>> {
+        let out = run(&["ls-tree", "-z", "--full-tree", commit, "--", path])?;
+        let Some(entry) = out.split(|&b| b == 0).find(|e| !e.is_empty()) else {
+            return Some(None);
+        };
+        // "<mode> <type> <id>\t<path>"
+        let tab = entry.iter().position(|&b| b == b'\t')?;
+        let mut fields = std::str::from_utf8(&entry[..tab]).ok()?.split(' ');
+        let (mode, kind, id) = (fields.next()?, fields.next()?, fields.next()?);
+        // A folder, a submodule or a link there.
+        if kind != "blob" || !mode.starts_with("100") || !is_id(id) {
+            return None;
+        }
+        let bytes = output_within(command(&["cat-file", "blob", id]), MOST_FILE, LONGEST).ok()?;
+        Some(Some(InCommit::At {
+            commit: commit.into(),
+            path: path.into(),
+            bytes: Arc::new(bytes),
+        }))
+    };
+    if let Some(commit) = &commit
+        && let Some(found) = at(commit, path)?
+    {
+        return Some(found);
+    }
+    if run(&["ls-files", "-z", "--stage", "--", path])?.is_empty() {
+        return Some(InCommit::Untracked);
+    }
+    let Some(commit) = &commit else {
+        return Some(InCommit::New);
+    };
+    // Renamed since: the file it was.
+    let find = if own.partial {
+        "--find-renames=100%"
+    } else {
+        "--find-renames"
+    };
+    let out = run(&[
+        "diff",
+        "--cached",
+        "--name-status",
+        "-z",
+        find,
+        "--diff-filter=R",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=all",
+        commit,
+        "--",
+    ])?;
+    let mut fields = out.split(|&b| b == 0);
+    // "R<score>", the path it was, the path it is.
+    while let (Some(_), Some(was), Some(is)) = (fields.next(), fields.next(), fields.next()) {
+        if is == path.as_bytes()
+            && let Ok(was) = std::str::from_utf8(was)
+        {
+            return at(commit, was)?.or(Some(InCommit::New));
+        }
+    }
+    Some(InCommit::New)
+}
+
+/// Whether `id` is an object's name, and so can't be taken for an option.
+fn is_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Who last changed each line of `path` as `commit` has it (from `committed`). Waits for git,
+/// which can take long: not for the UI thread. Read once for each commit and file; None when it
+/// couldn't be, and it's then read again when next asked for.
+pub fn blame(root: &str, commit: &str, path: &str) -> Option<Arc<Blame>> {
+    type Read = Arc<OnceLock<Option<Arc<Blame>>>>;
+    /// The last read, the newest at the end.
+    static KEPT: Mutex<Vec<([String; 3], Read)>> = Mutex::new(vec![]);
+    let key = [root, commit, path].map(String::from);
+    let read = {
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = kept.iter().position(|(k, _)| *k == key);
+        let entry = match found {
+            Some(i) => kept.remove(i),
+            None => (key, Read::default()),
+        };
+        let read = entry.1.clone();
+        kept.push(entry);
+        if kept.len() > 16 {
+            kept.remove(0);
+        }
+        read
+    };
+    let blame = read
+        .get_or_init(|| blame_read(root, commit, path).map(Arc::new))
+        .clone();
+    // One that failed (too slow on a busy computer, say) is tried again when next asked for.
+    if blame.is_none() {
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|(_, r)| !Arc::ptr_eq(r, &read));
+    }
+    blame
+}
+
+fn blame_read(root: &str, commit: &str, path: &str) -> Option<Blame> {
+    if !is_id(commit) {
+        return None;
+    }
+    let git = program()?;
+    let root = platform::native(root);
+    let own = own_settings(&git, &root).ok()?;
+    let mut c = base(&git, &root);
+    c.args(&own.args).args([
+        "blame",
+        "--incremental",
+        // A repository's settings can name a program that turns a file into text.
+        "--no-textconv",
+        "--no-progress",
+        commit,
+        "--",
+        path,
+    ]);
+    let out = output_within(c, MOST, LONGEST_BLAME).ok()?;
+    Some(Blame::parse(&out))
+}
+
 /// git in `root`, without the programs a repository's settings may name, but for its filters
 /// (`own_settings`).
 fn base(git: &Path, root: &Path) -> Command {
@@ -165,26 +335,33 @@ fn base(git: &Path, root: &Path) -> Command {
 }
 
 /// What git prints, if it ends well and in time.
-fn output(mut c: Command) -> Result<Vec<u8>, Failed> {
+fn output(c: Command) -> Result<Vec<u8>, Failed> {
+    output_within(c, MOST, LONGEST)
+}
+
+/// `output`, of at most `most` bytes, within `longest`.
+fn output_within(mut c: Command, most: u64, longest: Duration) -> Result<Vec<u8>, Failed> {
     let mut child = c
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Failed::No)?;
-    let mut from = child.stdout.take().ok_or(Failed::No)?;
+    let from = child.stdout.take().ok_or(Failed::No)?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut out = vec![];
-        let _ = tx.send(from.read_to_end(&mut out).map(|_| out));
+        let read = from.take(most.saturating_add(1)).read_to_end(&mut out);
+        let _ = tx.send(read.map(|_| out));
     });
-    let got = rx.recv_timeout(LONGEST);
-    if got.is_err() {
+    let got = rx.recv_timeout(longest);
+    let big = matches!(&got, Ok(Ok(out)) if out.len() as u64 > most);
+    if got.is_err() || big {
         let _ = child.kill();
     }
     let ended = child.wait();
     match got {
-        Ok(Ok(out)) if ended.is_ok_and(|s| s.success()) => Ok(out),
+        Ok(Ok(out)) if !big && ended.is_ok_and(|s| s.success()) => Ok(out),
         Err(_) => Err(Failed::Slow),
         _ => Err(Failed::No),
     }
@@ -589,5 +766,335 @@ mod tests {
         // A `.git` that isn't a repository: nothing, rather than the one it's in.
         fs::create_dir_all(e.repo.join("new/.git")).unwrap();
         assert_eq!(status(&format!("{root}/new")), None);
+    }
+
+    /// A scratch repository with its own identity, removed with it.
+    struct Repo(PathBuf);
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Repo {
+        fn new(tag: &str) -> Option<Repo> {
+            program()?;
+            let dir = std::env::temp_dir().join(format!("ferry-git-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let r = Repo(dir);
+            r.git(&["init", "-q"]);
+            r.git(&["config", "core.autocrlf", "false"]);
+            Some(r)
+        }
+
+        #[track_caller]
+        fn git(&self, args: &[&str]) -> String {
+            git(&self.0, args).unwrap_or_else(|| panic!("git {args:?} failed"))
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = self.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn commit(&self, message: &str) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", message]);
+        }
+
+        fn root(&self) -> String {
+            platform::app_path(&self.0)
+        }
+
+        fn committed(&self, name: &str) -> Option<InCommit> {
+            committed(&self.root(), &platform::app_path(&self.0.join(name)))
+        }
+
+        /// The commit's text of `name`, and its path there.
+        #[track_caller]
+        fn at(&self, name: &str) -> (String, String) {
+            match self.committed(name) {
+                Some(InCommit::At { path, bytes, .. }) => {
+                    (path, String::from_utf8_lossy(&bytes).into_owned())
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_as_the_last_commit_has_it() {
+        let Some(r) = Repo::new("committed") else {
+            return;
+        };
+        r.write("a.txt", "one\n");
+        assert_eq!(r.committed("a.txt"), Some(InCommit::Untracked));
+        // Without commits: added is new, the rest untracked.
+        r.git(&["add", "a.txt"]);
+        assert_eq!(r.committed("a.txt"), Some(InCommit::New));
+        r.commit("x");
+        // What's in the folder or the index isn't what's read.
+        r.write("a.txt", "two\n");
+        r.git(&["add", "a.txt"]);
+        r.write("a.txt", "three\n");
+        assert_eq!(r.at("a.txt"), ("a.txt".into(), "one\n".into()));
+
+        r.write(".gitignore", "*.log\n");
+        r.write("x.log", "x");
+        r.write("new/n.txt", "n\n");
+        assert_eq!(r.committed("x.log"), Some(InCommit::Untracked));
+        assert_eq!(r.committed("new/n.txt"), Some(InCommit::Untracked));
+        r.git(&["add", "new/n.txt"]);
+        assert_eq!(r.committed("new/n.txt"), Some(InCommit::New));
+        // Ignored, but added: tracked.
+        r.git(&["add", "-f", "x.log"]);
+        assert_eq!(r.committed("x.log"), Some(InCommit::New));
+
+        r.commit("y");
+        r.git(&["mv", "a.txt", "b.txt"]);
+        assert_eq!(r.at("b.txt"), ("a.txt".into(), "three\n".into()));
+        // Removed from the index, the file kept: still what the commit has.
+        r.git(&["rm", "-q", "--cached", "x.log"]);
+        assert_eq!(r.at("x.log").1, "x");
+    }
+
+    #[test]
+    fn huge_files_and_links_are_not_compared() {
+        let Some(r) = Repo::new("huge") else {
+            return;
+        };
+        let big = "x".repeat(MOST_FILE as usize);
+        r.write("most.txt", &big);
+        r.write("over.txt", &format!("{big}x"));
+        r.write("a.txt", "a\n");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.txt", r.0.join("link")).unwrap();
+        r.commit("x");
+        assert_eq!(r.at("most.txt").1.len(), big.len());
+        assert_eq!(r.committed("over.txt"), None);
+        #[cfg(unix)]
+        {
+            assert_eq!(r.committed("link"), None);
+            // A link in the commit, a file in its place now.
+            fs::remove_file(r.0.join("link")).unwrap();
+            r.write("link", "a file\n");
+            assert_eq!(r.committed("link"), None);
+        }
+    }
+
+    #[test]
+    fn odd_names_are_only_names() {
+        let Some(r) = Repo::new("names") else {
+            return;
+        };
+        let mut names = vec!["-n.txt", "--output=x", "[ab].txt", "a b é.txt", "HEAD"];
+        if cfg!(not(windows)) {
+            names.extend([":(top)x", "*", "a\nb", "\"q\""]);
+        }
+        r.write("a.txt", "not this\n");
+        for n in &names {
+            r.write(n, n);
+        }
+        r.commit("x");
+        for n in &names {
+            assert_eq!(r.at(n), (n.to_string(), n.to_string()), "{n:?}");
+            let Some(InCommit::At { commit, path, .. }) = r.committed(n) else {
+                panic!("{n:?}");
+            };
+            let b = blame(&r.root(), &commit, &path).unwrap();
+            assert_eq!(b.line(0).unwrap().summary, "x", "{n:?}");
+        }
+        assert!(!r.0.join("x").exists());
+    }
+
+    #[test]
+    fn a_worktree_and_a_submodule_have_their_own() {
+        let Some(r) = Repo::new("trees") else {
+            return;
+        };
+        let sub = r.0.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        git(&sub, &["init", "-q"]).unwrap();
+        r.write("sub/s.txt", "s\n");
+        git(&sub, &["add", "s.txt"]).unwrap();
+        git(&sub, &["commit", "-q", "-m", "s"]).unwrap();
+        r.write("f.txt", "f\n");
+        r.commit("x");
+        let at = platform::app_path(&sub);
+        assert_eq!(repo_of(&at).as_deref(), Some(at.as_str()));
+        let got = committed(&at, &format!("{at}/s.txt"));
+        assert!(matches!(got, Some(InCommit::At { .. })), "{got:?}");
+
+        r.git(&["worktree", "add", "-q", "linked"]);
+        r.write("linked/f.txt", "other\n");
+        let linked = platform::app_path(&r.0.join("linked"));
+        assert_eq!(repo_of(&linked).as_deref(), Some(linked.as_str()));
+        let got = committed(&linked, &format!("{linked}/f.txt"));
+        assert!(
+            matches!(&got, Some(InCommit::At { bytes, .. }) if ***bytes == *b"f\n"),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn a_conflict_compares_with_our_commit() {
+        let Some(r) = Repo::new("conflict") else {
+            return;
+        };
+        r.write("f.txt", "base\n");
+        r.commit("x");
+        r.git(&["checkout", "-q", "-b", "other"]);
+        r.write("f.txt", "theirs\n");
+        r.commit("theirs");
+        r.git(&["checkout", "-q", "-"]);
+        r.write("f.txt", "ours\n");
+        r.commit("ours");
+        assert!(git(&r.0, &["merge", "-q", "other"]).is_none());
+        assert_eq!(r.at("f.txt").1, "ours\n");
+    }
+
+    #[test]
+    fn blame_says_who_changed_each_line_and_is_kept() {
+        let Some(r) = Repo::new("blame") else {
+            return;
+        };
+        r.write("f.txt", "a\nb\nc\n");
+        r.commit("first\x1b[31m one");
+        r.write("f.txt", "a\nB\nc\n");
+        r.git(&["add", "-A"]);
+        r.git(&[
+            "commit",
+            "-q",
+            "--author=Zoë Other <z@e>",
+            "--date=@86400 +0000",
+            "-m",
+            "second\n\nmore",
+        ]);
+        r.write("f.txt", "not read\n");
+        let Some(InCommit::At { commit, path, .. }) = r.committed("f.txt") else {
+            panic!();
+        };
+        // One that couldn't be read is tried again.
+        fs::rename(r.0.join(".git"), r.0.join("away")).unwrap();
+        assert_eq!(blame(&r.root(), &commit, &path), None);
+        fs::rename(r.0.join("away"), r.0.join(".git")).unwrap();
+        let b = blame(&r.root(), &commit, &path).unwrap();
+        let line = |i| {
+            let c = b.line(i).unwrap();
+            (c.author.as_str(), c.summary.as_str())
+        };
+        assert_eq!(line(0), ("t", "first[31m one"));
+        assert_eq!(line(1), ("Zoë Other", "second"));
+        assert_eq!(b.line(1).unwrap().time, 86400);
+        assert_eq!(line(2), line(0));
+        assert_eq!(b.line(3), None);
+        // Not run again for the same commit and file.
+        assert!(Arc::ptr_eq(&b, &blame(&r.root(), &commit, &path).unwrap()));
+        assert_eq!(blame(&r.root(), "--contents=/etc/passwd", &path), None);
+    }
+
+    #[test]
+    fn reading_a_commit_changes_nothing() {
+        let Some(r) = Repo::new("untouched") else {
+            return;
+        };
+        r.write("f.txt", "a\n");
+        r.commit("x");
+        r.git(&["mv", "f.txt", "g.txt"]);
+        // A date other than the index's: `status` would write the index, if it might.
+        fs::File::options()
+            .write(true)
+            .open(r.0.join("g.txt"))
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let index = fs::read(r.0.join(".git/index")).unwrap();
+        let before = stamp(&r.root());
+        let Some(InCommit::At { commit, path, .. }) = r.committed("g.txt") else {
+            panic!();
+        };
+        blame(&r.root(), &commit, &path).unwrap();
+        assert_eq!(fs::read(r.0.join(".git/index")).unwrap(), index);
+        assert_eq!(stamp(&r.root()), before);
+    }
+
+    #[test]
+    fn a_commits_file_and_blame_run_no_programs() {
+        let Some(e) = Evil::new("show") else {
+            return;
+        };
+        let program = e.program();
+        e.append(
+            ".git/config",
+            &format!(
+                "[core]\nfsmonitor = \"{program}\"\n[filter \"ev\"]\nclean = \"{program}\"\n\
+                 smudge = \"{program}\"\n[diff \"ev\"]\ntextconv = \"{program}\"\n\
+                 command = \"{program}\"\n[diff]\nexternal = \"{program}\"\n"
+            ),
+        );
+        e.append(".gitattributes", "* filter=ev diff=ev\n");
+        e.ran();
+        // Plain git runs it for these, or the test shows nothing.
+        git(&e.repo, &["blame", "HEAD", "--", "f.txt"]);
+        assert!(e.ran(), "plain git doesn't run it: the test is wrong");
+        let root = platform::app_path(&e.repo);
+        let Some(InCommit::At { commit, path, .. }) = committed(&root, &format!("{root}/f.txt"))
+        else {
+            panic!();
+        };
+        assert_eq!(
+            blame(&root, &commit, &path)
+                .unwrap()
+                .line(0)
+                .unwrap()
+                .summary,
+            "x"
+        );
+        // A rename is looked for with a diff of the index.
+        git(&e.repo, &["-c", "filter.ev.clean=", "add", "f.txt"]);
+        fs::rename(e.repo.join("f.txt"), e.repo.join("g.txt")).unwrap();
+        git(
+            &e.repo,
+            &["-c", "filter.ev.clean=", "add", "-A", "f.txt", "g.txt"],
+        );
+        e.ran();
+        assert!(committed(&root, &format!("{root}/g.txt")).is_some());
+        assert!(!e.ran(), "a program from the repository's settings ran");
+    }
+
+    #[test]
+    fn a_partial_clone_fetches_nothing_for_it() {
+        let Some(e) = Evil::new("partialshow") else {
+            return;
+        };
+        let origin = e.tmp.join("origin");
+        fs::create_dir_all(&origin).unwrap();
+        Evil::fill(&origin);
+        git(&origin, &["commit", "-q", "-a", "-m", "y"]).unwrap();
+        git(&origin, &["config", "uploadpack.allowFilter", "true"]).unwrap();
+        let url = format!("file://{}", platform::app_path(&origin));
+        let clone = e.tmp.join("clone");
+        // Without the older contents.
+        git(
+            &e.tmp,
+            &["clone", "-q", "--filter=blob:none", &url, "clone"],
+        )
+        .unwrap();
+        let program = e.program();
+        git(&clone, &["config", "remote.origin.uploadpack", &program]).unwrap();
+        e.ran();
+        let root = platform::app_path(&clone);
+        let got = committed(&root, &format!("{root}/f.txt"));
+        let Some(InCommit::At { commit, path, .. }) = got else {
+            panic!("{got:?}");
+        };
+        // The history's contents aren't here.
+        assert_eq!(blame(&root, &commit, &path), None);
+        assert!(!e.ran(), "a program from the repository's settings ran");
+        git(&clone, &["blame", "HEAD", "--", "f.txt"]);
+        assert!(e.ran(), "plain git doesn't fetch: the test is wrong");
     }
 }

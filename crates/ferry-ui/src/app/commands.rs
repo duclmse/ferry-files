@@ -152,6 +152,18 @@ impl Ferry {
                 k("⇧⌘4", "Ctrl+Shift+4"),
                 Box::new(p::ViewCode),
             ),
+            act(
+                "Here",
+                "Next change since the last commit",
+                "F7",
+                Box::new(crate::editor::NextChange),
+            ),
+            act(
+                "Here",
+                "Previous change since the last commit",
+                k("⇧F7", "Shift+F7"),
+                Box::new(crate::editor::PrevChange),
+            ),
             act("Here", "Terminal", "Ctrl+`", Box::new(p::ToggleTerminal)),
             act("Here", "Go up a folder", k("⌘↑", "Alt+Up"), Box::new(p::Up)),
             act("Here", "Back", k("⌘[", "Alt+Left"), Box::new(p::Back)),

@@ -191,6 +191,18 @@ impl Pane {
         }
     }
 
+    /// The text shown goes to its next change since the last commit (`back`: the one before),
+    /// with the keyboard: asked while the keyboard is elsewhere in the pane.
+    pub(super) fn go_to_change(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = self.doc() {
+            let text = d.read(cx).text.clone();
+            text.update(cx, |e, cx| {
+                e.focus(window, cx);
+                e.go_to_change(back, cx);
+            });
+        }
+    }
+
     pub(super) fn show_doc(&mut self, i: usize, cx: &mut Context<Self>) {
         if i < self.docs.len() {
             self.doc_at = i;
