@@ -4,7 +4,6 @@
 
 use crate::folder::human_size;
 use crate::icons::Icon;
-use crate::scrollbar::WheelOnAxis;
 use crate::theme::theme;
 use crate::widgets::Named as _;
 use crate::widgets::{icon, icon_button, icon_button_in};
@@ -38,6 +37,7 @@ pub struct SpaceView {
     stop: Arc<AtomicBool>,
     /// The room the tiles were last drawn in.
     room: Rc<Cell<(f32, f32)>>,
+    scroll: gpui::UniformListScrollHandle,
 }
 
 impl EventEmitter<SpaceEvent> for SpaceView {}
@@ -58,6 +58,7 @@ impl SpaceView {
             working: false,
             stop: Arc::new(AtomicBool::new(false)),
             room: Default::default(),
+            scroll: Default::default(),
         };
         v.open(dir, cx);
         v
@@ -70,6 +71,8 @@ impl SpaceView {
         self.stop = stop.clone();
         self.dir = dir.clone();
         self.space = Space::default();
+        self.scroll
+            .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
         self.error = None;
         self.working = true;
         cx.notify();
@@ -122,6 +125,85 @@ impl SpaceView {
         cx.set_global(p);
         cx.emit(SpaceEvent::Prefs);
         cx.notify();
+    }
+
+    /// The list's row for part `i`.
+    fn row(&self, i: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let t = theme(cx);
+        let total = self.space.bytes;
+        let most = self.space.parts.first().map_or(0, |p| p.bytes);
+        let p = self.space.parts.get(i)?;
+        let row = {
+            let path = p.path.clone();
+            let (open, show) = (p.dir, p.path.clone());
+            // Bars against the biggest, so the rest can be told apart; the share is in words.
+            let w = share(p.bytes, most);
+            let pct = (share(p.bytes, total) * 100.).round();
+            div()
+                .id(("space-row", i))
+                .debug_selector(move || format!("space-row-{i}"))
+                .named(
+                    gpui::Role::Button,
+                    format!("{}, {}, {pct}%", p.name, human_size(p.bytes)),
+                )
+                .reached()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .h(px(30.))
+                .rounded(crate::theme::size::r6())
+                .hover(|s| s.bg(t.hover))
+                .child(icon(
+                    if p.dir { Icon::Folder } else { Icon::File },
+                    if p.dir { t.accent } else { t.muted },
+                ))
+                .child(
+                    div()
+                        .w(px(220.))
+                        .flex_none()
+                        .truncate()
+                        .child(p.name.clone()),
+                )
+                .child(
+                    div().flex_1().h(px(8.)).rounded_full().bg(t.line).child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(w.clamp(0., 1.)))
+                            .rounded_full()
+                            .bg(if p.done { t.accent } else { t.line_strong }),
+                    ),
+                )
+                .child(
+                    div()
+                        .w(px(150.))
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .text_color(t.muted)
+                        .child(if p.done {
+                            format!("{} · {pct}%", human_size(p.bytes))
+                        } else {
+                            "summing…".into()
+                        }),
+                )
+                .child(icon_button(
+                    SharedString::from(format!("space-show-{i}")),
+                    Icon::Eye,
+                    "Show it in the pane",
+                    true,
+                    t,
+                    cx.listener(move |_, _, _, cx| cx.emit(SpaceEvent::Show(show.clone()))),
+                ))
+                .when(open, |d| {
+                    d.cursor_pointer()
+                        .tooltip(|_, cx| crate::widgets::Tip::view("See what fills it".into(), cx))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open(path.clone(), cx)))
+                })
+        };
+        Some(row.into_any_element())
     }
 
     /// The map: a tile for each item, as big as its share.
@@ -242,7 +324,6 @@ impl Render for SpaceView {
         let t = theme(cx);
         let as_tiles = crate::settings::prefs_ref(cx).space_tiles;
         let total = self.space.bytes;
-        let most = self.space.parts.first().map_or(0, |p| p.bytes);
         let summary = if let Some(e) = &self.error {
             e.clone()
         } else if self.working {
@@ -251,74 +332,6 @@ impl Render for SpaceView {
         } else {
             format!("{} in {} items", human_size(total), self.space.parts.len())
         };
-        let rows = self.space.parts.iter().enumerate().map(|(i, p)| {
-            let path = p.path.clone();
-            let (open, show) = (p.dir, p.path.clone());
-            // Bars against the biggest, so the rest can be told apart; the share is in words.
-            let w = share(p.bytes, most);
-            let pct = (share(p.bytes, total) * 100.).round();
-            div()
-                .id(("space-row", i))
-                .named(
-                    gpui::Role::Button,
-                    format!("{}, {}, {pct}%", p.name, human_size(p.bytes)),
-                )
-                .reached()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .h(px(30.))
-                .rounded(crate::theme::size::r6())
-                .hover(|s| s.bg(t.hover))
-                .child(icon(
-                    if p.dir { Icon::Folder } else { Icon::File },
-                    if p.dir { t.accent } else { t.muted },
-                ))
-                .child(
-                    div()
-                        .w(px(220.))
-                        .flex_none()
-                        .truncate()
-                        .child(p.name.clone()),
-                )
-                .child(
-                    div().flex_1().h(px(8.)).rounded_full().bg(t.line).child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(w.clamp(0., 1.)))
-                            .rounded_full()
-                            .bg(if p.done { t.accent } else { t.line_strong }),
-                    ),
-                )
-                .child(
-                    div()
-                        .w(px(150.))
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .text_color(t.muted)
-                        .child(if p.done {
-                            format!("{} · {pct}%", human_size(p.bytes))
-                        } else {
-                            "summing…".into()
-                        }),
-                )
-                .child(icon_button(
-                    SharedString::from(format!("space-show-{i}")),
-                    Icon::Eye,
-                    "Show it in the pane",
-                    true,
-                    t,
-                    cx.listener(move |_, _, _, cx| cx.emit(SpaceEvent::Show(show.clone()))),
-                ))
-                .when(open, |d| {
-                    d.cursor_pointer()
-                        .tooltip(|_, cx| crate::widgets::Tip::view("See what fills it".into(), cx))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open(path.clone(), cx)))
-                })
-        });
         div()
             .size_full()
             .flex()
@@ -402,17 +415,16 @@ impl Render for SpaceView {
             .child(if as_tiles {
                 self.tiles(cx)
             } else {
-                crate::scrollbar::div(
-                    div()
-                        .id("space-list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .wheel_on_axis()
-                        .px_1()
-                        .flex()
-                        .flex_col()
-                        .children(rows),
+                let rows = gpui::uniform_list(
+                    "space-list",
+                    self.space.parts.len(),
+                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                        range.filter_map(|i| this.row(i, cx)).collect()
+                    }),
+                );
+                crate::scrollbar::uniform(
+                    rows.track_scroll(&self.scroll).flex_1().min_h_0().px_1(),
+                    Some(&self.scroll),
                 )
                 .into_any_element()
             })
@@ -486,6 +498,78 @@ mod tests {
             assert_eq!(v.read_with(cx, |v, _| v.space.bytes), 0);
             let _ = std::fs::remove_file(dir.join("big/none"));
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only the rows in view are built, and another folder's list starts at its top.
+    #[gpui::test]
+    fn a_long_list_builds_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("ferry-space-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let top = ferry_core::platform::app_path(&dir);
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                space_tiles: false,
+                ..Default::default()
+            })
+        });
+        let at = top.clone();
+        let (v, cx) = cx.add_window_view(move |_, cx| SpaceView::new(at, cx));
+        cx.simulate_resize(gpui::size(px(800.), px(600.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..500 {
+                cx.run_until_parked();
+                if !v.read_with(cx, |v, _| v.working) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            });
+        };
+        draw(cx);
+        let fill = |v: &mut SpaceView, cx: &mut Context<SpaceView>| {
+            v.space.parts = (0..5000)
+                .map(|i| ferry_core::space::Part {
+                    name: format!("folder {i}"),
+                    path: top.clone(),
+                    dir: true,
+                    bytes: 5000 - i,
+                    files: 1,
+                    done: true,
+                })
+                .collect();
+            cx.notify();
+        };
+        v.update(cx, fill);
+        draw(cx);
+        assert!(cx.debug_bounds("space-row-0").is_some());
+        assert!(cx.debug_bounds("space-row-10").is_some());
+        assert!(cx.debug_bounds("space-row-40").is_none());
+        v.update(cx, |v, cx| {
+            v.scroll
+                .scroll_to_item_strict(3000, gpui::ScrollStrategy::Top);
+            cx.notify();
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("space-row-0").is_none());
+        let row = cx.debug_bounds("space-row-3000").unwrap();
+        assert!(row.size.width > px(700.), "{row:?}");
+        // A click opens it: here the same folder again, which is summed anew.
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert_eq!(v.read_with(cx, |v, _| v.space.parts.len()), 0);
+        v.update(cx, fill);
+        draw(cx);
+        assert!(cx.debug_bounds("space-row-0").is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
