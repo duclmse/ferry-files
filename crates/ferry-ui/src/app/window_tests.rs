@@ -659,6 +659,25 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
     has(cx, "Group Names to look in");
     has(cx, "Button Include ignored files");
 
+    // The options have the keys of the Editor's find bar.
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("Needle");
+    rest(cx);
+    has(cx, "Status 3 lines in 2 files");
+    cx.simulate_keystrokes("alt-secondary-c");
+    rest(cx);
+    has(cx, "Status 1 line in 1 file");
+    cx.simulate_keystrokes("alt-secondary-c secondary-a");
+    cx.simulate_input("needl.");
+    rest(cx);
+    has(cx, "Status No matches in 3 files.");
+    cx.simulate_keystrokes("alt-secondary-r");
+    rest(cx);
+    has(cx, "Status 3 lines in 2 files");
+    cx.simulate_keystrokes("alt-secondary-r secondary-a");
+    cx.simulate_input("needle");
+    rest(cx);
+
     // The names to leave out take a file away.
     app.update_in(cx, |a, window, cx| {
         let v = a.active_pane().read(cx).find_in_view().unwrap().clone();
@@ -775,6 +794,13 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
     all_named(&tree(cx));
     has(cx, "ListBoxOption b/inner.txt, line 3 becomes: pin too pin");
     has(cx, "ListBoxOption dirty.rs, line 2 becomes: let pin = 2;");
+    // Preserve case: what's put in takes each match's.
+    cx.simulate_keystrokes("alt-secondary-p");
+    draw(cx);
+    has(cx, "ListBoxOption b/inner.txt, line 3 becomes: Pin too pin");
+    cx.simulate_keystrokes("alt-secondary-p");
+    draw(cx);
+    has(cx, "ListBoxOption b/inner.txt, line 3 becomes: pin too pin");
 
     let view = app.read_with(cx, |a, cx| {
         a.active_pane().read(cx).find_in_view().unwrap().clone()

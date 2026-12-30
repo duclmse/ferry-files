@@ -582,3 +582,26 @@ fn a_tabs_text_is_replaced_where_its_lines_still_read_the_same() {
 fn a_replacement_has_no_line_break() {
     assert!(Replace::new(&ask("a"), "b\nc").is_err());
 }
+
+#[test]
+fn the_case_of_each_match_can_be_kept() {
+    let mut lab = Lab::new("keep");
+    let ask = ask("foo");
+    lab.write("a.txt", "Foo foo FOO\nnothing\nfoobar Foo\n");
+    let found = lab.search(&ask);
+    let replace = Replace::new(&ask, "bar").unwrap().keeping_case(true);
+    let (shown, marks) = replace.preview(&found[0].lines[0]);
+    assert_eq!(shown, "Bar bar BAR");
+    assert_eq!(marks, [0..3, 4..7, 8..11]);
+    let report = replace.on_disk(
+        &lab.dev(),
+        &lab.root(),
+        &found,
+        1,
+        &AtomicBool::new(false),
+        |_| {},
+    );
+    lab.keep(report.undo.as_ref());
+    assert_eq!(report.changed, [("a.txt".to_string(), 5)]);
+    assert_eq!(lab.read("a.txt"), b"Bar bar BAR\nnothing\nbarbar Bar\n");
+}

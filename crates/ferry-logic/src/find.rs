@@ -133,12 +133,14 @@ impl Finder {
     }
 
     /// Each match in `t`, as `next` gives them one after the other, with what Replace puts in
-    /// its place: `with`, its $1 and the rest filled in for a regular expression (`regex`).
+    /// its place: `with`, its $1 and the rest filled in for a regular expression (`regex`), in
+    /// the case of the match with `keep`.
     pub fn replacements<'a>(
         &'a self,
         t: &'a str,
         with: &'a str,
         regex: bool,
+        keep: bool,
     ) -> impl Iterator<Item = (usize, usize, String)> + 'a {
         let o = FindOpts {
             regex,
@@ -150,7 +152,7 @@ impl Finder {
             at = b;
             let caps = OnceCell::new();
             let group = |n: &str| self.group(t, a, b, &caps, n);
-            Some((a, b, replacement(with, o, false, &group)))
+            Some((a, b, replacement(with, o, keep, &group)))
         })
     }
 

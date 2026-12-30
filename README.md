@@ -136,7 +136,8 @@
   renames what it shows.
 - **Find in folder** (⌥⌘F, Ctrl+Alt+F on Windows and Linux): the words inside the
   files of the project (the git root, else the folder), with match case, whole
-  word, a regular expression and names to look in or leave out. Lines come grouped
+  word, a regular expression (⌥⌘C, ⌥⌘W and ⌥⌘R, as in the Editor) and names to look in
+  or leave out. Lines come grouped
   by file as they're found, and one opens with its match selected; unsaved tabs
   are searched as on screen. It needs no index, and can use one (**Code folders**,
   below). What git ignores, what `.ignore` and `.rgignore` files name (as ripgrep reads
@@ -146,7 +147,7 @@
   palette.
 - **Replace in folder**: the ⇄ button in Find in folder. Each line shows as it is and as
   it will be, files and lines can be unticked, and `$1` works with a regular
-  expression. Only the matches change, each file is backed up, and one changed since the
+  expression. Preserve case (⌥⌘P) puts in Bar for Foo and BAR for FOO. Only the matches change, each file is backed up, and one changed since the
   search is left and named. A file with changes not saved is changed in its tab instead.
   ⌘Z takes it all back.
 - **Code folders**: fsd can index the code in folders you pick, so Find in folder

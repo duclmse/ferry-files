@@ -32,7 +32,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-actions!(find_in, [Up, Down, OpenPicked, Fold, Unfold, Back, Tick]);
+actions!(
+    find_in,
+    [
+        Up, Down, OpenPicked, Fold, Unfold, Back, Tick, MatchCase, WholeWord, Regex, KeepCase
+    ]
+);
 
 /// The view, and its keys that work while no field has the keyboard.
 const CONTEXT: &str = "FindInFolder";
@@ -52,6 +57,11 @@ pub fn bind_keys(cx: &mut App) {
         crate::keys::key("right", Unfold, Some(LIST), cx),
         crate::keys::key("escape", Back, Some(LIST), cx),
         crate::keys::key("space", Tick, Some(LIST), cx),
+        // As in the Editor's find bar.
+        crate::keys::key("alt-secondary-c", MatchCase, Some(CONTEXT), cx),
+        crate::keys::key("alt-secondary-w", WholeWord, Some(CONTEXT), cx),
+        crate::keys::key("alt-secondary-r", Regex, Some(CONTEXT), cx),
+        crate::keys::key("alt-secondary-p", KeepCase, Some(CONTEXT), cx),
     ]);
 }
 
@@ -78,6 +88,8 @@ pub struct Plan {
     pub root: String,
     pub ask: Ask,
     pub with: String,
+    /// What's put in takes the case of each match.
+    pub keep_case: bool,
     pub files: Vec<Found>,
     pub matches: usize,
     /// Lines listed and left unticked.
@@ -113,6 +125,8 @@ pub struct FindInView {
     with: Entity<TextField>,
     /// Replace's field and ticks are shown.
     replace_on: bool,
+    /// Replace keeps the case of each match.
+    keep_case: bool,
     /// What the files listed were searched for.
     searched: Option<Ask>,
     /// `searched` and what's typed in `with`, while Replace is shown.
@@ -197,6 +211,7 @@ impl FindInView {
             exclude,
             with,
             replace_on: false,
+            keep_case: false,
             searched: None,
             replacer: None,
             busy: false,
@@ -258,7 +273,8 @@ impl FindInView {
             .searched
             .as_ref()
             .filter(|_| self.replace_on)
-            .and_then(|ask| Replace::new(ask, &with).ok());
+            .and_then(|ask| Replace::new(ask, &with).ok())
+            .map(|r| r.keeping_case(self.keep_case));
         self.list_rows();
         cx.notify();
     }
@@ -321,6 +337,7 @@ impl FindInView {
             root: self.root.clone(),
             ask: self.searched.clone()?,
             with: self.with.read(cx).text().to_string(),
+            keep_case: self.keep_case,
             files,
             matches,
             unticked,
@@ -331,6 +348,19 @@ impl FindInView {
     fn ask_replace(&mut self, cx: &mut Context<Self>) {
         if !self.busy && self.to_replace().is_some() {
             cx.emit(FindInEvent::Replace);
+        }
+    }
+
+    /// Turns an option of the search on or off, and searches again.
+    fn flip(&mut self, flip: fn(&mut FindOpts), cx: &mut Context<Self>) {
+        flip(&mut self.opts);
+        self.search_now(cx);
+    }
+
+    fn flip_keep_case(&mut self, cx: &mut Context<Self>) {
+        if self.replace_on {
+            self.keep_case = !self.keep_case;
+            self.preview(cx);
         }
     }
 
@@ -1038,6 +1068,7 @@ pub(crate) fn count(n: usize, what: &str) -> String {
 impl Render for FindInView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let k = crate::pane::keys;
         let option = |id: &'static str,
                       glyph: &'static str,
                       label: &'static str,
@@ -1050,17 +1081,14 @@ impl Render for FindInView {
                 label,
                 on,
                 t,
-                cx.listener(move |this, _, _, cx| {
-                    flip(&mut this.opts);
-                    this.search_now(cx);
-                }),
+                cx.listener(move |this, _, _, cx| this.flip(flip, cx)),
             )
             .into_any_element()
         };
         let case = option(
             "findin-case",
             "Aa",
-            "Match case",
+            k("Match case (⌥⌘C)", "Match case (Ctrl+Alt+C)"),
             self.opts.case,
             |o| o.case = !o.case,
             cx,
@@ -1068,7 +1096,7 @@ impl Render for FindInView {
         let word = option(
             "findin-word",
             "ab",
-            "Match whole word",
+            k("Match whole word (⌥⌘W)", "Match whole word (Ctrl+Alt+W)"),
             self.opts.word,
             |o| o.word = !o.word,
             cx,
@@ -1076,7 +1104,10 @@ impl Render for FindInView {
         let regex = option(
             "findin-regex",
             ".*",
-            "Use regular expression",
+            k(
+                "Use regular expression (⌥⌘R)",
+                "Use regular expression (Ctrl+Alt+R)",
+            ),
             self.opts.regex,
             |o| o.regex = !o.regex,
             cx,
@@ -1120,6 +1151,17 @@ impl Render for FindInView {
                 .items_center()
                 .gap_1p5()
                 .child(boxed(&self.with, "Replace with", window, cx))
+                .child(toggle_button(
+                    "findin-keep",
+                    "AB",
+                    k(
+                        "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
+                        "Preserve case: Foo becomes Bar, FOO becomes BAR (Ctrl+Alt+P)",
+                    ),
+                    self.keep_case,
+                    t,
+                    cx.listener(|this, _, _, cx| this.flip_keep_case(cx)),
+                ))
                 .when_some(ticked, |d, (n, files)| {
                     let label = format!("Replace {} in {}…", matches(n), count(files, "file"));
                     d.child(word_button(
@@ -1236,6 +1278,14 @@ impl Render for FindInView {
             .on_action(cx.listener(|this, _: &Unfold, _, cx| this.fold_current(false, cx)))
             .on_action(cx.listener(|this, _: &Back, _, cx| this.back(cx)))
             .on_action(cx.listener(|this, _: &Tick, _, cx| this.tick_current(cx)))
+            .on_action(
+                cx.listener(|this, _: &MatchCase, _, cx| this.flip(|o| o.case = !o.case, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &WholeWord, _, cx| this.flip(|o| o.word = !o.word, cx)),
+            )
+            .on_action(cx.listener(|this, _: &Regex, _, cx| this.flip(|o| o.regex = !o.regex, cx)))
+            .on_action(cx.listener(|this, _: &KeepCase, _, cx| this.flip_keep_case(cx)))
             .child(
                 div()
                     .flex_none()

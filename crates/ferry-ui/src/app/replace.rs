@@ -138,13 +138,14 @@ impl Ferry {
             return;
         }
         let pane = self.active_pane();
-        let replace = match Replace::new(&plan.ask, &plan.with) {
-            Ok(r) => r,
-            Err(e) => {
-                pane.update(cx, |p, cx| p.tell(e, true, cx));
-                return;
-            }
-        };
+        let replace =
+            match Replace::new(&plan.ask, &plan.with).map(|r| r.keeping_case(plan.keep_case)) {
+                Ok(r) => r,
+                Err(e) => {
+                    pane.update(cx, |p, cx| p.tell(e, true, cx));
+                    return;
+                }
+            };
         let files = std::mem::take(&mut plan.files);
         let routes = self.route(&plan, files.into_iter(), cx);
         let mut said = Said {

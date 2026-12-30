@@ -21,6 +21,7 @@ const CHANGED: &str = "changed since the search";
 pub struct Replace {
     query: Query,
     with: String,
+    keep_case: bool,
 }
 
 /// A file written by a replacement (or by taking one back), and what's needed to put it back.
@@ -58,7 +59,14 @@ impl Replace {
         Ok(Replace {
             query: Query::new(ask)?,
             with: with.to_string(),
+            keep_case: false,
         })
+    }
+
+    /// With `keep`, what's put in takes the case of each match: Foo becomes Bar and FOO, BAR.
+    pub fn keeping_case(mut self, keep: bool) -> Replace {
+        self.keep_case = keep;
+        self
     }
 
     /// `text` with what takes the place of its first `most` matches, and where that is in it.
@@ -69,7 +77,7 @@ impl Replace {
         for (a, b, with) in self
             .query
             .finder
-            .replacements(text, &self.with, regex)
+            .replacements(text, &self.with, regex, self.keep_case)
             .take(most)
         {
             out.push_str(&text[at..a]);
