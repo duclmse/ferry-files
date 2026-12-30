@@ -92,7 +92,12 @@ const COL_ROOM: f32 = 10.0;
 /// The picture, a name of up to two lines and a line of its kind and size (`TILE_LINE` each),
 /// and the tile's padding above and below.
 const TILE_H: f32 = 2.0 + PICTURE + 3.0 * TILE_LINE + 3.0;
+/// From the top of a row of tiles to the next one's: a tile and the room under it.
+const TILE_STEP: f32 = TILE_H + 4.0;
 const PICTURE: f32 = 100.0;
+/// A folder's icon, and a file's with no picture: nearly as big as a picture, so there's little
+/// room over it.
+const TILE_ICON: f32 = 88.0;
 /// Room left between the picture (or icon) and the name, inside the picture's square.
 const PICTURE_GAP: f32 = 4.0;
 /// A line of a tile's words: closer than text's usual line height, so the tiles sit closer.

@@ -10,7 +10,7 @@ const SPAN: usize = 4;
 /// A slot's height in a grouped list: the list's rows must all be as high, so a row of tiles
 /// spans `SPAN` slots, drawn from its first and overflowing the rest.
 pub(in crate::pane) fn unit() -> f32 {
-    TILE_H / SPAN as f32
+    TILE_STEP / SPAN as f32
 }
 
 /// A slot of the grouped thumbnails: a group's heading (its name and count), a row of tiles
@@ -348,7 +348,7 @@ impl Pane {
                                     .collect();
                                 let row = div()
                                     .id(("tile-row", r))
-                                    .h(px(TILE_H))
+                                    .h(px(TILE_STEP))
                                     .flex()
                                     .flex_row()
                                     .children(tiles);
@@ -447,9 +447,16 @@ impl Pane {
                     .into_any_element()
             }
             _ => gpui::svg()
-                .path(if e.dir { Icon::Folder } else { Icon::File }.path())
-                .size(px(48.))
-                .mb_1()
+                .path(
+                    if e.dir {
+                        Icon::BigFolder
+                    } else {
+                        Icon::BigFile
+                    }
+                    .path(),
+                )
+                .size(px(TILE_ICON))
+                .debug_selector(|| format!("tile-icon-{i}"))
                 .text_color(if e.dir { t.accent } else { t.subtle })
                 .into_any_element(),
         };
@@ -457,6 +464,7 @@ impl Pane {
         let hidden = e.is_hidden();
         div()
             .id(("tile", i))
+            .debug_selector(|| format!("tile-{i}"))
             .map(|d| self.said_as(i, chosen, d))
             // Its whole name, which the tile cuts short.
             .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))

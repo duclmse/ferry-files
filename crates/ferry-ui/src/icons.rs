@@ -34,6 +34,9 @@ icons! {
     Refresh => "refresh", r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v3h-3"/>"#;
     Folder => "folder", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>"#;
     FolderPlus => "folder-plus", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 7v4.5M5.75 9.25h4.5"/>"#;
+    // The two of a tile in the thumbnails, whose lines stay as thin at that size.
+    BigFolder => "big-folder", r#"<path stroke-width=".65" d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>"#;
+    BigFile => "big-file", r#"<path stroke-width=".65" d="M3.5 1.5h6l3 3v10h-9z"/><path stroke-width=".65" d="M9.5 1.5v3h3"/>"#;
     File => "file", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>"#;
     FilePlus => "file-plus", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M8 7.5v5M5.5 10h5"/>"#;
     FileText => "file-text", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M5.5 7.5h5M5.5 9.5h5M5.5 11.5h3"/>"#;

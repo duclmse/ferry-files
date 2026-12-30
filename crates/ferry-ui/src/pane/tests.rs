@@ -3049,3 +3049,34 @@ fn an_open_folder_stays_at_the_top_of_the_tree(cx: &mut gpui::TestAppContext) {
     let big = cx.debug_bounds("stuck-1").expect("big stays");
     assert!(row.top() >= big.bottom() - gpui::px(1.), "{row:?} {big:?}");
 }
+
+/// A folder's icon nearly fills its picture's square, and rows of tiles are 4 px apart, their
+/// groups' too.
+#[gpui::test]
+fn tiles_have_little_room_over_their_icons(cx: &mut gpui::TestAppContext) {
+    let (_dir, pane, cx) = picking("tile-room", cx);
+    let mut at = |group, first: usize| {
+        pane.update(cx, |p, cx| {
+            p.set_view(super::View::Thumbs, cx);
+            p.set_group(group, cx);
+        });
+        cx.simulate_resize(gpui::size(gpui::px(260.), gpui::px(900.)));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let per = pane.read_with(cx, |p, _| p.per_row());
+        let mut bounds = |name: String| {
+            let b = cx.debug_bounds(Box::leak(name.clone().into_boxed_str()));
+            b.unwrap_or_else(|| panic!("{name}"))
+        };
+        let (tile, under) = (
+            bounds(format!("tile-{first}")),
+            bounds(format!("tile-{}", first + per)),
+        );
+        assert_eq!(f32::from(under.top() - tile.bottom()), 4.);
+        let icon = bounds(format!("tile-icon-{first}"));
+        assert!(f32::from(icon.top() - tile.top()) <= 12., "{icon:?}");
+    };
+    at(crate::folder::Group::None, 0);
+    at(crate::folder::Group::Kind, 1);
+}
