@@ -15,7 +15,7 @@ impl Preview {
             return;
         };
         if node.dir {
-            tree.toggle(&node.path);
+            tree.toggle(at);
             cx.notify();
             return;
         }

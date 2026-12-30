@@ -301,20 +301,21 @@ impl Ferry {
             return out;
         };
         for (name, p) in &kids.dirs {
-            let (mut label, mut p) = (name.clone(), p.clone());
+            let (mut label, mut shown, mut p) = (name.clone(), name.clone(), p.clone());
             let mut over = vec![];
             while over.len() < 32
                 && let Some(Some(k)) = self.side_open.get(&(src.to_string(), p.clone()))
                 && let Some((name, only)) = k.only()
             {
                 label = format!("{label}/{name}");
+                shown = shown + crate::folder::BETWEEN + name;
                 over.push(std::mem::replace(&mut p, only.clone()));
             }
             let row = format!("{id}/{label}");
             let item = self.side_item_with(
                 row.clone().into(),
                 Icon::Folder,
-                label,
+                shown,
                 src.into(),
                 p.clone(),
                 depth + 1,

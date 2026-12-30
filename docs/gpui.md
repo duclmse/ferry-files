@@ -360,11 +360,12 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   position, with `scrollbar::div_with`. A uniform list is made with
   `sticky::tree`; scroll it to a row with `scroll_to_item_with_offset`, as many
   rows down as the row is deep, or the folders staying cover it.
-- **Trees** put a folder whose only item is one other on that item's row
-  ("src/main/java"), wherever there's a tree: a pane's list, the Editor, SQL
-  scripts, a database's tables, the sidebar, archives and file indexes. The row
-  is the deepest item's (what's opened, renamed, dragged); its arrow closes the
-  outermost folder. An archive keeps its own row. `folder::join_down` and
+- **Trees** put an open folder whose only item is another folder on that one's row
+  ("src / main / java", `folder::BETWEEN` between the names), wherever there's a
+  tree: a pane's list, the Editor, SQL scripts, the sidebar, archives and file
+  indexes. Closed, a folder's row has its own name alone; opening it opens those
+  joined with it. The row is the deepest folder's (what's opened, renamed,
+  dragged); its arrow closes the outermost. An archive keeps its own row. `folder::join_down` and
   `folder::Place` are the panes' way; a folder not read yet is opened down to
   where it branches in one read (`folder::read_down`).
 - **Events** go through `cx.listener(|this, event, window, cx| ...)`. Views talk

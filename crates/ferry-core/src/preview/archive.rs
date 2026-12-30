@@ -638,8 +638,6 @@ mod tests {
 pub struct Node {
     pub path: String,
     pub name: String,
-    /// What its row says: its name, after those of the folders joined with it ("a/b/c.txt").
-    pub label: String,
     pub depth: usize,
     pub dir: bool,
     pub size: u64,
@@ -652,7 +650,6 @@ pub struct Node {
 
 /// A ZIP's items as a tree, in the order shown: each folder before what's in it, folders first,
 /// then by name. Folders are also made up from the files' names, since a ZIP needn't list them.
-/// A folder with a single item in it has no row of its own: it's joined with that item's.
 pub fn tree(items: &[Packed]) -> Vec<Node> {
     #[derive(Default)]
     struct N {
@@ -702,19 +699,10 @@ pub fn tree(items: &[Packed]) -> Vec<Node> {
                 .cmp(&ka.dir)
                 .then_with(|| crate::device::name_order(a, b))
         });
-        for (mut name, mut k) in kids {
-            let mut before = prefix.to_string();
-            while k.dir
-                && k.kids.len() == 1
-                && let Some((n, only)) = k.kids.iter().next()
-            {
-                before = format!("{before}{name}/");
-                (name, k) = (n, only);
-            }
-            let path = format!("{before}{name}{}", if k.dir { "/" } else { "" });
+        for (name, k) in kids {
+            let path = format!("{prefix}{name}{}", if k.dir { "/" } else { "" });
             out.push(Node {
                 path: path.clone(),
-                label: format!("{}{name}", &before[prefix.len()..]),
                 name: name.clone(),
                 depth,
                 dir: k.dir,
@@ -733,17 +721,59 @@ pub fn tree(items: &[Packed]) -> Vec<Node> {
     out
 }
 
-/// The rows of a tree to show, by their place in it: those whose folders are all open.
-pub fn visible(nodes: &[Node], open: &std::collections::HashSet<String>) -> Vec<usize> {
+/// A row of a tree as shown: the node on it, by its place in the tree, after the folders joined
+/// with it, the outermost first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub at: usize,
+    pub over: Vec<usize>,
+    pub depth: usize,
+}
+
+/// The folder that's the only item of folder `at`.
+fn only(nodes: &[Node], at: usize) -> Option<usize> {
+    let depth = nodes[at].depth + 1;
+    let one = nodes
+        .get(at + 1)
+        .filter(|n| nodes[at].dir && n.dir && n.depth == depth)?;
+    let next = nodes[at + 2..].iter().find(|n| n.depth <= one.depth);
+    next.is_none_or(|n| n.depth < one.depth).then_some(at + 1)
+}
+
+/// Opens the folder `at`, and while its only item is a folder, that one too.
+pub fn open_down(nodes: &[Node], mut at: usize, open: &mut std::collections::HashSet<String>) {
+    open.insert(nodes[at].path.clone());
+    while let Some(one) = only(nodes, at) {
+        at = one;
+        open.insert(nodes[at].path.clone());
+    }
+}
+
+/// The rows of a tree to show: those whose folders are all open. An open folder with only a
+/// folder in it is joined with it on one row; a file keeps its own.
+pub fn visible(nodes: &[Node], open: &std::collections::HashSet<String>) -> Vec<Shown> {
     // How deep the closed folder is whose items are being passed over.
     let mut shut = None;
     let mut out = vec![];
+    let mut over = vec![];
+    // The depths of the folders joined away that the row is under.
+    let mut joined: Vec<usize> = vec![];
     for (i, n) in nodes.iter().enumerate() {
         if shut.is_some_and(|d| n.depth > d) {
             continue;
         }
         shut = (n.dir && !open.contains(&n.path)).then_some(n.depth);
-        out.push(i);
+        joined.retain(|d| *d < n.depth);
+        if shut.is_none() && only(nodes, i).is_some() {
+            over.push(i);
+            joined.push(n.depth);
+            continue;
+        }
+        out.push(Shown {
+            at: i,
+            depth: n.depth - joined.len(),
+            over: std::mem::take(&mut over),
+        });
     }
     out
 }
@@ -853,7 +883,7 @@ mod tree_tests {
             p("e", 1, false),
         ]);
         let mut open = HashSet::new();
-        let names = |v: Vec<usize>| v.iter().map(|&i| t[i].path.clone()).collect::<Vec<_>>();
+        let names = |v: Vec<Shown>| v.iter().map(|r| t[r.at].path.clone()).collect::<Vec<_>>();
         assert_eq!(names(visible(&t, &open)), vec!["a/", "e"]);
         open.insert("a/".to_string());
         assert_eq!(names(visible(&t, &open)), vec!["a/", "a/b/", "a/d", "e"]);
@@ -865,33 +895,46 @@ mod tree_tests {
     }
 
     #[test]
-    fn a_folder_with_a_single_item_is_joined_with_it() {
+    fn an_open_folder_with_only_a_folder_is_joined_with_it() {
         let t = tree(&[
             p("src/main/java/A.java", 1, false),
-            p("src/main/java/B.java", 2, false),
+            p("src/main/java/b/B.java", 2, false),
             p("one/two/file.txt", 4, false),
             p("empty/in/", 0, true),
             p("z", 1, false),
         ]);
-        let got: Vec<_> = t
-            .iter()
-            .map(|n| (n.label.as_str(), n.name.as_str(), n.depth, n.size, n.dir))
-            .collect();
+        let mut open = HashSet::new();
+        let rows = |open: &HashSet<String>| {
+            let row = |r: &Shown| {
+                let names = r.over.iter().chain([&r.at]).map(|i| t[*i].name.clone());
+                (names.collect::<Vec<_>>().join("/"), r.depth)
+            };
+            visible(&t, open).iter().map(row).collect::<Vec<_>>()
+        };
+        let row = |name: &str, depth| (name.to_string(), depth);
+        // Closed, each is only itself.
+        let shut = ["empty", "one", "src", "z"].map(|n| row(n, 0));
+        assert_eq!(rows(&open), shut);
+        let at = |path: &str| t.iter().position(|n| n.path == path).unwrap();
+        for path in ["src/", "one/", "empty/"] {
+            open_down(&t, at(path), &mut open);
+        }
         assert_eq!(
-            got,
+            rows(&open),
             [
-                ("empty/in", "in", 0, 0, true),
-                ("one/two/file.txt", "file.txt", 0, 4, false),
-                ("src/main/java", "java", 0, 3, true),
-                ("A.java", "A.java", 1, 1, false),
-                ("B.java", "B.java", 1, 2, false),
-                ("z", "z", 0, 1, false),
+                row("empty/in", 0),
+                row("one/two", 0),
+                row("file.txt", 1),
+                row("src/main/java", 0),
+                row("b", 1),
+                row("A.java", 1),
+                row("z", 0),
             ]
         );
-        assert_eq!(t[1].path, "one/two/file.txt");
-        // All in one folder, however deep: that one is opened.
-        let t = tree(&[p("a/b/x", 1, false), p("a/b/y", 1, false)]);
-        assert_eq!(sole_folder(&t), Some("a/b/"));
+        open.insert("src/main/java/b/".into());
+        assert_eq!(rows(&open)[5], row("B.java", 2));
+        open.remove("src/");
+        assert_eq!(rows(&open)[3..], [row("src", 0), row("z", 0)]);
     }
 
     #[test]

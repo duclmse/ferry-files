@@ -56,7 +56,7 @@ struct Cells<'a> {
 pub(crate) struct ZipTree {
     nodes: Vec<archive::Node>,
     open: std::collections::HashSet<String>,
-    pub(super) visible: Vec<usize>,
+    pub(super) visible: Vec<archive::Shown>,
     pub(super) summary: String,
     /// How many items the archive has, listed or not.
     total: u64,
@@ -68,9 +68,10 @@ impl ZipTree {
     pub(crate) fn new(items: &[archive::Packed], total: u64, packed: u64) -> Self {
         let nodes = archive::tree(items);
         // A ZIP all in one folder opens with it open.
-        let open = archive::sole_folder(&nodes)
-            .map(|f| std::collections::HashSet::from([f.to_string()]))
-            .unwrap_or_default();
+        let mut open = std::collections::HashSet::new();
+        if archive::sole_folder(&nodes).is_some() {
+            archive::open_down(&nodes, 0, &mut open);
+        }
         let unpacked: u64 = items.iter().filter(|i| !i.dir).map(|i| i.size).sum();
         let summary = archive::summary(
             total,
@@ -105,10 +106,23 @@ impl ZipTree {
         }
     }
 
-    /// Opens the folder at `path` in the tree if it's closed, else closes it.
-    pub(super) fn toggle(&mut self, path: &str) {
-        if !self.open.remove(path) {
-            self.open.insert(path.to_string());
+    /// What the row says: its name, after those of the folders joined with it.
+    fn label(&self, row: &archive::Shown) -> String {
+        let over = row.over.iter().map(|k| self.nodes[*k].name.as_str());
+        let mut label: String = over.flat_map(|n| [n, folder::BETWEEN]).collect();
+        label.push_str(&self.nodes[row.at].name);
+        label
+    }
+
+    /// Opens the folder `at` in the tree if it's closed, else closes it, with the folders joined
+    /// with it on its row.
+    pub(super) fn toggle(&mut self, at: usize) {
+        if self.open.contains(&self.nodes[at].path) {
+            let row = self.visible.iter().find(|r| r.at == at);
+            let head = row.and_then(|r| r.over.first()).unwrap_or(&at);
+            self.open.remove(&self.nodes[*head].path);
+        } else {
+            archive::open_down(&self.nodes, at, &mut self.open);
         }
         self.visible = archive::visible(&self.nodes, &self.open);
     }
@@ -123,8 +137,35 @@ pub(super) struct IndexTree {
 
 struct IndexRow {
     row: fsid::Row,
+    /// The folder it was before it was opened, when folders with nothing else in them are
+    /// joined with it.
+    head: Option<fsid::Row>,
+    /// What it says: its name, after those of the folders joined with it.
+    label: String,
     depth: usize,
     open: bool,
+}
+
+impl IndexRow {
+    fn close(&mut self) {
+        self.open = false;
+        if let Some(head) = self.head.take() {
+            self.label = head.name.clone();
+            self.row = head;
+        }
+    }
+
+    /// Goes on to the folder `inner`, the only thing in its own.
+    fn join(&mut self, sep: char, inner: fsid::Row) {
+        // A drive's name ends in one already.
+        let before = self.label.trim_end_matches(['/', '\\']);
+        let between = folder::BETWEEN.replace('/', sep.encode_utf8(&mut [0; 4]));
+        // Nor is there a name before the "/" that paths start with.
+        let label = format!("{before}{between}{}", inner.name);
+        self.label = label.trim_start_matches('\u{2009}').to_string();
+        let was = std::mem::replace(&mut self.row, inner);
+        self.head.get_or_insert(was);
+    }
 }
 
 impl IndexTree {
@@ -155,7 +196,7 @@ impl IndexTree {
         {
             one.open = true;
             let node = one.row.node;
-            t.fill(node, tree.children(node)?);
+            t.fill(node, tree.open_down(node)?);
         }
         Ok(t)
     }
@@ -163,26 +204,31 @@ impl IndexTree {
     /// Opens or closes the row at `at`; the node to read when it's opened.
     fn toggle(&mut self, at: usize) -> Option<u32> {
         let r = self.rows.get_mut(at).filter(|r| r.row.opens)?;
-        r.open = !r.open;
-        let (open, depth, node) = (r.open, r.depth, r.row.node);
-        if open {
-            return Some(node);
+        if !r.open {
+            r.open = true;
+            return Some(r.row.node);
         }
+        r.close();
+        let depth = r.depth;
         let under = self.rows[at + 1..].iter().take_while(|r| r.depth > depth);
         let end = at + 1 + under.count();
         self.rows.drain(at + 1..end);
         None
     }
 
-    /// Puts `kids` under the row of `node`, unless it was closed meanwhile, or they're there.
-    fn fill(&mut self, node: u32, kids: Vec<fsid::Row>) {
+    /// Puts what's in `node` under its row, unless it was closed meanwhile, or it's there.
+    fn fill(&mut self, node: u32, opened: fsid::Opened) {
         let Some(at) = self.rows.iter().position(|r| r.row.node == node) else {
             return;
         };
         let depth = self.rows[at].depth;
         let there = self.rows.get(at + 1).is_some_and(|r| r.depth > depth);
         if self.rows[at].open && !there {
-            let kids = kids.into_iter().map(|row| at_depth(row, depth + 1));
+            for (sep, inner) in opened.inner {
+                self.rows[at].join(sep, inner);
+            }
+            let kids = opened.kids.into_iter();
+            let kids = kids.map(|row| at_depth(row, depth + 1));
             self.rows.splice(at + 1..at + 1, kids);
         }
     }
@@ -190,7 +236,9 @@ impl IndexTree {
 
 fn at_depth(row: fsid::Row, depth: usize) -> IndexRow {
     IndexRow {
+        label: row.name.clone(),
         row,
+        head: None,
         depth,
         open: false,
     }
@@ -390,9 +438,7 @@ impl Preview {
                     let Shown::Zip { tree, .. } = &this.read(cx).shown else {
                         return vec![];
                     };
-                    crate::sticky::stuck(top, most, tree.visible.len(), |i| {
-                        tree.nodes[tree.visible[i]].depth
-                    })
+                    crate::sticky::stuck(top, most, tree.visible.len(), |i| tree.visible[i].depth)
                 }
             },
             cx.processor(move |this, range: Range<usize>, _, cx| {
@@ -410,14 +456,15 @@ impl Preview {
                     .map(|l| &l.2.path);
                 range
                     .filter_map(|i| {
-                        let at = *tree.visible.get(i)?;
-                        tree.nodes.get(at).map(|r| (i, at, r))
+                        let shown = tree.visible.get(i)?;
+                        tree.nodes.get(shown.at).map(|r| (i, shown, r))
                     })
-                    .map(|(i, at, r)| {
+                    .map(|(i, shown, r)| {
+                        let at = shown.at;
                         let path = archive.and_then(|a| ferry_core::inside::path_in(a, &r.path));
                         let cells = Cells {
-                            depth: r.depth,
-                            name: &r.label,
+                            depth: shown.depth,
+                            name: &tree.label(shown),
                             tip: Some(r.path.trim_end_matches('/').to_string().into()),
                             dir: r.dir,
                             open: r.dir.then(|| tree.open.contains(&r.path)),
@@ -487,8 +534,8 @@ impl Preview {
                     .map(|(i, r)| {
                         let cells = Cells {
                             depth: r.depth,
-                            name: &r.row.name,
-                            tip: Some(r.row.name.clone().into()),
+                            name: &r.label,
+                            tip: Some(r.label.clone().into()),
                             dir: r.row.dir,
                             open: r.row.opens.then_some(r.open),
                             size: r.row.size,
@@ -544,7 +591,7 @@ impl Preview {
             let from = of.clone();
             let kids = cx
                 .background_executor()
-                .spawn(async move { from.children(node) })
+                .spawn(async move { from.open_down(node) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let Shown::Index { tree, .. } = &mut this.shown else {
@@ -554,7 +601,7 @@ impl Preview {
                     return;
                 }
                 match kids {
-                    Ok(kids) => tree.fill(node, kids),
+                    Ok(opened) => tree.fill(node, opened),
                     Err(why) => this.shown = Shown::Failed(why),
                 }
                 cx.notify();
@@ -585,9 +632,9 @@ mod tests {
         // "app/" is open: app/, app/a/, app/y.
         assert_eq!(t.visible.len(), 3);
         assert_eq!(t.summary, "3 items · 100 B packed, 7 B unpacked");
-        t.toggle("app/a/");
+        t.toggle(1);
         assert_eq!(t.visible.len(), 5);
-        t.toggle("app/");
+        t.toggle(0);
         assert_eq!(t.visible.len(), 1);
     }
 
@@ -665,8 +712,8 @@ mod tests {
         let Shown::Zip { tree, .. } = &p.shown else {
             return vec![];
         };
-        let name = |i: &usize| tree.nodes[*i].label.clone();
-        tree.visible.iter().map(name).collect()
+        let plain = |r| tree.label(r).replace(folder::BETWEEN, "/");
+        tree.visible.iter().map(plain).collect()
     }
 
     fn click(name: &str, view: &gpui::Entity<Preview>, cx: &mut gpui::VisualTestContext) {
@@ -674,7 +721,8 @@ mod tests {
             let Shown::Zip { tree, .. } = &p.shown else {
                 panic!("no archive is shown");
             };
-            let at = tree.nodes.iter().position(|n| n.label == name).unwrap();
+            let label = |r: &&archive::Shown| tree.label(r).replace(folder::BETWEEN, "/") == name;
+            let at = tree.visible.iter().find(label).unwrap().at;
             p.zip_row(at, cx);
         });
         cx.run_until_parked();
@@ -816,15 +864,15 @@ mod tests {
         let (view, cx) = shown(&file, cx);
         view.update(cx, |p, cx| p.show_forced(Some(As::Zip), cx));
         cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |p, _| names(p)), ["word/a.txt"]);
-        click("word/a.txt", &view, cx);
+        assert_eq!(view.read_with(cx, |p, _| names(p)), ["word", "a.txt"]);
+        click("a.txt", &view, cx);
         assert_eq!(
             view.read_with(cx, |p, _| text(p)).as_deref(),
             Some("in a document")
         );
         view.update(cx, |p, cx| p.zip_back(cx));
         view.read_with(cx, |p, _| {
-            assert_eq!(names(p), ["word/a.txt"]);
+            assert_eq!(names(p), ["word", "a.txt"]);
             assert_eq!(p.forced, Some(As::Zip));
         });
     }
@@ -874,5 +922,49 @@ mod tests {
         assert_eq!(view.read_with(cx, |p, _| rows(p)), first);
         press(0, cx);
         assert_eq!(view.read_with(cx, |p, _| rows(p)).len(), 1);
+    }
+
+    #[test]
+    fn a_lists_folder_is_joined_with_its_only_folder_while_its_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("list.efu");
+        let list = "Filename\nC:\\a\\b\\c\\x.txt\nC:\\a\\b\\c\\y.txt\nC:\\z.txt\nD:\\1.txt\n";
+        std::fs::write(&file, list).unwrap();
+        let mut t = IndexTree::new(fsid::Tree::open(&file).unwrap()).unwrap();
+        let rows = |t: &IndexTree| -> Vec<(String, usize)> {
+            let plain = |r: &IndexRow| r.label.replace('\u{2009}', "");
+            t.rows.iter().map(|r| (plain(r), r.depth)).collect()
+        };
+        let row = |name: &str, depth| (name.to_string(), depth);
+        let shut = [row("C:\\", 0), row("D:\\", 0)];
+        assert_eq!(rows(&t), shut);
+        let read = |t: &IndexTree, node| t.tree.open_down(node).unwrap();
+        let c = t.toggle(0).unwrap();
+        t.fill(c, read(&t, c));
+        assert_eq!(
+            rows(&t)[..3],
+            [row("C:\\", 0), row("a", 1), row("z.txt", 1)]
+        );
+        let a = t.toggle(1).unwrap();
+        // Closed and opened again before it was read: what comes twice is put in once.
+        assert_eq!(t.toggle(1), None);
+        t.fill(a, read(&t, a));
+        assert_eq!(rows(&t).len(), 4);
+        assert_eq!(t.toggle(1), Some(a));
+        t.fill(a, read(&t, a));
+        t.fill(a, read(&t, a));
+        let open = [
+            row("C:\\", 0),
+            row("a\\b\\c", 1),
+            row("x.txt", 2),
+            row("y.txt", 2),
+            row("z.txt", 1),
+            row("D:\\", 0),
+        ];
+        assert_eq!(rows(&t), open);
+        assert_eq!(t.toggle(1), None);
+        assert_eq!(rows(&t)[1..3], [row("a", 1), row("z.txt", 1)]);
+        assert_eq!(t.toggle(0), None);
+        assert_eq!(rows(&t), shut);
     }
 }

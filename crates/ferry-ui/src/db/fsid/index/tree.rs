@@ -5,8 +5,8 @@
 //! before its folder, what's in a folder that was removed, and all of a list. A folder that has
 //! no entry is made up.
 //!
-//! A folder with one thing in it is one row with that, named by the path from the one to the
-//! other.
+//! Opening a folder with only a folder in it opens that one too, for the view to show the two on
+//! one row.
 
 use super::{
     DIR, Entry, Index, NO_ATTRIBUTES, NO_PARENT, Reader, SKIPPED, UNKNOWN_SIZE, folder,
@@ -32,17 +32,25 @@ pub struct Tree {
     top: Vec<u32>,
 }
 
-/// A row of the tree: an entry or a made-up folder, with the folders before it that have only it.
+/// A row of the tree: an entry or a made-up folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub node: u32,
-    /// Its name, after those of the folders joined with it; for a row at the top, its path.
+    /// Its name; for a row at the top, its path.
     pub name: String,
     pub dir: bool,
     /// Something is in it.
     pub opens: bool,
     pub size: Option<u64>,
     pub mtime: i64,
+}
+
+/// What opening a folder shows.
+pub struct Opened {
+    /// While it has only a folder in it, that one, with the separator before its name.
+    pub inner: Vec<(char, Row)>,
+    /// What's in the last of them, folders first.
+    pub kids: Vec<Row>,
 }
 
 /// A path as folders are looked up by: without the separators at its end, unless it's nothing
@@ -296,34 +304,11 @@ impl Tree {
         (one != NONE && self.next[one as usize] == NONE).then_some(one)
     }
 
-    /// The row of `node`, or while that's a folder with only a folder in it, of that. A file or
-    /// an archive has a row of its own.
-    fn joined(&self, r: &mut Reader, node: u32, whole: bool) -> Result<Row, String> {
-        let mut row = self.row(r, node, whole)?;
-        for _ in 0..DEEPEST {
-            let Some(one) = self.only(row.node).filter(|_| row.dir) else {
-                break;
-            };
-            let within = self.row(r, one, false)?;
-            if !within.dir {
-                break;
-            }
-            let mut name = row.name;
-            if !name.ends_with(['/', '\\']) {
-                let path = self.path(r, one)?;
-                name.push_str(last_separator(&path).map_or("/", |at| &path[at..=at]));
-            }
-            name.push_str(&within.name);
-            row = Row { name, ..within };
-        }
-        Ok(row)
-    }
-
     fn rows(&self, nodes: &[u32], whole: bool) -> Result<Vec<Row>, String> {
         let r = &mut Reader::new();
         let mut rows = nodes
             .iter()
-            .map(|n| self.joined(r, *n, whole))
+            .map(|n| self.row(r, *n, whole))
             .collect::<Result<Vec<_>, String>>()?;
         rows.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| name_order(&a.name, &b.name)));
         Ok(rows)
@@ -334,9 +319,24 @@ impl Tree {
         self.rows(&self.top, true)
     }
 
-    /// What's in `node`, folders first.
-    pub fn children(&self, node: u32) -> Result<Vec<Row>, String> {
-        self.rows(&self.kids(node), false)
+    /// What's in the folder `node`, or while that's only a folder, in that one. A file or an
+    /// archive isn't gone into.
+    pub fn open_down(&self, node: u32) -> Result<Opened, String> {
+        let r = &mut Reader::new();
+        let (mut at, mut inner) = (node, vec![]);
+        let dir = self.row(r, node, false)?.dir;
+        while let Some(one) = self.only(at).filter(|_| dir && inner.len() < DEEPEST) {
+            let row = self.row(r, one, false)?;
+            if !row.dir {
+                break;
+            }
+            let path = self.path(r, one)?;
+            let sep = last_separator(&path).map_or('/', |k| path.as_bytes()[k] as char);
+            inner.push((sep, row));
+            at = one;
+        }
+        let kids = self.rows(&self.kids(at), false)?;
+        Ok(Opened { inner, kids })
     }
 
     /// How many entries it has.
@@ -367,15 +367,19 @@ mod tests {
     use super::super::tests::{open, sample};
     use super::*;
 
-    /// Every row, as deep as it is: "name/" for a folder.
+    /// Every row, all opened, as deep as it is: "name/" for a folder.
     fn drawn(t: &Tree) -> Vec<String> {
         fn add(t: &Tree, rows: Vec<Row>, depth: usize, out: &mut Vec<String>) {
             for r in rows {
                 let end = if r.dir { "/" } else { "" };
-                out.push(format!("{}{}{end}", "  ".repeat(depth), r.name));
-                let kids = t.children(r.node).unwrap();
-                assert_eq!(r.opens, !kids.is_empty());
-                add(t, kids, depth + 1, out);
+                let opened = t.open_down(r.node).unwrap();
+                let mut name = r.name;
+                for (sep, inner) in opened.inner {
+                    name = format!("{}{sep}{}", name.trim_end_matches(['/', '\\']), inner.name);
+                }
+                out.push(format!("{}{name}{end}", "  ".repeat(depth)));
+                assert_eq!(r.opens, !opened.kids.is_empty());
+                add(t, opened.kids, depth + 1, out);
             }
         }
         let mut out = vec![];
@@ -404,7 +408,7 @@ mod tests {
         assert_eq!((t.count(), t.skipped()), (6, 0));
         let top = &t.top().unwrap()[0];
         assert_eq!((top.size, top.mtime), (None, 1_765_856_793));
-        let kids = t.children(top.node).unwrap();
+        let kids = t.open_down(top.node).unwrap().kids;
         let zip = kids.iter().find(|k| k.name == "b.zip").unwrap();
         assert_eq!(zip.size, Some(5_000_000_000));
     }
@@ -504,7 +508,7 @@ D:\z.txt
         let entries = seen[..t.index.count as usize].iter().filter(|s| **s);
         assert_eq!(entries.count() as u64, t.count());
         let began = std::time::Instant::now();
-        t.children(most.1).unwrap();
+        t.open_down(most.1).unwrap();
         println!("the biggest folder, {}, in {:?}", most.0, began.elapsed());
         let top: Vec<_> = t.top().unwrap().into_iter().map(|r| r.name).collect();
         println!("made up {}, top {top:?}", t.made.len());

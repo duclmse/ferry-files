@@ -129,19 +129,23 @@ pub fn read_down(
     Ok(out)
 }
 
-/// The names of the folders joined in front of an item's on its row in a tree: "a/b/".
+/// Between two names joined on a tree's row: the separator with a thin space on either side, so
+/// the names stand apart. Only shown, never part of a path.
+pub const BETWEEN: &str = "\u{2009}/\u{2009}";
+
+/// The names of the folders joined in front of an item's on its row in a tree, as shown: "a / b / ".
 pub fn over_names(over: &[Entry]) -> String {
-    over.iter().map(|e| format!("{}/", e.name)).collect()
+    over.iter().map(|e| e.name.clone() + BETWEEN).collect()
 }
 
 /// What's before and after the name of `path` on the row of `e`, joined with the folders `over`,
-/// when it's one of them: "a/" and "/c" for "b" of "a/b/c".
+/// when it's one of them: "a / " and " / c" for "b" of "a / b / c".
 pub fn around(over: &[Entry], e: &Entry, path: &str) -> Option<(String, String)> {
     if e.path == path {
         return Some((over_names(over), String::new()));
     }
     let k = over.iter().position(|o| o.path == path)?;
-    let after = format!("/{}{}", over_names(&over[k + 1..]), e.name);
+    let after = format!("{BETWEEN}{}{}", over_names(&over[k + 1..]), e.name);
     Some((over_names(&over[..k]), after))
 }
 
@@ -904,7 +908,10 @@ mod tests {
         );
         let rows = |kids: &_| {
             let (es, at) = tree(&top, kids);
-            let row = |(e, p): (&Entry, &Place)| (over_names(&p.over) + &e.name, p.depth);
+            let row = |(e, p): (&Entry, &Place)| {
+                let name = over_names(&p.over) + &e.name;
+                (name.replace(BETWEEN, "/"), p.depth)
+            };
             es.iter().zip(&at).map(row).collect::<Vec<_>>()
         };
         let row = |name: &str, depth| (name.to_string(), depth);

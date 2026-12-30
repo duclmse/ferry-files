@@ -1,4 +1,4 @@
-//! The folders joined on a tree's row with the item it shows ("a/b/" of "a/b/c"), each with a
+//! The folders joined on a tree's row with the item it shows ("a / b / " of "a / b / c"), each with a
 //! menu of its own.
 
 use crate::theme::Theme;
@@ -31,7 +31,7 @@ pub fn joined_name(
                 cx.stop_propagation();
                 on_menu(k, ev, window, cx)
             })
-            .child(format!("{name}/"))
+            .child(name + crate::folder::BETWEEN)
     });
     div()
         .relative()

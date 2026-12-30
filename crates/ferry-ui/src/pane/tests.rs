@@ -1832,7 +1832,8 @@ fn a_folder_with_only_a_folder_is_on_its_row(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     let row = |name: &str, depth| (name.to_string(), depth);
     let say = |(e, at): (&super::Entry, &crate::folder::Place)| {
-        (crate::folder::over_names(&at.over) + &e.name, at.depth)
+        let name = crate::folder::over_names(&at.over) + &e.name;
+        (name.replace(crate::folder::BETWEEN, "/"), at.depth)
     };
     let rows = |cx: &mut gpui::VisualTestContext| {
         pane.read_with(cx, |p, _| {
@@ -1957,7 +1958,9 @@ fn a_joined_folder_has_its_own_menu(cx: &mut gpui::TestAppContext) {
     // Renamed there, the names around it stay.
     pane.read_with(cx, |p, _| {
         let around = crate::folder::around(&p.places[1].over, &p.entries[1], &kit);
-        assert_eq!(around, Some(("jam/".into(), "/lot".into())));
+        let between = crate::folder::BETWEEN;
+        let names = (format!("jam{between}"), format!("{between}lot"));
+        assert_eq!(around, Some(names));
     });
     // Closed with "jam" picked on its row, it has its own row and is still the one picked.
     draw(cx);
