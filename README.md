@@ -138,7 +138,8 @@
   files of the project (the git root, else the folder), with match case, whole
   word, a regular expression and names to look in or leave out. Lines come grouped
   by file as they're found, and one opens with its match selected; unsaved tabs
-  are searched as on screen. It needs no index. Files git ignores, build
+  are searched as on screen. It needs no index, and can use one (**Code folders**,
+  below). Files git ignores, build
   folders (`node_modules`, `target`), binary files and files over 2 MB are left out, and it stops at 10,000 lines. On this computer
   only; in the Editor on a Mac, where ⌥⌘F is find and replace, it's in the command
   palette.
@@ -147,6 +148,11 @@
   expression. Only the matches change, each file is backed up, and one changed since the
   search is left and named. A file with changes not saved is changed in its tab instead.
   ⌘Z takes it all back.
+- **Code folders**: fsd can index the code in folders you pick, so Find in folder
+  reads only the files that can match, and finds what it would without. Pick one
+  in a folder's menu (**Index code in this folder**), in Settings > Search, or when
+  Ferry offers it as a git project opens in the Editor (once for each project, and
+  never if you say so). A search says **Indexed** or **Reading files**.
 - **Find anything on the computer** (⌘⇧F) from the index of fsd, the search
   daemon in this repo ([docs/fs](docs/fs/README.md)). It speaks Everything's
   syntax (`ext:`, `size:`, `dm:`, `regex:`, `case:`, `|`, `!` …), adds `fuzzy:`,

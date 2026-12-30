@@ -10,6 +10,9 @@ use ferry_core::fsd_service::{self as svc, FsdSettings, FsdStatus};
 /// What the Search tab holds.
 #[derive(Default)]
 pub(super) struct Search {
+    /// The code folders.
+    #[cfg(feature = "fsd")]
+    pub(super) code: super::code::Part,
     status: Option<FsdStatus>,
     settings: Option<FsdSettings>,
     busy: bool,
@@ -94,6 +97,8 @@ impl SettingsView {
         if self.search.info {
             self.load_memory(cx);
         }
+        #[cfg(feature = "fsd")]
+        self.load_code(cx);
         cx.spawn(async move |this, cx| {
             let (here, settings) = cx
                 .background_executor()
@@ -130,6 +135,30 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    /// The page as it is once Ferry Service has answered, for a test that asks none.
+    #[cfg(all(test, feature = "fsd"))]
+    pub(crate) fn search_for_test(&mut self, cx: &mut Context<Self>) {
+        self.tab = Tab::Search;
+        self.search.status = Some(FsdStatus {
+            exe: None,
+            service: None,
+            ours: false,
+            config: String::new(),
+            state: "off",
+            roots: vec![],
+            entries: 0,
+            problem: None,
+            daemon: None,
+            warnings: vec![],
+            logs: None,
+        });
+        let none = serde_json::json!({
+            "folders": [], "skip": [], "hidden": false, "web_address": "http://127.0.0.1:7700/"
+        });
+        self.search.settings = serde_json::from_value(none).ok();
+        self.load_code(cx);
     }
 
     pub(super) fn search_known(&self) -> Option<&FsdSettings> {
@@ -1213,6 +1242,11 @@ impl SettingsView {
                         .child(self.http_part(&s, cx))
                         .child(self.fsd_check("fsd-hidden", &s, cx))
                         .child(self.fsd_check("fsd-text", &s, cx))
+                        .map(|d| {
+                            #[cfg(feature = "fsd")]
+                            let d = d.children(self.code_part(cx));
+                            d
+                        })
                         .child(self.fsd_check("fsd-tidy", &s, cx))
                         .child(self.fsd_check("fsd-disks", &s, cx))
                         .child(self.fsd_check("fsd-new-disks", &s, cx))

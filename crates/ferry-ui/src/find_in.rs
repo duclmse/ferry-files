@@ -12,9 +12,13 @@ use crate::widgets::{
     Named as _, check_box, check_box_partly, icon, icon_button, toggle_button, word_button,
 };
 use ferry_core::find::FindOpts;
+#[cfg(not(feature = "fsd"))]
+use ferry_core::find_in;
 use ferry_core::find_in::replace::Replace;
-use ferry_core::find_in::{self, Ask, Done, Found, Query, Unsaved};
+use ferry_core::find_in::{Ask, Done, Found, How, Query, Unsaved};
 use ferry_core::walk;
+#[cfg(feature = "fsd")]
+use fs_protocol::code::CodeState;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
@@ -26,7 +30,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 actions!(find_in, [Up, Down, OpenPicked, Fold, Unfold, Back, Tick]);
 
@@ -35,6 +39,9 @@ const CONTEXT: &str = "FindInFolder";
 const LIST: &str = "FindInFolder && !TextField";
 /// How long typing rests before the folder is read.
 const WAIT: Duration = Duration::from_millis(250);
+/// A search that took this long offers to have the folder indexed.
+#[cfg(feature = "fsd")]
+const SLOW: Duration = Duration::from_secs(1);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -60,6 +67,9 @@ pub enum FindInEvent {
     },
     /// Replace… was pressed: the window asks, then replaces what `plan` gives.
     Replace,
+    /// "Index this folder" was pressed: have Ferry Service index the folder searched.
+    #[cfg(feature = "fsd")]
+    Index,
 }
 
 /// What Replace is asked to do: the lines ticked, as they were listed.
@@ -128,6 +138,9 @@ pub struct FindInView {
     running: Option<(Arc<AtomicBool>, Task<()>)>,
     /// The search was stopped before its end.
     stopped: bool,
+    /// The last search was slow and the folder isn't indexed: offer to.
+    #[cfg(feature = "fsd")]
+    offer: bool,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
@@ -197,6 +210,8 @@ impl FindInView {
             waiting: None,
             running: None,
             stopped: false,
+            #[cfg(feature = "fsd")]
+            offer: false,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             _subs: subs,
@@ -389,6 +404,10 @@ impl FindInView {
         self.lines = 0;
         self.end = None;
         self.stopped = false;
+        #[cfg(feature = "fsd")]
+        {
+            self.offer = false;
+        }
         self.searched = None;
         self.replacer = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -457,13 +476,20 @@ impl FindInView {
         let (root, how) = (self.root.clone(), options(self.hidden, self.ignored));
         let (tx, mut rx) = mpsc::unbounded();
         let stopped = stop.clone();
+        #[cfg(feature = "fsd")]
+        let api = crate::code_index::api(cx);
         cx.background_executor()
             .spawn(async move {
                 let send = tx.clone();
-                let done = find_in::in_folder(&root, how, &unsaved, &query, &stopped, &|found| {
+                let emit = |found| {
                     let _ = send.unbounded_send(Step::File(found));
-                });
-                let _ = tx.unbounded_send(Step::End(done));
+                };
+                let started = Instant::now();
+                #[cfg(feature = "fsd")]
+                let done = api.search(&root, how, &unsaved, &query, &stopped, &emit);
+                #[cfg(not(feature = "fsd"))]
+                let done = find_in::in_folder(&root, how, &unsaved, &query, &stopped, &emit);
+                let _ = tx.unbounded_send(Step::End(done, started.elapsed()));
             })
             .detach();
         let listen = cx.spawn(async move |this, cx| {
@@ -495,15 +521,92 @@ impl FindInView {
                     };
                     self.groups.insert(at, group);
                 }
-                Step::End(done) => end = Some(done),
+                Step::End(done, took) => end = Some((done, took)),
             }
         }
         self.list_rows();
-        if end.is_some() {
-            self.end = end;
+        if let Some((done, _took)) = end {
+            #[cfg(feature = "fsd")]
+            self.may_offer(&done, _took, cx);
+            self.end = Some(done);
             self.running = None;
         }
         cx.notify();
+    }
+
+    /// After a slow search that read a folder nothing indexes, asks whether it could be.
+    #[cfg(feature = "fsd")]
+    fn may_offer(&mut self, done: &Result<Done, String>, took: Duration, cx: &mut Context<Self>) {
+        let not_indexed = How::Read(CodeState::NotIndexed);
+        if took < SLOW || !matches!(done, Ok(d) if d.how == not_indexed) {
+            return;
+        }
+        let api = crate::code_index::api(cx);
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let of = cx.background_executor().spawn(async move { api.of(&root) });
+            let of = of.await;
+            let _ = this.update(cx, |this, cx| {
+                // Another search may be under way by now.
+                if matches!(&this.end, Some(Ok(d)) if d.how == not_indexed) {
+                    this.offer = of.is_some_and(|of| of.folder.is_none());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes the offer away: it was taken up.
+    #[cfg(feature = "fsd")]
+    pub fn offered(&mut self, cx: &mut Context<Self>) {
+        self.offer = false;
+        cx.notify();
+    }
+
+    /// Where the files came from, under the state line: nothing where no index was asked.
+    fn how_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let Some(Ok(done)) = &self.end else {
+            return None;
+        };
+        let words = match done.how {
+            How::Indexed => "Indexed",
+            How::Read(_) => "Reading files",
+            How::Unasked | How::NoAnswer => return None,
+        };
+        let t = theme(cx);
+        #[cfg(feature = "fsd")]
+        let button = self.offer.then(|| {
+            word_button(
+                "findin-index",
+                Some(Icon::Database),
+                "Index this folder",
+                false,
+                t,
+                cx.listener(|_, _, _, cx| cx.emit(FindInEvent::Index)),
+            )
+            .into_any_element()
+        });
+        #[cfg(not(feature = "fsd"))]
+        let button: Option<gpui::AnyElement> = None;
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("findin-how")
+                        .role(gpui::Role::Status)
+                        .aria_label(words)
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(words),
+                )
+                .children(button)
+                .into_any_element(),
+        )
     }
 
     fn list_rows(&mut self) {
@@ -636,6 +739,13 @@ impl FindInView {
                     0 => format!("No matches in {}.", count(done.files, "file")),
                     _ => format!("{}, of {} searched.", found(), count(done.files, "file")),
                 };
+                // With the index, only the files that could match were read.
+                if done.how == How::Indexed {
+                    s = match self.lines {
+                        0 => "No matches.".into(),
+                        _ => format!("{}.", found()),
+                    };
+                }
                 if done.full {
                     s = format!("Stopped at {}: there are more. Narrow the search.", found());
                     if self.replace_on {
@@ -889,7 +999,7 @@ fn gone(t: crate::theme::Theme) -> HighlightStyle {
 /// What the search sends.
 enum Step {
     File(Found),
-    End(Result<Done, String>),
+    End(Result<Done, String>, Duration),
 }
 
 fn row(at: usize, on: bool, t: crate::theme::Theme) -> gpui::Stateful<gpui::Div> {
@@ -1146,7 +1256,8 @@ impl Render for FindInView {
                             .text_xs()
                             .text_color(if bad { t.danger } else { t.muted })
                             .child(SharedString::from(state)),
-                    ),
+                    )
+                    .children(self.how_line(cx)),
             )
             .child(
                 div()

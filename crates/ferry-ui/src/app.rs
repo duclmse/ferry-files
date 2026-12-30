@@ -38,6 +38,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod activity;
+#[cfg(feature = "fsd")]
+mod code_index;
 mod commands;
 mod compare;
 mod debounce;
@@ -73,6 +75,18 @@ pub struct RunPair(pub usize);
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = ferry, no_json)]
 pub struct FindInDir(pub String);
+
+/// Has Ferry Service index the code in the folder `.0` of the computer: a folder's menu.
+#[cfg(feature = "fsd")]
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ferry, no_json)]
+pub struct IndexCode(pub String);
+
+/// Stops that, for the code folder `.0`.
+#[cfg(feature = "fsd")]
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ferry, no_json)]
+pub struct StopIndexingCode(pub String);
 
 actions!(
     ferry,
@@ -632,6 +646,9 @@ pub struct Ferry {
     /// How fsd has the disk the menu is for, by its path, once it answered.
     #[cfg(feature = "fsd")]
     place_disk: Option<(String, ferry_core::fsd::disks::DiskIndex)>,
+    /// Git projects offered to Ferry Service's code index.
+    #[cfg(feature = "fsd")]
+    code: code_index::CodeOffers,
     /// A sidebar folder being renamed in its row: the row's id and the field for its name.
     /// Where a row or folder being dragged in the sidebar would go: a list, and the place in it
     /// (0 before its first row), where a bar shows. Found again at each move of the pointer.
@@ -1033,6 +1050,8 @@ impl Ferry {
             place_menu: None,
             #[cfg(feature = "fsd")]
             place_disk: None,
+            #[cfg(feature = "fsd")]
+            code: Default::default(),
             side_drop: None,
             side_rename: None,
             _subs: vec![
@@ -1309,6 +1328,17 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, a: &FindInDir, window, cx| {
                 this.open_find_in(Some(a.0.clone()), window, cx)
             }))
+            .map(|d| {
+                #[cfg(feature = "fsd")]
+                let d = d
+                    .on_action(cx.listener(|this, a: &IndexCode, _, cx| {
+                        this.index_code(a.0.clone(), cx)
+                    }))
+                    .on_action(cx.listener(|this, a: &StopIndexingCode, _, cx| {
+                        this.stop_indexing_code(a.0.clone(), cx)
+                    }));
+                d
+            })
             .on_action(cx.listener(|this, _: &FindSimilarPictures, window, cx| {
                 this.open_dupes(crate::dupes::Look::Pictures, window, cx)
             }))

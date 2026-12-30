@@ -1020,6 +1020,58 @@ fn save_account(account: Option<(&str, &str)>) -> Result<FsdSaved, String> {
     })
 }
 
+/// Changes fsd's code folders (and its watch paths, with `watch`) in Ferry's settings file and
+/// restarts Ferry's service on it, which asks for an administrator: for a service of the whole
+/// computer's, which takes the change over IPC from an administrator alone. False, with nothing
+/// changed, when the service isn't Ferry's.
+#[cfg(feature = "fsd")]
+pub(crate) fn code_folder_in_file(path: &str, add: bool, watch: bool) -> Result<bool, String> {
+    if !registered().is_some_and(|r| ours(&r)) {
+        return Ok(false);
+    }
+    let before = config_now()?;
+    store(&with_code_folder(&before, path, add, watch)?)?;
+    if let Err(e) = restart() {
+        // Refused: the file doesn't keep what wasn't allowed.
+        store(&before)?;
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// `text` with the folder `path` (the computer's) in `[code] folders` or out of it, and in
+/// `watch_paths` with `watch`, keeping the rest of the file.
+#[cfg(any(feature = "fsd", test))]
+fn with_code_folder(text: &str, path: &str, add: bool, watch: bool) -> Result<String, String> {
+    let wrong = |what: &str| {
+        format!("Ferry Service's settings file has {what} as something else. Fix it in the file.")
+    };
+    let mut doc = parse(text)?;
+    let code = &mut doc["code"];
+    if code.is_none() {
+        *code = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    if !code.is_table_like() {
+        return Err(wrong("code"));
+    }
+    let change = |item: &mut toml_edit::Item, add: bool, what: &str| {
+        if item.is_none() {
+            *item = toml_edit::value(toml_edit::Array::new());
+        }
+        let list = item.as_array_mut().ok_or_else(|| wrong(what))?;
+        list.retain(|v| v.as_str() != Some(path));
+        if add {
+            list.push(path);
+        }
+        Ok::<_, String>(())
+    };
+    change(&mut code["folders"], add, "code.folders")?;
+    if watch {
+        change(&mut doc["watch_paths"], true, "watch_paths")?;
+    }
+    Ok(doc.to_string())
+}
+
 /// `text` with `s` in it, keeping the rest of the file, its comments and layout.
 fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
     use toml_edit::value;
@@ -1576,6 +1628,25 @@ fn service_program(plist: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_folder_is_put_in_the_file_and_taken_out() {
+        let was = "# mine\nwatch_paths = [\"/a\"]\n\n[code]\nmax_file_bytes = 5\n";
+        let with = with_code_folder(was, "/b/c", true, true).unwrap();
+        let doc: toml_edit::DocumentMut = with.parse().unwrap();
+        let list = |a: &toml_edit::Item| -> Vec<String> {
+            let a = a.as_array().unwrap().iter();
+            a.map(|v| v.as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(list(&doc["code"]["folders"]), ["/b/c"]);
+        assert_eq!(list(&doc["watch_paths"]), ["/a", "/b/c"]);
+        assert!(with.contains("# mine") && with.contains("max_file_bytes = 5"));
+        let without = with_code_folder(&with, "/b/c", false, false).unwrap();
+        let doc: toml_edit::DocumentMut = without.parse().unwrap();
+        assert!(list(&doc["code"]["folders"]).is_empty());
+        assert_eq!(list(&doc["watch_paths"]), ["/a", "/b/c"]);
+        assert!(with_code_folder("code = 1", "/b", true, false).is_err());
+    }
 
     #[test]
     fn a_launchd_service_s_program_is_its_first_argument() {

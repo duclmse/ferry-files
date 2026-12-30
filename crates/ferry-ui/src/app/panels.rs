@@ -415,6 +415,12 @@ impl Ferry {
                 v.update(cx, |v, cx| v.run(unsaved, cx));
             }
             FindInEvent::Replace => self.ask_replace(v, cx),
+            #[cfg(feature = "fsd")]
+            FindInEvent::Index => {
+                let root = v.read(cx).root().to_string();
+                v.update(cx, |v, cx| v.offered(cx));
+                self.index_code(root, cx);
+            }
             FindInEvent::Open { path, line, cols } => {
                 let root = v.read(cx).root().to_string();
                 self.open_found(v, &root, path.clone(), (*line, cols.clone()), window, cx);

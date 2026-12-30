@@ -3,8 +3,11 @@
 //! Ferry asks it over its local socket or named pipe with the fs-protocol crate's client. Built
 //! with the `fsd` feature.
 
+pub mod code;
 pub mod disks;
 pub mod rows;
+#[cfg(test)]
+pub(crate) mod scratch;
 
 use crate::device::Entry;
 use crate::platform::app_path;
@@ -1444,109 +1447,23 @@ mod tests {
     #[test]
     #[ignore = "builds and runs fsd"]
     fn with_a_real_fsd() {
-        use std::process::{Command, Stdio};
+        use std::process::Command;
         use std::time::Instant;
 
-        let exe = match std::env::var_os("FERRY_FSD_EXE") {
-            Some(exe) => std::path::PathBuf::from(exe),
-            None => {
-                let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-                let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-                let built = Command::new(cargo)
-                    .current_dir(&ws)
-                    .args([
-                        "build",
-                        "--locked",
-                        "--quiet",
-                        "-p",
-                        "fs-daemon",
-                        "--bin",
-                        "fsd",
-                    ])
-                    .args(["--no-default-features", "--features", "ipc"])
-                    .arg("--target-dir")
-                    .arg(ws.join("target/ferry-fsd"))
-                    .status()
-                    .expect("cargo");
-                assert!(built.success(), "fsd didn't build");
-                ws.join("target/ferry-fsd/debug")
-                    .join(format!("fsd{}", std::env::consts::EXE_SUFFIX))
-            }
-        };
-
-        let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("files");
-        std::fs::create_dir_all(root.join("inner")).unwrap();
-        let root = root.canonicalize().unwrap();
-        std::fs::write(root.join("ferry-real-fsd-a.txt"), "a").unwrap();
-        std::fs::write(root.join("inner/ferry-real-fsd-b.md"), "bb").unwrap();
-
-        #[cfg(windows)]
-        let ipc = std::path::PathBuf::from(format!(r"\\.\pipe\ferry-test-{}", std::process::id()));
-        #[cfg(not(windows))]
-        let ipc = scratch.path().join("fsd.sock");
-        // TOML literal strings: Windows paths keep their backslashes.
-        let lit = |p: &Path| format!("'{}'", p.display());
-        let config = scratch.path().join("config.toml");
-        std::fs::write(
-            &config,
-            format!(
-                "watch_paths = [{root}]\ndata_dir = {data}\nlog_dir = {logs}\n\n\
-                 [exclusions]\npath_patterns = []\n\n[archive_index]\nenabled = false\n\n\
-                 [api]\nrest_enabled = false\ngrpc_enabled = false\nipc_path = {ipc}\n",
-                root = lit(&root),
-                data = lit(&scratch.path().join("index")),
-                logs = lit(&scratch.path().join("logs")),
-                ipc = lit(&ipc),
-            ),
-        )
-        .unwrap();
-        // SAFETY: this test runs alone (it is ignored, and named to run), and nothing of its own
-        // reads the environment yet.
-        unsafe { std::env::set_var("FERRY_FSD_IPC", &ipc) };
-
-        /// Stops fsd however the test ends: cleanly first, as it saves its index.
-        struct Running(std::process::Child, std::path::PathBuf, std::path::PathBuf);
-        impl Drop for Running {
-            fn drop(&mut self) {
-                let _ = Command::new(&self.1)
-                    .arg("-c")
-                    .arg(&self.2)
-                    .args(["stop", "--wait", "20"])
-                    .status();
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-        let log = std::fs::File::create(scratch.path().join("fsd-out.txt")).unwrap();
-        let child = Command::new(&exe)
-            .arg("-c")
-            .arg(&config)
-            .arg("daemon")
-            .stdout(Stdio::from(log.try_clone().unwrap()))
-            .stderr(Stdio::from(log))
-            .spawn()
-            .expect("fsd");
-        let mut fsd = Running(child, exe.clone(), config.clone());
-
+        let mut fsd = scratch::Scratch::start(|root| {
+            std::fs::create_dir_all(root.join("inner")).unwrap();
+            std::fs::write(root.join("ferry-real-fsd-a.txt"), "a").unwrap();
+            std::fs::write(root.join("inner/ferry-real-fsd-b.md"), "bb").unwrap();
+        });
+        let (root, exe, config) = (fsd.root.clone(), fsd.exe.clone(), fsd.config.clone());
+        let scratch = fsd.dir.path().to_path_buf();
         // Until it has crawled: `find` says it isn't running, then that it's still indexing.
-        let wait = |what: &str, done: &dyn Fn() -> bool| {
-            let start = Instant::now();
-            while !done() {
-                assert!(
-                    start.elapsed() < Duration::from_secs(60),
-                    "fsd didn't {what} in a minute; its output: {}",
-                    std::fs::read_to_string(scratch.path().join("fsd-out.txt")).unwrap_or_default()
-                );
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        };
         let names = |text: &str| -> Vec<String> {
             find(text, 0, 50)
                 .map(|f| f.entries.into_iter().map(|e| e.path).collect())
                 .unwrap_or_default()
         };
-        wait("index the scratch folder", &|| {
+        fsd.wait("index the scratch folder", &|| {
             names("ferry-real-fsd").len() == 2
         });
         let mut found = names("ferry-real-fsd");
@@ -1570,7 +1487,7 @@ mod tests {
             items: vec![],
             searched: None,
         };
-        let lua = scratch.path().join("search.lua");
+        let lua = scratch.join("search.lua");
         std::fs::write(
             &lua,
             "local f, all = ferry.search('ext:txt ferry-real')\n\
@@ -1632,7 +1549,7 @@ mod tests {
 
         // Index again: fsd takes it, and its index answers as before meanwhile and after.
         assert!(reindex().unwrap(), "fsd didn't take the reindex");
-        wait("answer while indexing again", &|| {
+        fsd.wait("answer while indexing again", &|| {
             names("ferry-real-fsd").len() == 2
         });
 
@@ -1655,7 +1572,7 @@ mod tests {
                 break;
             }
         }
-        wait("index the new file", &|| {
+        fsd.wait("index the new file", &|| {
             names("ferry-real-fsd-new").len() == 1
         });
 
@@ -1663,13 +1580,13 @@ mod tests {
         std::fs::write(root.join("inner/ferry-real-fsd-shown.txt"), "shown").unwrap();
         let shown = [app_path(&root), app_path(&root.join("inner"))];
         assert!(check_folders(&shown).unwrap().is_some());
-        wait("index the shown folder's file", &|| {
+        fsd.wait("index the shown folder's file", &|| {
             names("ferry-real-fsd-shown").len() == 1
         });
-        wait("have nothing left that differs", &|| {
+        fsd.wait("have nothing left that differs", &|| {
             check_folders(&shown) == Ok(Some(0))
         });
-        let outside = app_path(scratch.path());
+        let outside = app_path(&scratch);
         assert_eq!(check_folders(&[outside]), Ok(Some(0)));
 
         // Another on the same index says why it doesn't start, and leaves the first running.
@@ -1686,7 +1603,7 @@ mod tests {
 
         // `fsd stop` finds it even when its PID file doesn't name it.
         #[cfg(unix)]
-        std::fs::write(scratch.path().join("index/fs.pid"), "").unwrap();
+        std::fs::write(scratch.join("index/fs.pid"), "").unwrap();
         let stopped = Command::new(&exe)
             .arg("-c")
             .arg(&config)
@@ -1694,6 +1611,6 @@ mod tests {
             .status()
             .unwrap();
         assert!(stopped.success());
-        assert!(fsd.0.wait().unwrap().success());
+        fsd.ended();
     }
 }

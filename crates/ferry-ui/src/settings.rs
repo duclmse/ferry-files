@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 mod ai;
 mod browser;
+#[cfg(feature = "fsd")]
+mod code;
 mod commands;
 mod connections;
 mod databases;
@@ -116,6 +118,12 @@ pub struct Prefs {
     /// `import_pattern`; ones imported before are left out).
     #[serde(default)]
     pub auto_import: bool,
+    /// A git project opening in the Editor is asked about once: whether to index its code.
+    #[serde(default = "yes")]
+    pub code_ask: bool,
+    /// The projects answered for, by their git roots: not asked about again.
+    #[serde(default)]
+    pub code_asked: std::collections::BTreeSet<String>,
     /// Commands Format runs for the user's languages (Settings > Formatters).
     #[serde(default)]
     pub formatters: Vec<ferry_core::code::Formatter>,
@@ -320,6 +328,8 @@ impl Default for Prefs {
             phone_thumbs: true,
             import_pattern: by_month(),
             auto_import: false,
+            code_ask: true,
+            code_asked: Default::default(),
             formatters: vec![],
             script_places: vec![],
             keys: Default::default(),
@@ -943,6 +953,8 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, place) = (cx.entity_id(), "Settings".to_string());
         self.teller.hand_on(id, &mut self.note, &place, cx);
+        #[cfg(feature = "fsd")]
+        self.follow_code(cx);
         let t = theme(cx);
         let shown = self.tab;
         let tab = move |id: Tab, words: &'static str, cx: &mut Context<Self>| {

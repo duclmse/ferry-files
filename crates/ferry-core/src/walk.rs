@@ -5,7 +5,7 @@
 use crate::device::Device;
 use crate::platform;
 use ignore::{WalkBuilder, WalkState};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -96,6 +96,54 @@ pub struct Walked {
     pub unread: usize,
 }
 
+/// The only files a walk lists, where it isn't to list all: `files`, and all that's under
+/// `folders` (paths from the root, "/" between names).
+pub(crate) struct Only {
+    files: HashSet<String>,
+    folders: HashSet<String>,
+    /// The folders on the way to those.
+    above: HashSet<String>,
+}
+
+impl Only {
+    #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
+    pub(crate) fn new(
+        files: impl IntoIterator<Item = String>,
+        folders: impl IntoIterator<Item = String>,
+    ) -> Only {
+        let files: HashSet<String> = files.into_iter().collect();
+        let folders: HashSet<String> = folders.into_iter().collect();
+        let mut above = HashSet::new();
+        for path in files.iter().chain(&folders) {
+            for (at, _) in path.match_indices('/') {
+                above.insert(path[..at].to_string());
+            }
+        }
+        Only {
+            files,
+            folders,
+            above,
+        }
+    }
+
+    fn takes(&self, path: &str, dir: bool) -> bool {
+        if !self.folders.is_empty()
+            && (self.folders.contains("")
+                || self.folders.contains(path)
+                || path
+                    .match_indices('/')
+                    .any(|(at, _)| self.folders.contains(&path[..at])))
+        {
+            return true;
+        }
+        if dir {
+            self.above.contains(path)
+        } else {
+            self.files.contains(path)
+        }
+    }
+}
+
 /// One thread's files, passed on when there are enough or they've waited.
 struct Filling<'a> {
     batch: Batch,
@@ -136,6 +184,18 @@ pub fn on_disk(
     stop: &AtomicBool,
     emit: &(dyn Fn(Batch) + Sync),
 ) -> Result<Walked, String> {
+    on_disk_of(root, options, None, stop, emit)
+}
+
+/// `on_disk`, listing only what `only` takes where it's given: by the same rules, and without
+/// going into the other folders.
+pub(crate) fn on_disk_of(
+    root: &str,
+    options: Options,
+    only: Option<Only>,
+    stop: &AtomicBool,
+    emit: &(dyn Fn(Batch) + Sync),
+) -> Result<Walked, String> {
     let fail = |e: std::io::Error| format!("{}: {e}", platform::shown(root));
     // The folder a link leads to, or the walk would take the link for a file.
     let top = std::fs::canonicalize(platform::native(root)).map_err(fail)?;
@@ -150,6 +210,7 @@ pub fn on_disk(
         max_files,
         follow_links,
     } = options;
+    let from = top.clone();
     WalkBuilder::new(&top)
         .hidden(false)
         .ignore(false)
@@ -159,6 +220,16 @@ pub fn on_disk(
         .git_global(git_rules)
         .follow_links(follow_links)
         .filter_entry(move |e| {
+            if let Some(only) = &only
+                && let Ok(path) = e.path().strip_prefix(&from)
+                && !path.as_os_str().is_empty()
+                && !only.takes(
+                    &platform::relative(path),
+                    e.file_type().is_some_and(|t| t.is_dir()),
+                )
+            {
+                return false;
+            }
             let name = e.file_name().as_encoded_bytes();
             if e.file_type().is_some_and(|t| t.is_dir())
                 && skip.iter().any(|s| s.as_bytes() == name)
@@ -325,6 +396,42 @@ mod tests {
             b.push(p);
         }
         assert_eq!(b.paths().collect::<Vec<_>>(), ["a", "", "é/日.txt"]);
+    }
+
+    #[test]
+    fn a_walk_of_some_files_lists_those_by_the_same_rules() {
+        let f = Folder::new(
+            "only",
+            &[
+                "a",
+                "b",
+                "d/e/f",
+                "d/g",
+                "all/h",
+                "all/i/j",
+                "all/out/k",
+                ".l",
+            ],
+        );
+        std::fs::create_dir_all(f.0.join(".git")).unwrap();
+        f.write(".gitignore", "out/\n");
+        let only = Only::new(
+            ["a", "d/e/f", "gone", "all/out/k", ".l"].map(String::from),
+            ["all".to_string()],
+        );
+        let options = Options {
+            git_rules: true,
+            ..Options::quick(false)
+        };
+        let out = Mutex::new(vec![]);
+        let root = f.path();
+        on_disk_of(&root, options, Some(only), &AtomicBool::new(false), &|b| {
+            out.lock().unwrap().extend(b.paths().map(str::to_string))
+        })
+        .unwrap();
+        let mut out = out.into_inner().unwrap();
+        out.sort();
+        assert_eq!(out, ["a", "all/h", "all/i/j", "d/e/f"]);
     }
 
     #[test]

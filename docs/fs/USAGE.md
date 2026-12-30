@@ -341,6 +341,10 @@ A code folder has the three-letter pieces of its text files indexed, apart from
 `content:` search, so that Ferry's Find in folder reads only the files that can
 match. It must be inside a watch path, where its changes are seen.
 
+Ferry adds and removes them too: a folder's menu, Settings > Search, or its
+offer as a git project opens in the Editor. A folder outside every watch path is
+made one first, after Ferry says so.
+
 ```sh
 fs code                    # each folder, its state, files, size and index size
 fs code add <dir>

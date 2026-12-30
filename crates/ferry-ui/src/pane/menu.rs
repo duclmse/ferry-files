@@ -148,7 +148,7 @@ impl Pane {
     }
 
     /// Opens the menu at `at`: an item's (on what's picked) or the folder's.
-    pub(super) fn open_menu(&mut self, at: Point<Pixels>, on_item: bool, cx: &mut Context<Self>) {
+    pub(crate) fn open_menu(&mut self, at: Point<Pixels>, on_item: bool, cx: &mut Context<Self>) {
         let (label, can) = paste_label(cx);
         self.paste_label = label.into();
         self.can_paste = can;
@@ -157,9 +157,71 @@ impl Pane {
         if on_item {
             self.check_pdf(cx);
         }
+        #[cfg(feature = "fsd")]
+        self.check_code(on_item, cx);
         // Found again for this menu's Run script, in case the scripts folder changed.
         crate::scripts::find_again(cx);
         cx.notify();
+    }
+
+    /// The folder of the computer's the menu is for: the one picked alone, or the one shown.
+    #[cfg(feature = "fsd")]
+    fn menu_dir(&self, on_item: bool) -> Option<String> {
+        if self.src != "pc" || ferry_core::inside::is_inside(&self.path) {
+            return None;
+        }
+        match on_item {
+            true => match self.chosen().as_slice() {
+                [e] if e.dir => Some(e.path.clone()),
+                _ => None,
+            },
+            false => (!self.is_search()).then(|| self.path.clone()),
+        }
+    }
+
+    /// Asks off the UI thread how that folder stands with fsd's code index.
+    #[cfg(feature = "fsd")]
+    fn check_code(&mut self, on_item: bool, cx: &mut Context<Self>) {
+        self.menu_code = None;
+        let Some(dir) = self.menu_dir(on_item) else {
+            return;
+        };
+        let api = crate::code_index::api(cx);
+        cx.spawn(async move |this, cx| {
+            let d = dir.clone();
+            let of = cx.background_executor().spawn(async move { api.of(&d) });
+            let of = of.await;
+            let _ = this.update(cx, |this, cx| {
+                // Another folder's menu may be open by now.
+                let open = this.menu.map(|(_, on_item)| this.menu_dir(on_item));
+                if open.flatten().as_ref() == Some(&dir) {
+                    this.menu_code = of.map(|of| (dir, of));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The menu's item for the code index of `dir`, the menu's folder. None with no fsd that
+    /// has one, and in a code folder that's further up.
+    #[cfg(feature = "fsd")]
+    fn code_item(&self, dir: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (_, of) = self.menu_code.as_ref().filter(|(d, _)| d == dir)?;
+        let (words, action): (_, Box<dyn gpui::Action>) = match &of.folder {
+            None => (
+                "Index code in this folder",
+                Box::new(crate::app::IndexCode(dir.to_string())),
+            ),
+            Some(f) if of.own => (
+                "Stop indexing code…",
+                Box::new(crate::app::StopIndexingCode(f.path.clone())),
+            ),
+            Some(_) => return None,
+        };
+        let t = theme(cx);
+        let row = act_item("m-code", Icon::Database, words, "", true, action, t, cx);
+        Some(row.into_any_element())
     }
 
     /// Finds out off the UI thread whether the one PDF picked is locked, for Remove password….
@@ -1127,6 +1189,10 @@ impl Pane {
                     cx,
                 )));
             }
+            #[cfg(feature = "fsd")]
+            if let Some(dir) = &at {
+                parts.push(self.code_item(dir, cx));
+            }
             parts.push(Some(self.script_menu("m-script-item", at, cx)));
             parts.push(None);
             if one_dir.is_some() && !ferry_core::inside::is_inside(&self.path) {
@@ -1306,6 +1372,8 @@ impl Pane {
                     cx,
                 )));
             }
+            #[cfg(feature = "fsd")]
+            parts.push(self.code_item(&self.path, cx));
             parts.push(Some(item(
                 "m-dupes",
                 Icon::Copy,

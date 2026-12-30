@@ -13,6 +13,8 @@ mod books;
 mod browse;
 mod changes;
 mod clipboard;
+#[cfg(feature = "fsd")]
+mod code_index;
 mod db;
 mod diff_view;
 mod drag_out;

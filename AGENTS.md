@@ -29,6 +29,7 @@ FERRY_FSD_GRPC=https://localhost:7701 FERRY_FSD_TOKEN=… FERRY_FSD_DIR=/scratch
 FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc -- --ignored a_live_fsd_downloads_from_the_web   # and files it downloads itself (web_downloads on in its config; FERRY_WEB_URL: another file than a small page)
 FERRY_AI_MODEL=/path/dinov2-small.safetensors FERRY_FSD_GRPC=… FERRY_FSD_TOKEN=… FERRY_FSD_DIR=… cargo test -p ferry-core --features grpc,ai -- --ignored hashes_pictures_on_a_live_fsd   # and its AI vectors (fsd built with ai, the model in its data folder's models)
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
+cargo test -p ferry-core --features fsd find_in::indexed -- --ignored   # Find in folder through a scratch fsd's code index, against reading
 cargo test -p ferry-core --features bun api::   # and request scripts in JavaScript (needs Bun, and bwrap on Linux: without them the tests say "not checked" and pass, or fail with FERRY_TEST_BUN=1)
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-zip                       # zip files, read and written
@@ -322,6 +323,11 @@ isn't the user's own session.
   (`Held::write_unlocked`), so don't add cryptography of Ferry's own, and
   `write` writes it again, without what's no longer used. The other PDF
   tools still refuse an encrypted PDF. Check a change with its `real_pdfs` test.
+- **fsd's code index only narrows** Find in folder (`find_in/indexed.rs`): the results
+  must be those of reading the folder. `find_in/pieces.rs` asks only for what every
+  match holds, and drops a whole `any_of` group rather than one alternative; the files
+  answered are listed by Ferry's own walk (`walk::on_disk_of`), so its rules stay the
+  only ones. Check a change to either with `find_in`'s tests, the ignored one too.
 - **RAR, 7z, tar and ISO** (`preview/archive/packed.rs`, feature `archive`) are read with
   `crates/ext/ferry-ext-archive`, RAR with `rarchive` (in Rust; pinned, as it's
   young: fuzz it before moving to another version). Ferry only reads RAR.

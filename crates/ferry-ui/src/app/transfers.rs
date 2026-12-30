@@ -604,6 +604,8 @@ impl Ferry {
         rows.extend(self.offer_row(cx));
         rows.extend(self.progress(cx));
         rows.extend(self.web_rows(cx));
+        #[cfg(feature = "fsd")]
+        rows.extend(self.code_rows(cx));
         let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
         for (k, tab) in tabs.into_iter().enumerate() {
             if let Some(doing) = tab.read(cx).doing_line(theme(cx)) {

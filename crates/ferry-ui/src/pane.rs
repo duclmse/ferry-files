@@ -713,6 +713,9 @@ pub struct Pane {
     menu: Option<(Point<Pixels>, bool)>,
     /// The PDF last looked at for the menu's Remove password, and whether it's locked.
     pdf_locked: Option<((String, Entry), bool)>,
+    /// How the folder the menu is for stands with fsd's code index, once it answered.
+    #[cfg(feature = "fsd")]
+    menu_code: Option<(String, ferry_core::fsd::code::CodeOf)>,
     /// What the menu's Paste says, worked out when it opens.
     paste_label: SharedString,
     /// Whether there's anything to paste, as the menu opened.
@@ -955,6 +958,8 @@ impl Pane {
             edit: None,
             menu: None,
             pdf_locked: None,
+            #[cfg(feature = "fsd")]
+            menu_code: None,
             paste_label: "Paste".into(),
             can_paste: false,
             col_menu: None,

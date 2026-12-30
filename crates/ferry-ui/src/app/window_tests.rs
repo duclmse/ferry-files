@@ -907,3 +907,398 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// fsd's code index as these tests have it: in memory, noting what was asked of it.
+#[cfg(feature = "fsd")]
+#[derive(Default)]
+struct Index {
+    folders: std::sync::Mutex<Vec<fs_protocol::code::CodeFolder>>,
+    said: std::sync::Mutex<Vec<String>>,
+    listed: std::sync::atomic::AtomicUsize,
+    /// None: there's no fsd to ask.
+    off: bool,
+    /// The folders asked about are in no watch path.
+    unwatched: bool,
+    /// Adding a folder fails.
+    refuses: std::sync::atomic::AtomicBool,
+    /// How long a search takes.
+    slow: std::time::Duration,
+}
+
+#[cfg(feature = "fsd")]
+impl Index {
+    fn covering(&self, dir: &str) -> Option<fs_protocol::code::CodeFolder> {
+        let folders = self.folders.lock().unwrap();
+        let mut over = folders
+            .iter()
+            .filter(|f| std::path::Path::new(dir).starts_with(&f.path));
+        over.next().cloned()
+    }
+
+    fn said(&self) -> Vec<String> {
+        std::mem::take(&mut self.said.lock().unwrap())
+    }
+
+    fn set(self: &std::sync::Arc<Self>, cx: &mut VisualTestContext) {
+        let api = self.clone();
+        cx.update(|_, cx| cx.set_global(crate::code_index::Seam(api)));
+    }
+}
+
+#[cfg(feature = "fsd")]
+fn code_folder(path: &str, state: fs_protocol::code::CodeState) -> fs_protocol::code::CodeFolder {
+    fs_protocol::code::CodeFolder {
+        path: path.to_string(),
+        state,
+        files: 3,
+        bytes: 3000,
+        disk_bytes: 1024,
+    }
+}
+
+#[cfg(feature = "fsd")]
+impl crate::code_index::Api for Index {
+    fn of(&self, dir: &str) -> Option<ferry_core::fsd::code::CodeOf> {
+        let folder = self.covering(dir);
+        (!self.off).then(|| ferry_core::fsd::code::CodeOf {
+            own: folder.as_ref().is_some_and(|f| f.path == dir),
+            folder,
+            watched: !self.unwatched,
+        })
+    }
+
+    fn folders(&self) -> Result<Option<Vec<fs_protocol::code::CodeFolder>>, String> {
+        self.listed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok((!self.off).then(|| self.folders.lock().unwrap().clone()))
+    }
+
+    fn add(&self, dir: &str, watch: bool) -> Result<Vec<fs_protocol::code::CodeFolder>, String> {
+        self.said.lock().unwrap().push(format!("add {dir} {watch}"));
+        if self.refuses.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Not now.".into());
+        }
+        let mut folders = self.folders.lock().unwrap();
+        folders.push(code_folder(dir, fs_protocol::code::CodeState::Reading));
+        Ok(folders.clone())
+    }
+
+    fn remove(&self, dir: &str) -> Result<Vec<fs_protocol::code::CodeFolder>, String> {
+        self.said.lock().unwrap().push(format!("remove {dir}"));
+        let mut folders = self.folders.lock().unwrap();
+        folders.retain(|f| f.path != dir);
+        Ok(folders.clone())
+    }
+
+    fn search(
+        &self,
+        root: &str,
+        options: ferry_core::walk::Options,
+        unsaved: &std::collections::HashMap<String, ferry_core::find_in::Unsaved>,
+        query: &ferry_core::find_in::Query,
+        stop: &std::sync::atomic::AtomicBool,
+        emit: &(dyn Fn(ferry_core::find_in::Found) + Sync),
+    ) -> Result<ferry_core::find_in::Done, String> {
+        use ferry_core::find_in::{self, How};
+        std::thread::sleep(self.slow);
+        let mut done = find_in::in_folder(root, options, unsaved, query, stop, emit)?;
+        done.how = match self.covering(root) {
+            Some(_) => How::Indexed,
+            None => How::Read(fs_protocol::code::CodeState::NotIndexed),
+        };
+        Ok(done)
+    }
+}
+
+#[cfg(feature = "fsd")]
+fn said_all(cx: &mut VisualTestContext) -> String {
+    nodes(&tree(cx)).join("\n")
+}
+
+/// Clicks what `word_button` drew with `words`.
+#[cfg(feature = "fsd")]
+fn click_word(words: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(words).unwrap_or_else(|| panic!("{words}"));
+    cx.simulate_click(at.center(), gpui::Modifiers::none());
+    draw(cx);
+}
+
+/// A git project opened in the Editor is offered once, and what's answered is remembered.
+#[cfg(feature = "fsd")]
+#[gpui::test]
+fn a_git_project_in_the_editor_is_offered_to_the_index_once(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("offer", cx);
+    let index = std::sync::Arc::new(Index {
+        unwatched: true,
+        ..Default::default()
+    });
+    index.set(cx);
+    let project = |name: &str| {
+        let at = dir.join(name);
+        std::fs::create_dir_all(at.join(".git")).unwrap();
+        std::fs::write(at.join("main.rs"), "fn main() {}\n").unwrap();
+        ferry_core::platform::app_path(&at)
+    };
+    let (one, two, three) = (project("one"), project("two"), project("three"));
+    let open = |root: &str, cx: &mut VisualTestContext| {
+        app.update_in(cx, |a, _, cx| {
+            let p = a.add_tab(cx);
+            p.update(cx, |p, cx| p.edit_file(format!("{root}/main.rs"), cx));
+        });
+        draw(cx);
+        draw(cx);
+    };
+    let asks = |name: &str| {
+        format!(
+            "Status Index the code in {name}, so searches in it are faster? Ferry Service will \
+             watch the folder too."
+        )
+    };
+    let prefs = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::settings::prefs(cx));
+
+    // A folder that's no project isn't asked about, nor one only listed.
+    open(&ferry_core::platform::app_path(&dir), cx);
+    assert!(!said_all(cx).contains("Index the code"), "{}", said_all(cx));
+    app.update_in(cx, |a, window, cx| {
+        a.go("pc".into(), one.clone(), window, cx)
+    });
+    draw(cx);
+
+    open(&one, cx);
+    let said = said_all(cx);
+    assert!(said.contains(&asks("one")), "{said}");
+    all_named(&tree(cx));
+    // Opened again: still one offer.
+    open(&one, cx);
+    assert_eq!(said_all(cx).matches(&asks("one")).count(), 1);
+    assert!(index.said().is_empty());
+
+    click_word("word-Not now", cx);
+    assert!(!said_all(cx).contains(&asks("one")));
+    assert!(prefs(cx).code_asked.contains(&one));
+    open(&one, cx);
+    assert!(!said_all(cx).contains(&asks("one")));
+
+    // One that couldn't be added isn't taken as answered.
+    let failing = project("failing");
+    let refuse = |on| {
+        index
+            .refuses
+            .store(on, std::sync::atomic::Ordering::Relaxed)
+    };
+    refuse(true);
+    open(&failing, cx);
+    click_word("word-Index", cx);
+    assert_eq!(index.said(), [format!("add {failing} true")]);
+    assert!(!prefs(cx).code_asked.contains(&failing));
+    refuse(false);
+
+    open(&two, cx);
+    click_word("word-Index", cx);
+    assert_eq!(index.said(), [format!("add {two} true")]);
+    assert!(prefs(cx).code_asked.contains(&two));
+
+    open(&three, cx);
+    click_word("word-Never ask", cx);
+    assert!(!prefs(cx).code_ask);
+    assert!(!said_all(cx).contains("Index the code"));
+    open(&project("four"), cx);
+    assert!(!said_all(cx).contains("Index the code"));
+    assert!(index.said().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A folder's menu has it indexed or stops that, and says nothing without an fsd for it.
+#[cfg(feature = "fsd")]
+#[gpui::test]
+fn a_folders_menu_has_its_code_indexed_or_stops(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("codemenu", cx);
+    let index = std::sync::Arc::new(Index {
+        unwatched: true,
+        ..Default::default()
+    });
+    index.set(cx);
+    let root = ferry_core::platform::app_path(&dir);
+    let offered = |cx: &mut VisualTestContext| {
+        app.update(cx, |a, cx| {
+            let at = gpui::point(gpui::px(400.), gpui::px(300.));
+            a.active_pane()
+                .update(cx, |p, cx| p.open_menu(at, false, cx));
+        });
+        draw(cx);
+        let said = nodes(&tree(cx));
+        assert!(said.iter().any(|n| n.ends_with("New folder…")), "{said:?}");
+        let mut code = said
+            .into_iter()
+            .filter(|n| n.ends_with("code in this folder") || n.ends_with("indexing code…"));
+        let code = code.next();
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        code
+    };
+    let ends = |said: Option<String>, with: &str| said.is_some_and(|s| s.ends_with(with));
+    assert!(ends(offered(cx), " Index code in this folder"));
+
+    cx.update(|window, cx| window.dispatch_action(Box::new(super::IndexCode(root.clone())), cx));
+    draw(cx);
+    // It's in no watch path: asked before anything changes.
+    let asked = cx.update(|_, cx| crate::ask::asked(cx));
+    let name = crate::code_index::name(&root);
+    assert_eq!(asked, Some(format!("Index the code in {name}?")));
+    assert!(index.said().is_empty());
+    cx.update(crate::ask::say_yes);
+    draw(cx);
+    assert_eq!(index.said(), [format!("add {root} true")]);
+    assert!(ends(offered(cx), "Stop indexing code…"));
+
+    let stop = Box::new(super::StopIndexingCode(root.clone()));
+    cx.update(|window, cx| window.dispatch_action(stop, cx));
+    draw(cx);
+    let asked = cx.update(|_, cx| crate::ask::asked(cx));
+    assert_eq!(asked, Some(format!("Stop indexing the code in {name}?")));
+    assert!(index.said().is_empty());
+    cx.update(crate::ask::say_yes);
+    draw(cx);
+    assert_eq!(index.said(), [format!("remove {root}")]);
+    assert!(cx.update(|_, cx| crate::settings::prefs(cx).code_asked.contains(&root)));
+
+    // Inside a code folder further up: nothing to do there.
+    let above = ferry_core::platform::app_path(dir.parent().unwrap());
+    let ready = fs_protocol::code::CodeState::Ready;
+    index
+        .folders
+        .lock()
+        .unwrap()
+        .push(code_folder(&above, ready));
+    assert_eq!(offered(cx), None);
+    std::sync::Arc::new(Index {
+        off: true,
+        ..Default::default()
+    })
+    .set(cx);
+    assert_eq!(offered(cx), None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "fsd")]
+fn find_view(
+    app: &Entity<Ferry>,
+    cx: &mut VisualTestContext,
+) -> Entity<crate::find_in::FindInView> {
+    app.read_with(cx, |a, cx| {
+        a.active_pane().read(cx).find_in_view().unwrap().clone()
+    })
+}
+
+/// A slow search says it read the files and offers to have the folder indexed.
+#[cfg(feature = "fsd")]
+#[gpui::test]
+fn a_slow_find_in_folder_offers_to_index(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("codefind", cx);
+    std::fs::write(dir.join("b/inner.txt"), "one needle\n").unwrap();
+    let index = std::sync::Arc::new(Index {
+        slow: std::time::Duration::from_millis(1100),
+        ..Default::default()
+    });
+    index.set(cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(super::FindInFolder), cx));
+    draw(cx);
+    cx.simulate_input("needle");
+    rest(cx);
+    draw(cx);
+    let said = said_all(cx);
+    assert!(
+        said.contains("Status 1 line in 1 file, of 2 files searched."),
+        "{said}"
+    );
+    assert!(said.contains("Status Reading files"), "{said}");
+    all_named(&tree(cx));
+    click_word("word-Index this folder", cx);
+    let root = ferry_core::platform::app_path(&dir);
+    assert_eq!(index.said(), [format!("add {root} false")]);
+    assert!(!said_all(cx).contains("Index this folder"));
+
+    // Searched again, the index answers.
+    let view = find_view(&app, cx);
+    view.update(cx, |v, cx| v.again(cx));
+    draw(cx);
+    let said = said_all(cx);
+    assert!(said.contains("Status Indexed"), "{said}");
+    assert!(said.contains("Status 1 line in 1 file."), "{said}");
+    assert!(!said.contains("Index this folder"), "{said}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Settings lists the code folders, asks again only while one is read and the page is shown,
+/// and shows nothing of them without an fsd that has them.
+#[cfg(feature = "fsd")]
+#[gpui::test]
+fn settings_lists_the_code_folders(cx: &mut TestAppContext) {
+    use fs_protocol::code::CodeState;
+    use std::sync::atomic::Ordering;
+    let (app, dir, cx) = window("codeset", cx);
+    let root = ferry_core::platform::app_path(&dir);
+    let index = std::sync::Arc::new(Index::default());
+    index
+        .folders
+        .lock()
+        .unwrap()
+        .push(code_folder(&root, CodeState::Reading));
+    index.set(cx);
+    app.update_in(cx, |a, window, cx| a.open_settings(window, cx));
+    draw(cx);
+    let view = app.read_with(cx, |a, _| a.settings.as_ref().unwrap().0.clone());
+    view.update(cx, |v, cx| {
+        v.search_for_test(cx);
+        cx.notify();
+    });
+    draw(cx);
+    let shown = ferry_core::platform::shown(&root);
+    let row = |state: &str| format!("Group {shown}: 3 files, 1.0 KB on disk, {state}");
+    let said = said_all(cx);
+    assert!(said.contains(&row("Reading files…")), "{said}");
+    assert!(said.contains("CheckBox Ask to index git projects when they open"));
+    all_named(&tree(cx));
+
+    index.folders.lock().unwrap()[0].state = CodeState::Ready;
+    let later = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        draw(cx);
+    };
+    later(cx);
+    assert!(said_all(cx).contains(&row("Ready")), "{}", said_all(cx));
+    // Ready: nothing more to ask for.
+    let asked = index.listed.load(Ordering::Relaxed);
+    later(cx);
+    assert_eq!(index.listed.load(Ordering::Relaxed), asked);
+
+    // Another page shown: nothing more is asked, though a folder is being read.
+    index.folders.lock().unwrap()[0].state = CodeState::Reading;
+    view.update(cx, |v, cx| v.search_for_test(cx));
+    draw(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.show_tab(crate::settings::Tab::Files, window, cx)
+    });
+    draw(cx);
+    later(cx);
+    let asked = index.listed.load(Ordering::Relaxed);
+    later(cx);
+    later(cx);
+    assert_eq!(index.listed.load(Ordering::Relaxed), asked);
+
+    std::sync::Arc::new(Index {
+        off: true,
+        ..Default::default()
+    })
+    .set(cx);
+    view.update(cx, |v, cx| v.search_for_test(cx));
+    draw(cx);
+    assert!(!said_all(cx).contains("Code folders"), "{}", said_all(cx));
+    assert!(
+        !said_all(cx).contains("Ask to index git"),
+        "{}",
+        said_all(cx)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -96,6 +96,8 @@ impl Ferry {
         let sub = cx.observe(pane, |this, pane, cx| {
             this.follow_shown(cx);
             this.notice_changed(&pane, cx);
+            #[cfg(feature = "fsd")]
+            this.code_look(&pane, cx);
         });
         self.watches.push(sub);
     }

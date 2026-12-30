@@ -50,6 +50,9 @@ pub struct Query {
     plain: bool,
     include: Option<GlobSet>,
     exclude: GlobSet,
+    /// What to ask fsd's code index for. None: every file is to be read.
+    #[cfg(feature = "fsd")]
+    wanted: Option<pieces::Wanted>,
 }
 
 impl Query {
@@ -66,11 +69,19 @@ impl Query {
         let finder = Finder::new(&ask.text, ask.opts)
             .map_err(|e| format!("That regular expression doesn't work: {e}."))?;
         let include = names(&ask.include)?;
+        #[cfg(feature = "fsd")]
+        let wanted = if ask.opts.regex {
+            pieces::wanted(&ask.text, ask.opts.case)
+        } else {
+            pieces::wanted(&regex::escape(&ask.text), ask.opts.case)
+        };
         Ok(Query {
             finder,
             plain: !ask.opts.regex,
             include: (!include.is_empty()).then_some(include),
             exclude: names(&ask.exclude)?,
+            #[cfg(feature = "fsd")]
+            wanted,
         })
     }
 
@@ -221,6 +232,23 @@ pub struct Done {
     pub full: bool,
     /// The folder has more files than the walk lists, and the rest weren't looked in.
     pub limited: bool,
+    /// Whether fsd's code index was used.
+    pub how: How,
+}
+
+/// How a search found which files to read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    /// All of them, without asking: there's no three characters to look up, git's ignored
+    /// files are searched too, or it wasn't asked to use an index.
+    #[default]
+    Unasked,
+    /// Those fsd's code index named.
+    Indexed,
+    /// All of them, as the index says it can't answer for this folder.
+    Read(fs_protocol::code::CodeState),
+    /// All of them, as no fsd answered: none runs, it's an older one, or it was too slow.
+    NoAnswer,
 }
 
 /// The folder a search from `dir` looks in: its git project's top, else itself.
@@ -238,6 +266,19 @@ pub fn in_folder(
     stop: &AtomicBool,
     emit: &(dyn Fn(Found) + Sync),
 ) -> Result<Done, String> {
+    listed(root, options, None, unsaved, query, stop, emit)
+}
+
+/// `in_folder`, of the files `only` takes where it's given.
+fn listed(
+    root: &str,
+    options: walk::Options,
+    only: Option<walk::Only>,
+    unsaved: &HashMap<String, Unsaved>,
+    query: &Query,
+    stop: &AtomicBool,
+    emit: &(dyn Fn(Found) + Sync),
+) -> Result<Done, String> {
     let (send, batches) = mpsc::channel();
     // The walk ends with the search, however that ended.
     let over = AtomicBool::new(false);
@@ -245,7 +286,7 @@ pub fn in_folder(
     std::thread::scope(|s| {
         let (over, full) = (&over, &full);
         let walk = s.spawn(move || {
-            walk::on_disk(root, options, over, &|batch| {
+            walk::on_disk_of(root, options, only, over, &|batch| {
                 let _ = send.send(batch);
             })
         });
@@ -428,6 +469,7 @@ fn run(
         unread_folders: 0,
         full: full.load(Ordering::Relaxed),
         limited: false,
+        how: How::Unasked,
     }
 }
 
@@ -549,7 +591,13 @@ fn show(line: &str, found: impl Iterator<Item = Range<usize>>) -> (String, Vec<R
     (shown, marks)
 }
 
+#[cfg(feature = "fsd")]
+mod indexed;
+#[cfg(feature = "fsd")]
+pub mod pieces;
 pub mod replace;
+#[cfg(feature = "fsd")]
+pub use indexed::in_folder_indexed;
 
 #[cfg(test)]
 mod tests;
