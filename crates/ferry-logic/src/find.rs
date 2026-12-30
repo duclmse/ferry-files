@@ -3,6 +3,9 @@
 
 use crate::rename::{keep_case, whole_word};
 use regex::{Regex, RegexBuilder};
+use regex_syntax::hir::{
+    Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Look,
+};
 use std::cell::OnceCell;
 
 /// How the find box's text is matched.
@@ -40,6 +43,42 @@ fn compiled(q: &str, o: FindOpts) -> Result<Regex, String> {
         })
 }
 
+/// `hir` matching in a whole text what it would in each of its lines alone: no line break is in
+/// a match, and the text's start and end are its line's. ripgrep takes line breaks out the same
+/// way, to search a file at once rather than line by line.
+fn within_lines(hir: Hir) -> Hir {
+    match hir.into_kind() {
+        HirKind::Empty => Hir::empty(),
+        HirKind::Literal(l) if l.0.iter().any(|b| matches!(b, b'\n' | b'\r')) => Hir::fail(),
+        HirKind::Literal(l) => Hir::literal(l.0),
+        HirKind::Class(Class::Unicode(mut c)) => {
+            let ends = ['\n', '\r'].map(|e| ClassUnicodeRange::new(e, e));
+            c.difference(&ClassUnicode::new(ends));
+            Hir::class(Class::Unicode(c))
+        }
+        HirKind::Class(Class::Bytes(mut c)) => {
+            let ends = b"\n\r".map(|e| ClassBytesRange::new(e, e));
+            c.difference(&ClassBytes::new(ends));
+            Hir::class(Class::Bytes(c))
+        }
+        HirKind::Look(l) => Hir::look(match l {
+            Look::Start | Look::StartLF => Look::StartCRLF,
+            Look::End | Look::EndLF => Look::EndCRLF,
+            l => l,
+        }),
+        HirKind::Repetition(mut r) => {
+            r.sub = Box::new(within_lines(*r.sub));
+            Hir::repetition(r)
+        }
+        HirKind::Capture(mut c) => {
+            c.sub = Box::new(within_lines(*c.sub));
+            Hir::capture(c)
+        }
+        HirKind::Concat(v) => Hir::concat(v.into_iter().map(within_lines).collect()),
+        HirKind::Alternation(v) => Hir::alternation(v.into_iter().map(within_lines).collect()),
+    }
+}
+
 /// What to find, made once to look in many texts (Find in folder's).
 #[derive(Clone, Debug)]
 pub struct Finder {
@@ -54,6 +93,29 @@ impl Finder {
             re: compiled(q, o)?,
             word: o.word,
         })
+    }
+
+    /// A finder whose `next` in a whole text gives the matches that `new`'s gives in each of its
+    /// lines alone, much faster than going through them. Lines end at `\n`, `\r\n` and `\r`.
+    /// Its groups may not be `new`'s: it's for finding, not for `replacements`.
+    pub fn by_lines(q: &str, o: FindOpts) -> Result<Finder, String> {
+        let hir = regex_syntax::ParserBuilder::new()
+            .case_insensitive(!o.case)
+            .multi_line(true)
+            .build()
+            .parse(&if o.regex {
+                q.to_string()
+            } else {
+                regex::escape(q)
+            });
+        let Ok(hir) = hir else {
+            // It says what's wrong as `new` does.
+            return Finder::new(q, o);
+        };
+        // Written out again, it says of each part what it means, so it takes no options.
+        let re =
+            Regex::new(&within_lines(hir).to_string()).map_err(|_| "it's too big".to_string())?;
+        Ok(Finder { re, word: o.word })
     }
 
     /// The first match in `t` from byte `at` on, never an empty one.
@@ -116,11 +178,6 @@ impl Finder {
                 .any(|x| x == n)
                 .then(|| c.name(n).map(|g| g.as_str().to_string())),
         }
-    }
-
-    /// Whether the text searched for is anywhere in `t`, whole words or not.
-    pub fn anywhere(&self, t: &str) -> bool {
-        self.re.is_match(t)
     }
 }
 
@@ -359,6 +416,99 @@ pub fn glob(pattern: &[char], name: &[char]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every match of `f` in the lines of `t`, each line alone.
+    fn line_by_line(f: &Finder, t: &str) -> Vec<(usize, usize)> {
+        let (mut out, mut start) = (vec![], 0);
+        for line in t.split_inclusive(['\n', '\r']) {
+            let (text, mut at) = (line.trim_end_matches(['\n', '\r']), 0);
+            while let Some((a, b)) = f.next(text, at) {
+                out.push((start + a, start + b));
+                at = b;
+            }
+            start += line.len();
+        }
+        out
+    }
+
+    #[test]
+    fn by_lines_finds_what_going_through_the_lines_does() {
+        let asked = [
+            "^a",
+            "a$",
+            "^a$",
+            "^",
+            r"\s+",
+            r"a\s*b",
+            r"\bab\b",
+            "[^a]+",
+            "(?s).+",
+            ".*b",
+            "é",
+            r"^\s*b",
+            r"a\W+b|b",
+            r"\w+$",
+            "a*",
+            "b?$",
+            r"[\s\S]b",
+            r"[\s\S]*",
+            r"\Aa",
+            r"a\z",
+            "(?-m)^a",
+            "(?-m)a$",
+            "(?-R)a$",
+            "(?R)^b",
+            r"a\x0Ab|_",
+            r"b[\n]?a",
+            r"(?-u:\w)a",
+            r"\b{start}a",
+            r"(a|b\n)+",
+            r"(?P<n>a)(b)?",
+            "a.b",
+            r"\D",
+            r"[\r\n]",
+            "(?i)É_|(?-i)B",
+        ];
+        let parts = [
+            "a", "b", "ab", "B", " ", "\n", "\r\n", "\r", "é", "É", "\n\n", "_", "\t", "\u{2028}",
+        ];
+        // The same texts at each run.
+        let mut seed = 88172645463325252u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize % n
+        };
+        let texts: Vec<String> = (0..3000)
+            .map(|_| (0..next(14)).map(|_| parts[next(parts.len())]).collect())
+            .collect();
+        for q in asked {
+            for (case, word) in [(false, false), (true, false), (false, true)] {
+                for regex in [true, false] {
+                    let o = FindOpts { case, word, regex };
+                    let (lines, whole) =
+                        (Finder::new(q, o).unwrap(), Finder::by_lines(q, o).unwrap());
+                    for t in &texts {
+                        let mut found = vec![];
+                        while let Some(m) = whole.next(t, found.last().map_or(0, |m: &(_, _)| m.1))
+                        {
+                            found.push(m);
+                        }
+                        assert_eq!(found, line_by_line(&lines, t), "{q:?} {o:?} in {t:?}");
+                    }
+                }
+            }
+        }
+        let regex = FindOpts {
+            regex: true,
+            ..PLAIN
+        };
+        assert_eq!(
+            Finder::by_lines("a(", regex).unwrap_err(),
+            Finder::new("a(", regex).unwrap_err()
+        );
+    }
 
     const PLAIN: FindOpts = FindOpts {
         case: false,

@@ -19,6 +19,8 @@ test-support = ["zip"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+# An expression changed to match within a line (`find::Finder::by_lines`); regex's own parser.
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode"] }
 # In a browser (wasm32) the clock isn't there: what reads it (`Utc::now`, local time: an EPUB's
 # modified date, a renaming template's {date}) panics, so the web page doesn't call it.
 # chrono's `wasmbind` would fix that, but needs wasm-bindgen's glue, which the `web` module does

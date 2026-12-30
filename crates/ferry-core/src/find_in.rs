@@ -45,8 +45,11 @@ pub struct Ask {
 /// An `Ask` made ready to search with.
 #[derive(Debug)]
 pub struct Query {
+    /// Finds in a whole text what matches within its lines.
+    lines: Finder,
+    /// The same in one line, for what Replace puts in.
     finder: Finder,
-    /// The text is looked for as it is: a file without it anywhere needs no reading by lines.
+    /// The text is looked for as it is, not as a regular expression.
     plain: bool,
     include: Option<GlobSet>,
     exclude: GlobSet,
@@ -66,8 +69,9 @@ impl Query {
                 "Find in folder looks at one line at a time: take the line break out.".into(),
             );
         }
-        let finder = Finder::new(&ask.text, ask.opts)
-            .map_err(|e| format!("That regular expression doesn't work: {e}."))?;
+        let wrong = |e| format!("That regular expression doesn't work: {e}.");
+        let finder = Finder::new(&ask.text, ask.opts).map_err(wrong)?;
+        let lines = Finder::by_lines(&ask.text, ask.opts).map_err(wrong)?;
         let include = names(&ask.include)?;
         #[cfg(feature = "fsd")]
         let wanted = if ask.opts.regex {
@@ -76,6 +80,7 @@ impl Query {
             pieces::wanted(&regex::escape(&ask.text), ask.opts.case)
         };
         Ok(Query {
+            lines,
             finder,
             plain: !ask.opts.regex,
             include: (!include.is_empty()).then_some(include),
@@ -503,58 +508,54 @@ fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
     Ok((text, encoding, Stamp::of(&m)))
 }
 
-/// The lines of `text` that `query` matches, no more than a search takes, and one over.
+/// The lines of `text` that `query` matches, no more than a search takes, and one over. It goes
+/// from match to match, so lines without one are only counted.
 fn matching(text: &str, query: &Query, stop: &AtomicBool) -> Vec<Line> {
-    let mut out = vec![];
-    // No match can be where the text isn't at all.
-    if query.plain && !query.finder.anywhere(text) {
-        return out;
-    }
+    let mut out: Vec<Line> = vec![];
+    // `^` is after a byte order mark.
     let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
-    let (mut at, mut number, mut matches_in) = (bom, 0, 0);
+    let text = &text[bom..];
     let bytes = text.as_bytes();
-    while at <= text.len() && out.len() <= MOST_LINES && matches_in <= MOST_MATCHES {
-        if number % 4096 == 0 && stop.load(Ordering::Relaxed) {
+    let line_end = |from: usize| memchr::memchr2(b'\n', b'\r', &bytes[from..]).map(|i| from + i);
+    let (mut start, mut number, mut matches_in) = (0, 0, 0);
+    let mut next = query.lines.next(text, 0);
+    while let Some((first, _)) = next {
+        if out.len() > MOST_LINES || matches_in > MOST_MATCHES || stop.load(Ordering::Relaxed) {
             break;
         }
-        let end = bytes[at..]
-            .iter()
-            .position(|&b| b == b'\n' || b == b'\r')
-            .map_or(text.len(), |i| at + i);
-        let line = &text[at..end];
-        let mut found = vec![];
-        let mut from = 0;
-        while let Some((a, b)) = query.finder.next(line, from) {
-            found.push(Match {
-                cols: a..b,
-                bytes: at + a..at + b,
-            });
-            from = b;
-            matches_in += 1;
-            if matches_in > MOST_MATCHES {
-                break;
-            }
-        }
-        if !found.is_empty() {
-            let (shown, marks) = show(line, found.iter().map(|m| m.cols.clone()));
-            out.push(Line {
-                number,
-                text: line.into(),
-                shown,
-                marks,
-                matches: found,
-            });
-        }
-        if end == text.len() {
-            break;
-        }
-        at = end
-            + if bytes[end..].starts_with(b"\r\n") {
+        // The match's line. None is across a line's end.
+        let mut end = line_end(start);
+        while let Some(e) = end.filter(|e| *e < first) {
+            start = e + if bytes[e..].starts_with(b"\r\n") {
                 2
             } else {
                 1
             };
-        number += 1;
+            number += 1;
+            end = line_end(start);
+        }
+        let end = end.unwrap_or(text.len());
+        let mut found = vec![];
+        while let Some((a, b)) = next.filter(|m| m.0 < end) {
+            found.push(Match {
+                cols: a - start..b - start,
+                bytes: bom + a..bom + b,
+            });
+            matches_in += 1;
+            if matches_in > MOST_MATCHES {
+                break;
+            }
+            next = query.lines.next(text, b);
+        }
+        let line = &text[start..end];
+        let (shown, marks) = show(line, found.iter().map(|m| m.cols.clone()));
+        out.push(Line {
+            number,
+            text: line.into(),
+            shown,
+            marks,
+            matches: found,
+        });
     }
     out
 }
