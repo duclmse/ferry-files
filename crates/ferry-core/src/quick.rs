@@ -3,12 +3,14 @@
 //! files listed since. Matching and scoring are `ferry_logic::quick`'s.
 
 use crate::walk::Batch;
+use ferry_logic::quick::letters;
 pub use ferry_logic::quick::{Matcher, Query};
 use rayon::prelude::*;
 use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{self, AtomicBool};
+use std::sync::atomic::{self, AtomicBool, AtomicU64};
 
 /// How many results there are at most.
 pub const BEST: usize = 200;
@@ -16,11 +18,17 @@ pub const BEST: usize = 200;
 const CHUNK: usize = 4_096;
 const LOOK: usize = 256;
 
+/// Files listed together, and the `letters` of each.
+struct Listed {
+    paths: Batch,
+    letters: Vec<u64>,
+}
+
 /// The files listed, each by a number in the order they came. Cheap to clone: the batches are
 /// shared.
 #[derive(Clone, Default)]
 pub struct Paths {
-    batches: Vec<Arc<Batch>>,
+    batches: Vec<Arc<Listed>>,
     /// The first number of each batch.
     starts: Vec<u32>,
     len: u32,
@@ -31,7 +39,11 @@ impl Paths {
         if !batch.is_empty() {
             self.starts.push(self.len);
             self.len += batch.len() as u32;
-            self.batches.push(Arc::new(batch));
+            let letters = (0..batch.len()).map(|i| letters(batch.get(i))).collect();
+            self.batches.push(Arc::new(Listed {
+                paths: batch,
+                letters,
+            }));
         }
     }
 
@@ -46,23 +58,87 @@ impl Paths {
     /// The path numbered `id`; panics when there's none.
     pub fn get(&self, id: u32) -> &str {
         let batch = self.starts.partition_point(|&s| s <= id) - 1;
-        self.batches[batch].get((id - self.starts[batch]) as usize)
+        self.batches[batch]
+            .paths
+            .get((id - self.starts[batch]) as usize)
+    }
+
+    /// Reads paths by number, each number past the last one read.
+    fn ahead(&self) -> Ahead<'_> {
+        Ahead {
+            paths: self,
+            batch: 0,
+            ids: 0..0,
+        }
     }
 
     /// The order of results: the better score, then the shorter path, then by name, so it's the
     /// same however the files came.
-    fn order(&self, a: &Hit, b: &Hit) -> Ordering {
-        b.score.cmp(&a.score).then_with(|| {
-            let (a, b) = (self.get(a.id), self.get(b.id));
-            (a.len(), a).cmp(&(b.len(), b))
-        })
+    fn order(&self, a: &Ranked, b: &Ranked) -> Ordering {
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| self.get(a.id).cmp(self.get(b.id)))
     }
 
-    /// Leaves the best `BEST` of `hits`, in no order.
-    fn keep_best(&self, hits: &mut Vec<Hit>) {
-        if hits.len() > BEST {
-            hits.select_nth_unstable_by(BEST - 1, |a, b| self.order(a, b));
-            hits.truncate(BEST);
+    /// Leaves the best `BEST` of `hits`, in no order. The rank of the worst of them, when there
+    /// are that many: a file of a higher rank isn't among the best.
+    fn keep_best(&self, hits: &mut Vec<Ranked>) -> Option<u64> {
+        if hits.len() < BEST {
+            return None;
+        }
+        let (_, worst, _) = hits.select_nth_unstable_by(BEST - 1, |a, b| self.order(a, b));
+        let worst = worst.rank;
+        hits.truncate(BEST);
+        Some(worst)
+    }
+}
+
+/// Reads paths in order of number, without looking for the batch of each.
+struct Ahead<'a> {
+    paths: &'a Paths,
+    batch: usize,
+    /// The numbers in that batch.
+    ids: Range<u32>,
+}
+
+impl<'a> Ahead<'a> {
+    /// The path numbered `id`, when it has all of `letters`.
+    fn get(&mut self, id: u32, letters: u64) -> Option<&'a str> {
+        if !self.ids.contains(&id) {
+            let starts = &self.paths.starts;
+            self.batch = starts.partition_point(|&s| s <= id) - 1;
+            let end = starts.get(self.batch + 1).copied();
+            self.ids = starts[self.batch]..end.unwrap_or(self.paths.len);
+        }
+        let (batch, i) = (
+            &self.paths.batches[self.batch],
+            (id - self.ids.start) as usize,
+        );
+        (batch.letters[i] & letters == letters).then(|| batch.paths.get(i))
+    }
+}
+
+/// A file found, with what decides its place: the lower the rank the better, and by name where
+/// that's the same.
+#[derive(Clone, Copy)]
+struct Ranked {
+    rank: u64,
+    id: u32,
+}
+
+impl Ranked {
+    fn new(id: u32, score: u32, path: &str) -> Ranked {
+        let len = u32::try_from(path.len()).unwrap_or(u32::MAX);
+        Ranked {
+            rank: u64::from(!score) << 32 | u64::from(len),
+            id,
+        }
+    }
+
+    fn hit(&self) -> Hit {
+        Hit {
+            id: self.id,
+            score: !((self.rank >> 32) as u32),
         }
     }
 }
@@ -118,22 +194,26 @@ pub fn search(
     last: Option<&Found>,
     stop: &AtomicBool,
 ) -> Option<Found> {
-    let all = Query::default();
+    let every = query.is_empty();
+    let typed = query.letters();
     let last = last.filter(|l| l.seen <= paths.len);
     // What to look through: `old`'s files, then those from `new` on. And what's found already.
-    let (mut matched, old, new, mut best): (Vec<u32>, &[u32], u32, Vec<Hit>) = match last {
-        Some(l) if l.query == *query => (
-            l.matched.clone().unwrap_or_default(),
-            &[],
-            l.seen,
-            l.best.clone(),
-        ),
+    let (mut matched, old, new, had): (Vec<u32>, &[u32], u32, &[Hit]) = match last {
+        Some(l) if l.query == *query => {
+            (l.matched.clone().unwrap_or_default(), &[], l.seen, &l.best)
+        }
         Some(l) if query.narrows(&l.query) => match &l.matched {
-            Some(m) => (vec![], m, l.seen, vec![]),
-            None => (vec![], &[], 0, vec![]),
+            Some(m) => (vec![], m, l.seen, &[]),
+            None => (vec![], &[], 0, &[]),
         },
-        _ => (vec![], &[], 0, vec![]),
+        _ => (vec![], &[], 0, &[]),
     };
+    let mut best: Vec<Ranked> = had
+        .iter()
+        .map(|h| Ranked::new(h.id, h.score, paths.get(h.id)))
+        .collect();
+    // The highest rank that can still be among the best, as far as any thread knows.
+    let highest = AtomicU64::new(paths.keep_best(&mut best).unwrap_or(u64::MAX));
     let total = old.len() + (paths.len - new) as usize;
     thread_local!(static MATCHER: RefCell<Matcher> = RefCell::default());
     let chunks: Option<Vec<_>> = (0..total.div_ceil(CHUNK))
@@ -141,30 +221,41 @@ pub fn search(
         .map(|chunk| {
             MATCHER.with_borrow_mut(|matcher| {
                 let (mut ids, mut hits) = (vec![], vec![]);
+                let mut ahead = paths.ahead();
+                let mut most = u64::MAX;
                 let start = chunk * CHUNK;
                 for i in start..total.min(start + CHUNK) {
-                    if (i - start).is_multiple_of(LOOK) && stop.load(atomic::Ordering::Relaxed) {
-                        return None;
+                    if (i - start).is_multiple_of(LOOK) {
+                        if stop.load(atomic::Ordering::Relaxed) {
+                            return None;
+                        }
+                        most = highest.load(atomic::Ordering::Relaxed);
                     }
                     let id = match old.get(i) {
                         Some(&id) => id,
                         None => new + (i - old.len()) as u32,
                     };
-                    if let Some(score) = matcher.score(query, paths.get(id)) {
-                        ids.push(id);
-                        hits.push(Hit { id, score });
+                    if let Some(path) = ahead.get(id, typed)
+                        && let Some(score) = matcher.score(query, path)
+                    {
+                        if !every {
+                            ids.push(id);
+                        }
+                        let hit = Ranked::new(id, score, path);
+                        if hit.rank <= most {
+                            hits.push(hit);
+                        }
                     }
                 }
-                paths.keep_best(&mut hits);
+                if let Some(worst) = paths.keep_best(&mut hits) {
+                    highest.fetch_min(worst, atomic::Ordering::Relaxed);
+                }
                 Some((ids, hits))
             })
         })
         .collect();
-    let every = *query == all;
     for (ids, hits) in chunks? {
-        if !every {
-            matched.extend(ids);
-        }
+        matched.extend(ids);
         best.extend(hits);
     }
     if stop.load(atomic::Ordering::Relaxed) {
@@ -176,7 +267,7 @@ pub fn search(
         query: query.clone(),
         seen: paths.len,
         matched: (!every).then_some(matched),
-        best,
+        best: best.iter().map(Ranked::hit).collect(),
     })
 }
 

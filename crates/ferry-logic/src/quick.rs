@@ -23,6 +23,40 @@ const NEXT: u32 = 4;
 /// The most letters a word may have: nucleo counts its points in 16 bits, and no name is near it.
 const LONGEST: usize = 1024;
 
+/// The kinds of character in `path`, a bit each: every path a query finds has all of
+/// `Query::letters`, so the others needn't be read. Meant to be made once for each path.
+pub fn letters(path: &str) -> u64 {
+    let mut all = 0;
+    for c in path.chars() {
+        // One that joins others into another character: nothing is said of such a path.
+        if !alone(c) {
+            return u64::MAX;
+        }
+        all |= bit(c);
+        if !c.is_ascii() {
+            // What it's found by when a letter is typed without its accent.
+            all |= bit(to_lower_case(c)) | bit(to_lower_case(normalize(c)));
+        }
+    }
+    all
+}
+
+/// The bit of `letters` for a character: a letter's in either case, a digit's, a few signs', and
+/// one for all other ASCII and one for all that isn't.
+fn bit(c: char) -> u64 {
+    1 << match c {
+        'a'..='z' => c as u32 - 'a' as u32,
+        'A'..='Z' => c as u32 - 'A' as u32,
+        '0'..='9' => 26 + c as u32 - '0' as u32,
+        '/' => 36,
+        '.' => 37,
+        '_' => 38,
+        '-' => 39,
+        c if c.is_ascii() => 40,
+        _ => 41,
+    }
+}
+
 /// The words typed, read once for all the paths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
@@ -88,6 +122,12 @@ impl Query {
         self.words.is_empty()
     }
 
+    /// What `letters` of a path must hold for this to find it.
+    pub fn letters(&self) -> u64 {
+        let chars = self.words.iter().flat_map(|w| &w.chars);
+        chars.fold(0, |all, &c| all | bit(c))
+    }
+
     /// Whether every path this finds, `old` found too, so only those need looking through: each
     /// of `old`'s words is the start of this one's in the same place, and takes accents as
     /// loosely.
@@ -141,21 +181,36 @@ fn haystack<'a>(path: &'a str, chars: &'a mut Vec<char>) -> (Utf32Str<'a>, usize
         c => c,
     };
     // Splitting into graphemes is most of the work, and most paths have none of two characters.
-    if path.chars().all(alone) {
-        chars.extend(path.chars().map(lowered));
-    } else {
+    let mut single = true;
+    chars.extend(path.chars().map(|c| {
+        single &= alone(c);
+        lowered(c)
+    }));
+    if !single {
+        chars.clear();
         chars.extend(path.graphemes(true).map(|g| lowered(first(g))));
     }
     let name = chars.iter().rposition(|&c| c == '/').map_or(0, |i| i + 1);
     (Utf32Str::Unicode(chars), name)
 }
 
-/// How well one word fits, and whether that's in the name alone.
-fn word_score(
+/// The name of `path`, when it can be matched as it is though the folders aren't ASCII: that
+/// saves reading the whole path into characters where a word is in the name.
+fn ascii_name(path: &str) -> Option<&str> {
+    let (folders, name) = path.rsplit_once('/')?;
+    // The "/" is a grapheme by itself, so the name starts where `haystack` has it start.
+    let apart = folders.chars().next_back().is_none_or(alone);
+    (apart && name.is_ascii() && !name.contains('\r')).then_some(name)
+}
+
+/// How well one word fits, and whether that's in the name alone. `name` is the path's end, or
+/// all of it when `bare`; `path` is asked for only when the name doesn't settle it.
+fn word_score<'a>(
     nucleo: &mut Nucleo,
     word: &Word,
-    path: Utf32Str<'_>,
-    name: usize,
+    name: Utf32Str<'_>,
+    bare: bool,
+    path: impl FnOnce() -> Utf32Str<'a>,
 ) -> Option<(u32, bool)> {
     if word.chars.len() > LONGEST {
         return None;
@@ -163,18 +218,16 @@ fn word_score(
     nucleo.config.normalize = word.plain;
     let len = word.chars.len() as u32;
     let tidy = LETTER * len + NEXT * (len - 1);
-    let in_name = nucleo
-        .fuzzy_match(path.slice(name..), word.needle())
-        .map(|s| {
-            let s = u32::from(s);
-            (s, s + if s >= tidy { NAME } else { SPREAD } * len)
-        });
+    let in_name = nucleo.fuzzy_match(name, word.needle()).map(|s| {
+        let s = u32::from(s);
+        (s, s + if s >= tidy { NAME } else { SPREAD } * len)
+    });
     if let Some((s, with_name)) = in_name
-        && (name == 0 || s >= tidy)
+        && (bare || s >= tidy)
     {
         return Some((with_name, true));
     }
-    let in_path = nucleo.fuzzy_match(path, word.needle()).map(u32::from);
+    let in_path = nucleo.fuzzy_match(path(), word.needle()).map(u32::from);
     match (in_name, in_path) {
         (Some((_, n)), Some(p)) if p > n => Some((p, false)),
         (Some((_, n)), _) => Some((n, true)),
@@ -190,10 +243,29 @@ impl Matcher {
             let depth = path.bytes().filter(|&b| b == b'/').count();
             return Some(u32::MAX - u32::try_from(depth).unwrap_or(u32::MAX));
         }
-        let (path, name) = haystack(path, &mut self.chars);
+        let (nucleo, chars) = (&mut self.nucleo, &mut self.chars);
         let mut total = 0u32;
+        if !path.is_ascii()
+            && let Some(name) = ascii_name(path)
+        {
+            let name = Utf32Str::Ascii(name.as_bytes());
+            let mut read = false;
+            for word in &query.words {
+                let (chars, read) = (&mut *chars, &mut read);
+                let score = word_score(nucleo, word, name, false, move || {
+                    if !std::mem::replace(read, true) {
+                        haystack(path, chars);
+                    }
+                    Utf32Str::Unicode(chars)
+                });
+                total = total.saturating_add(score?.0);
+            }
+            return Some(total);
+        }
+        let (path, name) = haystack(path, chars);
         for word in &query.words {
-            total = total.saturating_add(word_score(&mut self.nucleo, word, path, name)?.0);
+            let end = path.slice(name..);
+            total = total.saturating_add(word_score(nucleo, word, end, name == 0, || path)?.0);
         }
         Some(total)
     }
@@ -204,7 +276,9 @@ impl Matcher {
         let (hay, name) = haystack(path, &mut self.chars);
         let mut all: Vec<u32> = vec![];
         for word in &query.words {
-            let Some((_, in_name)) = word_score(&mut self.nucleo, word, hay, name) else {
+            let Some((_, in_name)) =
+                word_score(&mut self.nucleo, word, hay.slice(name..), name == 0, || hay)
+            else {
                 return vec![];
             };
             let from = if in_name { name } else { 0 };
@@ -262,6 +336,98 @@ mod tests {
             at = r.end;
         }
         out + &path[at..]
+    }
+
+    #[test]
+    fn a_path_found_has_the_letters_typed() {
+        let bits = [
+            "a",
+            "M",
+            "main",
+            "_",
+            "-",
+            ".",
+            "/",
+            " ",
+            "é",
+            "É",
+            "e\u{301}",
+            "\u{301}",
+            "日",
+            "ς",
+            "ſ",
+            "İ",
+            "ı",
+            "\u{212a}",
+            "\u{600}",
+            "\r",
+            "\n",
+            "👩\u{200d}💻",
+            "ß",
+            "ø",
+            "7",
+            "ﬁ",
+            "+",
+        ];
+        let words = [
+            "a",
+            "m",
+            "main",
+            "é",
+            "e",
+            "s",
+            "ſ",
+            "σ",
+            "ς",
+            "i",
+            "k",
+            "日",
+            "/",
+            "7",
+            "_",
+            "+",
+            "ß",
+            "o",
+            "\u{212a}",
+            "İ",
+            "ı",
+            "ø",
+            "\u{301}",
+            "👩\u{200d}💻",
+            "ﬁ",
+            ".",
+        ];
+        let mut seed = 5u64;
+        let mut next = move |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 33) as usize % below
+        };
+        let (mut m, mut found) = (Matcher::default(), 0);
+        for _ in 0..200_000 {
+            let path: String = (0..1 + next(8)).map(|_| bits[next(bits.len())]).collect();
+            let typed = [words[next(words.len())], words[next(words.len())]];
+            let typed = typed.join(["", " "][next(2)]);
+            let query = Query::new(&typed, false);
+            if m.score(&query, &path).is_some() {
+                found += 1;
+                let missing = query.letters() & !letters(&path);
+                assert_eq!(missing, 0, "{typed:?} in {path:?}");
+            }
+        }
+        assert!(found > 1_000, "{found}");
+    }
+
+    /// nucleo scores a letter alone wrongly in a path that isn't ASCII, missing starts of words.
+    #[test]
+    fn a_name_counts_the_same_under_a_folder_with_an_accent() {
+        let mut m = Matcher::default();
+        for typed in ["v", "1", "vi", "m v", "pane"] {
+            let query = Query::new(typed, false);
+            for name in ["pane_view.1.rs", "main1 pane view"] {
+                let plain = m.score(&query, &format!("Cafe/{name}"));
+                assert_eq!(m.score(&query, &format!("Café/{name}")), plain, "{typed:?}");
+            }
+        }
     }
 
     #[test]
