@@ -31,6 +31,7 @@ impl Editor {
             self.tree = None;
             self.stale = Some((0, usize::MAX));
             self.changes.lines.clear();
+            self.runs.lines.clear();
         }
         self.edits += 1;
         self.anchor = None;
@@ -47,6 +48,7 @@ impl Editor {
         }
         self.recolour(cx);
         self.compare(true, cx);
+        self.find_runs(true, cx);
         cx.notify();
     }
 
@@ -57,6 +59,7 @@ impl Editor {
         shift_colours(&mut self.states, sp.start, sp.removed, sp.added);
         // The marks stay beside their lines till they're compared again.
         shift_colours(&mut self.changes.lines, sp.start, sp.removed, sp.added);
+        shift_colours(&mut self.runs.lines, sp.start, sp.removed, sp.added);
         if let Some(t) = &mut self.tree {
             // The lines before the edit are as they were.
             let at = bytes_of(&self.lines[..sp.start.min(self.lines.len())]);
@@ -323,6 +326,7 @@ impl Editor {
         }
         self.recolour(cx);
         self.compare(true, cx);
+        self.find_runs(true, cx);
         cx.notify();
     }
 }

@@ -9,7 +9,7 @@ use crate::widgets::word_button;
 pub type Chosen = Option<Range<usize>>;
 
 /// Runs what was chosen.
-type Run = Rc<dyn Fn(Chosen, &mut App)>;
+pub type Run = Rc<dyn Fn(Chosen, &mut App)>;
 
 /// What the owner of the text has to run.
 pub struct Pieces {

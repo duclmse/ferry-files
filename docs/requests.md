@@ -8,6 +8,13 @@ all, and Esc, typing or moving the cursor gives it up. Each answer gets a tab wi
 status, and its body (JSON laid out) or its headers. Drag the strip's top edge
 to resize it; × closes it.
 
+The ▶ in the gutter beside a request sends that one alone, wherever the cursor
+is. In a `.http` file it's beside the request line; elsewhere it's where the
+request starts (the table below), and a flow's step is sent without the steps
+before it. Several that start on one line are chosen between first. The buttons
+are found again a moment after typing (`editor/runs.rs` in ferry-ui,
+`api::starts` in ferry-core); text over 8 MB has none.
+
 The Developer view (⌘2) lists the request files in the requests folder
 (`requests` in Ferry's data folder, and the folders in it), each with its
 format; a click edits one. **+** makes a new `.http` file there, with two

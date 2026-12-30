@@ -29,6 +29,7 @@ fn view<'a>(
     });
     let text = ed.read_with(cx, |e, _| e.text.clone());
     view.update(cx, |v, cx| {
+        v.offer_statements(&ed, cx);
         v.script = Some(scripts::Script {
             path: "/t.sql".into(),
             ed: ed.clone(),
@@ -88,6 +89,32 @@ fn ctrl_enter_runs_what_is_selected_or_the_statement_chosen(cx: &mut TestAppCont
         ed.read_with(cx, |e, _| e.all_text()),
         "SELECT 1;\nSELECT 2;"
     );
+}
+
+/// The gutter's button runs its statement alone; of several on its line, one is chosen first.
+#[gpui::test]
+fn a_statement_is_run_from_the_gutter(cx: &mut TestAppContext) {
+    let (view, ed, cx) = view(
+        "-- both\nSELECT 1;\nSELECT\n  2;\nSELECT 3; SELECT 4;\nDELETE FROM t;",
+        cx,
+    );
+    let press = |at: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(at).unwrap().center();
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        view.update(cx, |v, _| v.last_sql.take())
+    };
+    assert_eq!(ed.read_with(cx, |e, _| e.run_lines()), [1, 2, 4, 5]);
+    assert_eq!(press("ed-run-2", cx).as_deref(), Some("SELECT\n  2;"));
+    assert_eq!(press("ed-run-1", cx).as_deref(), Some("SELECT 1;"));
+    assert_eq!(press("ed-run-4", cx), None);
+    assert!(cx.debug_bounds("ed-choosing").is_some());
+    cx.simulate_keystrokes("down enter");
+    let ran = view.update(cx, |v, _| v.last_sql.take());
+    assert_eq!(ran.as_deref(), Some("SELECT 4;"));
+    // Where changes are allowed, one that deletes is asked about, as Run asks.
+    view.update(cx, |v, _| v.allow = true);
+    assert_eq!(press("ed-run-5", cx), None);
 }
 
 #[gpui::test]

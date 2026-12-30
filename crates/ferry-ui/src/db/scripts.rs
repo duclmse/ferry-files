@@ -5,7 +5,7 @@
 
 use super::tree::{TreeRow, note_row, tree_row};
 use super::*;
-use crate::editor::{Chosen, Pieces};
+use crate::editor::{Chosen, Pieces, Runs};
 use crate::file_editor::{FileEditor, FileEvent};
 use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::db::script;
@@ -307,8 +307,7 @@ impl DbView {
                 match got {
                     Ok((text, version)) => {
                         let ed = cx.new(|cx| FileEditor::new(mac, path.clone(), text, version, cx));
-                        let (text, driver) = (ed.read(cx).text.clone(), this.driver.clone());
-                        text.update(cx, |e, _| e.driver = Some(driver));
+                        this.offer_statements(&ed, cx);
                         let sub = cx.subscribe(&ed, |this, _, ev: &FileEvent, cx| match ev {
                             FileEvent::Closed => this.close_script(cx),
                             FileEvent::Saved => this.relist_scripts(cx),
@@ -353,6 +352,47 @@ impl DbView {
         cx.notify();
     }
 
+    /// Runs a statement of script `text`, or all of it, asking first as any SQL run here does.
+    fn statement_runner(
+        text: &Entity<crate::editor::Editor>,
+        cx: &mut Context<Self>,
+    ) -> crate::editor::Run {
+        let me = cx.entity().downgrade();
+        let from = text.downgrade();
+        std::rc::Rc::new(move |chosen: Chosen, cx| {
+            let Ok(sql) = from.read_with(cx, |ed, _| {
+                let all = ed.all_text();
+                chosen.map_or(all.trim().to_string(), |r| all[r].to_string())
+            }) else {
+                return;
+            };
+            let _ = me.update(cx, |this, cx| this.run_sql(sql, false, cx));
+        })
+    }
+
+    /// Makes script `ed` this connection's: laid out in its dialect, with a button in the gutter
+    /// beside each statement, which runs that one alone.
+    pub(super) fn offer_statements(&mut self, ed: &Entity<FileEditor>, cx: &mut Context<Self>) {
+        let text = ed.read(cx).text.clone();
+        let driver = self.driver.clone();
+        let runs = Runs {
+            noun: "statement",
+            tip: "Run this statement",
+            find: std::sync::Arc::new({
+                let driver = driver.clone();
+                move |text: &str| {
+                    let at = script::statements(text, &driver);
+                    Ok(at.into_iter().map(|r| (r.start, r)).collect())
+                }
+            }),
+            run: Self::statement_runner(&text, cx),
+        };
+        text.update(cx, |e, cx| {
+            e.driver = Some(driver);
+            e.set_runs(Some(runs), cx);
+        });
+    }
+
     /// Runs the part of the open script selected, or its one statement; of several, the one at
     /// the cursor is marked first, to be run or another chosen.
     pub(super) fn run_script(&mut self, cx: &mut Context<Self>) {
@@ -366,21 +406,11 @@ impl DbView {
         if text.read(cx).selected_range().is_empty() {
             let at = script::statements(&text.read(cx).all_text(), &self.driver);
             if at.len() > 1 {
-                let me = cx.entity().downgrade();
-                let from = text.downgrade();
                 let pieces = Pieces {
                     at,
                     noun: "statement",
                     all: script::runs_several(&self.driver).then_some(false),
-                    run: std::rc::Rc::new(move |chosen: Chosen, cx| {
-                        let Ok(sql) = from.read_with(cx, |ed, _| {
-                            let all = ed.all_text();
-                            chosen.map_or(all.trim().to_string(), |r| all[r].to_string())
-                        }) else {
-                            return;
-                        };
-                        let _ = me.update(cx, |this, cx| this.run_sql(sql, false, cx));
-                    }),
+                    run: Self::statement_runner(&text, cx),
                 };
                 text.update(cx, |ed, cx| ed.choose(pieces, cx));
                 // Its keys are the editor's, and Run may have been clicked.

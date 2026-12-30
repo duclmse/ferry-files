@@ -158,6 +158,7 @@ impl FileEditor {
             _sub: sub,
         };
         this.follow(cx);
+        this.offer_requests(cx);
         this
     }
 
@@ -175,6 +176,7 @@ impl FileEditor {
             e.rename(name, cx);
         });
         self.follow(cx);
+        self.offer_requests(cx);
         cx.notify();
     }
 
@@ -877,5 +879,66 @@ mod tests {
         assert!(cx.debug_bounds("ed-choosing").is_none());
         assert!(ed.read_with(cx, |e, cx| e.text.read(cx).all_text().starts_with("x###")));
         assert_eq!(sent(cx), [""; 0]);
+    }
+
+    /// The gutter's button sends its request alone, wherever the cursor is; the buttons follow
+    /// typing and the file's name.
+    #[gpui::test]
+    fn a_request_is_sent_from_the_gutter(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs::default());
+            crate::editor::bind_keys(cx);
+            requests::bind_keys(cx);
+        });
+        // A port nothing listens on: they fail at once.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        let text = format!(
+            "### @name one\nGET http://127.0.0.1:{port}/1\n\n### @name two\n# a note\nGET http://127.0.0.1:{port}/2\n"
+        );
+        let path = ferry_core::platform::app_path(&std::env::temp_dir().join("ferry-gutter.http"));
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let (ed, cx) = cx.add_window_view(|_, cx| FileEditor::new(dev, path, text, "v".into(), cx));
+        cx.run_until_parked();
+        let lines = |cx: &mut gpui::VisualTestContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            cx.run_until_parked();
+            ed.read_with(cx, |e, cx| e.text.read(cx).run_lines())
+        };
+        let press = |line: usize, cx: &mut gpui::VisualTestContext| -> Vec<String> {
+            let at = match line {
+                1 => cx.debug_bounds("ed-run-1"),
+                5 => cx.debug_bounds("ed-run-5"),
+                6 => cx.debug_bounds("ed-run-6"),
+                _ => None,
+            };
+            cx.simulate_click(at.unwrap().center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            ed.update(cx, |e, _| e.answers.take())
+                .map(|a| a.list.into_iter().map(|a| a.name).collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(lines(cx), [1, 5]);
+        assert_eq!(press(5, cx), ["two"]);
+        assert_eq!(press(1, cx), ["one"]);
+        // The caret isn't moved by the click.
+        let caret = ed.read_with(cx, |e, cx| e.text.read(cx).selected_range());
+        assert_eq!(caret, 0..0);
+        // A line put in above moves them at once, before they're found again.
+        cx.simulate_keystrokes("enter");
+        let now = ed.read_with(cx, |e, cx| e.text.read(cx).run_lines());
+        assert_eq!(now, [2, 6]);
+        assert_eq!(press(6, cx), ["two"]);
+        assert_eq!(lines(cx), [2, 6]);
+        // As a file of another kind it has none.
+        ed.update(cx, |e, cx| e.set_path("/a.txt".into(), cx));
+        assert_eq!(lines(cx), [0usize; 0]);
+        assert!(cx.debug_bounds("ed-run-2").is_none());
     }
 }

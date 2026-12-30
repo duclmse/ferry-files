@@ -76,6 +76,35 @@ fn a_requests_place_is_its_own_lines() {
     );
 }
 
+/// Each request's button is by its request line, and picks it alone; files beside it that are
+/// missing don't take it away.
+#[test]
+fn a_request_starts_at_its_request_line() {
+    let text = "# About this file\n@host = a.test\n\n### one\n# note\nGET http://{{host}}/1\nAccept: */*\n\n### two\nPOST http://a.test/2\n\n< ./missing.json\n";
+    let got = starts("a.http", text).unwrap();
+    let lines: Vec<_> = got
+        .iter()
+        .map(|(at, _)| text[*at..].lines().next().unwrap())
+        .collect();
+    assert_eq!(lines, ["GET http://{{host}}/1", "POST http://a.test/2"]);
+    let whole = text.replace("< ./missing.json", "{}");
+    let list = read(Format::Http, &whole, None).unwrap().list;
+    for (n, (_, at)) in got.iter().enumerate() {
+        assert_eq!(picked(&list, at.clone()), [n]);
+    }
+    let curl = "# x\ncurl http://a.test/1 \\\n  -H 'A: b'\ncurl http://a.test/2\n";
+    let at: Vec<_> = starts("a.curl", curl)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.0)
+        .collect();
+    assert_eq!(at, [4, curl.rfind("curl").unwrap()]);
+    // A JSON file that isn't a collection has none, nor has a file of another kind.
+    assert_eq!(starts("a.json", "{\"a\": 1}"), Ok(vec![]));
+    assert_eq!(starts("a.txt", text), Ok(vec![]));
+    assert!(may_have_requests("a.JSON") && !may_have_requests("a.txt"));
+}
+
 /// A body line that looks like a variable stays the body's.
 #[test]
 fn a_body_keeps_its_at_lines() {

@@ -580,9 +580,9 @@ fn variable(l: &str) -> Option<(&str, &str)> {
 /// A line's place in the text, and the variable it sets, if it does.
 type Line = (Range<usize>, Option<(String, String)>);
 
-/// A `.http` file's requests. Its `@name = value` lines, which ferry_request doesn't read, are
-/// taken out first (blanked, so places stay the same), except in a body.
-fn read_http(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
+/// A `.http` file's text without its `@name = value` lines, which ferry_request doesn't read
+/// (blanked, so places stay the same; those in a body stay), and the variables they set.
+fn without_variables(text: &str) -> Result<(String, HashMap<String, String>), String> {
     let lines: Vec<Line> = {
         let mut pos = 0;
         text.split_inclusive('\n')
@@ -627,6 +627,12 @@ fn read_http(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
             vars.insert(k.clone(), v.clone());
         }
     }
+    Ok((shown, vars))
+}
+
+/// A `.http` file's requests.
+fn read_http(text: &str, dir: Option<&Path>) -> Result<Requests, String> {
+    let (shown, vars) = without_variables(text)?;
     let got = request_collection_with_spans(&shown)
         .map_err(|e| format!("This file's requests can't be read: {e}"))?;
     let mut list = vec![];
@@ -1000,6 +1006,42 @@ pub fn places(list: &[Request], text: &str) -> Vec<Range<usize>> {
     out.sort_by_key(|r| (r.start, r.end));
     out.dedup();
     out
+}
+
+/// Whether file `name` may have requests, before its text is read (`format` says).
+pub fn may_have_requests(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase());
+    ext.is_some_and(|x| {
+        matches!(
+            x.as_str(),
+            "http" | "rest" | "bru" | "har" | "curl" | "flow" | "json" | "yaml" | "yml"
+        )
+    })
+}
+
+/// Where the requests of file `name` start, for a button beside each, and the bytes that pick
+/// it alone (`picked`). No other file is read, so one whose body or step is missing has its
+/// place too. A `.http` request starts at its request line, not the comments above it.
+pub fn starts(name: &str, text: &str) -> Result<Vec<(usize, Range<usize>)>, String> {
+    let line = |at: Range<usize>| (at.start, at);
+    match format(name, text) {
+        None => Ok(vec![]),
+        Some(Format::Http) => {
+            let (shown, _) = without_variables(text)?;
+            let got = request_collection_with_spans(&shown)
+                .map_err(|e| format!("This file's requests can't be read: {e}"))?;
+            Ok(got.into_iter().map(|(_, s)| line(s.line)).collect())
+        }
+        Some(Format::Flow) => {
+            let mut at: Vec<_> = flow::read(text)?.steps.into_iter().map(|s| s.at).collect();
+            at.sort_by_key(|r| r.start);
+            Ok(at.into_iter().map(line).collect())
+        }
+        Some(f) => {
+            let got = read(f, text, None)?;
+            Ok(places(&got.list, text).into_iter().map(line).collect())
+        }
+    }
 }
 
 /// `s` with its `{{name}}`s filled in from `vars` (whose values may use others) and hello_api's

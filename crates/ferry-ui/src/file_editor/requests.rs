@@ -3,7 +3,7 @@
 //! sending are ferry-core's (`api`), on a background thread.
 
 use super::FileEditor;
-use crate::editor::{Chosen, Editor, Pieces};
+use crate::editor::{Chosen, Editor, Pieces, Runs};
 use crate::icons::Icon;
 use crate::theme::{MONO, theme};
 use crate::widgets::icon_button;
@@ -174,6 +174,22 @@ impl FileEditor {
             return;
         }
         self.send_requests(None, cx);
+    }
+
+    /// A button in the gutter beside each request, which sends that one alone, when the file may
+    /// have some.
+    pub(super) fn offer_requests(&mut self, cx: &mut Context<Self>) {
+        let name = ferry_core::device::basename(&self.path).to_string();
+        let me = cx.entity().downgrade();
+        let runs = api::may_have_requests(&name).then(|| Runs {
+            noun: "request",
+            tip: "Send this request",
+            find: std::sync::Arc::new(move |text: &str| api::starts(&name, text)),
+            run: std::rc::Rc::new(move |chosen: Chosen, cx| {
+                let _ = me.update(cx, |this, cx| this.send_requests(Some(chosen), cx));
+            }),
+        });
+        self.text.update(cx, |e, cx| e.set_runs(runs, cx));
     }
 
     /// Reads the file's requests and sends those `chosen` (None: as `run_requests` picks them),

@@ -30,14 +30,16 @@ mod input;
 mod layout;
 mod mouse;
 mod moves;
+mod runs;
 mod text;
 mod whole;
 mod wrap;
 
 pub use changes::Blamed;
 
-pub use self::choose::{Chosen, Pieces};
+pub use self::choose::{Chosen, Pieces, Run};
 use self::history::{History, bytes_of};
+pub use self::runs::Runs;
 use self::text::{
     Eol, PIECE, byte_at_column, column, piece_end, selection_counts, shown, visible, without_bom,
 };
@@ -294,6 +296,8 @@ pub struct Editor {
     edits: u64,
     /// What differs from the last commit (`changes.rs`).
     changes: changes::Changes,
+    /// The buttons in the gutter that run a piece of the text (`runs.rs`).
+    runs: runs::Buttons,
     scroll: UniformListScrollHandle,
     /// A character's width (the font is monospaced), and where the text is on the screen.
     char_w: Rc<Cell<f32>>,
@@ -420,6 +424,7 @@ impl Editor {
             colours: vec![],
             edits: 0,
             changes: Default::default(),
+            runs: Default::default(),
             scroll: UniformListScrollHandle::new(),
             char_w: Rc::new(Cell::new(8.0)),
             scale: Cell::new(1.0),
@@ -878,6 +883,7 @@ impl Render for Editor {
             self.cols.clone(),
             self.char_w.clone(),
         );
+        let gutter = self.gutter();
         let find_bar = self.find_widget(window, cx);
         self.chosen = self.chosen_marks();
         let choosing_bar = self.choosing_bar(cx);
@@ -898,12 +904,12 @@ impl Render for Editor {
             .child(
                 canvas(
                     move |b, window, _| {
-                        text_at.set(gpui::point(b.origin.x + px(GUTTER), b.origin.y));
+                        text_at.set(gpui::point(b.origin.x + px(gutter), b.origin.y));
                         let h: f32 = b.size.height.into();
                         rows.set((h / line_h()) as usize);
                         let w: f32 = b.size.width.into();
                         // A column short, for the caret at a wrapped row's end.
-                        let fit = ((w - GUTTER) / char_w.get() - 1.0).max(1.0) as usize;
+                        let fit = ((w - gutter) / char_w.get() - 1.0).max(1.0) as usize;
                         // A new width wraps the lines again, next frame: `refresh` while drawing
                         // does nothing.
                         if cols.replace(fit) != fit {

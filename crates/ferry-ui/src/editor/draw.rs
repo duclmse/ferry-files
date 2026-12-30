@@ -475,7 +475,7 @@ impl Editor {
             .child(
                 div()
                     .relative()
-                    .w(px(GUTTER))
+                    .w(px(self.gutter()))
                     .h(px(line_h()))
                     .flex_none()
                     .pr_3()
@@ -483,7 +483,8 @@ impl Editor {
                     .text_color(if current { t.muted } else { t.subtle })
                     // A wrapped line's number is on its first row only.
                     .when(k == 0, |d| d.child((i + 1).to_string()))
-                    .children(self.change_marks(i, k, last_row, &t)),
+                    .children(self.change_marks(i, k, last_row, &t))
+                    .children(self.run_button(i, k, t, cx)),
             )
             .child(
                 div()
@@ -518,7 +519,7 @@ impl Editor {
                     div()
                         .absolute()
                         .top(px(-2.))
-                        .left(px(GUTTER + (x * s).round() / s - 1.))
+                        .left(px(self.gutter() + (x * s).round() / s - 1.))
                         .w(px(w))
                         .h(px(line_h() + 4.))
                         .bg(t.accent),
