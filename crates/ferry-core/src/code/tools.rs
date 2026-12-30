@@ -103,7 +103,11 @@ pub fn run_on(name: &str, exe: &Path, args: &[OsString], code: &Code) -> Result<
             "{name} gave nothing back, so the text is as it was. It has to print what it lays out."
         ));
     }
-    Ok(out)
+    // On Windows some (rustfmt) end lines with CRLF when the text has no line break to go by.
+    Ok(match code.text.contains('\r') {
+        true => out,
+        false => out.replace("\r\n", "\n"),
+    })
 }
 
 fn args(name: &str, path: &Path, folder: Option<&Path>) -> Result<Vec<OsString>, String> {

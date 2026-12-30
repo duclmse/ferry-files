@@ -1240,7 +1240,7 @@ fn many(name: &str) -> (std::path::PathBuf, String, String) {
     (root, src, dst)
 }
 
-/// Every file under `dir`, by relative path, with its contents.
+/// Every file under `dir`, by relative path ("d2/f07.txt"), with its contents.
 fn contents(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     let mut out = std::collections::BTreeMap::new();
     let mut dirs = vec![dir.to_path_buf()];
@@ -1250,7 +1250,8 @@ fn contents(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>
             if p.is_dir() {
                 dirs.push(p);
             } else {
-                let rel = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                let rel = p.strip_prefix(dir).unwrap().to_string_lossy();
+                let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
                 out.insert(rel, std::fs::read(&p).unwrap());
             }
         }

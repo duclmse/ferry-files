@@ -398,10 +398,7 @@ fn either_side_can_stop() {
     for receiver in [true, false] {
         let (a, b) = pair_of();
         let f = a.dir.path().join("big");
-        std::fs::File::create(&f)
-            .unwrap()
-            .set_len(20 << 30)
-            .unwrap();
+        std::fs::File::create(&f).unwrap().set_len(4 << 30).unwrap();
         let (mine, theirs) = (never(), never());
         std::thread::scope(|s| {
             let r = s.spawn(|| a.send_until(&b, &[&f], mine.clone()));

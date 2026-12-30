@@ -190,10 +190,15 @@ mod tests {
 
     #[test]
     fn what_is_wrong_is_said() {
+        let missing = if cfg!(windows) {
+            "C:/none/x"
+        } else {
+            "/none/x"
+        };
         for (files, command, says) in [
             ("ex", "", "Type the command"),
             ("ex", "bin/x", "whole path"),
-            ("ex", "/none/x", "no program"),
+            ("ex", missing, "no program"),
             ("ex", "no-such-formatter", "isn't installed"),
         ] {
             let e = own(files, command).check().unwrap_err();

@@ -557,6 +557,28 @@ pub fn app_path(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// `path` as Windows' own functions take it, ending with a NUL. One too long for them as it is
+/// (260 characters) goes in the form that has no such limit, as the standard library does.
+#[cfg(windows)]
+pub(crate) fn wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let plain = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().collect() };
+    let mut w = plain(path);
+    let is = |w: &[u16], start: &str| w.starts_with(&start.encode_utf16().collect::<Vec<_>>());
+    // A folder's limit is 248.
+    if w.len() >= 248 && !is(&w, r"\\?\") {
+        // That form is taken as it is: no "/", "." or "..".
+        let whole = std::path::absolute(path).map_or_else(|_| w.clone(), |p| plain(&p));
+        let (start, rest) = match is(&whole, r"\\") {
+            true => (r"\\?\UNC\", &whole[2..]),
+            false => (r"\\?\", &whole[..]),
+        };
+        w = start.encode_utf16().chain(rest.iter().copied()).collect();
+    }
+    w.push(0);
+    w
+}
+
 /// Puts `from`, a file just made in the temporary folder, at `to`, a name nothing has: moved there
 /// on a Mac, when that's on the same disk, and copied otherwise. The system makes a copy there
 /// without copying anything, but then nothing of it is in memory, and whoever opens it next waits
@@ -577,13 +599,6 @@ pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
-        let wide = |p: &Path| -> Vec<u16> {
-            p.as_os_str()
-                .to_string_lossy()
-                .encode_utf16()
-                .chain([0])
-                .collect()
-        };
         let (f, t) = (wide(from), wide(to));
         unsafe {
             MoveFileExW(
@@ -768,13 +783,12 @@ pub fn file_id(path: &Path) -> Option<(u64, u64)> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
             FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, OPEN_EXISTING,
         };
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let wide = wide(path);
         // No access rights asked for: enough to read its id. Backup semantics open folders too.
         let h = unsafe {
             CreateFileW(

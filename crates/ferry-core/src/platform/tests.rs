@@ -39,6 +39,24 @@ fn drives_are_top_folders() {
 
 #[cfg(windows)]
 #[test]
+fn long_paths_go_in_the_form_without_a_limit() {
+    let of = |p: &str| {
+        let w = wide(Path::new(p));
+        String::from_utf16(w.strip_suffix(&[0]).unwrap()).unwrap()
+    };
+    let long = "n".repeat(255);
+    assert_eq!(of(r"C:\a\b.txt"), r"C:\a\b.txt");
+    assert_eq!(of(&format!("C:/a/{long}")), format!(r"\\?\C:\a\{long}"));
+    assert_eq!(
+        of(&format!(r"\\nas\Photos\{long}")),
+        format!(r"\\?\UNC\nas\Photos\{long}")
+    );
+    let whole = format!(r"\\?\C:\{long}");
+    assert_eq!(of(&whole), whole);
+}
+
+#[cfg(windows)]
+#[test]
 fn network_shares_keep_their_server() {
     assert_eq!(
         app_path(Path::new(r"\\nas\Photos\a.jpg")),

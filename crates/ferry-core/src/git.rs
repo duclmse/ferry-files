@@ -465,6 +465,9 @@ mod tests {
         let out = platform::command(program()?)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=none"])
+            // Git for Windows checks out CRLF, and a file of another size than the index's is
+            // changed without its filter running.
+            .args(["-c", "core.autocrlf=false"])
             .args(args)
             .current_dir(dir)
             .output()

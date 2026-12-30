@@ -232,12 +232,13 @@ pub fn swap_file(new: &Path, old: &Path) -> Result<()> {
         use windows::Win32::Storage::FileSystem::{
             REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
         };
-        use windows::core::HSTRING;
-        // SAFETY: strings that outlive the call.
+        use windows::core::PCWSTR;
+        let (to, from) = (super::wide(old), super::wide(new));
+        // SAFETY: strings that end with a NUL and outlive the call.
         let done = unsafe {
             ReplaceFileW(
-                &HSTRING::from(old.as_os_str()),
-                &HSTRING::from(new.as_os_str()),
+                PCWSTR(to.as_ptr()),
+                PCWSTR(from.as_ptr()),
                 None,
                 REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
                 None,
