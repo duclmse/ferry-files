@@ -150,6 +150,13 @@ enum Command {
         action: Option<WatchAction>,
     },
 
+    /// List, add or remove the folders whose code the daemon indexes, for
+    /// Ferry's Find in folder
+    Code {
+        #[command(subcommand)]
+        action: Option<CodeAction>,
+    },
+
     /// Show or change the daemon's config while it runs; it reads its
     /// config file only at startup
     Config {
@@ -189,6 +196,16 @@ enum WatchAction {
         #[arg(long)]
         forget: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum CodeAction {
+    /// List the code folders (the default)
+    List,
+    /// Add a folder, which has to be in a watch path
+    Add { path: std::path::PathBuf },
+    /// Remove a code folder and its part of the index; no file is touched
+    Remove { path: std::path::PathBuf },
 }
 
 #[tokio::main]
@@ -308,6 +325,12 @@ async fn main() {
         Command::Watch { action } => {
             if let Err(e) = run_watch(cli.config, action.unwrap_or(WatchAction::List)).await {
                 eprintln!("watch error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Command::Code { action } => {
+            if let Err(e) = run_code(cli.config, action.unwrap_or(CodeAction::List)).await {
+                eprintln!("code error: {e}");
                 std::process::exit(1);
             }
         }
@@ -1049,6 +1072,61 @@ async fn run_watch(
             eprintln!("no watch paths");
         }
         print!("{}", watch_table(&r));
+    }
+    Ok(())
+}
+
+/// One line per code folder: the path, its state, and what's indexed of it.
+fn code_table(folders: &[fs_protocol::code::CodeFolder]) -> String {
+    use fs_protocol::code::CodeState;
+    let width = folders
+        .iter()
+        .map(|f| f.path.chars().count())
+        .max()
+        .unwrap_or(0);
+    folders
+        .iter()
+        .map(|f| {
+            let state = match f.state {
+                CodeState::Ready => "ready",
+                CodeState::Offline => "offline",
+                _ => "reading",
+            };
+            format!(
+                "{:<width$}  {state:<8}  {} files, {}, index {}\n",
+                f.path,
+                group_thousands(f.files),
+                bytes_text(f.bytes),
+                bytes_text(f.disk_bytes),
+            )
+        })
+        .collect()
+}
+
+async fn run_code(
+    config_path: Option<std::path::PathBuf>,
+    action: CodeAction,
+) -> anyhow::Result<()> {
+    // The daemon resolves paths from its own working folder, not this one.
+    let absolute = |p: std::path::PathBuf| -> anyhow::Result<String> {
+        Ok(std::path::absolute(&p)?.to_string_lossy().into_owned())
+    };
+    let request = match action {
+        CodeAction::List => IpcRequest::CodeFolders,
+        CodeAction::Add { path } => IpcRequest::CodeAdd {
+            path: absolute(path)?,
+        },
+        CodeAction::Remove { path } => IpcRequest::CodeRemove {
+            path: absolute(path)?,
+        },
+    };
+    let mut client = ipc_client_for(config_path).await?;
+    let resp = client.request(request).await.map_err(said)?;
+    if let IpcResponse::CodeFolders(folders) = resp {
+        if folders.is_empty() {
+            eprintln!("no code folders");
+        }
+        print!("{}", code_table(&folders));
     }
     Ok(())
 }

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 17;
+pub const PROTOCOL_VERSION: u16 = 18;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -139,6 +139,33 @@ pub enum IpcRequest {
     CheckFolder {
         path: String,
     },
+    /// Which files under `folder` can hold what's looked for: those with every piece of
+    /// `all_of` and, when `any_of` has lists, every piece of one of them. A piece is
+    /// `code::PIECE` characters, as `code::pieces` gives them. `hidden` lists hidden files too.
+    /// Answered with `CodeFiles`, the first page; `CodeFilesMore` gets the others.
+    CodeFiles {
+        folder: String,
+        all_of: Vec<String>,
+        any_of: Vec<Vec<String>>,
+        hidden: bool,
+    },
+    /// The answer to this connection's last `CodeFiles` from `from` on, a page's `next`. It was
+    /// made whole then, so pages neither lose nor repeat files. Answered with `CodeFiles`.
+    CodeFilesMore {
+        from: u32,
+    },
+    /// The folders whose code is indexed. Answered with `CodeFolders`.
+    CodeFolders,
+    /// Adds an absolute folder, in a watch path, to `[code] folders` in the config file.
+    /// Answered with `CodeFolders`.
+    CodeAdd {
+        path: String,
+    },
+    /// Removes a code folder, and its part of the index. No file is touched. Answered with
+    /// `CodeFolders`.
+    CodeRemove {
+        path: String,
+    },
 }
 
 /// A change to the daemon's config.
@@ -195,6 +222,17 @@ pub enum IpcResponse {
     FolderChecked {
         differences: u32,
     },
+    CodeFiles(CodePage),
+    CodeFolders(Vec<crate::code::CodeFolder>),
+}
+
+/// A page of the answer to `CodeFiles`. The files, those not looked up and the folders not
+/// looked up come in that order, across as many pages as they take.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodePage {
+    pub answer: crate::code::CodeAnswer,
+    /// Where the next page starts, when there's more.
+    pub next: Option<u32>,
 }
 
 /// A page of `Rows`.
@@ -596,7 +634,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x11\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x12\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -604,7 +642,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x11\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x12\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -612,7 +650,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x11\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x12\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 

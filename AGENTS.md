@@ -32,6 +32,7 @@ cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored
 cargo test -p ferry-core --features bun api::   # and request scripts in JavaScript (needs Bun, and bwrap on Linux: without them the tests say "not checked" and pass, or fail with FERRY_TEST_BUN=1)
 cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-zip                       # zip files, read and written
+cargo test -p ferry-text                      # text files' encodings, shared with fsd
 cargo test -p ferry-zip --features aes,fast   # and with AES-locked files, on zlib-rs, as Ferry and fsd have it
 cargo test -p ferry-request                   # request files: .http, Postman, Bruno, curl and the like
 cargo test -p ferry-ext-archive               # RAR, 7z, tar and ISO
@@ -180,6 +181,13 @@ off for the page, which it would make bigger) has flate2 run on zlib-rs instead
 of miniz_oxide, for every crate built with it: keep both passing the tests. The
 scripts build fsd and the page again when it changes, and fsd's version counts
 it.
+
+How a text file is read (its encoding, and what counts as binary) is
+`crates/ferry-text`, which ferry-logic re-exports as `encoding`; which files are
+searched and the three-letter pieces fsd's code index files them under are
+`fs_protocol::code`. Find in folder and the index share both: change them
+together and bump `code::RULES`. The index only narrows what Ferry reads, never
+loses a file (`crates/CLAUDE.md`).
 
 Ferry talks to fsd with the `fs-protocol` crate's client
 (`crates/ferry-core/src/fsd.rs`, feature `fsd`), and depends on no other fs

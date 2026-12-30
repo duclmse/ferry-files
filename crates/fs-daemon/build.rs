@@ -14,6 +14,7 @@ fn main() {
         "../fs-common",
         "../fs-protocol",
         "../ferry-zip",
+        "../ferry-text",
         "../../Cargo.lock",
     ]);
     #[cfg(feature = "http")]

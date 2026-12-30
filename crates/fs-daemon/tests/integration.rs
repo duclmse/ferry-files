@@ -797,6 +797,114 @@ async fn test_check_folder_over_ipc() {
     );
 }
 
+/// A code folder is added, asked about and removed over IPC, and the config file keeps its
+/// comments.
+#[tokio::test]
+async fn test_code_index_over_ipc() {
+    use fs_protocol::code::{CodeAnswer, CodeState};
+    use fs_protocol::ipc_client::{IpcClient, IpcClientError};
+    use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
+
+    let dir = TempDir::new().unwrap();
+    let watch_dir = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    #[cfg(unix)]
+    let w = watch_dir.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let w = watch_dir.path().to_path_buf();
+    let project = w.join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/has.rs"), b"fn needle() {}").unwrap();
+    std::fs::write(project.join("src/lacks.rs"), b"fn hay() {}").unwrap();
+
+    let daemon = TestDaemon::start_with(&w, dir, "\n# a comment to keep\n").await;
+    let mut client = IpcClient::connect(Path::new(&daemon.ipc)).await.unwrap();
+    let code_of = |e: IpcClientError| match e {
+        IpcClientError::DaemonError { code, .. } => code,
+        other => panic!("unexpected {other:?}"),
+    };
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+
+    let refused = client
+        .request(IpcRequest::CodeAdd {
+            path: text(outside.path()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(refused), "NOT_WATCHED");
+
+    let added = client
+        .request(IpcRequest::CodeAdd {
+            path: text(&project),
+        })
+        .await
+        .unwrap();
+    let IpcResponse::CodeFolders(folders) = added else {
+        panic!("unexpected {added:?}");
+    };
+    assert_eq!(folders.len(), 1);
+    let config = std::fs::read_to_string(&daemon.config_path).unwrap();
+    assert!(config.contains("# a comment to keep"), "{config}");
+    assert!(config.contains("[code]"), "{config}");
+
+    let pieces: Vec<String> = ["nee", "eed", "edl", "dle"].map(String::from).into();
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    let answer = loop {
+        let answer: CodeAnswer = client
+            .code_files(text(&project), pieces.clone(), Vec::new(), false)
+            .await
+            .unwrap();
+        // Until then every file is named to be read, never left out.
+        if answer.state == CodeState::Ready && answer.unread.is_empty() {
+            break answer;
+        }
+        assert!(
+            answer.state != CodeState::Ready
+                || answer.files.contains(&"src/has.rs".to_string())
+                || answer.unread.contains(&"src/has.rs".to_string()),
+            "{answer:?}"
+        );
+        assert!(std::time::Instant::now() < deadline, "{answer:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(answer.files, ["src/has.rs"]);
+
+    let refused = client
+        .code_files(text(&project), vec!["ab".into()], Vec::new(), false)
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(refused), "INVALID_QUERY");
+    let refused = client
+        .request(IpcRequest::CodeFilesMore { from: 0 })
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(refused), "NO_ANSWER");
+
+    let listed = client.request(IpcRequest::CodeFolders).await.unwrap();
+    let IpcResponse::CodeFolders(folders) = listed else {
+        panic!("unexpected {listed:?}");
+    };
+    assert_eq!(folders[0].state, CodeState::Ready);
+    assert_eq!(folders[0].files, 2);
+    assert!(folders[0].disk_bytes > 0);
+
+    let removed = client
+        .request(IpcRequest::CodeRemove {
+            path: text(&project),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(removed, IpcResponse::CodeFolders(ref f) if f.is_empty()));
+    let gone = client
+        .code_files(text(&project), pieces, Vec::new(), false)
+        .await
+        .unwrap();
+    assert_eq!(gone.state, CodeState::NotIndexed);
+    let config = std::fs::read_to_string(&daemon.config_path).unwrap();
+    assert!(config.contains("# a comment to keep"), "{config}");
+    assert!(project.join("src/has.rs").exists());
+}
+
 /// Watch paths change over IPC (the `fs watch` commands) and REST, and the
 /// change reaches the config file.
 #[tokio::test]

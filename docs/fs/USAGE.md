@@ -108,6 +108,7 @@ examples for each platform.
 | `[[watch]]`                  | one watch path with its own mode, poll interval, content and exclusions (section 4)             |
 | `[store]`                    | how often the index is saved while files change                                                 |
 | `[exclusions]`               | path globs to skip, hidden files, content size cap, network content                             |
+| `[code]`                     | the folders indexed for Ferry's Find in folder (section 4.1)                                    |
 | `[content.extension_limits]` | which extensions get full-text indexing, and how many bytes                                     |
 | `[archive_index]`            | indexing the files inside ZIPs                                                                  |
 | `[api]`                      | REST, gRPC and IPC switches, ports, binds, CORS, token, IPC path                                |
@@ -334,6 +335,41 @@ later in any of these ways:
 - **Inside the daemon.** fsd compares the watch paths with the config once a
   second. On a change it restarts the watcher and crawls only the added folders.
 
+### 4.1 Code folders
+
+A code folder has the three-letter pieces of its text files indexed, apart from
+`content:` search, so that Ferry's Find in folder reads only the files that can
+match. It must be inside a watch path, where its changes are seen.
+
+```sh
+fs code                    # each folder, its state, files, size and index size
+fs code add <dir>
+fs code remove <dir>       # its part of the index goes; no file is touched
+```
+
+These change `[code] folders` in the config file, keeping its comments, and
+apply at once. As with watch paths, a system service takes `add` and `remove`
+from an administrator only. There's no REST or gRPC route.
+
+- **What's indexed.** Regular text files of at most `max_file_bytes` (2 MB),
+  hidden ones too. Left out, as Find in folder leaves them out: `.git`,
+  `node_modules`, `target`, `.build`, `__pycache__`, `.venv`, what `.gitignore`
+  and `.git/info/exclude` name, and links. fsd's own exclusions apply too; a
+  folder they keep out is named in answers, for Ferry to read itself.
+- **It only narrows.** An answer lists the folder's files as they are then, by
+  name and details. A file is left out only when the index holds what it has
+  now, told by its size, times and (on Unix) inode, and that lacks a piece
+  looked for. Anything else is named to be read: a new or changed file, one too
+  big, unreadable or kept only in the cloud. A file is indexed once it has been
+  unchanged for 3 seconds. A slow or stopped index costs speed, not results.
+- **No answer.** The state is `reading` until the folder has been read once,
+  `offline` while its disk is unplugged, `not indexed` outside every code folder
+  (or, on a system service, for a folder holding another user's home),
+  `too changed` with more than 20,000 files to be read, and `too large` with
+  more than 500,000 files or a listing over 20 seconds. Read the folder instead.
+- **On disk.** `data_dir/code`, readable by fsd's account only on Unix. Deleting
+  it, or finding it damaged or from another version, has it made again.
+
 ## 5. The `fs` client
 
 ```text
@@ -347,6 +383,7 @@ fs [--config <file>] <command>       # --config defaults to ./config.toml
 | `reindex [--full]`                                                           | Crawls every watch path again                                                                                         |
 | `open <path>`                                                                | Opens a file with its default app, through the daemon. For a file inside a ZIP, it extracts it to a temp folder first |
 | `watch [list\|add <dir>\|remove [--forget] <dir>]`                           | Watch paths (section 4)                                                                                               |
+| `code [list\|add\|remove]`                                                   | The code folders (section 4.1)                                                                                        |
 | `config [get [key]\|set <key> <value>\|unset <key>\|reload\|replace <file>]` | The daemon's config (section 3)                                                                                       |
 | `ext <name> <command>`                                                       | Sends a command to an extension, e.g. `fs ext sftpd status`                                                           |
 | `events [--kinds root,applied]`                                              | Prints what changes in the daemon as it happens (section 9.5)                                                         |
@@ -832,12 +869,22 @@ fsd refuses any other protocol version, so a client and fsd must be built from
 matching sources.
 
 **Requests:** `Search`, `Stats`, `Reindex`, `Open`, `Extension`, `Roots`,
-`WatchAdd`, `WatchRemove`, `Subscribe`, `ConfigGet`, `ConfigChange` and
-`CheckFolder`. `CheckFolder {path}` compares that one folder (not the ones in it)
+`WatchAdd`, `WatchRemove`, `Subscribe`, `ConfigGet`, `ConfigChange`,
+`CheckFolder`, `CodeFiles`, `CodeFilesMore`, `CodeFolders`, `CodeAdd` and
+`CodeRemove`. `CheckFolder {path}` compares that one folder (not the ones in it)
 with the index and has what differs indexed at once; it's answered with
 `FolderChecked {differences}`. Ferry asks for each folder it opens. A config
 change is answered with `ConfigApplied {restart, reloaded, problems}`. Errors
 come back as `Error {code, message}`.
+
+`CodeFiles {folder, all_of, any_of, hidden}` asks the code index (section 4.1)
+for the files that have every piece of `all_of` and, when `any_of` has lists,
+every piece of one of them: `(foo|bar)baz` is `all_of: ["baz"]`,
+`any_of: [["foo"], ["bar"]]`. Pieces are three characters, folded as
+`fs_protocol::code::pieces` gives them. It's answered with `CodeFiles`: a page of
+`files`, `unread` (read them whatever they hold) and `unread_folders` (walk
+them), with `next` when there's more, fetched with `CodeFilesMore {from}` on the
+same connection. `IpcClient::code_files` does both.
 
 ### 9.5 Change notifications
 
@@ -1090,8 +1137,8 @@ if let IpcResponse::Search(r) = client
 }
 ```
 
-The crate also holds `attrib`, the file attribute bits and their Windows
-mapping, and `efu`, which reads and writes Everything file lists.
+The crate also holds `code`, the rules fsd's code index shares with Ferry,
+`attrib`, the file attribute bits and their Windows mapping, and `efu`, which reads and writes Everything file lists.
 
 **`fs-common`** holds what the daemon and the extensions share:
 

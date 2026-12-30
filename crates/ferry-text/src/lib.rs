@@ -208,6 +208,15 @@ impl Encoding {
         guess_older(data, more)
     }
 
+    /// A file's text as it's searched: as `guess` takes its bytes to be; None when it isn't
+    /// text. Find in folder and fsd's code index read with this, so both see the same.
+    pub fn read(data: Vec<u8>) -> Option<(String, Self)> {
+        match Self::guess(&data, false)? {
+            Utf8 => Some((String::from_utf8(data).ok()?, Utf8)),
+            _ => Self::decode(data),
+        }
+    }
+
     /// A whole file's text and its encoding; None when it isn't text, or couldn't be written
     /// back the same.
     pub fn decode(data: Vec<u8>) -> Option<(String, Self)> {

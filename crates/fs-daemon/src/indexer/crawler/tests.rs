@@ -35,6 +35,7 @@ fn make_config(watch: &Path) -> Arc<RwLock<Config>> {
         file_lists: Default::default(),
         watcher: Default::default(),
         disks: Default::default(),
+        code: Default::default(),
         watch: Vec::new(),
     }))
 }
@@ -333,6 +334,7 @@ async fn excluded_pattern_not_indexed() {
         file_lists: Default::default(),
         watcher: Default::default(),
         disks: Default::default(),
+        code: Default::default(),
         watch: Vec::new(),
     }));
 

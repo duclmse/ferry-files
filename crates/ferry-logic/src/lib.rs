@@ -26,7 +26,7 @@ pub mod books;
 pub mod code;
 pub mod cron;
 pub mod diff;
-pub mod encoding;
+pub use ferry_text as encoding;
 pub mod entry;
 pub mod find;
 pub mod fsd_query;

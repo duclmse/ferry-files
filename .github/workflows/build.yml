@@ -73,7 +73,7 @@ jobs:
 
       # The files that stopped the fuzzer once are among these.
       - name: Archive and document tests
-        run: cargo test -p ferry-ext-archive -p ferry-logic
+        run: cargo test -p ferry-ext-archive -p ferry-logic -p ferry-text
 
       # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
       - name: Database driver tests

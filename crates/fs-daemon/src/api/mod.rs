@@ -1,6 +1,8 @@
 pub mod archive;
 #[cfg(any(feature = "http", feature = "grpc"))]
 pub mod auth;
+#[cfg(feature = "ipc")]
+mod code_requests;
 #[cfg(any(feature = "http", feature = "grpc"))]
 pub mod dto;
 #[cfg(any(feature = "http", feature = "grpc"))]

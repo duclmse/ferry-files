@@ -297,7 +297,7 @@ fsd_stale() {
   # Built with other features (libs/fsd/features says which; none means unknown).
   [ "$(cat "$libs/fsd/features" 2>/dev/null)" = "$features" ] || return 0
   [ -n "$(find "$root/crates/fs-daemon" "$root/crates/fs-common" "$root/crates/fs-protocol" "$root/crates/ferry-zip" \
-    "$root/Cargo.lock" -newer "$built" -type f -print -quit)" ]
+    "$root/crates/ferry-text" "$root/Cargo.lock" -newer "$built" -type f -print -quit)" ]
 }
 
 # ── build ─────────────────────────────────────────────────────────────────────
@@ -1081,7 +1081,8 @@ web_fresh() {
   local older="$page" sources
   sources=("$root"/web/src "$root"/web/scripts "$root"/web/package.json "$root"/web/vite.config.js
     "$root"/crates/ferry-logic/src "$root"/crates/ferry-logic/Cargo.toml
-    "$root"/crates/ferry-zip/src "$root"/crates/ferry-zip/Cargo.toml)
+    "$root"/crates/ferry-zip/src "$root"/crates/ferry-zip/Cargo.toml
+    "$root"/crates/ferry-text/src "$root"/crates/ferry-text/Cargo.toml)
   [ "$wasm" -ot "$older" ] && older="$wasm"
   if [ ! -f "$page" ] || [ ! -f "$wasm" ] ||
     [ -n "$(find "${sources[@]}" -type f -newer "$older" | head -1)" ]; then

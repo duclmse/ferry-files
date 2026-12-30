@@ -10,6 +10,10 @@ serde    = { workspace = true }
 # on this crate and shouldn't pull in the rest of tokio.
 tokio    = { version = "1", features = ["net", "io-util"] }
 postcard = { version = "1", features = ["alloc"] }
+# `code`: what fsd's code index and Find in folder must agree on. Text files are read by the
+# same crate, and upper and lower case match as the `regex` crate matches them, by its tables.
+ferry-text   = { path = "../ferry-text" }
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-case"] }
 # The password of fsd's own HTTP user: Ferry hashes it, fsd checks it (`password`).
 argon2   = { version = "0.5", features = ["std"] }
 # `pictures`: decoding and hashing pictures as Ferry's similar pictures search does, for fsd to
@@ -46,3 +50,5 @@ cuda     = ["ai", "candle-core/cuda", "candle-nn/cuda", "dep:cudarc"]
 [dev-dependencies]
 serde_json = { workspace = true }
 tempfile   = "3"
+# The case folding test holds `code::fold` to what this matches.
+regex      = "1"

@@ -267,5 +267,12 @@ daemon's `fs.lock` or mutex ensures.
   removes rows outside a watch path must not assume the crawl owns them:
   `indexer/tidy.rs` keeps every path a list's record names, and reads the
   records under `file_lists::hold()`, which `sync` holds too.
+- The code index (`code_index/`) may only narrow the files Ferry reads, never
+  lose one: a question lists the folder as it is, and leaves a file out only when
+  its size, times and inode are those indexed. Anything else is named to be read,
+  or the folder gets a state other than `Ready`. Its walk must take in at least
+  what Ferry's does (`ferry-core/src/walk.rs`); how text is read and cut is in
+  `fs_protocol::code` and `ferry-text`, shared with Ferry, and a change to it
+  bumps `code::RULES`.
 - `fs_protocol::attrib` is the one definition of the attribute bitmask and its
   Windows mapping; the store's `ATTRIB_*` names re-export it.

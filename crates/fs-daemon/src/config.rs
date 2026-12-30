@@ -61,6 +61,30 @@ pub struct Config {
 
     #[serde(default)]
     pub disks: DisksConfig,
+
+    #[serde(default)]
+    pub code: CodeConfig,
+}
+
+/// The code index (`code_index`): an index of the three-letter pieces of the text files in
+/// folders the user picks, so that Ferry's Find in folder reads only the files that can match.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CodeConfig {
+    /// The folders, each inside a watch path so that changes are seen.
+    pub folders: Vec<PathBuf>,
+    /// A file over this isn't indexed, and is read by Ferry. Over
+    /// `fs_protocol::code::TOO_BIG`, which Ferry doesn't search, counts as that.
+    pub max_file_bytes: u64,
+}
+
+impl Default for CodeConfig {
+    fn default() -> Self {
+        Self {
+            folders: Vec::new(),
+            max_file_bytes: fs_protocol::code::TOO_BIG,
+        }
+    }
 }
 
 /// Disks connected while fsd runs (`daemon/disks.rs`).
@@ -834,6 +858,7 @@ pub fn from_text(text: &str, path: &Path) -> Result<Config> {
     cfg.watch_paths.iter_mut().for_each(resolve);
     cfg.watch.iter_mut().for_each(|r| resolve(&mut r.path));
     cfg.watcher.live_folders.iter_mut().for_each(resolve);
+    cfg.code.folders.iter_mut().for_each(resolve);
     // `canonicalize` keeps macOS's two names for a firmlinked folder apart
     // (`/System/Volumes/Data/Users/me` is `/Users/me`): given both, each
     // file there would be indexed twice.
@@ -845,6 +870,9 @@ pub fn from_text(text: &str, path: &Path) -> Result<Config> {
         r.path = crate::indexer::exclusions::unaliased(&r.path, links);
     }
     for p in cfg.watcher.live_folders.iter_mut() {
+        *p = crate::indexer::exclusions::unaliased(p, links);
+    }
+    for p in cfg.code.folders.iter_mut() {
         *p = crate::indexer::exclusions::unaliased(p, links);
     }
     let mut seen = std::collections::HashSet::new();

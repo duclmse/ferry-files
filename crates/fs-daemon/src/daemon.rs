@@ -387,6 +387,10 @@ pub async fn run_with_options(
         shutdown.clone(),
     ));
 
+    // ── 11f. The code index of the folders in `[code]` ─────────────────────
+    // On a thread of its own, so reading a slow disk holds nothing else up.
+    let code = crate::code_index::CodeIndex::start(Arc::clone(&shared_cfg), Default::default());
+
     // ── 13. Filesystem watcher → IndexEvent channel ────────────────────────
     let (ev_tx, mut ev_rx) = mpsc::channel::<IndexEvent>(1024);
     let catchup_tx = ev_tx.clone();
@@ -435,6 +439,7 @@ pub async fn run_with_options(
         let ipc = servers::Switch::new(
             servers::Ipc(crate::api::ipc_server::IpcShared {
                 cfg: Arc::clone(&shared_cfg),
+                code: Arc::clone(&code),
                 store: Arc::clone(&store),
                 tantivy: Arc::clone(&tantivy),
                 metrics: Arc::clone(&metrics),
@@ -614,6 +619,8 @@ pub async fn run_with_options(
                         Err(_) => break,
                     }
                 }
+                // The code index only notes them, to read later.
+                code.events(&batch);
                 process_events(
                     batch,
                     Arc::clone(&shared_cfg),
@@ -660,6 +667,8 @@ pub async fn run_with_options(
     while let Ok(event) = ev_rx.try_recv() {
         pending.push(event);
     }
+    code.events(&pending);
+    let code_stopped = tokio::task::spawn_blocking(move || code.stop());
     if !pending.is_empty() {
         let drained = process_events(
             pending,
@@ -687,6 +696,10 @@ pub async fn run_with_options(
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    if let Err(e) = code_stopped.await {
+        tracing::warn!("the code index didn't stop cleanly: {e}");
     }
 
     tracing::info!("final tantivy commit…");

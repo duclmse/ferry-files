@@ -119,6 +119,47 @@ impl IpcClient {
         }
     }
 
+    /// Asks the code index about `folder` (`IpcRequest::CodeFiles`) and reads every page of
+    /// the answer.
+    pub async fn code_files(
+        &mut self,
+        folder: String,
+        all_of: Vec<String>,
+        any_of: Vec<Vec<String>>,
+        hidden: bool,
+    ) -> Result<crate::code::CodeAnswer, IpcClientError> {
+        let first = IpcRequest::CodeFiles {
+            folder,
+            all_of,
+            any_of,
+            hidden,
+        };
+        let IpcResponse::CodeFiles(mut page) = self.request(first).await? else {
+            return Err(IpcClientError::UnexpectedMessage);
+        };
+        let mut answer = std::mem::take(&mut page.answer);
+        let mut from = 0;
+        while let Some(next) = page.next {
+            // A page that doesn't move on would be asked for without end.
+            if next <= from {
+                return Err(IpcClientError::UnexpectedMessage);
+            }
+            from = next;
+            let IpcResponse::CodeFiles(more) =
+                self.request(IpcRequest::CodeFilesMore { from }).await?
+            else {
+                return Err(IpcClientError::UnexpectedMessage);
+            };
+            page = more;
+            answer.files.append(&mut page.answer.files);
+            answer.unread.append(&mut page.answer.unread);
+            answer
+                .unread_folders
+                .append(&mut page.answer.unread_folders);
+        }
+        Ok(answer)
+    }
+
     /// The next notice on a connection that sent `IpcRequest::Subscribe`.
     pub async fn next_notice(&mut self) -> Result<crate::ipc_protocol::Notice, IpcClientError> {
         match self.read_envelope().await?.message {

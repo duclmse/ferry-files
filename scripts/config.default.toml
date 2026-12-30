@@ -70,6 +70,17 @@ skip_network_content = false
 #   "*" = 32768
 [content.extension_limits]
 
+# ── Code index ────────────────────────────────────────────────────────────────
+
+[code]
+# Folders, each inside a watch path, whose text files are indexed by their
+# three-letter pieces (data_dir/code), so Ferry's Find in folder reads only the
+# files that can match. `fs code add <dir>` adds one while fsd runs.
+folders = []
+# A bigger file isn't indexed, only named to be read. 2 MB at most, the size
+# from which Ferry doesn't search a file.
+max_file_bytes = 2097152
+
 # ── Files inside archives ─────────────────────────────────────────────────────
 
 [archive_index]

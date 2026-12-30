@@ -8,6 +8,7 @@ on:
     paths:
       - "crates/fs-*/**"
       - "crates/ferry-zip/**"
+      - "crates/ferry-text/**"
       - "crates/ext/fs-*/**"
       - "build/**"
       - "scripts/bench*"
@@ -23,6 +24,7 @@ on:
     paths:
       - "crates/fs-*/**"
       - "crates/ferry-zip/**"
+      - "crates/ferry-text/**"
       - "crates/ext/fs-*/**"
       - "build/**"
       - "scripts/bench*"

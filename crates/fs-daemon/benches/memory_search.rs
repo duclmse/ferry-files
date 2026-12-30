@@ -226,6 +226,7 @@ fn bench_ipc(
         tokio::spawn(fs_daemon::api::ipc_server::run_ipc_server(
             fs_daemon::api::ipc_server::IpcShared {
                 cfg: Arc::clone(cfg),
+                code: fs_daemon::code_index::CodeIndex::start(Arc::clone(cfg), Default::default()),
                 store: Arc::clone(store),
                 tantivy: Arc::clone(tantivy),
                 metrics: IndexMetrics::new(),

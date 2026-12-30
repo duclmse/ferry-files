@@ -10,6 +10,7 @@ extensions.
 | [ferry-core](ferry-core/README.md)                   |                          | The app's backend: devices, transfers, previews, search, scripts, databases |
 | [ferry-logic](ferry-logic/README.md)                 | `logic.wasm` (`web`)     | Logic that needs nothing of the computer, shared with fsd's web page        |
 | [ferry-zip](ferry-zip/README.md)                     |                          | Zip files, read (locked ones too) and written, for Ferry and fsd            |
+| [ferry-text](ferry-text/src/lib.rs)                  |                          | Text files' encodings, for Ferry and fsd                                    |
 | [ferry-request](ferry-request/README.md)             |                          | Request files (.http, Postman, Bruno, curl and the like), read and written  |
 | [ferry-ext-archive](ext/ferry-ext-archive/README.md) |                          | RAR, 7z, tar and ISO reading                                                |
 | [ferry-db-protocol](db/ferry-db-protocol/README.md)  | `ferry-db-csv` (example) | Database drivers' types, protocol and SDK                                   |
@@ -50,6 +51,7 @@ flowchart TD
     protocol[fs-protocol]
   end
   zip[ferry-zip]
+  text[ferry-text]
 
   ui --> core
   ui --> protocol
@@ -60,6 +62,8 @@ flowchart TD
   core --> zip
   core -. archive .-> archive
   logic -. "zip (on by default)" .-> zip
+  logic --> text
+  protocol --> text
   archive --> zip
   postgres --> dbprotocol
   mysql --> dbprotocol

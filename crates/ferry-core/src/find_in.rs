@@ -26,7 +26,7 @@ pub const MOST_MATCHES: usize = 100_000;
 /// And at how many bytes of matching lines, which are kept for Replace to show and check.
 pub const MOST_TEXT: usize = 32 << 20;
 /// A file bigger than this isn't read.
-pub const TOO_BIG: u64 = 2 << 20;
+pub const TOO_BIG: u64 = fs_protocol::code::TOO_BIG;
 /// How much of a long line is shown, in bytes, and how much of that before its first match.
 const SHOWN: usize = 240;
 const BEFORE: usize = 40;
@@ -457,14 +457,7 @@ fn read(p: &Path) -> Result<(String, Encoding, Stamp), Passed> {
     if data.len() as u64 > TOO_BIG {
         return Err(Passed::Big);
     }
-    let (text, encoding) = match Encoding::guess(&data, false) {
-        None => return Err(Passed::Binary),
-        Some(Encoding::Utf8) => (
-            String::from_utf8(data).map_err(|_| Passed::Binary)?,
-            Encoding::Utf8,
-        ),
-        Some(_) => Encoding::decode(data).ok_or(Passed::Binary)?,
-    };
+    let (text, encoding) = Encoding::read(data).ok_or(Passed::Binary)?;
     Ok((text, encoding, Stamp::of(&m)))
 }
 

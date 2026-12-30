@@ -3,6 +3,7 @@ pub const VERSION: &str = env!("BUILD_VERSION");
 
 pub mod api;
 pub mod archive;
+pub mod code_index;
 pub mod config;
 pub mod config_edit;
 pub mod daemon;

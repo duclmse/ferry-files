@@ -9,15 +9,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// Folders not gone into: what tools make, big, and not looked in by name.
-pub const SKIPPED: &[&str] = &[
-    ".git",
-    "node_modules",
-    "target",
-    ".build",
-    "__pycache__",
-    ".venv",
-];
+/// Folders not gone into: what tools make, big, and not looked in by name. fsd's code index
+/// leaves them out too.
+pub const SKIPPED: &[&str] = fs_protocol::code::SKIPPED;
 /// How many of the computer's files are listed at most, and as many folders read: a disk's top,
 /// or links that lead round and round, still end.
 pub const MOST_FILES: usize = 500_000;

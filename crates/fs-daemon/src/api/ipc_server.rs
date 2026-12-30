@@ -20,6 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{RwLock, watch};
 use tokio_util::sync::CancellationToken;
 
+use super::code_requests;
 use crate::config::Config;
 use crate::extensions::Extensions;
 use crate::indexer::crawler::{IndexEvent, IndexMetrics};
@@ -50,6 +51,8 @@ pub struct About {
 #[derive(Clone)]
 pub struct IpcShared {
     pub cfg: Arc<RwLock<Config>>,
+    /// The index of the code folders' pieces.
+    pub code: Arc<crate::code_index::CodeIndex>,
     pub store: Arc<FileStore>,
     pub tantivy: Arc<TantivyStore>,
     pub metrics: Arc<IndexMetrics>,
@@ -78,6 +81,8 @@ impl IpcShared {
             tidier: Arc::clone(&self.tidier),
             shared: self.shared,
             about: Arc::clone(&self.about),
+            code: Arc::clone(&self.code),
+            code_answer: Default::default(),
             peer,
             hidden: Default::default(),
             stop: stop.clone(),
@@ -265,6 +270,9 @@ struct ConnCtx {
     tidier: Arc<crate::indexer::tidy::Tidier>,
     shared: bool,
     about: Arc<About>,
+    code: Arc<crate::code_index::CodeIndex>,
+    /// The rest of the last `CodeFiles` answer, while there is one.
+    code_answer: tokio::sync::Mutex<Option<fs_protocol::code::CodeAnswer>>,
     /// Who the client is, for `peer_is_admin`. Looked up only for `shared`.
     peer: Peer,
     /// What the client isn't shown; worked out at its first search.
@@ -453,6 +461,14 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
     {
         return error_response(request_id, "NOT_ALLOWED", SHARED_EXTENSION_REFUSAL);
     }
+    // A code folder has the daemon read its files' text: the same rule as watch paths.
+    if matches!(
+        req,
+        IpcRequest::CodeAdd { .. } | IpcRequest::CodeRemove { .. }
+    ) && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
+    {
+        return error_response(request_id, "NOT_ALLOWED", SHARED_CODE_REFUSAL);
+    }
     match req {
         IpcRequest::Search {
             query,
@@ -510,7 +526,73 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
             rows_handler(request_id, query, from, limit, ctx).await
         }
         IpcRequest::CheckFolder { path } => check_folder_handler(request_id, path, ctx).await,
+        IpcRequest::CodeFiles {
+            folder,
+            all_of,
+            any_of,
+            hidden: hidden_too,
+        } => {
+            let question = crate::code_index::Question {
+                folder: folder.into(),
+                all_of,
+                any_of,
+                hidden: hidden_too,
+            };
+            // The last answer is gone, whatever becomes of this question.
+            let mut held = ctx.code_answer.lock().await;
+            *held = None;
+            let code = Arc::clone(&ctx.code);
+            let asked = code_requests::ask(code, question, hidden(ctx).await, &ctx.stop).await;
+            let page = asked.map(|a| code_requests::first_page(a, &mut held));
+            code_response(request_id, page.map(IpcResponse::CodeFiles))
+        }
+        IpcRequest::CodeFilesMore { from } => {
+            let page = code_requests::next_page(from, &mut *ctx.code_answer.lock().await);
+            code_response(request_id, page.map(IpcResponse::CodeFiles))
+        }
+        IpcRequest::CodeFolders => code_folders(request_id, ctx).await,
+        IpcRequest::CodeAdd { path } => {
+            let editor = ctx.watch_list.config();
+            match crate::code_index::add(&ctx.cfg, editor, &path).await {
+                Ok(_) => code_folders(request_id, ctx).await,
+                Err(e) => code_error(request_id, e),
+            }
+        }
+        IpcRequest::CodeRemove { path } => {
+            let editor = ctx.watch_list.config();
+            match crate::code_index::remove(&ctx.cfg, editor, &path).await {
+                Ok(()) => code_folders(request_id, ctx).await,
+                Err(e) => code_error(request_id, e),
+            }
+        }
     }
+}
+
+async fn code_folders(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
+    let listed = code_requests::folders(Arc::clone(&ctx.code), hidden(ctx).await).await;
+    code_response(request_id, listed.map(IpcResponse::CodeFolders))
+}
+
+fn code_response(
+    request_id: u128,
+    result: Result<IpcResponse, code_requests::Refused>,
+) -> IpcEnvelope {
+    match result {
+        Ok(response) => IpcEnvelope::new(request_id, IpcMessage::Response(response)),
+        Err((code, message)) => error_response(request_id, code, message),
+    }
+}
+
+fn code_error(request_id: u128, e: crate::code_index::FolderError) -> IpcEnvelope {
+    use crate::code_index::FolderError;
+    let code = match e {
+        FolderError::Invalid(_) => "INVALID_PATH",
+        FolderError::NotWatched(_) => "NOT_WATCHED",
+        FolderError::Excluded(_) => "KEPT_OUT",
+        FolderError::NotFound(_) => "NOT_FOUND",
+        FolderError::Config(_) => "CONFIG_ERROR",
+    };
+    error_response(request_id, code, e.to_string())
 }
 
 /// The most entries a page of `Rows` holds, whatever is asked: a frame of
@@ -743,6 +825,7 @@ const SHARED_CONFIG_REFUSAL: &str = "fsd runs as a system service for all users,
 
 const SHARED_TIDY_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator tidies its index over IPC (root or api.admin_group on Unix, an elevated prompt on Windows)";
 
+const SHARED_CODE_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator changes its code folders over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or edit [code] folders in its config file";
 const SHARED_WATCH_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator changes its watch paths over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or edit its config file, or use REST or gRPC with the token";
 
 /// Changing the watch paths makes the daemon's account read what it may
