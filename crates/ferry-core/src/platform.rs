@@ -56,6 +56,27 @@ pub const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
     "Files"
 };
 
+/// Whether the system can mark a file hidden besides its name (`local::flagged_hidden`).
+pub(crate) const HIDDEN_FLAG: bool = cfg!(any(target_os = "macos", windows));
+
+/// Whether "\\" parts the names of a path too, as it's typed.
+pub const BACKSLASH: bool = cfg!(windows);
+
+/// Whether listing `path` lists the computer's drives rather than a folder ("/" on Windows).
+pub fn lists_drives(path: &str) -> bool {
+    cfg!(windows) && path == "/"
+}
+
+/// A path under a folder of the computer's, as app paths are written: with "/" between names.
+pub(crate) fn relative(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
+    let path = path.to_string_lossy();
+    if BACKSLASH && path.contains('\\') {
+        path.replace('\\', "/").into()
+    } else {
+        path
+    }
+}
+
 /// A command that runs without flashing a console window on Windows.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(unused_mut)]

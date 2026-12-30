@@ -496,6 +496,7 @@ put_licenses() {
     if [ -f "$f" ]; then put "$f" "$to/$(basename "$f")"; fi
   done
   put "$root/crates/ferry-logic/licenses/rustyfiles-LICENSE.txt" "$to/rustyfiles-LICENSE.txt"
+  put "$root/crates/ferry-logic/licenses/nucleo-matcher-LICENSE.txt" "$to/nucleo-matcher-LICENSE.txt"
   put "$root/crates/ext/ferry-ext-archive/licenses/rarchive-LICENSE.txt" "$to/rarchive-LICENSE.txt"
 }
 

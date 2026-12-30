@@ -376,28 +376,65 @@ impl Ferry {
     }
 
     /// ⌘O: quick open, the palette finding a file in the active pane's folder (and the folders
-    /// in it) by name, read in the background.
+    /// in it) by name, listed in the background.
     pub(super) fn quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (src, dev, root, hidden, name) = self.active_pane().read(cx).quick_source();
-        let v = cx.new(|cx| PaletteView::quick(format!("A file in {name}, by name"), window, cx));
-        self.show_palette(v.clone(), window, cx);
-        cx.spawn(async move |_, cx| {
-            let r = root.clone();
-            let (files, all) = cx
+        let from = crate::palette::Source {
+            src,
+            dev,
+            root,
+            hidden,
+        };
+        let hint = format!("A file in {name}, by name");
+        let v = cx.new(|cx| PaletteView::quick(hint, from, window, cx));
+        self.show_palette(v, window, cx);
+    }
+
+    /// A file picked in quick open, looked at again and then opened: it may be gone. On a slow
+    /// device the pane may show another folder by then, which it isn't taken from, or another
+    /// file may have been picked.
+    fn open_picked(
+        &mut self,
+        src: &str,
+        dev: Arc<ferry_core::device::Device>,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.files_pane(cx);
+        let (was, src) = (pane.read(cx).quick_source(), src.to_string());
+        let place = pane.read(cx).label.clone();
+        self.picks += 1;
+        let pick = self.picks;
+        cx.spawn(async move |this, cx| {
+            let p = path.clone();
+            let stat = cx
                 .background_executor()
-                .spawn(async move { crate::palette::files_under(&dev, &r, hidden) })
+                .spawn(async move { dev.stat(&p) })
                 .await;
-            let top = format!("{}/", root.trim_end_matches('/'));
-            let choices = files
-                .into_iter()
-                .map(|e| Choice {
-                    group: "File",
-                    label: e.path.strip_prefix(&top).unwrap_or(&e.path).to_string(),
-                    keys: "",
-                    cmd: Cmd::Open(src.clone(), e),
-                })
-                .collect();
-            v.update(cx, |p, cx| p.set_quick(choices, all, cx));
+            if this
+                .read_with(cx, |this, _| this.picks != pick)
+                .unwrap_or(true)
+            {
+                return;
+            }
+            let why = match stat {
+                Ok(Some(e)) => {
+                    pane.update(cx, |p, cx| {
+                        let is = p.quick_source();
+                        if (is.0, is.2) == (was.0, was.2) {
+                            p.open_found(&src, e, cx);
+                        }
+                    });
+                    return;
+                }
+                Ok(None) => "it's no longer there.".to_string(),
+                Err(e) => e.to_string(),
+            };
+            let words = format!("Can't open {}: {why}", ferry_core::platform::shown(&path));
+            let _ = this.update(cx, |this, cx| {
+                let said = crate::pane::Said::new(words, true);
+                this.notes.update(cx, |n, cx| n.say(said, place, None, cx));
+            });
         })
         .detach();
     }
@@ -425,9 +462,9 @@ impl Ferry {
                 PaletteEvent::Run(Cmd::Show(path)) => this
                     .files_pane(cx)
                     .update(cx, |p, cx| p.show_file("pc", path.clone(), cx)),
-                PaletteEvent::Run(Cmd::Open(src, e)) => this
-                    .files_pane(cx)
-                    .update(cx, |p, cx| p.open_found(src, e.clone(), cx)),
+                PaletteEvent::Run(Cmd::Open(src, dev, path)) => {
+                    this.open_picked(src, dev.clone(), path.clone(), cx)
+                }
                 PaletteEvent::Run(Cmd::Script(path)) => {
                     this.open_scripts_in(Some((path.clone(), false)), None, cx)
                 }

@@ -86,6 +86,8 @@ zstd = { version = "0.14", features = ["zstdmt"] }
 fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
 # A folder's size, its entries looked at on every core.
 rayon = "1"
+# Quick open's files (`walk`): folders read side by side, git's rules when they're asked for.
+ignore = "0.4"
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",

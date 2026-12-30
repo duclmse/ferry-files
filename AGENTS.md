@@ -14,6 +14,7 @@ what the app does and how the code is laid out.
 
 ```sh
 cargo test -p ferry-core                      # the backend
+cargo test -p ferry-core quick::tests::time -- --ignored --nocapture   # quick open's time for a key, and with FERRY_TEST_FOLDER=/folder its listing of that folder (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::outline -- --ignored --nocapture   # the contents editor on your own PDFs (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::shrink -- --ignored --nocapture   # what making them smaller saves, and that they look the same (only read)
 FERRY_TEST_PDFS=/folder cargo test -p ferry-core pdf::unlock -- --ignored --nocapture   # taking passwords off, and that they look the same (only read)
@@ -149,7 +150,7 @@ database (`db::testdb`).
 
 Logic that needs nothing of the computer it runs on (no files, devices, threads,
 clock or C libraries) goes in `crates/ferry-logic`: listed items and paths, find
-and rename rules, fsd's query syntax and its completion, EPUB books in memory,
+and rename rules, fsd's query syntax and its completion, quick open's matching, EPUB books in memory,
 diffs, Office documents, JSON, XML and CSS laid out or made small (`code`).
 ferry-core re-exports each module under its old name (`ferry_core::fsd_query`,
 `ferry_core::books::epub`) and keeps what touches devices (`rename::rename_all`,

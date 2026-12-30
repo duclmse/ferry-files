@@ -17,10 +17,13 @@ use crate::widgets::{icon_button, toggle_button};
 use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
 use gpui::{
-    Action, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription,
+    Action, App, Context, Entity, EventEmitter, Focusable, SharedString, StyledText, Subscription,
     UniformListScrollHandle, Window, actions, div, prelude::*, px, uniform_list,
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+mod quick;
+pub use quick::Source;
 
 const CONTEXT: &str = "Palette";
 /// How many files fsd is asked for at a time.
@@ -59,8 +62,8 @@ pub enum Cmd {
     /// Show this file of the computer's, selected, in its folder.
     #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
     Show(String),
-    /// Open this file on this device in the active pane (quick open).
-    Open(String, Entry),
+    /// Open this file, by its path, on this device in the active pane (quick open).
+    Open(String, Arc<Device>, String),
     /// Run the script at this path on what's selected in the active pane.
     Script(String),
     /// Open Settings at its page and do this there.
@@ -112,70 +115,14 @@ pub struct PaletteView {
     inside: bool,
     at: usize,
     scroll: UniformListScrollHandle,
-    /// Quick open: the files of a folder, by name, in place of the commands; whether they're
-    /// still being read.
-    quick: Option<bool>,
+    /// Quick open: the files of a folder, by name, in place of the commands.
+    quick: Option<quick::Quick>,
     /// What's listed in place of the choices: the modes, folders by path, or fsd's words.
     special: Option<Special>,
     /// What the word being typed can become in fsd's syntax (`size:`, `dm:lastweek`): a click
     /// puts one in.
     hints: Option<ferry_core::fsd_query::Completion>,
     _sub: Subscription,
-}
-
-/// Folders quick open doesn't go into: what tools make, big, and not looked in by name.
-const SKIPPED: &[&str] = &[
-    ".git",
-    "node_modules",
-    "target",
-    ".build",
-    "__pycache__",
-    ".venv",
-];
-/// How many files and folders quick open reads at most, so a big folder (a disk's top) stays
-/// quick.
-const QUICK_FILES: usize = 20_000;
-const QUICK_DIRS: usize = 2_000;
-
-/// The files in `root` and the folders in it, for quick open, the nearest first; and whether
-/// that's all of them.
-pub fn files_under(dev: &Device, root: &str, hidden: bool) -> (Vec<Entry>, bool) {
-    let mut out = vec![];
-    let mut dirs = std::collections::VecDeque::from([root.to_string()]);
-    let mut read = 0;
-    while let Some(dir) = dirs.pop_front() {
-        if read >= QUICK_DIRS || out.len() >= QUICK_FILES {
-            return (out, false);
-        }
-        read += 1;
-        for e in crate::folder::read_with(dev, &dir, hidden).unwrap_or_default() {
-            if e.dir {
-                if !SKIPPED.contains(&e.name.as_str()) {
-                    dirs.push_back(e.path);
-                }
-            } else {
-                out.push(e);
-            }
-        }
-    }
-    (out, true)
-}
-
-/// How well `path` (in lowercase) fits the words typed, the best first: each in its name,
-/// each in its path, or each in its path with letters between; None when not at all.
-fn quick_rank(path: &str, words: &[String]) -> Option<u8> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if words.iter().all(|w| name.contains(w.as_str())) {
-        return Some(0);
-    }
-    if words.iter().all(|w| path.contains(w.as_str())) {
-        return Some(1);
-    }
-    let spread = |w: &str| {
-        let mut rest = path.chars();
-        w.chars().all(|c| rest.any(|p| p == c))
-    };
-    words.iter().all(|w| spread(w)).then_some(2)
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
@@ -337,54 +284,6 @@ impl PaletteView {
         this
     }
 
-    /// Quick open: the palette finding a file of a folder by its name, `hint` saying which
-    /// folder. Its files come with [`set_quick`](Self::set_quick).
-    pub fn quick(hint: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::new(vec![], window, cx);
-        this.field.update(cx, |f, _| f.set_hint(&hint));
-        this.quick = Some(true);
-        this.special = None;
-        this.finding = Some("Reading the folder…".into());
-        this
-    }
-
-    /// Quick open's files, read; `all` false when there were more than it reads.
-    pub fn set_quick(&mut self, files: Vec<Choice>, all: bool, cx: &mut Context<Self>) {
-        self.all = files;
-        self.quick = Some(false);
-        let text = self.field.read(cx).text().to_string();
-        self.filter(&text, cx);
-        if !all && self.finding.is_none() {
-            self.finding = Some(format!(
-                "Only the first {} files are looked through.",
-                self.all.len()
-            ));
-        }
-    }
-
-    fn filter_quick(&mut self, text: &str, cx: &mut Context<Self>) {
-        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
-        let mut ranked: Vec<(u8, usize, usize)> = self
-            .all
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                let label = c.label.to_lowercase();
-                quick_rank(&label, &words).map(|r| (r, label.len(), i))
-            })
-            .collect();
-        ranked.sort_unstable();
-        self.shown = ranked.into_iter().map(|(_, _, i)| i).collect();
-        self.finding = match self.quick {
-            Some(true) => Some("Reading the folder…".into()),
-            _ if self.shown.is_empty() && !words.is_empty() => Some("Nothing matches.".into()),
-            _ if self.all.is_empty() => Some("No files here.".into()),
-            _ => None,
-        };
-        self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
-        cx.notify();
-    }
-
     fn filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.at = 0;
         self.special = None;
@@ -397,7 +296,7 @@ impl PaletteView {
         .then(|| ferry_core::fsd_query::complete(text))
         .flatten();
         if self.quick.is_some() {
-            return self.filter_quick(text, cx);
+            return self.filter_quick(cx);
         }
         // The choices of the modes `modes` whose words have all of `words`.
         let matching = |all: &[Choice], modes: &[char], words: &[String]| -> Vec<usize> {
@@ -626,6 +525,9 @@ impl PaletteView {
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
+        if self.quick.is_some() {
+            return self.run_quick(cx);
+        }
         match &self.special {
             // A mode picked: its prefix goes in, and what it finds is listed.
             Some(Special::Modes) => {
@@ -708,6 +610,7 @@ impl PaletteView {
             self.at = (self.at + 1) % n;
             self.scroll
                 .scroll_to_item(self.at, gpui::ScrollStrategy::Top);
+            self.pick();
             cx.notify();
         }
     }
@@ -719,6 +622,7 @@ impl PaletteView {
             self.at = (self.at + n - 1) % n;
             self.scroll
                 .scroll_to_item(self.at, gpui::ScrollStrategy::Top);
+            self.pick();
             cx.notify();
         }
     }
@@ -727,6 +631,7 @@ impl PaletteView {
         self.at = self.at.saturating_sub(1);
         self.scroll
             .scroll_to_item(self.at, gpui::ScrollStrategy::Top);
+        self.pick();
         cx.notify();
     }
 
@@ -736,6 +641,7 @@ impl PaletteView {
         }
         self.scroll
             .scroll_to_item(self.at, gpui::ScrollStrategy::Top);
+        self.pick();
         cx.notify();
     }
 
@@ -761,6 +667,13 @@ impl PaletteView {
                     .collect();
             }
             None => {}
+        }
+        if let Some(q) = &self.quick {
+            return q
+                .rows
+                .iter()
+                .map(|r| ("File".into(), r.label.clone(), ""))
+                .collect();
         }
         if self.files.is_some() {
             let cmds = self
@@ -816,6 +729,12 @@ impl Render for PaletteView {
         let rows = self.rows();
         let n = rows.len();
         let at = self.at;
+        // The letters quick open matched, marked.
+        let marks: Vec<_> = self
+            .quick
+            .iter()
+            .flat_map(|q| q.rows.iter().map(|r| r.marks.clone()))
+            .collect();
         let (o, inside) = (self.opts, self.inside);
         let opt = |id: &'static str,
                    glyph: &'static str,
@@ -964,6 +883,11 @@ impl Render for PaletteView {
                     n,
                     cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
                         let t = theme(cx);
+                        let mark = gpui::HighlightStyle {
+                            color: Some(t.accent.into()),
+                            font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        };
                         range
                             .map(|i| {
                                 let (group, label, keys) = rows[i].clone();
@@ -991,11 +915,28 @@ impl Render for PaletteView {
                                             .text_color(t.subtle)
                                             .child(group),
                                     )
-                                    .child(div().flex_1().min_w_0().truncate().child(label))
+                                    .child(
+                                        div().flex_1().min_w_0().truncate().child(
+                                            match marks.get(i) {
+                                                Some(m) => StyledText::new(label)
+                                                    .with_highlights(
+                                                        m.iter().map(|r| (r.clone(), mark)),
+                                                    )
+                                                    .into_any_element(),
+                                                None => label.into_any_element(),
+                                            },
+                                        ),
+                                    )
                                     .child(div().text_xs().text_color(t.subtle).child(keys))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.at = i;
-                                        this.run(cx)
+                                        // Quick open's row clicked is that file, though a
+                                        // search for what's typed may be under way.
+                                        if this.quick.is_some() {
+                                            this.open_row(i, cx)
+                                        } else {
+                                            this.run(cx)
+                                        }
                                     }))
                             })
                             .collect::<Vec<_>>()
@@ -1012,19 +953,6 @@ impl Render for PaletteView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn quick_open_ranks_names_then_paths_then_spread_letters() {
-        let w = |s: &str| {
-            s.split_whitespace()
-                .map(str::to_lowercase)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(quick_rank("src/pane/code.rs", &w("code")), Some(0));
-        assert_eq!(quick_rank("src/pane/code.rs", &w("pane code")), Some(1));
-        assert_eq!(quick_rank("src/pane/code.rs", &w("pncd")), Some(2));
-        assert_eq!(quick_rank("src/pane/code.rs", &w("xyz")), None);
-    }
 
     #[test]
     fn every_word_typed_is_in_it() {

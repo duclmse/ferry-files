@@ -46,6 +46,14 @@ MIT licence:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
 
+## nucleo-matcher (quick open)
+
+`ferry-logic` matches quick open's words with the
+[`nucleo-matcher`](https://github.com/helix-editor/nucleo) crate, unchanged,
+under the Mozilla Public License 2.0; its source is at that address and on
+crates.io. The build scripts put the licence in the bundle's `licenses` folder
+(`nucleo-matcher-LICENSE.txt`).
+
 ## rarchive (`crates/ext/ferry-ext-archive`)
 
 `ferry-ext-archive`, in the app through ferry-core's `archive` feature (on by

@@ -513,6 +513,8 @@ pub struct Ferry {
     jobs: Vec<Job>,
     /// The notifications, and the work each pane had going on when last seen.
     notes: Entity<notes::Notes>,
+    /// How many files quick open has been asked to open: only the last one is.
+    picks: u64,
     doing_seen: std::collections::HashMap<gpui::EntityId, String>,
     next_job: u32,
     /// Copies and moves not finished when Ferry last quit, offered under the panes to resume.
@@ -966,6 +968,7 @@ impl Ferry {
             teller: Default::default(),
             jobs: vec![],
             notes,
+            picks: 0,
             doing_seen: Default::default(),
             next_job: 1,
             paused: saved.unfinished.clone(),

@@ -167,6 +167,40 @@ fn buttons_are_reached_from_the_keyboard_and_left_again(cx: &mut TestAppContext)
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+fn quick_open_lists_the_folder_and_opens_what_is_picked(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("quick", cx);
+    std::fs::write(dir.join("b/inner.txt"), "inside").unwrap();
+    std::fs::write(dir.join("b/gone.txt"), "x").unwrap();
+    let said = |cx: &mut VisualTestContext| nodes(&tree(cx)).join("\n");
+
+    cx.simulate_keystrokes("secondary-o");
+    draw(cx);
+    let t = tree(cx);
+    all_named(&t);
+    for row in ["a.txt, File", "b/gone.txt, File", "b/inner.txt, File"] {
+        let row = format!("ListBoxOption {row}");
+        assert!(nodes(&t).contains(&row), "{row}: {:#?}", nodes(&t));
+    }
+    cx.simulate_input("inner");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(app.read_with(cx, |a, _| a.palette.is_none()));
+    assert!(said(cx).contains("Button Close inner.txt"), "{}", said(cx));
+
+    // Gone by the time it's picked: it says so.
+    cx.simulate_keystrokes("secondary-o");
+    draw(cx);
+    cx.simulate_input("gone");
+    draw(cx);
+    std::fs::remove_file(dir.join("b/gone.txt")).unwrap();
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(said(cx).contains("Can't open"), "{}", said(cx));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A key down and up again: a button is pressed as it comes up.
 fn press(key: &'static str, cx: &mut VisualTestContext) {
     let keystroke = gpui::Keystroke::parse(key).unwrap();

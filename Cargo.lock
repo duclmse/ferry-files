@@ -2991,6 +2991,7 @@ dependencies = [
  "http",
  "hyper-util",
  "idevice",
+ "ignore",
  "image",
  "jpeg-decoder",
  "keyring",
@@ -3127,11 +3128,14 @@ dependencies = [
  "chrono",
  "encoding_rs",
  "ferry-zip",
+ "nucleo-matcher",
  "percent-encoding",
  "regex",
  "serde",
  "serde_json",
  "similar",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]

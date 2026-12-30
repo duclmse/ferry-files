@@ -442,6 +442,7 @@ function Build-App([string[]]$list) {
     Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { $files["licenses\$($_.Name)"] = $_.FullName }
     $files['licenses\rustyfiles-LICENSE.txt'] = Join-Path $root 'crates\ferry-logic\licenses\rustyfiles-LICENSE.txt'
+    $files['licenses\nucleo-matcher-LICENSE.txt'] = Join-Path $root 'crates\ferry-logic\licenses\nucleo-matcher-LICENSE.txt'
     $files['licenses\rarchive-LICENSE.txt'] = Join-Path $root 'crates\ext\ferry-ext-archive\licenses\rarchive-LICENSE.txt'
 
     New-Item -ItemType Directory -Force $dir | Out-Null

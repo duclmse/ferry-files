@@ -144,6 +144,10 @@
   to an index (.fsid).
 - **Search servers**: on an Everything or fsd server, the filter box searches
   the server's index under the folder or across all its drives.
+- **Quick open** (⌘O): a file of the folder, or of the folders in it, found by
+  letters of its name or path, the words in any order, up to 500,000 files
+  (20,000 on a phone or server). What git ignores is found too; `.git`,
+  `node_modules`, `target` and other build folders aren't gone into.
 - **Command palette** (⇧⌘P): places, what's saved and files to find; `>` for
   commands, `@` for places, `#` for workspaces, database connections and sync
   pairs, `:` for files only with fsd, `/` or `~` for a folder by its path, `!`

@@ -6,6 +6,7 @@
 //! - `cron`: cron schedules (`*/15 9-17 * * mon-fri`), for script rules.
 //! - `entry`: a listed item, "/a/b" paths and the order of names.
 //! - `find`: the Find box's options and name filter.
+//! - `quick`: quick open's matching of file paths by the words typed.
 //! - `rename`: renaming rules and the names they give.
 //! - `fsd_query`: searches in fsd's syntax, and completing a word of one.
 //! - `git`: what `git status` says, by path.
@@ -32,6 +33,7 @@ pub mod fsd_query;
 pub mod git;
 #[cfg(feature = "zip")]
 pub mod office;
+pub mod quick;
 pub mod rename;
 pub mod similar;
 pub mod tar;

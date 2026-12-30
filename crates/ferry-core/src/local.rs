@@ -98,7 +98,7 @@ fn size_of(from: &Path) -> Result<u64> {
 
 /// Whether the system marks it hidden: UF_HIDDEN on macOS (`~/Library`, `/usr`), the hidden
 /// attribute on Windows.
-fn flagged_hidden(m: &fs::Metadata) -> bool {
+pub(crate) fn flagged_hidden(m: &fs::Metadata) -> bool {
     #[cfg(target_os = "macos")]
     {
         use std::os::macos::fs::MetadataExt;

@@ -31,6 +31,7 @@ pub mod nearby;
 pub mod platform;
 pub use fs_protocol::pictures::raw;
 pub mod preview;
+pub mod quick;
 pub mod rename;
 pub mod safety;
 pub mod scripts;
@@ -42,6 +43,7 @@ pub mod state;
 pub mod terminal;
 pub mod transfer;
 pub mod undo;
+pub mod walk;
 
 // What the modules take with `use crate::*`, as they did when they were the app's.
 #[allow(unused_imports)]
