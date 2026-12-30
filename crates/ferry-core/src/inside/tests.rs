@@ -296,10 +296,15 @@ fn a_tar_is_merged_in_but_never_changed() {
 fn a_locked_file_is_not_saved_unlocked() {
     let lab = Lab::new();
     let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferry-zip/tests");
-    let Some(locked) = locked_zip(&at) else {
-        panic!("no locked ZIP among ferry-zip's test files");
-    };
-    let to = lab.tmp.path().join("locked.zip");
+    let all = locked_zips(&at);
+    assert!(all.len() > 1, "no locked ZIPs among ferry-zip's test files");
+    for locked in all {
+        not_saved_unlocked(&lab, &locked);
+    }
+}
+
+fn not_saved_unlocked(lab: &Lab, locked: &Path) {
+    let to = lab.tmp.path().join(locked.file_name().unwrap());
     std::fs::copy(locked, &to).unwrap();
     let zip = crate::platform::app_path(&to);
     let z = ferry_zip::Zip::open(std::fs::File::open(&to).unwrap()).unwrap();
@@ -324,10 +329,10 @@ fn a_locked_file_is_not_saved_unlocked() {
     assert!(lab.dev.stat(&format!("{zip}!/{name}")).unwrap().is_none());
 }
 
-fn locked_zip(dir: &Path) -> Option<std::path::PathBuf> {
-    let mut left = vec![dir.to_path_buf()];
+fn locked_zips(dir: &Path) -> Vec<std::path::PathBuf> {
+    let (mut left, mut all) = (vec![dir.to_path_buf()], vec![]);
     while let Some(d) = left.pop() {
-        for e in std::fs::read_dir(d).ok()?.flatten() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
                 left.push(p);
@@ -335,11 +340,12 @@ fn locked_zip(dir: &Path) -> Option<std::path::PathBuf> {
                 && let Ok(z) = ferry_zip::Zip::open(std::fs::File::open(&p).unwrap())
                 && z.entries.iter().any(|e| e.encrypted())
             {
-                return Some(p);
+                all.push(p);
             }
         }
     }
-    None
+    all.sort();
+    all
 }
 
 impl Lab {

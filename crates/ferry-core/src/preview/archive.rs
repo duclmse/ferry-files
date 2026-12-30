@@ -109,7 +109,14 @@ pub fn list(size: u64, read: &mut Read) -> Result<Listing, String> {
     };
     // With something before the ZIP (a self-extracting one), offsets are from the ZIP's start:
     // the directory ends where the end record starts.
-    let end_at = tail_at + end as u64;
+    // A ZIP64 record, with its locator, comes between them, even where the numbers fit without
+    // it (`zip` writing to a pipe).
+    let has = |at: usize, sign: [u8; 4]| tail.get(at..at + 4) == Some(&sign);
+    let between = match end.checked_sub(76) {
+        Some(at) if has(end - 20, [0x50, 0x4B, 6, 7]) && has(at, [0x50, 0x4B, 6, 6]) => 76,
+        _ => 0,
+    };
+    let end_at = tail_at + (end - between) as u64;
     if !zip64 && dir_at + dir_size < end_at {
         dir_at = end_at - dir_size;
     }
@@ -762,6 +769,22 @@ pub fn summary(total: u64, packed: &str, unpacked: &str) -> String {
 mod tree_tests {
     use super::*;
     use std::collections::HashSet;
+
+    /// `zip` writing to a pipe adds ZIP64's records to a small ZIP too; as it is, and with
+    /// something before it.
+    #[test]
+    fn a_small_zip_with_zip64_records_is_listed() {
+        let zip = include_bytes!("../../../ferry-zip/tests/data/zipcrypto-stream.zip");
+        for before in [0, 100] {
+            let file = [&vec![b'x'; before][..], zip].concat();
+            let l = list(file.len() as u64, &mut |at, len| {
+                Ok(file[at as usize..(at + len) as usize].to_vec())
+            })
+            .unwrap();
+            let names: Vec<_> = l.items.iter().map(|i| (&i.name[..], i.size)).collect();
+            assert_eq!(names, [("-", 8690)], "{before}");
+        }
+    }
 
     fn p(name: &str, size: u64, dir: bool) -> Packed {
         Packed {
