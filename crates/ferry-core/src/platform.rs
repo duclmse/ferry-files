@@ -148,19 +148,36 @@ pub fn memory_of(pid: u32) -> u64 {
 }
 
 /// `exe` (its own path, not a link to it) run where the system gives it no files but its own and
-/// the system's libraries, no other programs, no network and no environment: macOS's sandbox, or
-/// bubblewrap on Linux. Why not, where there's nothing that can: it's never run without.
+/// the system's libraries, no other programs and nothing of those running, no network and no
+/// environment (but a HOME and USER of nobody's on macOS): macOS's sandbox, or bubblewrap on
+/// Linux. Why not, where there's nothing that can: it's never run without.
 #[cfg(feature = "bun")]
 pub fn confined(exe: &Path) -> Result<Command, String> {
     #[cfg(target_os = "macos")]
     {
-        // The last rule that matches counts. system.sb is what any program needs to start.
+        // The last rule that matches counts. Apple's system.sb, which most profiles start from,
+        // allows every sysctl, and one of them (KERN_PROCARGS2) gives the arguments and
+        // environment of the user's other programs: only what Bun asks for is allowed here.
         const PROFILE: &str = r#"(version 1)
 (deny default)
-(import "system.sb")
-(deny file-read* (literal "/private/etc/passwd"))
+(import "dyld-support.sb")
+(allow file-read* file-test-existence
+  (subpath "/usr/lib") (subpath "/usr/share/icu") (subpath "/private/var/db/timezone")
+  (literal "/private/etc/localtime")
+  (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/null"))
+(allow file-read-metadata (literal "/etc") (literal "/var"))
+(allow file-write-data (literal "/dev/null"))
+(allow file-map-executable (subpath "/usr/lib"))
 (allow process-exec (literal (param "EXE")))
 (allow file-read* (literal (param "EXE")))
+(allow sysctl-read (sysctl-name-prefix "hw.")
+  (sysctl-name "kern.osversion" "kern.osrelease" "kern.ostype" "kern.osproductversion"
+    "kern.argmax" "kern.maxfilesperproc" "kern.usrstack64"))
+(deny sysctl-write)
+(deny process-info*)
+(allow process-info* (target self))
+(deny iokit-get-properties)
+(deny syscall-unix (syscall-number SYS_getfsstat SYS_getfsstat64 SYS_gethostuuid))
 "#;
         let mut param = std::ffi::OsString::from("EXE=");
         param.push(exe);
@@ -172,6 +189,8 @@ pub fn confined(exe: &Path) -> Result<Command, String> {
         let mut c = command(SANDBOX);
         c.arg("-D").arg(param).args(["-p", PROFILE]).arg(exe);
         c.env_clear().current_dir("/");
+        // It can't ask the system who runs it, and os.homedir() and os.userInfo() need an answer.
+        c.env("HOME", "/").env("USER", "nobody");
         Ok(c)
     }
     #[cfg(target_os = "linux")]

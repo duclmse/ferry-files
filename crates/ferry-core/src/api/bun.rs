@@ -4,16 +4,18 @@
 //!
 //! Bun lets a script do all its user can, and request files come from anywhere, so it runs only
 //! where the system can keep it from files, programs and the network (`platform::confined`), with
-//! none of Ferry's environment. A script that sends a request (`pm.sendRequest`, `fetch`) asks
-//! Ferry to, over the pipe; each is among its logs. It's stopped after 10 seconds, those requests
-//! not counted, or when it holds 512 MB: Bun has no limit on memory to set, so Ferry watches it.
+//! none of Ferry's environment. It has `bun:ffi`, so it can call the system itself: what keeps it
+//! in is the system's confinement alone, never something taken out of its JavaScript. A script that
+//! sends a request (`pm.sendRequest`, `fetch`) asks Ferry to, over the pipe; each is among its
+//! logs. It's stopped after 10 seconds, those requests not counted, or when it holds 512 MB: Bun
+//! has no limit on memory to set, so Ferry watches it.
 //! Scripts it imports (`./sign.js`) are read by Ferry, from the request file's folder alone
 //! (`imports.rs`).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -88,32 +90,74 @@ fn program() -> Result<PathBuf, String> {
     std::fs::canonicalize(&found).map_err(|e| format!("Can't open {}: {e}", found.display()))
 }
 
+/// What Bun has to manage confined before any script is run: TypeScript, a Worker, dates and
+/// numbers in words.
+const TRY: &str = r#"
+const zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const w = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"])));
+w.onmessage = () => { if (zone && (1234.5).toLocaleString("en")) console.log("works"); w.terminate(); };
+w.onerror = (e) => { console.error(e.message); process.exit(1); };
+"#;
+
 /// Why JavaScript scripts can't be run here, if they can't. Looks for programs on the disk, and
-/// tries once whether the system lets Bun be confined (some Linuxes let no one but root).
+/// tries once whether the system lets Bun work confined (some Linuxes let no one but root, and
+/// another macOS or Bun may need what it isn't let); where it doesn't, again a minute later.
 pub fn refusal() -> Option<String> {
-    static STARTED: Mutex<Option<PathBuf>> = Mutex::new(None);
-    let started = || STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    type Tried = (PathBuf, Instant, Result<(), String>);
+    static TRIED: Mutex<Option<Tried>> = Mutex::new(None);
     let tried = || {
         let bun = program()?;
-        let mut run = platform::confined(&bun)?;
-        if started().as_ref() == Some(&bun) {
-            return Ok(());
+        let run = platform::confined(&bun)?;
+        // Held while it's tried, so several asking at once try it once.
+        let mut last = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((of, when, got)) = &*last
+            && *of == bun
+            && (got.is_ok() || when.elapsed() < Duration::from_secs(60))
+        {
+            return got.clone();
         }
-        let out = run.arg("--version").stdin(Stdio::null()).output();
-        let why = match out {
-            Ok(out) if out.status.success() => {
-                *started() = Some(bun);
-                return Ok(());
-            }
-            Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            Err(e) => e.to_string(),
-        };
-        let why = why.lines().next().unwrap_or("it ended at once");
-        Err(format!(
-            "The system didn't let Bun start without your files and the network: {why}"
-        ))
+        let got = works(run).map_err(|why| {
+            format!("The system didn't let Bun work without your files and the network: {why}")
+        });
+        *last = Some((bun, Instant::now(), got.clone()));
+        got
     };
     tried().err()
+}
+
+/// Whether Bun, as `run` starts it, runs `TRY`.
+fn works(mut run: Command) -> Result<(), String> {
+    let mut program = run
+        .args(["--no-install", "--no-env-file", "-e", TRY])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let pipes = (program.stdout.take(), program.stderr.take());
+    let child = Child::watched(program);
+    let (Some(mut from), Some(mut errs)) = pipes else {
+        return Err("it didn't start".into());
+    };
+    let (said, says) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut out, mut err) = (String::new(), String::new());
+        let _ = from.read_to_string(&mut out);
+        let _ = errs.read_to_string(&mut err);
+        let _ = said.send((out, err));
+    });
+    let got = says.recv_timeout(TIME);
+    drop(child);
+    match got {
+        Ok((out, _)) if out.trim() == "works" => Ok(()),
+        Ok((_, err)) => Err(err
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("it ended at once")
+            .to_string()),
+        Err(_) => Err(format!("it did nothing for {} seconds", TIME.as_secs())),
+    }
 }
 
 /// Runs a script before request `r` (filled in, `raw` as it's written): what it did, `r` as it

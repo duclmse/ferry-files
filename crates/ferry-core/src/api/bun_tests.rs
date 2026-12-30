@@ -227,7 +227,8 @@ const tries = {
 for (const [name, f] of Object.entries(tries)) {
   try { await f(); console.log(name); } catch {}
 }
-console.log("env", Object.keys(process.env).filter((k) => !["PWD", "SHLVL", "_"].includes(k)).length);
+const env = Object.keys(process.env).filter((k) => !["PWD", "SHLVL", "_"].includes(k));
+console.log("env", env.sort().map((k) => k + "=" + process.env[k]).join());
 "#
     .replace("DIR", &serde_json::json!(dir).to_string())
     .replace(
@@ -245,9 +246,89 @@ console.log("env", Object.keys(process.env).filter((k) => !["PWD", "SHLVL", "_"]
             !cfg!(target_os = "linux") || !["parent", "itself", "program"].contains(&l.as_str())
         })
         .collect();
-    assert_eq!(logs, ["env 0"]);
+    let env = match cfg!(target_os = "macos") {
+        true => "env HOME=/,USER=nobody",
+        false => "env ",
+    };
+    assert_eq!(logs, [env]);
     assert!(dir.join("secret").exists() && !dir.join("new").exists());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Through `bun:ffi` a script can call the system itself: that mustn't tell it what the user's
+/// other programs were started with (tokens are often there), nor which there are. Asked of a
+/// second Bun, as macOS hides this of its own programs from everyone.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_script_learns_nothing_of_other_programs() {
+    if !can() {
+        return;
+    }
+    let bun = std::fs::canonicalize(crate::code::tools::find("bun").unwrap()).unwrap();
+    let mut other = std::process::Command::new(&bun)
+        .args(["-e", "console.log(1); setTimeout(() => {}, 60_000)"])
+        .arg("ferry-secret-argument")
+        .env("FERRY_SECRET", "ferry-secret-variable")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // It runs once it says so.
+    let mut said = [0];
+    std::io::Read::read_exact(other.stdout.as_mut().unwrap(), &mut said).unwrap();
+    let code = r#"
+const { dlopen } = require("bun:ffi");
+const c = dlopen("/usr/lib/libSystem.B.dylib", {
+  sysctl: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "usize"], returns: "i32" },
+  sysctlbyname: { args: ["ptr", "ptr", "ptr", "ptr", "usize"], returns: "i32" },
+  proc_listallpids: { args: ["ptr", "i32"], returns: "i32" },
+  proc_pidpath: { args: ["i32", "ptr", "u32"], returns: "i32" },
+  proc_pidinfo: { args: ["i32", "i32", "u64", "ptr", "i32"], returns: "i32" },
+  getfsstat: { args: ["ptr", "i32", "i32"], returns: "i32" },
+  gethostuuid: { args: ["ptr", "ptr"], returns: "i32" },
+}).symbols;
+const buf = new Uint8Array(4 << 20);
+const sysctl = (...mib) => {
+  // It refuses to give arguments to more room than they can take.
+  const len = new BigUint64Array([BigInt(mib[1] === 14 ? buf.length : 1 << 20)]);
+  const failed = c.sysctl(new Int32Array(mib), mib.length, buf, len, null, 0);
+  return failed ? "" : Buffer.from(buf.subarray(0, Number(len[0]))).toString("latin1");
+};
+const byName = (name) => {
+  const len = new BigUint64Array([BigInt(buf.length)]);
+  return c.sysctlbyname(Buffer.from(name + "\0"), buf, len, null, 0) === 0;
+};
+const started = sysctl(1, 49, PID); // KERN_PROCARGS2
+const learnt = {
+  argument: started.includes("ferry-secret-argument"),
+  variable: started.includes("ferry-secret-variable"),
+  older: sysctl(1, 38, PID).includes("ferry-secret"), // KERN_PROCARGS
+  programs: sysctl(1, 14, 0).length > 0, // KERN_PROC_ALL
+  ids: c.proc_listallpids(buf, buf.length) > 1,
+  path: c.proc_pidpath(PID, buf, 4096) > 0,
+  about: c.proc_pidinfo(PID, 3, 0, buf, 136) > 0, // PROC_PIDTBSDINFO
+  computer: byName("kern.hostname"),
+  network: sysctl(4, 17, 0, 0, 3, 0).length > 0, // NET_RT_IFLIST
+  disks: c.getfsstat(null, 0, 2) > 0,
+  hardware: c.gethostuuid(buf, new BigInt64Array([1n, 0n])) === 0,
+};
+console.log("learnt", Object.keys(learnt).filter((k) => learnt[k]).join());
+"#
+    .replace("PID", &other.id().to_string());
+    let free = std::process::Command::new(&bun)
+        .args(["-e", &code])
+        .output();
+    let confined = after_answer(&code, "");
+    let _ = other.kill();
+    let _ = other.wait();
+    // Unconfined it learns all that: what's asked is asked right.
+    let free = String::from_utf8(free.unwrap().stdout).unwrap();
+    for what in [
+        "argument", "variable", "older", "programs", "ids", "path", "about", "computer", "network",
+        "disks", "hardware",
+    ] {
+        assert!(free.contains(what), "{what} of {free}");
+    }
+    assert_eq!(confined.unwrap().logs, ["learnt "]);
 }
 
 /// Sends the requests of `text`, a file in `dir`, one after another: each needs an `echo`.
@@ -495,6 +576,7 @@ fn imports_scripts_from_the_request_files_folder_only() {
     // The script's own lines stay as they're written.
     let e = script("import { one } from './a';\nnull.x;").unwrap_err();
     assert!(e.starts_with("The post-script failed on line 5: "), "{e}");
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut wrong = vec!["./none.js", "../out.js", "../out"];
     #[cfg(unix)]
     {

@@ -189,6 +189,15 @@ doesn't make yet, so scripts aren't run there. Ferry tries Bun confined once
 before it runs a script, and where that fails (some Linuxes let no program do
 what bubblewrap needs) it runs none: never one unconfined.
 
+A script can call the system itself (`bun:ffi`), so what it can learn is what the
+system tells it. On macOS that's the Mac's model and macOS version, your user
+number, the time zone, how full the system's disk is and the system's own
+libraries: not which programs run, nor their arguments and environment, nor the
+Mac's name, hardware ID, network or other disks. A script finds `HOME=/` and
+`USER=nobody` there, and no environment on Linux, where it sees no processes but
+its own. Whatever a script does see, the request's answer and variables too, it
+can send away with `pm.sendRequest`.
+
 ## How they're sent
 
 - `.http` bodies are made as hello_api's runner makes them: `< file.json` is
