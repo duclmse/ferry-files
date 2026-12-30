@@ -1713,16 +1713,22 @@ pub enum ContentsRow {
 /// that point into it, in the contents' order; then any entries that point to no chapter. A
 /// chapter's own entry is its first.
 pub fn contents_rows(chapters: &[ChapterRef], toc: &[TocEntry]) -> Vec<ContentsRow> {
+    // Each chapter's entries, looked up: this is done at every draw of the contents.
+    let mut of: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (k, e) in toc.iter().enumerate() {
+        of.entry(&e.path).or_default().push(k);
+    }
     let mut used = vec![false; toc.len()];
     let mut out = vec![];
     for (at, c) in chapters.iter().enumerate() {
-        let entry = toc.iter().position(|e| e.path == c.path);
+        let entries = of.get(c.path.as_str()).map_or(&[][..], |v| v);
+        let entry = entries.first().copied();
         if let Some(k) = entry {
             used[k] = true;
         }
         out.push(ContentsRow::Chapter { at, entry });
-        for (k, e) in toc.iter().enumerate() {
-            if e.path == c.path && !used[k] {
+        for &k in entries {
+            if !used[k] {
                 used[k] = true;
                 out.push(ContentsRow::Entry(k));
             }

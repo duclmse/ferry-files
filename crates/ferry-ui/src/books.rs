@@ -136,6 +136,8 @@ pub struct BookView {
     name_swap: Option<contents::NameSwap>,
     /// The Contents rows whose rows under them are folded away (`fold_key`).
     folded: std::collections::HashSet<String>,
+    /// How far down the Contents rows are.
+    toc_scroll: gpui::UniformListScrollHandle,
     /// The reading page's menu: where it's open, and the block it was opened on.
     page_menu: Option<(gpui::Point<gpui::Pixels>, Option<usize>)>,
     /// Where a Contents row's menu is open (it acts on `row`).
@@ -297,6 +299,7 @@ impl BookView {
             adding: None,
             name_swap: None,
             folded: Default::default(),
+            toc_scroll: Default::default(),
             toc_menu: None,
             page_menu: None,
             toc_sub: false,

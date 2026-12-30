@@ -359,3 +359,89 @@ fn raw_content_is_kept_in_the_book(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&file).unwrap(), book());
     let _ = std::fs::remove_file(&file);
 }
+
+/// Only the contents' rows in view are built; ⇧ picks rows across those that aren't, and a name
+/// is typed in a row as high as the others, scrolled to.
+#[gpui::test]
+fn long_contents_build_the_rows_in_view(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-toc-long-{}.epub", std::process::id()));
+    std::fs::write(&file, book()).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+        crate::text_field::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| {
+        v.pane = Pane::Contents;
+        v.side = true;
+        // The two chapters, then rows of the contents to places in the last.
+        let path = v.chapters[1].path.clone();
+        v.toc = (0..3000)
+            .map(|i| TocEntry {
+                label: format!("Place {i}"),
+                path: path.clone(),
+                fragment: Some(format!("p{i}")),
+                depth: 1,
+            })
+            .collect();
+        cx.notify();
+    });
+    settle(cx);
+    let first = cx.debug_bounds("toc-row-0").unwrap();
+    assert!(cx.debug_bounds("toc-row-40").is_none());
+    let to = |i: usize, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.toc_scroll
+                .scroll_to_item_strict(i, gpui::ScrollStrategy::Top);
+            cx.notify();
+        });
+        settle(cx);
+    };
+    to(3, cx);
+    let row = cx.debug_bounds("toc-row-5").unwrap();
+    assert_eq!(row.size, first.size);
+    cx.simulate_click(row.center(), gpui::Modifiers::default());
+    to(2000, cx);
+    assert!(cx.debug_bounds("toc-row-5").is_none());
+    let row = cx.debug_bounds("toc-row-2004").unwrap();
+    cx.simulate_click(row.center(), gpui::Modifiers::shift());
+    settle(cx);
+    view.read_with(cx, |v, _| assert_eq!(v.picks.len(), 2000));
+    // Row 5 alone, out of view: renamed, it's scrolled to and has the keyboard.
+    let label = cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.picks.clear();
+            v.start_rename(window, cx);
+            v.renaming.as_ref().unwrap().0.clone()
+        })
+    });
+    settle(cx);
+    let row = cx.debug_bounds("toc-row-5").unwrap();
+    assert_eq!(row.size, first.size);
+    cx.simulate_input("New");
+    assert_eq!(label.read_with(cx, |f, _| f.text().to_string()), "New");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    // A bookmark's name has a row of its own over its chapter's, the first.
+    to(2000, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.start_adding(contents::Adding::Bookmark(0), window, cx)
+        })
+    });
+    settle(cx);
+    let field = cx.debug_bounds("toc-bookmark-field").unwrap();
+    let chapter = cx.debug_bounds("toc-row-0").unwrap();
+    assert_eq!(field.size, chapter.size);
+    assert_eq!(field.bottom(), chapter.top());
+    let _ = std::fs::remove_file(&file);
+}
