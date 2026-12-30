@@ -40,6 +40,24 @@ empty index; ranges are over the runs.
 | Restart until caught up (FSEvents) |                                     0.3 s |
 | Peak memory, restart               |                                  58–60 MB |
 
+**Crawl threads** (`indexer.crawl_threads`), measured again on 30 December 2026
+with macOS 27.2.1 and fsd from `0c48b490`: `/System/Library`, each run from an
+empty index, five runs for each count in rotating order after one to warm the
+disk's cache. Load average 2 to 8, most of it these runs. Medians, with the
+range of the times:
+
+| Threads |              Crawl | User CPU | System CPU |
+| ------: | -----------------: | -------: | ---------: |
+|       2 | 5.52 s (5.32–5.59) |   1.46 s |     10.1 s |
+|       4 | 3.45 s (3.40–3.49) |   1.58 s |     12.4 s |
+|       6 | 2.97 s (2.96–3.01) |   1.85 s |     15.3 s |
+|       8 | 2.83 s (2.77–2.86) |   1.81 s |     16.6 s |
+|      12 | 2.75 s (2.74–2.83) |   1.80 s |     16.6 s |
+
+The default, a thread for each core (8 here), is the fewest within 5% of the
+fastest, so it stays. 4 threads take a quarter less system CPU and 22% longer. A
+cold cache wasn't measured.
+
 The three runs' medians of 15 searches each over `/search`, 100 results asked:
 
 | Query                                  |        ms |
