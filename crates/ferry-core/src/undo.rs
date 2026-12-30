@@ -4,7 +4,7 @@
 
 use crate::device::{Device, basename, dirname, join};
 use crate::files::tags::{self, Tag};
-use crate::find_in::replace::{self, Swapped};
+use crate::find_in::replace::{self, Left, Swapped};
 use crate::state::AppState;
 use crate::transfer::{Opts, run_transfer};
 use std::sync::atomic::AtomicBool;
@@ -266,12 +266,12 @@ fn files(n: usize) -> String {
 }
 
 /// The files a replacement couldn't be taken back (or made again) in, named, and why.
-fn left_as_is(left: &[(String, String)]) -> Option<String> {
+fn left_as_is(left: &[Left]) -> Option<String> {
     const NAMED: usize = 5;
     let mut said: Vec<String> = left
         .iter()
         .take(NAMED)
-        .map(|(name, why)| format!("{name} {why}"))
+        .map(|l| format!("{} {}", basename(&l.item.path), l.why))
         .collect();
     if left.len() > NAMED {
         said.push(format!("{} more couldn't be either", left.len() - NAMED));
@@ -309,9 +309,61 @@ impl Act {
     }
 }
 
+/// The files left that can be tried again: not those whose backup is gone.
+fn to_try(left: Vec<Left>) -> Vec<Swapped> {
+    left.into_iter()
+        .map(|l| l.item)
+        .filter(|i| std::path::Path::new(&i.backup).is_file())
+        .collect()
+}
+
+/// How undoing went (`Back` is `Redo`, `Same` is `Undo`), or doing again (the other way round).
+#[derive(Debug)]
+pub struct Went<Back, Same> {
+    /// What it did, or why it didn't, or not all of it.
+    pub said: Result<String, String>,
+    /// How to turn round what was done, also when that's a part.
+    pub back: Option<Back>,
+    /// What wasn't done and can be tried again: files of a replacement, as one that's open
+    /// elsewhere or edited doesn't stop the others.
+    pub left: Option<Same>,
+}
+
 /// Does the opposite of `u`; says what it did, and how to do `u`'s action again when that can be
 /// told. Slow: on a background thread.
-pub fn run(st: &AppState, u: &Undo) -> Result<(String, Option<Redo>), String> {
+pub fn run(st: &AppState, u: &Undo) -> Went<Redo, Undo> {
+    if let Undo::Replaced { items } = u {
+        let (done, left) = replace::put_back(&st.pc, items);
+        let n = done.len();
+        let said = match (left_as_is(&left), n) {
+            (None, 0) => Ok("The text was as it was already.".into()),
+            (None, _) => Ok(format!("Put the text back in {}.", files(n))),
+            (Some(why), 0) => Err(why),
+            (Some(why), _) => Err(format!("put the text back in {}. {why}", files(n))),
+        };
+        let left = to_try(left);
+        return Went {
+            said,
+            // Doing it again looks at each file's text, so nothing more has to be known.
+            back: (n > 0).then_some(Redo {
+                act: Act::Replaced { items: done },
+                left: vec![],
+            }),
+            left: (!left.is_empty()).then_some(Undo::Replaced { items: left }),
+        };
+    }
+    let (said, back) = match whole(st, u) {
+        Ok((said, redo)) => (Ok(said), redo),
+        Err(e) => (Err(e), None),
+    };
+    Went {
+        said,
+        back,
+        left: None,
+    }
+}
+
+fn whole(st: &AppState, u: &Undo) -> Result<(String, Option<Redo>), String> {
     let (said, act) = take_back(st, u)?;
     let left: Result<Vec<_>, String> = act
         .paths()
@@ -325,12 +377,34 @@ pub fn run(st: &AppState, u: &Undo) -> Result<(String, Option<Redo>), String> {
     Ok((said, redo))
 }
 
-/// Does again what undo took back. Returns how to take back what was done, also when it stopped
-/// part way, and what it did or why it stopped. Slow: on a background thread.
-pub fn redo(st: &AppState, r: &Redo) -> (Option<Undo>, Result<String, String>) {
-    let mut undo = None;
-    let said = again(st, r, &mut undo);
-    (undo, said)
+/// Does again what undo took back. Slow: on a background thread.
+pub fn redo(st: &AppState, r: &Redo) -> Went<Undo, Redo> {
+    if let Act::Replaced { items } = &r.act {
+        let (done, left) = replace::put_back(&st.pc, items);
+        let n = done.len();
+        let said = match (left_as_is(&left), n) {
+            (None, 0) => Ok("The text was replaced already.".into()),
+            (None, _) => Ok(format!("Replaced the text again in {}.", files(n))),
+            (Some(why), 0) => Err(why),
+            (Some(why), _) => Err(format!("replaced the text again in {}. {why}", files(n))),
+        };
+        let left = to_try(left);
+        return Went {
+            said,
+            back: (n > 0).then_some(Undo::Replaced { items: done }),
+            left: (!left.is_empty()).then_some(Redo {
+                act: Act::Replaced { items: left },
+                left: vec![],
+            }),
+        };
+    }
+    let mut back = None;
+    let said = again(st, r, &mut back);
+    Went {
+        said,
+        back,
+        left: None,
+    }
 }
 
 fn again(st: &AppState, r: &Redo, undo: &mut Option<Undo>) -> Result<String, String> {
@@ -457,17 +531,8 @@ fn do_again(st: &AppState, act: &Act, undo: &mut Option<Undo>) -> Result<String,
             let what = named(items.iter().map(|x| &x.0));
             Ok(format!("Changed the tags of {what} again."))
         }
-        Act::Replaced { items } => {
-            let (done, left) = replace::put_back(&st.pc, items);
-            let n = done.len();
-            if n > 0 {
-                *undo = Some(Undo::Replaced { items: done });
-            }
-            match left_as_is(&left) {
-                None => Ok(format!("Replaced the text again in {}.", files(n))),
-                Some(why) => Err(why),
-            }
-        }
+        // `redo` does it; it's never a part of another.
+        Act::Replaced { .. } => Err("This can't be done again.".into()),
         Act::Archive(z) => {
             *undo = Some(Undo::Archive(swap(st, z)?));
             Ok(format!("Changed {} again.", basename(&z.changed.archive)))
@@ -683,18 +748,8 @@ fn take_back(st: &AppState, u: &Undo) -> Result<(String, Act), String> {
             );
             Ok((said, Act::Tags { items: now }))
         }
-        Undo::Replaced { items } => {
-            let (done, left) = replace::put_back(&st.pc, items);
-            let n = done.len();
-            if let Some(why) = left_as_is(&left) {
-                return Err(match n {
-                    0 => why,
-                    _ => format!("put the text back in {}. {why}", files(n)),
-                });
-            }
-            let said = format!("Put the text back in {}.", files(n));
-            Ok((said, Act::Replaced { items: done }))
-        }
+        // `run` does it; it's never a part of another.
+        Undo::Replaced { .. } => Err("This can't be undone.".into()),
         Undo::Archive(z) => {
             let now = swap(st, z)?;
             let said = format!("{} is as it was before.", basename(&z.changed.archive));
@@ -806,20 +861,27 @@ pub fn renamed(path: &str, name: &str) -> String {
 mod tests {
     use super::*;
 
+    /// How to take it back, and what's said.
+    fn redo(st: &AppState, r: &Redo) -> (Option<Undo>, Result<String, String>) {
+        let went = super::redo(st, r);
+        assert_eq!(went.left, None);
+        (went.back, went.said)
+    }
+
     /// Undone, redone, undone and redone again: each time what it was before, or after.
     #[track_caller]
     fn there_and_back(st: &AppState, u: Undo, look: &dyn Fn() -> Vec<String>, before: &[&str]) {
         let after = look();
         let mut u = u;
         for _ in 0..2 {
-            let redo = run(st, &u).unwrap().1.expect("nothing to redo with");
+            let redo = whole(st, &u).unwrap().1.expect("nothing to redo with");
             assert_eq!(look(), before);
-            let (undo, said) = super::redo(st, &redo);
-            said.unwrap();
+            let again = super::redo(st, &redo);
+            again.said.unwrap();
             assert_eq!(look(), after);
-            u = undo.unwrap();
+            u = again.back.unwrap();
         }
-        run(st, &u).unwrap();
+        whole(st, &u).unwrap();
         assert_eq!(look(), before);
     }
 
@@ -942,7 +1004,7 @@ mod tests {
             let mut items = vec![];
             take_out(&st.pc, &at("a"), &mut items).unwrap();
             let u = Undo::Delete { src: pc(), items };
-            run(&st, &u).unwrap().1.unwrap()
+            whole(&st, &u).unwrap().1.unwrap()
         };
         let r = deleted();
         std::fs::write(dir.join("a/1"), "longer").unwrap();
@@ -959,7 +1021,7 @@ mod tests {
             path: at("b"),
             folder: true,
         };
-        let r = run(&st, &u).unwrap().1.unwrap();
+        let r = whole(&st, &u).unwrap().1.unwrap();
         std::fs::write(dir.join("b"), "mine").unwrap();
         refused(&r, "Something called b is there again.");
 
@@ -968,7 +1030,7 @@ mod tests {
             src: pc(),
             items: vec![(now, "b".into())],
         };
-        let r = run(&st, &u).unwrap().1.unwrap();
+        let r = whole(&st, &u).unwrap().1.unwrap();
         std::fs::remove_file(dir.join("b")).unwrap();
         refused(&r, "b isn't there any more.");
     }
@@ -987,10 +1049,10 @@ mod tests {
             src: "pc".into(),
             items: vec![(b.clone(), "a.txt".into())],
         };
-        assert_eq!(run(&st, &u).unwrap().0, "Renamed back to a.txt.");
+        assert_eq!(whole(&st, &u).unwrap().0, "Renamed back to a.txt.");
         assert!(mac.stat(&a).unwrap().is_some());
         // Not again: it isn't there to rename any more.
-        assert!(run(&st, &u).is_err());
+        assert!(whole(&st, &u).is_err());
         let made = join(&top, "made");
         mac.mkdir(&made).unwrap();
         let u = Undo::Create {
@@ -998,7 +1060,7 @@ mod tests {
             path: made.clone(),
             folder: true,
         };
-        run(&st, &u).unwrap();
+        whole(&st, &u).unwrap();
         assert!(mac.stat(&made).unwrap().is_none());
         assert_eq!(renamed(&a, "c.txt"), join(&top, "c.txt"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1032,7 +1094,7 @@ mod tests {
             src: "pc".into(),
             items,
         };
-        assert_eq!(run(&st, &u).unwrap().0, "Renamed 5 items back.");
+        assert_eq!(whole(&st, &u).unwrap().0, "Renamed 5 items back.");
         for n in ["1", "2", "3", "4"] {
             assert_eq!(read(&format!("a/{n}")), n);
         }
@@ -1062,7 +1124,7 @@ mod tests {
         };
         there_and_back(&st, u.clone(), &look, &[]);
         st.pc.set_tags(&path, &[tags::named("Work")]).unwrap();
-        let said = run(&st, &u).unwrap_err();
+        let said = whole(&st, &u).unwrap_err();
         assert_eq!(said, "a.txt's tags have changed since.");
         assert_eq!(look(), ["Work"]);
     }

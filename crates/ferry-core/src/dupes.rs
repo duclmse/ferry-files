@@ -628,7 +628,7 @@ mod tests {
         assert!(mac.stat(&join(&top, "a.jpg")).unwrap().is_none());
         // Undo puts each back where it was.
         assert_eq!(r.undo.len(), 1);
-        crate::undo::run(&st, &r.undo[0]).unwrap();
+        crate::undo::run(&st, &r.undo[0]).said.unwrap();
         for p in ["a.jpg", "b.jpg", "sub/a.jpg", "c.jpg"] {
             assert_eq!(read(&join(&top, p)), p.as_bytes(), "{p}");
         }

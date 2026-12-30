@@ -2,8 +2,19 @@
 
 use super::*;
 use crate::device::DevError;
-use crate::undo::{Undo, Zipped, redo, run};
+use crate::state::AppState;
+use crate::undo::{self, Redo, Undo, Zipped};
 use std::sync::atomic::AtomicBool;
+
+fn run(st: &AppState, u: &Undo) -> Result<(String, Option<Redo>), String> {
+    let went = undo::run(st, u);
+    went.said.map(|said| (said, went.back))
+}
+
+fn redo(st: &AppState, r: &Redo) -> (Option<Undo>, Result<String, String>) {
+    let went = undo::redo(st, r);
+    (went.back, went.said)
+}
 
 struct Lab {
     tmp: tempfile::TempDir,

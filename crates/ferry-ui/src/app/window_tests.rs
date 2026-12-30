@@ -833,6 +833,8 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
         assert!(a.replacing);
         a.ask_replace(&view, cx);
     });
+    // Nor is the window closed.
+    assert!(!app.update_in(cx, |a, window, cx| a.may_close(window, cx)));
     assert_eq!(cx.update(|_, cx| crate::ask::asked(cx)), None);
     rest(cx);
     assert!(!app.read_with(cx, |a, _| a.replacing));
@@ -855,8 +857,12 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-z");
     rest(cx);
     assert_eq!(read("b/inner.txt"), inner);
+    let (back, saved) = open_text(&app, "dirty.rs", cx);
+    assert!(back.contains("needle") && !back.contains("pin") && !saved);
     cx.simulate_keystrokes("shift-secondary-z");
     rest(cx);
+    assert_eq!(open_text(&app, "dirty.rs", cx), (text.clone(), false));
+    assert_eq!(read("dirty.rs"), "// top\nlet needle = 2;\n");
     assert_eq!(read("clean.rs"), "let pin = 1;\n");
     assert_eq!(
         open_text(&app, "clean.rs", cx),
@@ -865,18 +871,32 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
 
     // Taken back after the results are closed: the files, and the clean tab.
     let backups: Vec<String> = app.read_with(cx, |a, _| {
-        let Some((what, ferry_core::undo::Undo::Replaced { items })) = a.undos.last() else {
-            panic!("no undo");
+        let step = a.undos.last().expect("no undo");
+        let Some(ferry_core::undo::Undo::Replaced { items }) = &step.act else {
+            panic!("no undo of the files");
         };
-        assert_eq!(what, "Replaced “needle” in 2 files");
+        assert_eq!(step.what, "Replaced “needle” in 3 files");
+        assert_eq!(step.tabs.len(), 1);
         items.iter().map(|i| i.backup.clone()).collect()
     });
     assert_eq!(backups.len(), 2);
     app.update_in(cx, |a, window, cx| a.close_find_in(&view, window, cx));
     draw(cx);
+    // One edited meanwhile stays, and is kept to be tried again.
+    std::fs::write(dir.join("b/inner.txt"), "mine").unwrap();
     cx.update(|window, cx| window.dispatch_action(Box::new(super::UndoLast), cx));
     rest(cx);
+    assert_eq!(read("b/inner.txt"), "mine");
+    assert_eq!(open_text(&app, "dirty.rs", cx), (back, false));
+    app.read_with(cx, |a, _| {
+        assert_eq!(a.past().0, ["Replaced “needle” in 3 files (what was left)"]);
+        assert_eq!(a.redos.len(), 1);
+    });
+    std::fs::write(dir.join("b/inner.txt"), "one pin\r\nsecond\r\npin too pin").unwrap();
+    app.update(cx, |a, cx| a.undo_at(0, cx));
+    rest(cx);
     assert_eq!(read("b/inner.txt"), inner);
+    assert!(app.read_with(cx, |a, _| a.undos.is_empty()));
     assert_eq!(read("clean.rs"), "let needle = 1;\n");
     assert_eq!(
         open_text(&app, "clean.rs", cx),

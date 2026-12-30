@@ -5,7 +5,7 @@
 //! puts those backups back, over files that haven't changed since.
 
 use super::{Ask, Found, Line, Query, Stamp, show};
-use crate::device::{Device, basename, join};
+use crate::device::{Device, join};
 use crate::platform;
 use crate::transfer::Progress;
 use crate::undo::Undo;
@@ -150,7 +150,7 @@ impl Replace {
     ) -> Report {
         let mut report = Report::default();
         let mut undo = vec![];
-        // Files written, by what they were before: a second name for one isn't written again.
+        // Files written, by what they were before.
         let mut seen: HashMap<(u64, u64), (String, String)> = HashMap::new();
         let total: u64 = files.iter().map(|f| f.stamp.size).sum();
         let mut done = 0;
@@ -171,17 +171,12 @@ impl Replace {
             let path = join(root, &found.path);
             let native = platform::native(&path);
             let id = platform::file_id(&native);
-            if let Some((first, first_path)) = id.and_then(|id| seen.get(&id)) {
-                // A hard link: the first name got a new file, and this one still has the old.
-                let still = platform::file_id(&platform::native(first_path)) == id;
-                let why = if still {
-                    format!("is the same file as {first}, which was dealt with")
-                } else {
-                    format!(
-                        "was another name (a hard link) of {first}, which was changed; this name \
-                         keeps the old text"
-                    )
-                };
+            // Another name of a file written (a hard link) still has the old text, as a write puts
+            // a new file under the one name: it's written too. Not where it was written in place.
+            if let Some((first, first_path)) = id.and_then(|id| seen.get(&id))
+                && platform::file_id(&platform::native(first_path)) == id
+            {
+                let why = format!("is the same file as {first}, which was dealt with");
                 report.left.push((found.path.clone(), why));
                 continue;
             }
@@ -267,9 +262,15 @@ fn swap(
     })
 }
 
+/// A file `put_back` left as it is, and why.
+pub(crate) struct Left {
+    pub item: Swapped,
+    pub why: String,
+}
+
 /// Puts each file of `items` back as it was. One edited since is left as it is. Returns what was
-/// written (to do it again with) and what was left, with why. Slow: on a background thread.
-pub(crate) fn put_back(dev: &Device, items: &[Swapped]) -> (Vec<Swapped>, Vec<(String, String)>) {
+/// written (to do it again with) and what was left. Slow: on a background thread.
+pub(crate) fn put_back(dev: &Device, items: &[Swapped]) -> (Vec<Swapped>, Vec<Left>) {
     let (mut done, mut left) = (vec![], vec![]);
     for item in items.iter().rev() {
         let one = || -> Result<Option<Swapped>, String> {
@@ -297,7 +298,10 @@ pub(crate) fn put_back(dev: &Device, items: &[Swapped]) -> (Vec<Swapped>, Vec<(S
         };
         match one() {
             Ok(swapped) => done.extend(swapped),
-            Err(why) => left.push((basename(&item.path).to_string(), why)),
+            Err(why) => left.push(Left {
+                item: item.clone(),
+                why,
+            }),
         }
     }
     (done, left)

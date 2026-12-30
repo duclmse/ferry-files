@@ -2617,7 +2617,9 @@ fn a_zip_is_changed_from_the_pane(cx: &mut gpui::TestAppContext) {
     assert_eq!(names(cx), ["c"]);
     let (what, undo) = did.borrow_mut().pop().unwrap();
     assert_eq!(what, "Deleted d from to.zip");
-    ferry_core::undo::run(&Default::default(), &undo).unwrap();
+    ferry_core::undo::run(&Default::default(), &undo)
+        .said
+        .unwrap();
 
     pane.update(cx, |p, cx| {
         assert_eq!(p.zip_to_add_to().as_deref(), Some(&*top));
@@ -2817,7 +2819,9 @@ fn pictures_picked_are_converted_as_chosen_and_undone(cx: &mut gpui::TestAppCont
     assert!(there());
     let (what, undo) = did.borrow_mut().pop().unwrap();
     assert_eq!(what, "Convert 2 pictures to WebP");
-    ferry_core::undo::run(&Default::default(), &undo).unwrap();
+    ferry_core::undo::run(&Default::default(), &undo)
+        .said
+        .unwrap();
     assert!(!dir.join("a.webp").exists() && dir.join("a.bmp").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2872,7 +2876,9 @@ fn sounds_picked_are_converted_as_chosen_and_undone(cx: &mut gpui::TestAppContex
     assert!(there());
     let (what, undo) = did.borrow_mut().pop().unwrap();
     assert_eq!(what, "Convert 2 sounds to FLAC");
-    ferry_core::undo::run(&Default::default(), &undo).unwrap();
+    ferry_core::undo::run(&Default::default(), &undo)
+        .said
+        .unwrap();
     assert!(!dir.join("a.flac").exists() && dir.join("a.wav").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }

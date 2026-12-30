@@ -372,13 +372,21 @@ impl Ferry {
             .collect()
     }
 
-    /// Whether the window may close: not while a tab has changes not saved.
+    /// Whether the window may close: not while a tab has changes not saved, or text is being
+    /// replaced in files.
     pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Its Undo would go with the window.
+        if self.replacing {
+            let words = "Text is still being replaced in files. Wait, or stop it, then close.";
+            self.active_pane()
+                .update(cx, |p, cx| p.tell(words.into(), true, cx));
+            return false;
+        }
         let all = self.all_tabs();
         !self.keeps_unsaved(all, window, cx)
     }
 
-    /// Quits, unless a tab has changes not saved.
+    /// Quits, when the window may close.
     pub(super) fn quit(&mut self, _: &crate::Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_close(window, cx) {
             cx.quit();

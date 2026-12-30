@@ -93,13 +93,19 @@ impl Lab {
         }
     }
 
-    /// Takes `report`'s writes back.
+    /// Takes `u` back.
+    fn run(&mut self, u: &Undo) -> undo::Went<undo::Redo, Undo> {
+        let went = undo::run(&self.state, u);
+        self.backups
+            .extend(went.back.iter().flat_map(undo::Redo::backups));
+        went
+    }
+
+    /// Takes `report`'s writes back, all of them.
     fn undo(&mut self, report: &Report) -> Result<(String, Option<undo::Redo>), String> {
-        let done = undo::run(&self.state, report.undo.as_ref().unwrap());
-        if let Ok((_, Some(redo))) = &done {
-            self.backups.extend(redo.backups());
-        }
-        done
+        let went = self.run(report.undo.as_ref().unwrap());
+        assert_eq!(went.left, None);
+        went.said.map(|said| (said, went.back))
     }
 }
 
@@ -196,9 +202,10 @@ fn only_the_matches_bytes_change_in_every_encoding_and_undo_puts_the_old_bytes_b
         assert_eq!(&lab.read(name), before, "{name}");
     }
     // And again, then back.
-    let (undone, said) = undo::redo(&lab.state, &redo.unwrap());
-    lab.keep(undone.as_ref());
-    assert_eq!(said.unwrap(), "Replaced the text again in 5 files.");
+    let again = undo::redo(&lab.state, &redo.unwrap());
+    lab.keep(again.back.as_ref());
+    assert_eq!(again.left, None);
+    assert_eq!(again.said.unwrap(), "Replaced the text again in 5 files.");
     for (name, _, after, _) in &files {
         assert_eq!(&lab.read(name), after, "{name}");
     }
@@ -397,22 +404,65 @@ fn stop_is_heeded_between_files_and_what_was_done_can_be_undone() {
 }
 
 #[test]
-fn undo_leaves_a_file_edited_since_and_puts_the_others_back() {
+fn undo_leaves_a_file_edited_since_which_can_be_tried_again() {
     let mut lab = Lab::new("edited");
     for name in ["a", "b", "c"] {
         lab.write(name, "old\n");
     }
     let report = lab.replace(&ask("old"), "new");
     lab.write("b", "new, and more\n");
-    let undone = undo::run(&lab.state, report.undo.as_ref().unwrap());
-    let why = undone.unwrap_err();
+    let went = lab.run(report.undo.as_ref().unwrap());
     assert_eq!(
-        why,
+        went.said.unwrap_err(),
         "put the text back in 2 files. Left as it is: b was edited since."
     );
     assert_eq!(lab.read("a"), b"old\n");
     assert_eq!(lab.read("b"), b"new, and more\n");
     assert_eq!(lab.read("c"), b"old\n");
+
+    // Tried again while it's still so: nothing is done, and it's still kept.
+    let left = went.left.unwrap();
+    let went_again = lab.run(&left);
+    assert_eq!(
+        went_again.said.unwrap_err(),
+        "Left as it is: b was edited since."
+    );
+    assert_eq!(went_again.back, None);
+    assert_eq!(went_again.left.as_ref(), Some(&left));
+    // And once the edit is gone.
+    lab.write("b", "new\n");
+    let rest = lab.run(&left);
+    assert_eq!(rest.said.unwrap(), "Put the text back in 1 file.");
+    assert_eq!(rest.left, None);
+    assert_eq!(lab.read("b"), b"old\n");
+
+    // Doing it again is the same: one edited meanwhile stays, and can be tried later.
+    lab.write("a", "mine\n");
+    let again = undo::redo(&lab.state, &went.back.unwrap());
+    lab.keep(again.back.as_ref());
+    assert_eq!(
+        again.said.unwrap_err(),
+        "replaced the text again in 1 file. Left as it is: a was edited since."
+    );
+    assert_eq!(lab.read("a"), b"mine\n");
+    assert_eq!(lab.read("c"), b"new\n");
+    lab.write("a", "old\n");
+    let last = undo::redo(&lab.state, &again.left.unwrap());
+    lab.keep(last.back.as_ref());
+    assert_eq!(last.said.unwrap(), "Replaced the text again in 1 file.");
+    assert_eq!(lab.read("a"), b"new\n");
+}
+
+#[test]
+fn a_file_whose_backup_is_gone_isnt_offered_again() {
+    let mut lab = Lab::new("gone");
+    lab.write("a", "old\n");
+    let report = lab.replace(&ask("old"), "new");
+    std::fs::remove_file(&lab.backups[0]).unwrap();
+    let went = lab.run(report.undo.as_ref().unwrap());
+    assert!(went.said.unwrap_err().contains("no backup"));
+    assert_eq!((went.back, went.left), (None, None));
+    assert_eq!(lab.read("a"), b"new\n");
 }
 
 #[test]
@@ -430,23 +480,30 @@ fn undo_has_the_bytes_from_just_before_even_after_a_recent_save() {
 }
 
 #[test]
-fn two_names_of_one_file_are_written_once() {
+fn each_name_of_a_file_is_written_and_once() {
     let mut lab = Lab::new("links");
     lab.write("a", "x\n");
     std::fs::hard_link(lab.dir.join("a"), lab.dir.join("b")).unwrap();
     // Replaced twice, the x would be xxxx.
     let report = lab.replace(&ask("x"), "xx");
-    assert_eq!(report.changed, vec![("a".to_string(), 1)]);
-    assert_eq!(names(&report.left), ["b"]);
-    assert!(report.left[0].1.contains("hard link"), "{:?}", report.left);
+    assert_eq!(report.left, vec![]);
+    assert_eq!(
+        report.changed,
+        vec![("a".to_string(), 1), ("b".to_string(), 1)]
+    );
     assert_eq!(lab.read("a"), b"xx\n");
+    assert_eq!(lab.read("b"), b"xx\n");
+    let (said, _) = lab.undo(&report).unwrap();
+    assert_eq!(said, "Put the text back in 2 files.");
+    assert_eq!(lab.read("a"), b"x\n");
     assert_eq!(lab.read("b"), b"x\n");
     // The same file listed twice.
-    let mut found = lab.search(&ask("xx"));
+    let mut found = lab.search(&ask("x"));
     found.push(found[0].clone());
-    let report = lab.apply(&ask("xx"), "xxx", &found);
-    assert_eq!(report.changed, vec![("a".to_string(), 1)]);
-    assert_eq!(lab.read("a"), b"xxx\n");
+    let report = lab.apply(&ask("x"), "xx", &found);
+    assert_eq!(report.changed.len(), 2);
+    assert_eq!(names(&report.left), ["a"]);
+    assert_eq!(lab.read("a"), b"xx\n");
 }
 
 #[cfg(unix)]

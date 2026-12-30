@@ -1,6 +1,7 @@
 //! Replace in folder, once asked: what's open with changes not saved is changed in its tab, the
 //! rest on the disk by ferry-core, off the UI thread.
 
+use super::history::InTab;
 use super::*;
 use crate::ask::{self, Ask};
 use crate::file_editor::FileEditor;
@@ -32,6 +33,8 @@ struct Said {
     matches: usize,
     left: Vec<(String, String)>,
     unlisted: Option<String>,
+    /// How to take back what was changed in tabs.
+    tabs: Vec<InTab>,
 }
 
 impl Ferry {
@@ -62,10 +65,7 @@ impl Ferry {
             .tabs
             .is_empty()
         {
-            body.push_str(
-                " Files with changes not saved are changed in their tab and not saved: Undo \
-                 there takes it back.",
-            );
+            body.push_str(" Files with changes not saved are changed in their tab, and not saved.");
         }
         if plan.unticked > 0 {
             body.push_str(&format!(
@@ -152,12 +152,14 @@ impl Ferry {
             matches: 0,
             left: routes.left,
             unlisted: unlisted(&plan),
+            tabs: vec![],
         };
         for tab in routes.tabs {
             match in_tabs(&replace, &tab, cx) {
-                Ok(n) => {
+                Ok((n, tabs)) => {
                     said.files += 1;
                     said.matches += n;
+                    said.tabs.extend(tabs);
                 }
                 Err(why) => said.left.push((tab.found.path, why)),
             }
@@ -224,6 +226,7 @@ impl Ferry {
     ) {
         let mut words = Vec::new();
         let mut left = said.left;
+        let (mut written, mut undo) = (0, None);
         if let Some(r) = report {
             if r.not_reached > 0 {
                 words.push(format!(
@@ -240,12 +243,8 @@ impl Ferry {
                 ));
             }
             left.extend(r.left);
-            let what = what(searched, r.changed.len());
-            if let Some(undo) = r.undo {
-                words.push(format!("{} puts the files back.", keys("⌘Z", "Ctrl+Z")));
-                self.show_changed(&undo, cx);
-                self.did(what, undo);
-            }
+            written = r.changed.len();
+            undo = r.undo;
         }
         if said.files > 0 {
             words.push(format!(
@@ -253,6 +252,13 @@ impl Ferry {
                 matches(said.matches),
                 count(said.files, "file")
             ));
+        }
+        if let Some(undo) = &undo {
+            self.show_changed(undo, cx);
+        }
+        if undo.is_some() || !said.tabs.is_empty() {
+            words.push(format!("{} puts it back.", keys("⌘Z", "Ctrl+Z")));
+            self.did_too(what(searched, written + said.files), undo, said.tabs);
         }
         if words.is_empty() {
             words.push("Nothing was changed.".into());
@@ -270,8 +276,12 @@ impl Ferry {
 }
 
 /// Changes the file in the editors holding it, as one step of each to undo; all of them, or
-/// none. How many matches.
-fn in_tabs(replace: &Replace, tab: &Tabbed, cx: &mut Context<Ferry>) -> Result<usize, String> {
+/// none. How many matches, and how to take it back.
+fn in_tabs(
+    replace: &Replace,
+    tab: &Tabbed,
+    cx: &mut Context<Ferry>,
+) -> Result<(usize, Vec<InTab>), String> {
     let mut changed = Vec::new();
     for ed in &tab.editors {
         let e = ed.read(cx);
@@ -285,15 +295,22 @@ fn in_tabs(replace: &Replace, tab: &Tabbed, cx: &mut Context<Ferry>) -> Result<u
             let c = new[at..].chars().next().unwrap_or_default();
             return Err(format!("is {}, which has no “{c}”", text.encoding.label()));
         }
-        changed.push((e.text.clone(), (new != old).then_some(new), n));
+        changed.push((ed, e.text.clone(), old, new, n));
     }
-    let n = changed.first().map_or(0, |(_, _, n)| *n);
-    for (text, new, _) in changed {
-        if let Some(new) = new {
-            text.update(cx, |e, cx| e.put_text(new, cx));
+    let n = changed.first().map_or(0, |c| c.4);
+    let mut tabs = Vec::new();
+    for (ed, text, old, new, _) in changed {
+        if new == old {
+            continue;
         }
+        text.update(cx, |e, cx| e.put_text(new, cx));
+        tabs.push(InTab {
+            file: ed.downgrade(),
+            now: text.read(cx).saved_text().into(),
+            other: old.into(),
+        });
     }
-    Ok(n)
+    Ok((n, tabs))
 }
 
 fn copy(f: &Found) -> Found {

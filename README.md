@@ -142,6 +142,11 @@
   folders (`node_modules`, `target`), binary files and files over 2 MB are left out, and it stops at 10,000 lines. On this computer
   only; in the Editor on a Mac, where ⌥⌘F is find and replace, it's in the command
   palette.
+- **Replace in folder**: the ⇄ button in Find in folder. Each line shows as it is and as
+  it will be, files and lines can be unticked, and `$1` works with a regular
+  expression. Only the matches change, each file is backed up, and one changed since the
+  search is left and named. A file with changes not saved is changed in its tab instead.
+  ⌘Z takes it all back.
 - **Find anything on the computer** (⌘⇧F) from the index of fsd, the search
   daemon in this repo ([docs/fs](docs/fs/README.md)). It speaks Everything's
   syntax (`ext:`, `size:`, `dm:`, `regex:`, `case:`, `|`, `!` …), adds `fuzzy:`,

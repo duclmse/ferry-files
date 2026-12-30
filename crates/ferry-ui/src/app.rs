@@ -555,9 +555,9 @@ pub struct Ferry {
     /// Settings, a dialog over the window while it's open.
     settings: Option<(Entity<SettingsView>, Subscription)>,
     /// The actions that can be undone, oldest first: what each was, and how.
-    undos: Vec<(String, Undo)>,
+    undos: Vec<history::Step<Undo>>,
     /// What was undone and can be done again; a new action ends that.
-    redos: Vec<(String, undo::Redo)>,
+    redos: Vec<history::Step<undo::Redo>>,
     /// Counts the actions, for an undo that ends after a new one.
     acts: u64,
     /// Comparing the panes by the files' content too.

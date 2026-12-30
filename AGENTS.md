@@ -365,6 +365,12 @@ isn't the user's own session.
   only through `base` with `own_settings`' arguments, `--literal-pathspecs` for a
   path and `output_within`'s limits, with no textconv, external diff or filter,
   and never fetching from a partial clone's remote.
+- **Replace in folder** (`crates/ferry-core/src/find_in/replace.rs`) writes a file
+  only when its stamp is the one searched, it decodes to the same bytes again and every
+  listed line reads as it did, and changes nothing but the matches' bytes. What the
+  search didn't list is never changed. Each file gets a backup of its own
+  (`Device::backup_anew`), which Undo puts back only over what was written. A file with
+  changes not saved is changed in its tab, never on disk (`ferry-ui/src/app/replace.rs`).
 - **Tags** (`files/tags.rs`) are the file's own attributes, never a list of
   Ferry's. Setting one goes through `Device::set_tags`.
 - **ffmpeg** (`preview/media/ffmpeg.rs`) plays and decodes what the app can't itself.
