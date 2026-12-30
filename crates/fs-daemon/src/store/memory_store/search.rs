@@ -725,7 +725,7 @@ impl MemoryStore {
         let compiled = compile(conds, &state);
         let mut memo = PathMemo::new();
         let mut results = Vec::new();
-        for path in paths.iter().take(limit * 4) {
+        for path in paths {
             if let Some(i) = state.find(path) {
                 let e = state.view(i);
                 if all_match(&compiled, &e, &mut memo) {

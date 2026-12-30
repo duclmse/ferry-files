@@ -6,7 +6,7 @@ use tantivy::query::QueryParser;
 use tantivy::schema::{FAST, Field, INDEXED, STORED, STRING, Schema, TEXT, Value};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
 
-use super::{FileRecord, MetaFilters, SearchHit};
+use super::FileRecord;
 use crate::error::{AppError, Result};
 
 // ---------------------------------------------------------------------------
@@ -32,7 +32,15 @@ impl Unseen {
     }
 }
 
+type Allow = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct TantivyStore {
+    /// Held shared by a batch of changes while it is applied, so that changed
+    /// content settings can wait out the batches that read the old ones.
+    pub applying: tokio::sync::RwLock<()>,
+    /// Which paths' text is kept now. A crawl goes by the settings it started
+    /// with, so what they no longer want is turned away here.
+    allow: RwLock<Option<Allow>>,
     index: Index,
     reader: IndexReader,
     /// Adds and deletes share the writer, which takes them from any thread;
@@ -90,6 +98,8 @@ impl TantivyStore {
             .map_err(AppError::Tantivy)?;
 
         Ok(Self {
+            applying: Default::default(),
+            allow: RwLock::new(None),
             index,
             reader,
             writer: RwLock::new(None),
@@ -107,6 +117,14 @@ impl TantivyStore {
 
     /// Delete-then-add upsert. Does NOT commit - call `commit()` separately.
     pub fn upsert(&self, record: &FileRecord, content: Option<&str>) -> Result<()> {
+        // Held to the end, so that setting another waits for this to be in.
+        let allow = self
+            .allow
+            .read()
+            .map_err(|e| AppError::Index(e.to_string()))?;
+        if allow.as_ref().is_some_and(|allow| !allow(&record.path)) {
+            return self.remove(&record.path);
+        }
         let term = tantivy::Term::from_field_text(self.f_path, &record.path);
         let _path = self.lock_path(&record.path)?;
         let guard = self.writer_made()?;
@@ -138,6 +156,64 @@ impl TantivyStore {
         w.add_document(doc).map_err(AppError::Tantivy)?;
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// Keeps the text of the paths `allow` takes, from now on.
+    pub fn set_allow(&self, allow: impl Fn(&str) -> bool + Send + Sync + 'static) -> Result<()> {
+        *self
+            .allow
+            .write()
+            .map_err(|e| AppError::Index(e.to_string()))? = Some(Box::new(allow));
+        Ok(())
+    }
+
+    /// Removes the documents whose path `unwanted` takes, looking at every one
+    /// until `stop`. Commits first, so that all there is gets looked at; the
+    /// removals are left to the next commit.
+    pub fn remove_where(
+        &self,
+        unwanted: impl Fn(&str) -> bool,
+        stop: impl Fn() -> bool,
+    ) -> Result<()> {
+        self.commit()?;
+        self.reload_reader()?;
+        let searcher = self.reader.searcher();
+        for (segment, reader) in searcher.segment_readers().iter().enumerate() {
+            for id in reader.doc_ids_alive() {
+                if stop() {
+                    return Ok(());
+                }
+                let address = tantivy::DocAddress::new(segment as u32, id);
+                let doc: TantivyDocument = searcher.doc(address).map_err(AppError::Tantivy)?;
+                if let Some(path) = doc.get_first(self.f_path).and_then(|v| v.as_str())
+                    && unwanted(path)
+                {
+                    self.remove(path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `path` has a document: one added, or one not deleted as of the
+    /// last commit.
+    pub fn holds(&self, path: &str) -> Result<bool> {
+        if self
+            .unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?
+            .holds(path)
+        {
+            return Ok(true);
+        }
+        let term = tantivy::Term::from_field_text(self.f_path, path);
+        let query = tantivy::query::TermQuery::new(term, Default::default());
+        let found = self
+            .reader
+            .searcher()
+            .search(&query, &tantivy::collector::Count)
+            .map_err(AppError::Tantivy)?;
+        Ok(found > 0)
     }
 
     /// Delete document(s) matching this path. Does NOT commit.
@@ -296,115 +372,64 @@ impl TantivyStore {
         Ok(())
     }
 
-    /// Full-text search. Returns results ordered by relevance.
-    /// Post-filters by `MetaFilters` (size, mtime, extension).
-    pub fn search_fulltext(
+    /// Hands `take` the paths of the documents that match `query`, best first, a
+    /// batch at a time (`first`, then four times as many), until it says it has
+    /// enough or there are no more. No more than `cap` are handed over (0: no
+    /// limit); returns whether that limit ended it.
+    pub fn matching_paths(
         &self,
         query: &str,
-        limit: usize,
-        filters: &MetaFilters,
-    ) -> Result<Vec<SearchHit>> {
+        first: usize,
+        cap: usize,
+        take: &mut dyn FnMut(&[String]) -> bool,
+    ) -> Result<bool> {
+        // One searcher throughout, so that a later batch carries on from the last.
         let searcher = self.reader.searcher();
-
-        // Parse against name + content fields
         let parser = QueryParser::for_index(&self.index, vec![self.f_name, self.f_content]);
         let parsed = parser
             .parse_query(query)
             .map_err(|e| AppError::Query(e.to_string()))?;
 
-        // Fetch more than `limit` so we have room after post-filtering
-        let fetch = (limit * 4).max(limit + 64);
-        let top_docs = searcher
-            .search(&parsed, &TopDocs::with_limit(fetch).order_by_score())
-            .map_err(AppError::Tantivy)?;
-
-        // Snippet generator for the content field
-        let snippet_gen =
-            tantivy::snippet::SnippetGenerator::create(&searcher, &parsed, self.f_content)
-                .map_err(AppError::Tantivy)?;
-
-        let mut hits = Vec::with_capacity(limit);
-        for (score, addr) in top_docs {
-            if hits.len() >= limit {
-                break;
-            }
-            let doc: TantivyDocument = searcher.doc(addr).map_err(AppError::Tantivy)?;
-
-            let path = doc
-                .get_first(self.f_path)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_owned();
-
-            // Post-filter: size
-            if let Some(min) = filters.min_size {
-                let sz = doc
-                    .get_first(self.f_size)
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
-                if sz < min {
-                    continue;
+        let docs = usize::try_from(searcher.num_docs()).unwrap_or(usize::MAX);
+        let end = if cap == 0 { docs } else { cap.min(docs) };
+        let (mut done, mut upto) = (0, first.max(1).min(end));
+        while done < end {
+            let page = TopDocs::with_limit(upto - done)
+                .and_offset(done)
+                .order_by_score();
+            let top = searcher.search(&parsed, &page).map_err(AppError::Tantivy)?;
+            let mut paths = Vec::with_capacity(top.len());
+            for (_, addr) in &top {
+                let doc: TantivyDocument = searcher.doc(*addr).map_err(AppError::Tantivy)?;
+                if let Some(path) = doc.get_first(self.f_path).and_then(|v| v.as_str()) {
+                    paths.push(path.to_owned());
                 }
             }
-            if let Some(max) = filters.max_size {
-                let sz = doc
-                    .get_first(self.f_size)
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(u64::MAX);
-                if sz > max {
-                    continue;
-                }
+            if take(&paths) || top.len() < upto - done {
+                return Ok(false);
             }
-
-            // Post-filter: mtime
-            if let Some(after) = filters.after {
-                let mt = doc
-                    .get_first(self.f_mtime)
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as i64;
-                if mt < after {
-                    continue;
-                }
-            }
-            if let Some(before) = filters.before {
-                let mt = doc
-                    .get_first(self.f_mtime)
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(i64::MAX as u64) as i64;
-                if mt > before {
-                    continue;
-                }
-            }
-
-            // Post-filter: extension
-            if let Some(exts) = &filters.extensions
-                && !exts.is_empty()
-            {
-                let ext = doc
-                    .get_first(self.f_ext)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if !exts.iter().any(|e| e == ext) {
-                    continue;
-                }
-            }
-
-            // Generate snippet (replace Tantivy's <b>/<b> with <mark></mark>)
-            let snippet_str = snippet_gen.snippet_from_doc(&doc);
-            let raw = snippet_str.to_html();
-            let snippet = if raw.is_empty() {
-                None
-            } else {
-                Some(raw.replace("<b>", "<mark>").replace("</b>", "</mark>"))
-            };
-
-            hits.push(SearchHit {
-                path,
-                score,
-                snippet,
-            });
+            done = upto;
+            upto = upto.saturating_mul(4).min(end);
         }
-        Ok(hits)
+        // Whether a match lies past the limit.
+        if end == docs {
+            return Ok(false);
+        }
+        let past = TopDocs::with_limit(1).and_offset(end).order_by_score();
+        let past = searcher.search(&parsed, &past).map_err(AppError::Tantivy)?;
+        Ok(!past.is_empty())
+    }
+
+    /// The first `limit` paths that match `query`, best first.
+    #[cfg(test)]
+    pub(crate) fn paths_matching(&self, query: &str, limit: usize) -> Vec<String> {
+        let mut found = Vec::new();
+        self.matching_paths(query, limit, limit, &mut |paths| {
+            found.extend_from_slice(paths);
+            true
+        })
+        .unwrap();
+        found
     }
 }
 
@@ -448,10 +473,7 @@ mod tests {
         store.commit().unwrap();
         store.reload_reader().unwrap();
 
-        let filters = MetaFilters::default();
-        let hits = store.search_fulltext("hello", 10, &filters).unwrap();
-        assert!(!hits.is_empty(), "expected at least one hit for 'hello'");
-        assert!(hits.iter().any(|h| h.path == "/src/main.rs"));
+        assert_eq!(store.paths_matching("hello", 10), ["/src/main.rs"]);
     }
 
     #[test]
@@ -463,6 +485,27 @@ mod tests {
         assert!(!store.commit_if_changed().unwrap());
         store.remove("/a.rs").unwrap();
         assert!(store.commit_if_changed().unwrap());
+    }
+
+    #[test]
+    fn what_the_settings_no_longer_want_is_removed_and_turned_away() {
+        let store = make_store();
+        // One committed, one not yet.
+        store.upsert(&sample_record("/no/a"), Some("word")).unwrap();
+        store.commit_if_changed().unwrap();
+        store.upsert(&sample_record("/no/b"), Some("word")).unwrap();
+        store
+            .upsert(&sample_record("/yes/c"), Some("word"))
+            .unwrap();
+        store.set_allow(|p| !p.starts_with("/no/")).unwrap();
+        store
+            .remove_where(|p| p.starts_with("/no/"), || false)
+            .unwrap();
+        // A crawl that goes by the old settings.
+        store.upsert(&sample_record("/no/d"), Some("word")).unwrap();
+        store.commit_if_changed().unwrap();
+        assert_eq!(store.paths_matching("word", 10), ["/yes/c"]);
+        assert!(store.holds("/yes/c").unwrap() && !store.holds("/no/a").unwrap());
     }
 
     #[test]
@@ -510,14 +553,8 @@ mod tests {
         store.remove("/c.rs").unwrap();
         store.commit().unwrap();
         store.reload_reader().unwrap();
-        let hits = store
-            .search_fulltext("plumquartz", 10, &MetaFilters::default())
-            .unwrap();
-        assert!(
-            hits.is_empty(),
-            "{:?}",
-            hits.iter().map(|h| &h.path).collect::<Vec<_>>()
-        );
+        let hits = store.paths_matching("plumquartz", 10);
+        assert!(hits.is_empty(), "{hits:?}");
     }
 
     #[test]
@@ -535,9 +572,7 @@ mod tests {
         });
         store.commit().unwrap();
         store.reload_reader().unwrap();
-        let hits = store
-            .search_fulltext("zebraquartz", 100, &MetaFilters::default())
-            .unwrap();
+        let hits = store.paths_matching("zebraquartz", 100);
         assert_eq!(hits.len(), 1);
     }
 
@@ -563,12 +598,7 @@ mod tests {
         store.commit().unwrap();
         store.reload_reader().unwrap();
 
-        let mut left: Vec<String> = store
-            .search_fulltext("zebraword", 10, &MetaFilters::default())
-            .unwrap()
-            .into_iter()
-            .map(|h| h.path)
-            .collect();
+        let mut left = store.paths_matching("zebraword", 10);
         left.sort();
         assert_eq!(
             left,
@@ -590,61 +620,6 @@ mod tests {
         store.commit().unwrap();
         store.reload_reader().unwrap();
 
-        let filters = MetaFilters::default();
-        let hits = store.search_fulltext("add", 10, &filters).unwrap();
-        assert!(
-            hits.iter().all(|h| h.path != "/src/lib.rs"),
-            "removed document should not appear in results"
-        );
-    }
-
-    #[test]
-    fn snippet_contains_mark_tags() {
-        let store = make_store();
-        let rec = sample_record("/docs/readme.rs");
-        store
-            .upsert(&rec, Some("This project implements a fast fs engine."))
-            .unwrap();
-        store.commit().unwrap();
-        store.reload_reader().unwrap();
-
-        let filters = MetaFilters::default();
-        let hits = store.search_fulltext("fs", 10, &filters).unwrap();
-        let hit = hits.iter().find(|h| h.path == "/docs/readme.rs");
-        assert!(hit.is_some(), "document should be found");
-        if let Some(h) = hit
-            && let Some(snip) = &h.snippet
-        {
-            // Tantivy may or may not produce a snippet for a short doc;
-            // if it does, it must use <mark> not <b>
-            assert!(
-                !snip.contains("<b>"),
-                "snippet must not contain raw <b> tags: {snip}"
-            );
-        }
-    }
-
-    #[test]
-    fn extension_filter_applied_post_search() {
-        let store = make_store();
-        let rec_rs = sample_record("/a/foo.rs");
-        let mut rec_toml = sample_record("/a/bar.toml");
-        rec_toml.extension = Some("toml".into());
-
-        store.upsert(&rec_rs, Some("search keyword here")).unwrap();
-        store
-            .upsert(&rec_toml, Some("search keyword here"))
-            .unwrap();
-        store.commit().unwrap();
-        store.reload_reader().unwrap();
-
-        let filters = MetaFilters {
-            extensions: Some(vec!["rs".into()]),
-            ..Default::default()
-        };
-        let hits = store.search_fulltext("keyword", 10, &filters).unwrap();
-        assert!(hits.iter().all(|h| h.path.ends_with(".rs")));
-        assert!(hits.iter().any(|h| h.path == "/a/foo.rs"));
-        assert!(hits.iter().all(|h| h.path != "/a/bar.toml"));
+        assert!(store.paths_matching("add", 10).is_empty());
     }
 }

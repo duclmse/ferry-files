@@ -699,10 +699,7 @@ async fn a_pattern_added_sweeps_what_it_now_skips() {
         let found = |word: &str| {
             tantivy.commit().unwrap();
             tantivy.reload_reader().unwrap();
-            tantivy
-                .search_fulltext(word, 10, &crate::store::MetaFilters::default())
-                .unwrap()
-                .len()
+            tantivy.paths_matching(word, 10).len()
         };
         assert!(has(&root.join("cache").join("b.txt")));
         assert_eq!(found("skipzebra"), 1);
@@ -789,9 +786,7 @@ async fn a_pattern_dropped_lets_in_what_it_skipped() {
         assert!(has(&root.join("keep").join("d.log")));
         tantivy.commit().unwrap();
         tantivy.reload_reader().unwrap();
-        let hits = tantivy
-            .search_fulltext("backzebra", 10, &crate::store::MetaFilters::default())
-            .unwrap();
+        let hits = tantivy.paths_matching("backzebra", 10);
         assert_eq!(hits.len(), 1);
     }
 }
@@ -1119,4 +1114,94 @@ async fn an_unplugged_disk_keeps_its_entries_and_other_gone_files_do_not() {
     config.write().await.disks.keep_unplugged = false;
     crawl().await.unwrap();
     assert!(!has(&disk) && !has(&photo), "the option is off");
+}
+
+/// A `[[watch]]` table inside a watch path sets content for its folder,
+/// either way, in a crawl and for changes after it, archives' entries too.
+#[tokio::test]
+async fn a_folders_own_content_setting_holds_inside_a_watch_path() {
+    use crate::config::RootConfig;
+    let dir = TempDir::new().unwrap();
+    let base = crate::config::without_verbatim(dir.path().canonicalize().unwrap());
+    let (on, off) = (base.join("on"), base.join("off"));
+    let folders = [
+        on.clone(),
+        on.join("private"),
+        off.clone(),
+        off.join("notes"),
+    ];
+    for f in &folders {
+        std::fs::create_dir_all(f).unwrap();
+    }
+    let table = |path: &Path, content| RootConfig {
+        path: path.to_path_buf(),
+        mode: Default::default(),
+        poll_secs: 900,
+        content,
+        exclude: Vec::new(),
+    };
+    let cfg = make_config(&on);
+    {
+        let mut c = cfg.write().await;
+        c.watch_paths.push(off.clone());
+        c.watch = vec![
+            table(&folders[1], false),
+            table(&off, false),
+            table(&folders[3], true),
+        ];
+        c.archive_index.enabled = true;
+        c.archive_index.formats = vec!["zip".into()];
+        c.archive_index.inner_extension_limits = [("md".to_string(), 65536)].into();
+    }
+    let write = |word: &str| {
+        for (i, f) in folders.iter().enumerate() {
+            std::fs::write(f.join(format!("{word}.txt")), format!("{word}{i}")).unwrap();
+            let zipped = format!("{word}zip{i}");
+            let zip = ferry_zip::write([("in.md", zipped.as_bytes(), false)].into_iter()).unwrap();
+            std::fs::write(f.join(format!("{word}.zip")), zip).unwrap();
+        }
+    };
+    let store = make_store(&dir);
+    let tantivy = make_tantivy(&dir);
+    let registry = Arc::new(ArchiveRegistry::disabled());
+    // Which of the four folders have their file's text, then their archive's.
+    let with_text = |word: &str| {
+        tantivy.commit().unwrap();
+        tantivy.reload_reader().unwrap();
+        let has = |w: String| !tantivy.paths_matching(&w, 10).is_empty();
+        let files: Vec<bool> = (0..4).map(|i| has(format!("{word}{i}"))).collect();
+        let zips: Vec<bool> = (0..4).map(|i| has(format!("{word}zip{i}"))).collect();
+        (files, zips)
+    };
+    let want = vec![true, false, false, true];
+
+    write("crawled");
+    full_crawl(
+        Arc::clone(&cfg),
+        store.clone(),
+        Arc::clone(&tantivy),
+        IndexMetrics::new(),
+        Arc::clone(&registry),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(with_text("crawled"), (want.clone(), want.clone()), "crawl");
+
+    write("watched");
+    let changed = folders
+        .iter()
+        .flat_map(|f| [f.join("watched.txt"), f.join("watched.zip")])
+        .map(IndexEvent::Created)
+        .collect();
+    process_events(
+        changed,
+        cfg,
+        store.clone(),
+        Arc::clone(&tantivy),
+        IndexMetrics::new(),
+        registry,
+    )
+    .await;
+    assert_eq!(with_text("watched"), (want.clone(), want), "changes");
 }

@@ -247,7 +247,8 @@ fn entry_extension(name: &str) -> Option<String> {
         .map(|e| e.to_lowercase())
 }
 
-fn resolve_limit(
+/// How much of an archive's file with extension `ext` is read; 0, none.
+pub(crate) fn resolve_limit(
     ext: &Option<String>,
     inner: &HashMap<String, u64>,
     outer: &HashMap<String, u64>,

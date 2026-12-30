@@ -188,6 +188,10 @@ impl TestDaemon {
         }
     }
 
+    async fn wait_content(&self, word: &str, want: &[&str]) {
+        wait_content(&self.rest_base, word, want).await;
+    }
+
     /// Adds `dir` to the watch paths in the config file, by hand: the
     /// running daemon does not see it until `apply_config_file`.
     fn edit_watch_paths_by_hand(&self, dir: &Path) {
@@ -259,6 +263,69 @@ impl TestDaemon {
     }
 }
 
+/// Waits until the files whose text holds `word` are those named `want`, as
+/// the daemon at `rest_base` tells.
+async fn wait_content(rest_base: &str, word: &str, want: &[&str]) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        // Not answering yet, when it has only just started.
+        let url = format!("{rest_base}/search?q=content:{word}&limit=200");
+        let found = match reqwest::get(url).await {
+            Ok(answer) => Some(answer.json::<SearchResponse>().await.unwrap()),
+            Err(_) => None,
+        };
+        let names = found.map(|f| {
+            let mut names: Vec<String> = f.result.into_iter().map(|h| h.name).collect();
+            names.sort();
+            names
+        });
+        if names.as_ref().is_some_and(|names| names == want) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "content:{word} still finds {names:?}, not {want:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// fsd run as a program, so that it lets go of its files as it stops.
+struct Fsd(std::process::Child);
+
+impl Fsd {
+    fn start(config_path: &Path) -> Self {
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_fsd"))
+            .arg("--config")
+            .arg(config_path)
+            .arg("daemon")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        Self(child)
+    }
+
+    /// `fsd stop`, so it saves its index.
+    fn stop(mut self, config_path: &Path) {
+        let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_fsd"))
+            .arg("--config")
+            .arg(config_path)
+            .arg("stop")
+            .status()
+            .unwrap();
+        assert!(stopped.success());
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for Fsd {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Sends a config change to the daemon listening on `ipc`.
 async fn change_config_at(
     ipc: &str,
@@ -317,7 +384,6 @@ struct SearchResponse {
 #[derive(Debug, Deserialize)]
 struct SearchHit {
     path: String,
-    #[allow(dead_code)]
     name: String,
     #[allow(dead_code)]
     archive_path: Option<String>,
@@ -1477,5 +1543,75 @@ async fn test_everything_query_acceptance() {
         let url = daemon.url(&format!("/search?q={q}&limit=10"));
         let status = reqwest::get(&url).await.unwrap().status();
         assert!(status.is_success(), "query {q:?} returned HTTP {status}");
+    }
+}
+
+/// A `[[watch]]` table turning content off for `dir`, added to a config's text.
+fn without_content(mut config: String, dir: &Path) -> String {
+    let dir = dir.display();
+    config.push_str(&format!("\n[[watch]]\npath = '{dir}'\ncontent = false\n"));
+    config
+}
+
+/// Two files with the same word, one in a folder of its own, and a zip there
+/// with a third. The folder holding them all is resolved, as fsd resolves it.
+fn words_to_find() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let watch = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(watch.path()).unwrap();
+    let private = root.join("private");
+    std::fs::create_dir(&private).unwrap();
+    std::fs::write(root.join("open.txt"), "plumquartz").unwrap();
+    std::fs::write(private.join("secret.txt"), "plumquartz").unwrap();
+    let zip = make_zip(&[("zipped.txt", b"plumquartz")]);
+    std::fs::write(private.join("box.zip"), zip).unwrap();
+    (watch, root, private)
+}
+
+const INSIDE_ZIPS: &str =
+    "\n[archive_index]\nenabled = true\n[archive_index.inner_extension_limits]\ntxt = 65536\n";
+const ALL: [&str; 3] = ["open.txt", "secret.txt", "zipped.txt"];
+
+/// Turning content off takes the kept text away, and turning it on reads it
+/// again: for a folder, a watch path and everything, while fsd runs.
+#[tokio::test]
+async fn content_turned_off_is_forgotten_and_read_again_when_on() {
+    let (_watch, root, private) = words_to_find();
+    let daemon = TestDaemon::start_with(&root, TempDir::new().unwrap(), INSIDE_ZIPS).await;
+    daemon.wait_content("plumquartz", &ALL).await;
+    let on = std::fs::read_to_string(&daemon.config_path).unwrap();
+    let off = [(&private, &["open.txt"][..]), (&root, &[][..])];
+    for (dir, left) in off {
+        std::fs::write(&daemon.config_path, without_content(on.clone(), dir)).unwrap();
+        daemon.apply_config_file().await;
+        daemon.wait_content("plumquartz", left).await;
+        std::fs::write(&daemon.config_path, &on).unwrap();
+        daemon.apply_config_file().await;
+        daemon.wait_content("plumquartz", &ALL).await;
+    }
+    // All of `[content]`; what is inside zips has its own limits.
+    daemon.set_config("content.extension_limits", "{}").await;
+    daemon.wait_content("plumquartz", &["zipped.txt"]).await;
+    std::fs::write(&daemon.config_path, &on).unwrap();
+    daemon.apply_config_file().await;
+    daemon.wait_content("plumquartz", &ALL).await;
+}
+
+/// The same for a config edited by hand while fsd was stopped.
+#[tokio::test]
+async fn content_settings_edited_by_hand_apply_at_the_next_start() {
+    let _permit = test_gate().acquire_owned().await.unwrap();
+    let (_watch, root, private) = words_to_find();
+    let dir = TempDir::new().unwrap();
+    let port = free_port();
+    let ipc = ipc_path_for(next_id());
+    let config = write_test_config(&root, dir.path(), port, free_port(), &ipc, INSIDE_ZIPS);
+    let rest = format!("http://127.0.0.1:{port}");
+    let on = std::fs::read_to_string(&config).unwrap();
+    let off = without_content(on.clone(), &private);
+    for (text, found) in [(&on, &ALL[..]), (&off, &["open.txt"]), (&on, &ALL)] {
+        std::fs::write(&config, text).unwrap();
+        let fsd = Fsd::start(&config);
+        wait_content(&rest, "plumquartz", found).await;
+        fsd.stop(&config);
     }
 }

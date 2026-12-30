@@ -311,6 +311,14 @@ later in any of these ways:
   ignored. That is what happens to a watch path with settings when you add a
   parent of it: it keeps its settings.
 
+  Turning content off (here, or in `[content.extension_limits]` or
+  `[archive_index.inner_extension_limits]`) removes the text kept of those
+  files, and turning it on reads them: at once for a change made while fsd runs,
+  and at the next start for a config file edited meanwhile. An unplugged disk's
+  text stays as it is until the disk is back. While fsd reads, a reindex you ask
+  for is ignored, as during a crawl. Removed text leaves the files in
+  `data_dir/tantivy` only as Tantivy merges them.
+
 - **Progress.** `fs watch` lists each watch path with its state and the entries
   its crawl wrote:
 
@@ -412,6 +420,12 @@ reference is [reference/query-language.md](reference/query-language.md).
 
 `content:`, `fuzzy:` and `dupe:` decide how the whole query runs, so they cannot
 appear inside `|` or after `!`.
+
+`content:` goes through the matching files best first until it has the page asked
+for, checking the rest of the query on each, and looks at no more than
+`search.max_filter_candidates` of them (200,000; 0: no limit). Where that limit
+ends the search, matches further down are left out: IPC says so (`capped`, which
+`fs` prints); REST and gRPC have no field for it.
 
 ## 7. `fsd` commands
 

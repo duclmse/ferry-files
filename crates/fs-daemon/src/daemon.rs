@@ -27,6 +27,7 @@ use crate::store::{FileStore, tantivy_store::TantivyStore};
 use crate::watcher;
 use crate::zidx::zidx_path_for;
 
+mod content;
 mod crawler;
 mod disks;
 mod polls;
@@ -582,6 +583,12 @@ pub async fn run_with_options(
                     crawler.spawn(Some(crawl), shutdown.clone());
                 }
             }
+            // After the crawl above has claimed `active`.
+            tokio::spawn(content::keep_content_settings(
+                crawler,
+                needs_crawl,
+                shutdown.clone(),
+            ));
             keep_journal_position(store, cfg, crawl_active, shutdown).await;
         });
     }

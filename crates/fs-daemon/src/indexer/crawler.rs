@@ -10,7 +10,7 @@ use crate::error::{AppError, Result};
 use crate::store::{FileRecord, FileStore, tantivy_store::TantivyStore};
 
 use super::archive::ArchiveCrawler;
-use super::content::content_limit;
+use super::content::{ContentRules, content_limit};
 use super::exclusions::ExclusionEngine;
 use super::mft::MftCache;
 
@@ -18,12 +18,14 @@ mod crawl;
 mod dzx_sidecars;
 mod folder_check;
 mod fsmeta;
+mod keep;
 mod metrics;
 mod sweeps;
 #[cfg(test)]
 mod tests;
 
 pub use folder_check::folder_differences;
+pub use keep::read_missing_content;
 pub use metrics::{IndexEvent, IndexMetrics, Notice, RootProgress, RootState, next_notice};
 
 pub use sweeps::{mark_swept, sweep_owed, sweeps_owed};
@@ -42,7 +44,9 @@ struct SideWork {
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
     arc_cfg: crate::config::ArchiveIndexConfig,
-    cnt_cfg: crate::config::ContentConfig,
+    /// `arc_cfg` for archives whose entries' content isn't read.
+    arc_off: crate::config::ArchiveIndexConfig,
+    content: ContentRules,
     zidx_dir: Option<PathBuf>,
     dzx_dir: Option<PathBuf>,
     dzx_min_entry_bytes: u64,
@@ -61,7 +65,7 @@ struct Stores {
 }
 
 impl SideWork {
-    /// `under` picks the content limits: a network mount may have none.
+    /// For the files at and under `under`.
     fn new(cfg: &Config, under: &Path, stores: &Stores, tag: Option<(String, i64)>) -> Self {
         let service = &cfg.archive_service;
         let sidecar_dir = |dir: &Option<PathBuf>, default: &str| {
@@ -75,11 +79,11 @@ impl SideWork {
             metrics: Arc::clone(&stores.metrics),
             registry: Arc::clone(&stores.registry),
             arc_cfg: cfg.archive_index.clone(),
-            cnt_cfg: if cfg.content_under(under) {
-                super::content::effective_config(&cfg.content, &cfg.exclusions, under)
-            } else {
-                crate::config::ContentConfig::default()
+            arc_off: crate::config::ArchiveIndexConfig {
+                inner_extension_limits: Default::default(),
+                ..cfg.archive_index.clone()
             },
+            content: ContentRules::new(cfg, under),
             zidx_dir: sidecar_dir(&service.zidx_dir, "zidx"),
             dzx_dir: sidecar_dir(&service.dzx_dir, "dzx"),
             dzx_min_entry_bytes: service.dzx_min_entry_bytes,
@@ -99,7 +103,12 @@ impl SideWork {
     }
 
     fn wanted(&self, path: &Path, is_dir: bool) -> bool {
-        !is_dir && (self.is_archive(path) || content_limit(path, &self.cnt_cfg).is_some())
+        !is_dir && (self.is_archive(path) || self.limit(path).is_some())
+    }
+
+    /// How much of `path`'s content is read, if any.
+    fn limit(&self, path: &Path) -> Option<u64> {
+        content_limit(path, self.content.at(path)?)
     }
 
     fn run(&self, record: &FileRecord) {
@@ -107,7 +116,7 @@ impl SideWork {
             return;
         }
         let path = Path::new(&record.path);
-        if let Some(max_bytes) = content_limit(path, &self.cnt_cfg)
+        if let Some(max_bytes) = self.limit(path)
             && let Some(text) = super::content::read_content(path, max_bytes)
         {
             let mut r = record.clone();
@@ -119,7 +128,11 @@ impl SideWork {
 
         // Archive indexing has its own BEGIN/COMMIT.
         if self.is_archive(path) {
-            let crawler = ArchiveCrawler::new(&self.arc_cfg, &self.cnt_cfg);
+            let off = Default::default();
+            let crawler = match self.content.at(path) {
+                Some(limits) => ArchiveCrawler::new(&self.arc_cfg, limits),
+                None => ArchiveCrawler::new(&self.arc_off, &off),
+            };
             if let Err(e) = crawl_archive_sync(
                 path,
                 &crawler,
@@ -456,9 +469,7 @@ pub async fn crawl_roots(
                     &stores,
                     Some((watch_root.clone(), generation)),
                 ));
-                if side_work.cnt_cfg.extension_limits.is_empty()
-                    && !cfg_w.content.extension_limits.is_empty()
-                {
+                if side_work.content.on_network() && !cfg_w.content.extension_limits.is_empty() {
                     tracing::info!(
                         "no content indexed under {}: network mount",
                         watch_path.display()
@@ -1110,7 +1121,7 @@ impl FileBatch {
             return;
         }
         let start = std::time::Instant::now();
-        // Content limits depend on the watch root (network mounts).
+        // One for each watch path: it holds the mounts inside it.
         let mut side: std::collections::HashMap<PathBuf, SideWork> =
             std::collections::HashMap::new();
         for record in upserts.iter().filter(|r| !r.is_dir) {
@@ -1152,6 +1163,8 @@ pub async fn process_events(
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
 ) {
+    let text = Arc::clone(&tantivy);
+    let _applying = text.applying.read().await;
     let cfg = Arc::new(config.read().await.clone());
     let stores = Stores {
         store,

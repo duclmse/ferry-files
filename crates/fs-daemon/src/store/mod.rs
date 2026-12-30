@@ -134,14 +134,6 @@ pub(crate) fn without_slash(dir: &str) -> &str {
     dir.strip_suffix(['/', '\\']).unwrap_or(dir)
 }
 
-/// A search hit returned by the Tantivy full-text store.
-#[derive(Debug, Clone)]
-pub struct SearchHit {
-    pub path: String,
-    pub score: f32,
-    pub snippet: Option<String>,
-}
-
 // ---------------------------------------------------------------------------
 // MetaFilters - dynamic WHERE clause builder
 // ---------------------------------------------------------------------------

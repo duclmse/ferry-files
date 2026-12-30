@@ -435,6 +435,9 @@ async fn run_search(
             println!("{}", hit.path);
         }
         eprintln!("{} hit(s) (total: {})", sr.hits.len(), sr.total_hits);
+        if sr.capped {
+            eprintln!("there may be more: the search stopped at search.max_filter_candidates");
+        }
     }
     Ok(())
 }

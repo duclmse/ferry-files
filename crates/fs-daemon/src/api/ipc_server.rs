@@ -954,7 +954,7 @@ async fn search_handler(
                     total_hits,
                     limit,
                     offset,
-                    capped: false,
+                    capped: result.capped,
                 })),
             )
         }

@@ -12,6 +12,9 @@ pub struct QueryResult {
     pub total: usize,
     pub took_ms: u64,
     pub mode_used: EvalStrategy,
+    /// A limit ended the search with matches possibly left unread: only
+    /// `content:`'s is told.
+    pub capped: bool,
 }
 
 // ---------------------------------------------------------------------------

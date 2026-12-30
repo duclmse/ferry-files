@@ -570,7 +570,8 @@ pub struct SearchConfig {
     pub max_fuzzy_candidates: usize,
 
     /// Maximum rows fetched for a query whose filters run after the fetch
-    /// (`regex:`, `child:`, `startwith:`, OR/NOT over those, ...). 0 means no cap.
+    /// (`regex:`, `child:`, `startwith:`, OR/NOT over those, ...), and matches of
+    /// `content:` looked at for the rest of its query. 0 means no cap.
     #[serde(default = "default_max_filter_candidates")]
     pub max_filter_candidates: usize,
 }
