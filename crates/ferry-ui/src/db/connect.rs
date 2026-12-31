@@ -109,7 +109,7 @@ impl Saved {
                     "ferry-db-postgres" => "postgres",
                     d => d,
                 };
-                self.target_as(driver)
+                format!("{driver} · {}", self.what())
             } else {
                 self.title()
             };
@@ -119,19 +119,25 @@ impl Saved {
         }
     }
 
-    /// The driver (by its own name) and the database, host or file it connects to.
+    /// The driver (by its own name) and the database, host or file it connects to, if any: the
+    /// running fsd's index has none.
     pub fn target(&self) -> String {
-        self.target_as(db::shown_name(&self.driver))
+        let driver = db::shown_name(&self.driver);
+        match self.what() {
+            "" => driver.to_string(),
+            what => format!("{driver} · {what}"),
+        }
     }
 
-    fn target_as(&self, driver: &str) -> String {
+    /// The database, host or file it connects to.
+    fn what(&self) -> &str {
         let get = |k: &str| {
             self.fields
                 .iter()
                 .find(|f| f.0 == k)
                 .map_or("", |f| f.1.as_str())
         };
-        let what = [get("database"), get("host"), get("file"), get("path")]
+        [get("database"), get("host"), get("file"), get("path")]
             .into_iter()
             .find(|v| !v.is_empty())
             .or_else(|| {
@@ -140,8 +146,7 @@ impl Saved {
                     .map(|f| f.1.as_str())
                     .find(|v| !v.is_empty())
             })
-            .unwrap_or("");
-        format!("{driver} · {what}")
+            .unwrap_or("")
     }
 }
 
@@ -1446,6 +1451,17 @@ mod tests {
                 .unwrap();
         assert_eq!(old.title(), "sqlite · /x.db");
         assert!(!old.allow);
+    }
+
+    #[test]
+    fn one_that_connects_to_nothing_named_is_called_by_its_driver() {
+        let mut live = conn("", "");
+        live.driver = "fsd_live".into();
+        live.fields.clear();
+        assert_eq!(live.title(), "fsd_live");
+        // Its scripts stay in the folder they were in.
+        let dir = ferry_core::db::script::dir_for("fsd_live · ");
+        assert_eq!(live.scripts_dir(), dir);
     }
 
     #[test]
