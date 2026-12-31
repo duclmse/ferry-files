@@ -345,18 +345,35 @@ pub(super) fn link_cell(
         )
 }
 
-pub(super) fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
-    div()
-        .w(px(w))
-        .flex_none()
-        .px_2()
-        .flex()
-        .text_color(t.muted)
-        // Cut with an ellipsis at the width it's drawn at (`truncate` clips a letter instead).
-        .child(crate::fitted::fitted(text, 0))
+/// Whether column `key` is against its right edge, heading and cells: sizes and dates are.
+pub(super) fn on_right(key: &str) -> bool {
+    matches!(key, "date" | "size")
 }
 
-/// The sort chevron beside a header's name, and the gap before it (`header` in `view/bars.rs`).
+/// Row `i`'s cell in column `key`.
+pub(super) fn cell(
+    i: usize,
+    key: &'static str,
+    text: String,
+    w: f32,
+    t: Theme,
+) -> impl IntoElement {
+    // Cut with an ellipsis at the width it's drawn at (`truncate` clips a letter instead).
+    let text = crate::fitted::fitted(text, 0);
+    let cell = div().w(px(w)).flex_none().px_2().flex().text_color(t.muted);
+    if !on_right(key) {
+        return cell.child(text);
+    }
+    cell.justify_end().child(
+        div()
+            .debug_selector(move || format!("cell-{key}-{i}"))
+            .min_w_0()
+            .flex()
+            .child(text.hug()),
+    )
+}
+
+/// The sort chevron beside a header's name, and the gap between them (`header` in `view/bars.rs`).
 pub(in crate::pane) const SORT_MARK: f32 = 4. + 10.;
 
 /// The items a script's column is worked out for at once: those listed, up to this many.

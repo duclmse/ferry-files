@@ -346,7 +346,7 @@ fn headings(cols: Cols, t: Theme) -> gpui::Div {
             d.child(cell(SIZE, "Packed", "head-packed".into()).text_right())
         })
         .when(cols.dates, |d| {
-            d.child(cell(DATE, "Modified", "head-date".into()))
+            d.child(cell(DATE, "Modified", "head-date".into()).text_right())
         })
 }
 
@@ -423,7 +423,7 @@ fn row(
             d.child(small(SIZE, size(r.packed), "packed").text_right())
         })
         .when(cols.dates, |d| {
-            d.child(small(DATE, folder::date(r.mtime), "date"))
+            d.child(small(DATE, folder::date(r.mtime), "date").text_right())
         });
     // A list lays each row out alone, where a flex box is as wide as its words and margins don't
     // move it: a plain box around it fills the width, so the columns line up.

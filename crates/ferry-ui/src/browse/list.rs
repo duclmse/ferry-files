@@ -134,6 +134,8 @@ impl Browse {
                 })
                 .flex()
                 .flex_row()
+                // On the right, the arrow before the name, which stays over the rows' ends.
+                .when(s != Sort::Name, |d| d.flex_row_reverse())
                 .gap_1()
                 .cursor_pointer()
                 .text_color(if on { t.text } else { t.subtle })
@@ -182,6 +184,7 @@ impl Browse {
                 t.line,
                 div()
                     .flex()
+                    .justify_end()
                     .child(cell("browse-by-date", "Modified", Sort::Date)),
                 cx,
             ))
@@ -262,6 +265,7 @@ impl Browse {
                                 div()
                                     .flex_none()
                                     .w(px(date_w))
+                                    .text_right()
                                     .truncate()
                                     .text_xs()
                                     .text_color(quiet)

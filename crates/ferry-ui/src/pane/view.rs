@@ -441,7 +441,7 @@ impl Pane {
                         .into_any_element();
                 }
                 if key == super::tags::TAGS_COL {
-                    return cell(self.tagged.words(&e.path), w, t).into_any_element();
+                    return cell(i, key, self.tagged.words(&e.path), w, t).into_any_element();
                 }
                 let text = match key {
                     SCRIPT_COL => self.script_value(&e.path),
@@ -450,7 +450,7 @@ impl Pane {
                     _ if e.dir => String::new(),
                     _ => folder::human_size(e.size),
                 };
-                cell(text, w, t).into_any_element()
+                cell(i, key, text, w, t).into_any_element()
             }))
             .when(self.view == View::Columns, |d| {
                 d.children(super::strip::col_end(e.dir, t).map(|c| div().pr_2().child(c)))

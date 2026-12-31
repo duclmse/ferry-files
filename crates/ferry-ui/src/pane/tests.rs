@@ -3083,3 +3083,35 @@ fn tiles_have_little_room_over_their_icons(cx: &mut gpui::TestAppContext) {
     at(crate::folder::Group::None, 0);
     at(crate::folder::Group::Kind, 1);
 }
+
+/// Sizes and dates end where their headings do, sorted by or not, and too narrow for them too.
+#[gpui::test]
+fn sizes_and_dates_are_on_the_right(cx: &mut gpui::TestAppContext) {
+    let (_dir, _, pane, cx) = in_columns("right", cx);
+    let set = |f: &dyn Fn(&mut super::Pane), cx: &mut gpui::VisualTestContext| {
+        pane.update(cx, |p, cx| {
+            f(p);
+            cx.notify()
+        });
+        settle(cx);
+    };
+    set(&|p| p.view = super::View::List, cx);
+    // The folder's rows are c, then x.txt, which has a size.
+    let lined_up = |cx: &mut gpui::VisualTestContext| {
+        for (head, key) in [("head-Modified", "date"), ("head-Size", "size")] {
+            let head = bounds_of(head.into(), cx);
+            let cell = bounds_of(format!("cell-{key}-1"), cx);
+            assert_eq!(head.right(), cell.right(), "{key}");
+            assert!(cell.size.width > gpui::px(0.), "{key}");
+        }
+        bounds_of("cell-date-1".into(), cx).size.width
+    };
+    let whole = lined_up(cx);
+    for key in [crate::folder::SortKey::Date, crate::folder::SortKey::Size] {
+        set(&|p| p.sort = p.sort.by(key), cx);
+        lined_up(cx);
+    }
+    let narrow = |p: &mut super::Pane| p.list_w.extend([("date".to_string(), 1.)]);
+    set(&narrow, cx);
+    assert!(lined_up(cx) < whole);
+}

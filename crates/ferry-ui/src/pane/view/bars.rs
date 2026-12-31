@@ -169,10 +169,23 @@ impl Pane {
                 })
                 .flex()
                 .flex_row()
+                // From the right, the chevron before the name, which stays over the cells' ends.
+                .when(matches!(key, Some(SortKey::Date | SortKey::Size)), |d| {
+                    d.flex_row_reverse()
+                })
                 .items_center()
                 .gap_1()
                 .when(key.is_some() && self.hot.is(&id), |d| d.text_color(t.text))
-                .child(div().min_w_0().truncate().child(label))
+                .child(
+                    div()
+                        .debug_selector({
+                            let label = label.clone();
+                            move || format!("head-{label}")
+                        })
+                        .min_w_0()
+                        .truncate()
+                        .child(label),
+                )
                 .when_some(mark, |d, i| {
                     d.child(crate::widgets::sized_icon(i, 10., t.subtle).flex_none())
                 })
