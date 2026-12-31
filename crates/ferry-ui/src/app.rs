@@ -547,6 +547,8 @@ pub struct Ferry {
     /// can leave it.
     strip: gpui::ScrollHandle,
     strip_at: std::cell::Cell<Option<(usize, usize, crate::settings::Layout)>>,
+    /// There were more tabs than fit when the strip was last drawn.
+    strip_full: std::rc::Rc<std::cell::Cell<bool>>,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
     /// Find in folder, kept with what it found, and whether it's shown: a dialog over the window.
@@ -622,8 +624,10 @@ pub struct Ferry {
     )>,
     /// A tab's menu: where it was opened, and the tab.
     tab_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
-    /// The split button's menu: where it was opened.
-    split_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// The split button's menu, when it's open.
+    split_menu: Option<tab::SplitMenu>,
+    /// How large what's under the tabs was when last drawn: the shown tab's panes share it.
+    tab_room: std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
     /// they're being listed.
     side_open: SideOpen,
@@ -1007,6 +1011,7 @@ impl Ferry {
             buttons_y: None,
             strip: Default::default(),
             strip_at: Default::default(),
+            strip_full: Default::default(),
             panel: None,
             find_in: None,
             find_in_on: false,
@@ -1044,6 +1049,7 @@ impl Ferry {
             tag_menu: None,
             tab_menu: None,
             split_menu: None,
+            tab_room: Default::default(),
             side_open: HashMap::new(),
             side_held: Default::default(),
             dev_held: Default::default(),

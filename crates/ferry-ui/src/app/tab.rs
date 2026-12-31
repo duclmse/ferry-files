@@ -245,6 +245,32 @@ pub(super) enum New {
     Term,
 }
 
+/// Where a submenu's item is, and how wide the window is: to open the submenu where there's room.
+type SubRoom = (gpui::Bounds<gpui::Pixels>, gpui::Pixels);
+
+/// The split button's menu.
+pub(super) struct SplitMenu {
+    /// Where it was opened.
+    at: gpui::Point<gpui::Pixels>,
+    /// Split right ▸ or Split down ▸, when it's open.
+    sub: Option<Side>,
+    /// Where those two items are.
+    items: [Rc<std::cell::Cell<Option<SubRoom>>>; 2],
+    /// Where the open submenu is: a click in it isn't outside the menu.
+    sub_at: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+}
+
+impl SplitMenu {
+    fn new(at: gpui::Point<gpui::Pixels>) -> SplitMenu {
+        SplitMenu {
+            at,
+            sub: None,
+            items: Default::default(),
+            sub_at: Default::default(),
+        }
+    }
+}
+
 impl Ferry {
     pub(super) fn tab(&self) -> &Tab {
         &self.tabs[self.tab_on.min(self.tabs.len() - 1)]
@@ -363,6 +389,9 @@ impl Ferry {
         if self.full(1, cx) {
             return;
         }
+        if !self.can_split(self.tab().focus, side, cx) {
+            return self.say_cramped(cx);
+        }
         self.panel = None;
         let from = self.active_pane();
         let (src, dir, label, view, root) = {
@@ -401,6 +430,39 @@ impl Ferry {
         full
     }
 
+    /// Whether leaf `at` of the shown tab has room for another pane on its `side`.
+    fn can_split(&self, at: usize, side: Side, cx: &gpui::App) -> bool {
+        !self.cramps(|t| t.insert(at, side, Node::Leaf(None)), cx)
+    }
+
+    /// Whether the shown tab, changed by `f`, would have a pane too small to use. `f` is given its
+    /// panes' ids; a new pane has none.
+    fn cramps(
+        &self,
+        f: impl FnOnce(Node<Option<gpui::EntityId>>) -> Node<Option<gpui::EntityId>>,
+        cx: &gpui::App,
+    ) -> bool {
+        let room = self.tab_room.get();
+        // Not drawn yet.
+        if room.width <= px(0.) || room.height <= px(0.) {
+            return false;
+        }
+        let gap = match crate::settings::prefs_ref(cx).layout {
+            Layout::Studio => 1.,
+            _ => crate::theme::size::inset(),
+        };
+        let was = ids(&self.tab().tree);
+        let new = f(was.clone());
+        was.cramps(&new, (room.width.into(), room.height.into()), gap)
+    }
+
+    fn say_cramped(&self, cx: &mut Context<Self>) {
+        let words = "There's no room for another pane there. Make the pane larger, or open a new \
+                     tab.";
+        self.active_pane()
+            .update(cx, |p, cx| p.tell(words.into(), true, cx));
+    }
+
     /// Puts `leaf` on the `side` of the pane with the keyboard, which goes to it.
     pub(super) fn put(
         &mut self,
@@ -428,8 +490,6 @@ impl Ferry {
         if self.tab().count() >= MOST {
             return self.add_tab_as(self.tab_on + 1, (src, path, view), cx);
         }
-        let new = self.pane_at(src, path, view, cx);
-        self.watch(&new, cx);
         let tab = self.tab();
         let leaves = tab.tree.leaves();
         let is_db = |l: &&Leaf| l.pane().is_some_and(|p| p.read(cx).db_view().is_some());
@@ -437,6 +497,11 @@ impl Ferry {
             Some(at) => (at, Side::Down),
             None => (tab.leaf_of(&self.active_pane()).unwrap_or(0), Side::Right),
         };
+        if !self.can_split(at, side, cx) {
+            return self.add_tab_as(self.tab_on + 1, (src, path, view), cx);
+        }
+        let new = self.pane_at(src, path, view, cx);
+        self.watch(&new, cx);
         let leaf = Node::Leaf(Leaf::Files(new.clone()));
         self.tab_mut().insert(at, side, leaf, 0);
         self.show_new(&new, cx);
@@ -576,10 +641,13 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab = self.tab_mut();
-        let Some(from) = tab.leaf_with(id).filter(|from| *from != to) else {
+        let Some(from) = self.tab().leaf_with(id).filter(|from| *from != to) else {
             return;
         };
+        if self.cramps(|t| t.moved(from, to, side).0, cx) {
+            return self.say_cramped(cx);
+        }
+        let tab = self.tab_mut();
         let at;
         (tab.tree, at) = tab.tree.clone().moved(from, to, side);
         tab.zoom = false;
@@ -635,6 +703,10 @@ impl Ferry {
         {
             return;
         }
+        let more = ids(&self.tabs[from].tree);
+        if self.cramps(|t| t.insert(at, side, more), cx) {
+            return self.say_cramped(cx);
+        }
         let new = self.tabs.remove(from);
         if from < self.tab_on {
             self.tab_on -= 1;
@@ -666,11 +738,18 @@ impl Ferry {
             Some(l) => self.draw_leaf(&l, tab.focus, &draw, cx),
             None => self.draw_node(&tab.tree, &mut 0, &mut 0, &draw, cx),
         };
+        let room = self.tab_room.clone();
         div()
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .relative()
             .flex()
+            .child(
+                gpui::canvas(move |b, _, _| room.set(b.size), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .child(body)
             .into_any_element()
     }
@@ -948,7 +1027,7 @@ impl Ferry {
                 gpui::MouseButton::Right,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                     focus(this, window, cx);
-                    this.split_menu = Some(e.position);
+                    this.split_menu = Some(SplitMenu::new(e.position));
                     cx.notify();
                 }),
             )
@@ -958,7 +1037,7 @@ impl Ferry {
     /// The button that splits a tab, and its menu when it's open.
     pub(super) fn split_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        icon_button(
+        let button = icon_button(
             "split",
             Icon::Split,
             "Split this tab: another file browser or a terminal beside it",
@@ -967,17 +1046,24 @@ impl Ferry {
             cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
                 this.split_menu = match this.split_menu {
                     Some(_) => None,
-                    None => Some(e.position()),
+                    None => Some(SplitMenu::new(e.position())),
                 };
                 cx.notify();
             }),
-        )
-        .into_any_element()
+        );
+        div()
+            .flex_none()
+            .debug_selector(|| "split".into())
+            .child(button)
+            .into_any_element()
     }
 
-    pub(super) fn split_menu_view(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// The split button's menu, when it's open, and its open submenu, which is drawn beside it.
+    pub(super) fn split_menu_view(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use crate::pane::keys;
-        let at = self.split_menu?;
+        let Some(menu) = &self.split_menu else {
+            return vec![];
+        };
         let t = theme(cx);
         let tab = self.tab();
         let several = tab.count() > 1;
@@ -1003,46 +1089,86 @@ impl Ferry {
                     cx.notify();
                 }),
             )
+            .debug_selector(move || id.into())
         };
         let zoom = match tab.zoom {
             true => "Show all panes",
             false => "Maximise pane",
         };
+        let right = self.can_split(tab.focus, Side::Right, cx);
+        let down = self.can_split(tab.focus, Side::Down, cx);
+        let sub = match menu.sub {
+            Some(Side::Right) if right => Some((
+                &menu.items[0],
+                [
+                    item(
+                        "sp-right-files",
+                        Icon::Folder,
+                        "File browser",
+                        keys("⌘D", "Ctrl+D"),
+                        true,
+                        |this, w, cx| this.split_pane(New::Files, Side::Right, w, cx),
+                        cx,
+                    ),
+                    item(
+                        "sp-right-term",
+                        Icon::Terminal,
+                        "Terminal",
+                        "",
+                        true,
+                        |this, w, cx| this.split_pane(New::Term, Side::Right, w, cx),
+                        cx,
+                    ),
+                ],
+            )),
+            Some(Side::Down) if down => Some((
+                &menu.items[1],
+                [
+                    item(
+                        "sp-down-files",
+                        Icon::Folder,
+                        "File browser",
+                        keys("⇧⌘D", "Ctrl+Shift+D"),
+                        true,
+                        |this, w, cx| this.split_pane(New::Files, Side::Down, w, cx),
+                        cx,
+                    ),
+                    item(
+                        "sp-down-term",
+                        Icon::Terminal,
+                        "Terminal",
+                        "",
+                        true,
+                        |this, w, cx| this.split_pane(New::Term, Side::Down, w, cx),
+                        cx,
+                    ),
+                ],
+            )),
+            _ => None,
+        };
+        // Beside the menu, not in it: GPUI panics on a `deferred` in another.
+        let sub = sub.and_then(|(place, items)| {
+            let at = menu.sub_at.clone();
+            let sub = crate::widgets::menu_box(t)
+                .id("split-sub")
+                .role(gpui::Role::Menu)
+                .children(items);
+            let set = move |b| at.set(Some(b));
+            Some(crate::pane::menu::placed_beside(place.get()?, sub, set, 2))
+        });
         let m = crate::widgets::menu_box(t)
-            .child(item(
+            .child(self.split_item(
                 "sp-right",
-                Icon::Split,
-                "Split right",
-                keys("⌘D", "Ctrl+D"),
-                true,
-                |this, w, cx| this.split_pane(New::Files, Side::Right, w, cx),
+                (Icon::Split, "Split right"),
+                Side::Right,
+                right,
                 cx,
             ))
-            .child(item(
+            .child(self.split_item(
                 "sp-down",
-                Icon::Split,
-                "Split down",
-                keys("⇧⌘D", "Ctrl+Shift+D"),
-                true,
-                |this, w, cx| this.split_pane(New::Files, Side::Down, w, cx),
-                cx,
-            ))
-            .child(item(
-                "sp-term-right",
-                Icon::Terminal,
-                "Terminal on the right",
-                "",
-                true,
-                |this, w, cx| this.split_pane(New::Term, Side::Right, w, cx),
-                cx,
-            ))
-            .child(item(
-                "sp-term-down",
-                Icon::Terminal,
-                "Terminal below",
-                "",
-                true,
-                |this, w, cx| this.split_pane(New::Term, Side::Down, w, cx),
+                (Icon::SplitDown, "Split down"),
+                Side::Down,
+                down,
                 cx,
             ))
             .child(crate::widgets::separator(t))
@@ -1082,22 +1208,95 @@ impl Ferry {
                 |this, w, cx| this.close_others(w, cx),
                 cx,
             ));
-        Some(
-            gpui::deferred(
-                gpui::anchored().position(at).snap_to_window().child(
-                    m.id("split-menu")
-                        .role(gpui::Role::Menu)
-                        .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        let m = gpui::deferred(
+            gpui::anchored().position(menu.at).snap_to_window().child(
+                m.id("split-menu")
+                    .role(gpui::Role::Menu)
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                        let in_sub = this.split_menu.as_ref().is_some_and(|m| {
+                            m.sub.is_some()
+                                && m.sub_at.get().is_some_and(|b| b.contains(&e.position))
+                        });
+                        if !in_sub {
                             this.split_menu = None;
                             cx.notify();
-                        })),
-                ),
-            )
-            .with_priority(1)
-            .into_any_element(),
+                        }
+                    })),
+            ),
         )
+        .with_priority(1)
+        .into_any_element();
+        std::iter::once(m).chain(sub).collect()
     }
+
+    /// Split right ▸ or Split down ▸, which opens the kinds of pane beside it: with the pointer on
+    /// its chevron, or a click. Not `enabled`, there's no room for another pane there.
+    fn split_item(
+        &self,
+        id: &'static str,
+        (icon, label): (Icon, &'static str),
+        side: Side,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let t = theme(cx);
+        let Some(menu) = &self.split_menu else {
+            return gpui::Empty.into_any_element();
+        };
+        let keys = if enabled { "" } else { "›" };
+        let d = crate::widgets::menu_item(id, icon, label, keys, enabled, t, |_, _, _| {})
+            .debug_selector(move || id.into());
+        if !enabled {
+            return d.into_any_element();
+        }
+        let open = menu.sub == Some(side);
+        let place = menu.items[usize::from(side == Side::Down)].clone();
+        let show = move |this: &mut Self, cx: &mut Context<Self>| {
+            if let Some(m) = this.split_menu.as_mut().filter(|m| m.sub != Some(side)) {
+                m.sub = Some(side);
+                m.sub_at.set(None);
+                cx.notify();
+            }
+        };
+        let me = cx.entity().downgrade();
+        d.relative()
+            .child(
+                gpui::canvas(
+                    move |b, window, _| place.set(Some((b, window.viewport_size().width))),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(crate::widgets::submenu_button(
+                gpui::SharedString::from(format!("{id}-more")),
+                open,
+                t,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| show(this, cx));
+                },
+            ))
+            .when(open, |d| d.bg(t.hover_strong))
+            // The pointer on the other one closes this one's.
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                if let Some(m) = &mut this.split_menu
+                    && *on
+                    && m.sub.is_some_and(|s| s != side)
+                {
+                    m.sub = None;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| show(this, cx)))
+            .into_any_element()
+    }
+}
+
+/// `tree` with each pane's id for it.
+fn ids(tree: &Node<Leaf>) -> Node<Option<gpui::EntityId>> {
+    let ids = tree.clone().filter_map(&mut |l| Some(Some(l.id())));
+    ids.expect("every leaf is kept")
 }
 
 /// What drawing a tab's panes needs of the window.

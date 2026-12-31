@@ -604,7 +604,8 @@ impl Ferry {
 
     /// The tabs, over the panes (or where the layout has them: under them, or in a list on the
     /// left, where "along" is down), always, even with one: each its folder's name and a Close,
-    /// then New tab, which stays in view when there are more tabs than fit and they scroll. Tabs
+    /// then New tab, which is beside the split button when there are more tabs than fit and they
+    /// scroll. Tabs
     /// are dragged along the strip (dropped on a tab, they go there; on the empty end, last), with
     /// an accent line where they land, or to a pane to share its room (`tab.rs`).
     ///
@@ -856,6 +857,27 @@ impl Ferry {
             .max_w(gpui::relative(0.5))
             .into_any_element();
         }
+        // More tabs than fit: New tab goes beside the split button, after the empty end. Known once
+        // the strip is laid out, so when that changes it's drawn again. The strip is as wide either
+        // way, so this can't go back and forth.
+        let full = self.strip_full.clone();
+        let (strip_now, me) = (self.strip.clone(), cx.entity().downgrade());
+        let look = gpui::canvas(
+            move |_, _, cx| {
+                let now = strip_now.max_offset().x > px(0.);
+                if full.replace(now) != now {
+                    cx.defer(move |cx| {
+                        let _ = me.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute();
+        let (one, two) = match self.strip_full.get() {
+            true => (end.into_any_element(), new_tab.into_any_element()),
+            false => (new_tab.into_any_element(), end.into_any_element()),
+        };
         row.h(px(high + under))
             .map(|d| match layout {
                 Layout::Dock => d.pt(px(under)),
@@ -869,8 +891,9 @@ impl Ferry {
             })
             .when_some(title.filter(|w| *w > 0.), |d, w| d.pl(px(w)))
             .child(crate::scrollbar::div_with(strip, &self.strip))
-            .child(new_tab)
-            .child(end)
+            .child(look)
+            .child(one)
+            .child(two)
             .child(split)
             .children(menus)
             .into_any_element()

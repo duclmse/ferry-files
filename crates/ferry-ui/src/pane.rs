@@ -41,7 +41,7 @@ mod helpers;
 pub(crate) use helpers::{grouped, took_text};
 pub(crate) mod keys;
 mod load;
-mod menu;
+pub(crate) mod menu;
 mod nav;
 mod pathbar;
 mod shown;

@@ -1536,7 +1536,7 @@ impl Pane {
 /// to the right, or to the left when the window has no room there, moved up to stay in it, and
 /// over everything (`priority`: a deeper submenu higher), so the menu's items after the item
 /// don't paint over it. `at` is told where it is, so a click in it isn't outside the menu.
-fn placed_beside(
+pub(crate) fn placed_beside(
     place: (gpui::Bounds<Pixels>, Pixels),
     sub: gpui::Stateful<gpui::Div>,
     at: impl Fn(gpui::Bounds<Pixels>) + 'static,

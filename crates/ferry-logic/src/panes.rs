@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 /// The least part of a split either half can have.
 const LEAST: f32 = 0.05;
 
+/// A pane this many px or less, across or down, is too small to use: nothing makes one.
+const TOO_SMALL: f32 = 100.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
@@ -218,6 +221,54 @@ impl<L> Node<L> {
         out
     }
 
+    /// Each leaf's width and height in reading order, in a tab of `room` with `gap` between panes.
+    pub fn sizes(&self, room: (f32, f32), gap: f32) -> Vec<(f32, f32)> {
+        fn go<L>(n: &Node<L>, (w, h): (f32, f32), gap: f32, out: &mut Vec<(f32, f32)>) {
+            match n {
+                Node::Leaf(_) => out.push((w, h)),
+                Node::Split { axis, share, a, b } => {
+                    let s = fair(*share);
+                    let (one, two) = match axis {
+                        Axis::Row => {
+                            let w = (w - gap).max(0.0);
+                            ((w * s, h), (w * (1.0 - s), h))
+                        }
+                        Axis::Column => {
+                            let h = (h - gap).max(0.0);
+                            ((w, h * s), (w, h * (1.0 - s)))
+                        }
+                    };
+                    go(a, one, gap, out);
+                    go(b, two, gap, out);
+                }
+            }
+        }
+        let mut out = vec![];
+        go(self, room, gap, &mut out);
+        out
+    }
+
+    /// Whether changing this tree to `new` makes a pane too small to use, in a tab of `room` with
+    /// `gap` between panes. One that was already, in a window made smaller since, may stay so.
+    pub fn cramps(&self, new: &Node<L>, room: (f32, f32), gap: f32) -> bool
+    where
+        L: PartialEq,
+    {
+        // The same size worked out another way can differ a little.
+        const NEAR: f32 = 0.5;
+        let (was, sizes) = (self.leaves(), self.sizes(room, gap));
+        new.leaves()
+            .into_iter()
+            .zip(new.sizes(room, gap))
+            .any(|(l, (w, h))| {
+                let old = was.iter().position(|o| *o == l).map(|i| sizes[i]);
+                let small = |now: f32, old: Option<f32>| {
+                    now <= TOO_SMALL && old.is_none_or(|o| now < o - NEAR)
+                };
+                small(w, old.map(|o| o.0)) || small(h, old.map(|o| o.1))
+            })
+    }
+
     /// The leaf next to leaf `from` on `side`: of those that touch it there, the one level with
     /// its top left corner, or the nearest to it.
     pub fn neighbour(&self, from: usize, side: Side) -> Option<usize> {
@@ -349,6 +400,29 @@ mod tests {
         assert_eq!(t.places()[2].x, 0.5);
         *t.share_mut(0).unwrap() = -4.0;
         assert_eq!(t.places()[2].x, LEAST);
+    }
+
+    #[test]
+    fn a_pane_of_100_px_or_less_isnt_made() {
+        let one = Node::Leaf(1);
+        let two = |side| one.clone().insert(0, side, Node::Leaf(2));
+        let (row, col) = (two(Side::Right), two(Side::Down));
+        assert_eq!(row.sizes((206.0, 300.0), 6.0), [(100.0, 300.0); 2]);
+        assert_eq!(col.sizes((300.0, 206.0), 6.0), [(300.0, 100.0); 2]);
+        // Exactly 100 is too small; a little more isn't. Each way on its own.
+        assert!(one.cramps(&row, (206.0, 300.0), 6.0));
+        assert!(!one.cramps(&row, (208.0, 300.0), 6.0));
+        assert!(one.cramps(&col, (300.0, 206.0), 6.0));
+        assert!(!one.cramps(&col, (300.0, 208.0), 6.0));
+        // Small already, in a window made smaller: what doesn't touch it is still done.
+        let mut t = row.clone();
+        *t.share_mut(0).unwrap() = 0.1;
+        let room = (600.0, 600.0);
+        assert!(!t.cramps(&t.clone().insert(1, Side::Down, Node::Leaf(3)), room, 6.0));
+        assert!(t.cramps(&t.clone().insert(0, Side::Down, Node::Leaf(3)), room, 6.0));
+        // A move counts the room the pane leaves behind.
+        assert!(!row.cramps(&row.clone().moved(1, 0, Side::Down).0, (208.0, 300.0), 6.0));
+        assert!(row.cramps(&row.clone().moved(1, 0, Side::Down).0, (208.0, 200.0), 6.0));
     }
 
     #[test]

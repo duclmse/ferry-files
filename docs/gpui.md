@@ -27,7 +27,10 @@ from it:
   when the filter box narrows them, and a script gets them, never the folder
   under them (`Pane::script_items`). Closing a pane, tab, workspace or the
   window with unsaved edits stops at the pane that has them. A tab holds up to
-  12 panes, of files or a terminal (`app/tab.rs`); a tab dragged onto a pane's
+  12 panes, of files or a terminal (`app/tab.rs`), and nothing makes one of
+  100 px or less across or down (`Ferry::cramps`, `Node::cramps`): a split, a
+  move or a drop with no room is refused and said, and a database opens in a new
+  tab. A window made smaller may still leave one. A tab dragged onto a pane's
   edge puts its panes there. With more than one, each file browser's address bar
   and each database's bar starts with a grip (`pane_grip`) and ends with Close
   (`Pane::place`, set as the tab is drawn); a book and Find duplicates have no

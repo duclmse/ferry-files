@@ -77,6 +77,9 @@ fn new_tab_follows_the_tabs_and_stays_in_view(cx: &mut TestAppContext) {
     // More than fit: at the right end, past the strip they scroll in, with the split button.
     let (strip, new, body) = (at("tabs", cx), at("new-tab", cx), at("paper-0", cx));
     assert!(new.left() >= strip.right(), "{strip:?} {new:?}");
+    let (end, split) = (at("tabs-end", cx), at("split", cx));
+    assert!(end.right() <= new.left() && end.size.width >= px(24.));
+    assert!(split.left() >= new.right() && split.left() - new.right() < px(4.));
     assert!(new.right() < body.right(), "{new:?} {body:?}");
     assert!(body.right() - new.right() < px(80.), "{new:?} {body:?}");
     assert!(new.size.width > px(16.));
@@ -95,6 +98,89 @@ fn new_tab_follows_the_tabs_and_stays_in_view(cx: &mut TestAppContext) {
     });
     draw(cx);
     assert!(at("new-tab", cx).bottom() <= at("tabs", cx).top());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn new_tab_goes_back_beside_the_tabs_once_they_fit(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("newtabback", cx);
+    for _ in 0..20 {
+        click("new-tab", cx);
+    }
+    assert!(at("new-tab", cx).left() > at("tabs-end", cx).left());
+    while app.read_with(cx, |a, _| a.tabs.len()) > 2 {
+        app.update_in(cx, |a, window, cx| a.close_tab_of(0, window, cx));
+    }
+    draw(cx);
+    draw(cx);
+    let (tab, new) = (at("tab-1", cx), at("new-tab", cx));
+    assert!(new.left() >= tab.right() && new.left() - tab.right() < px(12.));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn the_split_menu_has_the_kinds_of_pane(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("splitmenu", cx);
+    for (item, kind, want) in [
+        ("sp-right", "sp-right-files", vec!["top", "top*"]),
+        ("sp-down", "sp-down-term", vec!["top", "top", "term*"]),
+    ] {
+        click("split", cx);
+        assert!(cx.debug_bounds(kind).is_none());
+        click(item, cx);
+        draw(cx);
+        all_named(&tree(cx));
+        // Beside the menu: a click in it isn't outside.
+        let (from, to) = (at(item, cx), at(kind, cx));
+        assert!(to.right() <= from.left() + px(8.) || to.left() >= from.right() - px(8.));
+        click(kind, cx);
+        assert_eq!(shown(&app, cx), want);
+        assert!(app.read_with(cx, |a, _| a.split_menu.is_none()));
+    }
+    let (over, under) = (at("paper-1", cx), at("paper-2", cx));
+    assert!(over.bottom() < under.top());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_pane_is_never_split_to_100_px_or_less(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("cramped", cx);
+    let count = |cx: &mut VisualTestContext| app.read_with(cx, |a, _| a.tab().count());
+    // Down until there's no more room: every pane is still over 100 px high.
+    for _ in 0..6 {
+        split(&app, New::Files, Side::Down, cx);
+    }
+    let n = count(cx);
+    assert!((2..7).contains(&n), "{n}");
+    let names = ["paper-0", "paper-1", "paper-2", "paper-3", "paper-4"];
+    for name in &names[..n] {
+        assert!(at(name, cx).size.height > px(100.), "{name}");
+    }
+    let last = at(names[n - 1], cx);
+    assert!(last.size.height <= px(210.), "{last:?}");
+    // It's said, its menu item does nothing, and across there's still room.
+    assert!(format!("{:?}", tree(cx)).contains("no room for another pane"));
+    click("split", cx);
+    click("sp-down", cx);
+    draw(cx);
+    assert!(cx.debug_bounds("sp-down-files").is_none());
+    click("sp-right", cx);
+    draw(cx);
+    click("sp-right-term", cx);
+    assert_eq!(count(cx), n + 1);
+    // Nor is a pane or a tab dropped where there's none.
+    let tabs = app.read_with(cx, |a, _| a.tabs.len());
+    app.update_in(cx, |a, window, cx| a.open_tab(None, window, cx));
+    draw(cx);
+    app.update_in(cx, |a, window, cx| a.show_tab(0, window, cx));
+    draw(cx);
+    let to = at(names[n - 1], cx);
+    let to = gpui::point(to.center().x, to.bottom() - px(4.));
+    drag_pane("grip-pane-0", to, cx);
+    assert_eq!(count(cx), n + 1);
+    drag_pane("tab-1", to, cx);
+    assert_eq!(count(cx), n + 1);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), tabs + 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -444,9 +530,19 @@ fn a_database_opens_in_a_pane_beside_the_files(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_full_tab_opens_a_database_in_a_new_one(cx: &mut TestAppContext) {
     let (app, dir, cx) = on_top("dbfull", cx);
-    for i in 0..11 {
-        let side = if i % 2 == 0 { Side::Right } else { Side::Down };
-        split(&app, New::Files, side, cx);
+    // The largest is split each time: there's no room to halve the same one again and again.
+    for _ in 0..11 {
+        app.update_in(cx, |a, window, cx| {
+            let sizes = a.tab().tree.sizes((900., 700.), 6.);
+            let area = |i: &usize| sizes[*i].0 * sizes[*i].1;
+            let at = (0..sizes.len()).max_by(|i, j| area(i).total_cmp(&area(j)));
+            let at = at.unwrap();
+            a.focus_leaf(at, window, cx);
+            let wide = sizes[at].0 > sizes[at].1;
+            let side = if wide { Side::Right } else { Side::Down };
+            a.split_pane(New::Files, side, window, cx);
+        });
+        draw(cx);
     }
     assert_eq!(shown(&app, cx).len(), 12);
     open_db(&app, &dir.join("top"), "one.sqlite", cx);
@@ -460,6 +556,20 @@ fn a_full_tab_opens_a_database_in_a_new_one(cx: &mut TestAppContext) {
     app.update_in(cx, |a, window, cx| a.reopen_tab(&ReopenTab, window, cx));
     draw(cx);
     assert_eq!(named(&app, cx), ["one.sqlite", "top*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_database_with_no_room_beside_the_files_opens_in_a_new_tab(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("dbcramped", cx);
+    for _ in 0..6 {
+        split(&app, New::Files, Side::Right, cx);
+    }
+    let n = shown(&app, cx).len();
+    assert!(n < 7, "{n}");
+    open_db(&app, &dir.join("top"), "one.sqlite", cx);
+    assert_eq!(named(&app, cx), ["one.sqlite*"]);
     assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
