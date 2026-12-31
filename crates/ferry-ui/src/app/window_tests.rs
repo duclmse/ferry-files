@@ -648,7 +648,14 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("alt-secondary-f");
     draw(cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
+    // A dialog over the files, which stay as they are.
+    let open = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let tabs = app.read_with(cx, |a, _| a.tabs.len());
+        (tabs, cx.debug_bounds("dialog").is_some())
+    };
+    assert_eq!(open(cx), (1, true));
+    has(cx, "Dialog Find in folder");
     cx.simulate_input("needle");
     rest(cx);
     all_named(&tree(cx));
@@ -680,7 +687,7 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
 
     // The names to leave out take a file away.
     app.update_in(cx, |a, window, cx| {
-        let v = a.active_pane().read(cx).find_in_view().unwrap().clone();
+        let v = a.find_in.as_ref().unwrap().0.clone();
         v.update(cx, |v, cx| v.focus_text(window, cx));
     });
     tab_to_field("Names to leave out", cx);
@@ -690,7 +697,7 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
     assert!(!said(cx).contains("c.rs, line 1"), "{}", said(cx));
 
     // Down and Enter from the field: the second line found, opened with its match selected,
-    // the results staying in their tab.
+    // in a tab of its own, and the dialog is out of its way.
     cx.simulate_keystrokes("down");
     draw(cx);
     cx.simulate_keystrokes("enter");
@@ -699,17 +706,17 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
         selected_in_editor(&app, cx),
         ("inner.txt".into(), "Needle".into())
     );
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
+    assert_eq!(open(cx), (2, false));
 
     // Typed in the Editor and not saved, it's searched as typed. The key again shows the same
-    // results' tab.
+    // results.
     cx.simulate_input("thimble");
     draw(cx);
     cx.update(|window, cx| {
         window.dispatch_action(Box::new(super::FindInFolder), cx);
     });
-    draw(cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
+    assert_eq!(open(cx), (2, true));
+    has(cx, "ListBoxOption b/inner.txt, line 1: one needle");
     cx.simulate_input("thimble");
     rest(cx);
     // The names to leave out are still there.
@@ -721,20 +728,93 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
         selected_in_editor(&app, cx),
         ("inner.txt".into(), "thimble".into())
     );
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
+    assert_eq!(open(cx), (2, false));
 
-    // A folder's menu opens the same results for its project; Escape closes them.
+    // A folder's menu opens it on that folder's project; Escape closes it.
     let inner = ferry_core::platform::app_path(&dir.join("b"));
     cx.update(|window, cx| {
         window.dispatch_action(Box::new(super::FindInDir(inner)), cx);
     });
     draw(cx);
-    // Not a git project: the folder itself, in a tab of its own.
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 4);
-    has(cx, "Tab Find in b");
+    // Not a git project: the folder itself, with nothing found there yet.
+    assert_eq!(open(cx), (2, true));
+    let root = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |a, cx| {
+            a.find_in.as_ref().unwrap().0.read(cx).root().to_string()
+        })
+    };
+    assert_eq!(root(cx), ferry_core::platform::app_path(&dir.join("b")));
+    assert!(!said(cx).contains("ListBoxOption b/inner.txt"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open(cx), (2, false));
+
+    // So do a click beside it, the tab's Close key, which leaves the tab, and a tab shown.
+    let again = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.dispatch_action(Box::new(super::FindInFolder), cx));
+        assert_eq!(open(cx), (2, true));
+    };
+    again(cx);
+    let on = cx.debug_bounds("dialog").unwrap();
+    cx.simulate_click(
+        on.origin + gpui::point(gpui::px(300.), gpui::px(300.)),
+        Default::default(),
+    );
+    assert_eq!(open(cx), (2, true));
+    cx.simulate_click(
+        gpui::point(gpui::px(8.), gpui::px(400.)),
+        Default::default(),
+    );
+    assert_eq!(open(cx), (2, false));
+    again(cx);
+    cx.simulate_keystrokes("secondary-w");
+    assert_eq!(open(cx), (2, false));
+    again(cx);
+    app.update_in(cx, |a, window, cx| a.show_tab(0, window, cx));
+    assert_eq!(open(cx), (2, false));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn what_takes_space_is_a_dialog_over_the_files(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("spacedialog", cx);
+    std::fs::write(dir.join("b/big.bin"), vec![0; 40_000]).unwrap();
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.dispatch_action(Box::new(super::ShowSpace), cx));
+        rest(cx);
+        assert!(cx.debug_bounds("dialog").is_some());
+    };
+    open(cx);
+    let t = tree(cx);
+    all_named(&t);
+    assert!(nodes(&t).iter().any(|n| n == "Dialog What takes space"));
+    // Tab stays in it, and Escape gives the keyboard back to the files.
+    for _ in 0..12 {
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+        let inside = cx.update(|window, _| {
+            let all = window.context_stack();
+            all.iter().any(|c| c.contains("OverSpace"))
+        });
+        assert!(inside);
+    }
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("dialog").is_none());
+    app.update_in(cx, |a, window, cx| {
+        let files = gpui::Focusable::focus_handle(a.active_pane().read(cx), cx);
+        assert!(files.is_focused(window));
+    });
+    // An item shown is picked in the pane behind it.
+    open(cx);
+    let v = app.read_with(cx, |a, _| a.space.as_ref().unwrap().0.clone());
+    let path = ferry_core::platform::app_path(&dir.join("b/big.bin"));
+    v.update(cx, |_, cx| cx.emit(crate::space::SpaceEvent::Show(path)));
+    rest(cx);
+    assert!(cx.debug_bounds("dialog").is_none());
+    let at = app.read_with(cx, |a, cx| a.active_pane().read(cx).path.clone());
+    assert_eq!(at, ferry_core::platform::app_path(&dir.join("b")));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -774,10 +854,8 @@ fn find_in_folder_looks_in_documents_when_asked(cx: &mut TestAppContext) {
     assert!(all.contains("Replace in b/inner.txt"), "{all}");
     assert!(!all.contains("Replace in book.epub"), "{all}");
 
-    // It opens in the preview, at the match, the results staying in their tab.
-    let v = app.read_with(cx, |a, cx| {
-        a.active_pane().read(cx).find_in_view().unwrap().clone()
-    });
+    // It opens in the preview, at the match.
+    let v = app.read_with(cx, |a, _| a.find_in.as_ref().unwrap().0.clone());
     v.update_in(cx, |v, window, cx| v.focus_text(window, cx));
     cx.simulate_keystrokes("down down");
     draw(cx);
@@ -858,9 +936,7 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
     draw(cx);
     has(cx, "ListBoxOption b/inner.txt, line 3 becomes: pin too pin");
 
-    let view = app.read_with(cx, |a, cx| {
-        a.active_pane().read(cx).find_in_view().unwrap().clone()
-    });
+    let view = app.read_with(cx, |a, _| a.find_in.as_ref().unwrap().0.clone());
     let plan = |cx: &mut VisualTestContext| {
         view.read_with(cx, |v, cx| {
             let p = v.plan(cx).expect("something to replace");
@@ -962,7 +1038,7 @@ fn find_in_folder_replaces_and_takes_it_back(cx: &mut TestAppContext) {
         items.iter().map(|i| i.backup.clone()).collect()
     });
     assert_eq!(backups.len(), 2);
-    app.update_in(cx, |a, window, cx| a.close_find_in(&view, window, cx));
+    app.update_in(cx, |a, window, cx| a.close_dialog(window, cx));
     draw(cx);
     // One edited meanwhile stays, and is kept to be tried again.
     std::fs::write(dir.join("b/inner.txt"), "mine").unwrap();
@@ -1267,9 +1343,7 @@ fn find_view(
     app: &Entity<Ferry>,
     cx: &mut VisualTestContext,
 ) -> Entity<crate::find_in::FindInView> {
-    app.read_with(cx, |a, cx| {
-        a.active_pane().read(cx).find_in_view().unwrap().clone()
-    })
+    app.read_with(cx, |a, _| a.find_in.as_ref().unwrap().0.clone())
 }
 
 /// A slow search says it read the files and offers to have the folder indexed.

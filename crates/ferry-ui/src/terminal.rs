@@ -936,7 +936,35 @@ impl Render for TermView {
                     .gap_1()
                     .px_2()
                     .h(px(28.))
-                    .child(div().flex_1().text_xs().text_color(t.muted).child(title))
+                    // With a pane to itself, it's dragged by its name to another place in the tab.
+                    .when(self.alone, |d| {
+                        d.child(crate::widgets::sized_icon(Icon::Grip, 12., t.subtle))
+                    })
+                    .child(
+                        div()
+                            .id("term-title")
+                            .debug_selector(|| "term-title".into())
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .text_ellipsis()
+                            .line_clamp(1)
+                            .child(title.clone())
+                            .when(self.alone, |d| {
+                                let drag = crate::app::DraggedPane {
+                                    id: cx.entity_id(),
+                                    name: title,
+                                };
+                                d.cursor_grab()
+                                    .tooltip(|_, cx| {
+                                        crate::widgets::Tip::view(crate::app::DRAG_PANE.into(), cx)
+                                    })
+                                    .on_drag(drag, |d, at, _, cx| {
+                                        crate::widgets::near_pointer(d.clone(), at, cx)
+                                    })
+                            }),
+                    )
                     .when(scrolled, |d| {
                         d.child(icon_button(
                             "term-bottom",

@@ -1,4 +1,4 @@
-//! The Space panel: what fills a folder of the computer, biggest first, each item's share of it as
+//! The Space dialog: what fills a folder of the computer, biggest first, each item's share of it as
 //! a bar, or as a tile of a map. A folder is opened to see what fills it in turn. ferry-core's `space::map` does the
 //! summing, from fsd's index where it can.
 
@@ -33,14 +33,21 @@ pub struct SpaceView {
     space: Space,
     error: Option<String>,
     working: bool,
-    /// Set to stop the map being made: another folder was opened, or the panel closed.
+    /// Set to stop the map being made: another folder was opened, or the dialog closed.
     stop: Arc<AtomicBool>,
     /// The room the tiles were last drawn in.
     room: Rc<Cell<(f32, f32)>>,
     scroll: gpui::UniformListScrollHandle,
+    focus: gpui::FocusHandle,
 }
 
 impl EventEmitter<SpaceEvent> for SpaceView {}
+
+impl gpui::Focusable for SpaceView {
+    fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
 
 impl Drop for SpaceView {
     fn drop(&mut self) {
@@ -59,6 +66,7 @@ impl SpaceView {
             stop: Arc::new(AtomicBool::new(false)),
             room: Default::default(),
             scroll: Default::default(),
+            focus: cx.focus_handle(),
         };
         v.open(dir, cx);
         v
@@ -333,6 +341,14 @@ impl Render for SpaceView {
             format!("{} in {} items", human_size(total), self.space.parts.len())
         };
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| {
+                let k = &ev.keystroke;
+                if k.key == "escape" && k.modifiers.number_of_modifiers() == 0 {
+                    cx.emit(SpaceEvent::Close);
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

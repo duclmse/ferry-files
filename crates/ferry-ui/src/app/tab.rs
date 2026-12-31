@@ -12,6 +12,12 @@ const MOST: usize = 12;
 /// The least a pane can be dragged to, across and down.
 const LEAST: (f32, f32) = (200., 120.);
 
+/// How high the line over a file browser that shares its tab is.
+const PANE_HEAD: f32 = 26.;
+
+/// The tooltip of what a pane is dragged by.
+pub(crate) const DRAG_PANE: &str = "Drag to another pane's edge, or to the tabs";
+
 /// A pane in a tab.
 #[derive(Clone)]
 pub(super) enum Leaf {
@@ -155,6 +161,12 @@ impl Tab {
         Some(gone)
     }
 
+    /// Which leaf the file browser or terminal `id` is.
+    fn leaf_with(&self, id: gpui::EntityId) -> Option<usize> {
+        let all = self.tree.leaves();
+        all.iter().position(|l| l.id() == id)
+    }
+
     /// Two file browsers change places.
     pub(super) fn swap(&mut self, a: &Entity<Pane>, b: &Entity<Pane>) {
         let new = self.tree.clone().filter_map(&mut |l| {
@@ -175,6 +187,13 @@ impl Leaf {
         match self {
             Leaf::Files(p) => Some(p),
             Leaf::Term(_) => None,
+        }
+    }
+
+    fn id(&self) -> gpui::EntityId {
+        match self {
+            Leaf::Files(p) => p.entity_id(),
+            Leaf::Term(t) => t.view.entity_id(),
         }
     }
 
@@ -211,8 +230,9 @@ impl Ferry {
         (self.panes, self.active) = (panes, active);
     }
 
-    /// Gives leaf `at` of the shown tab the keyboard.
+    /// Gives leaf `at` of the shown tab the keyboard, a dialog over it put away.
     pub(super) fn focus_leaf(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_dialog();
         self.tab_mut().focus_on(at);
         self.refresh_panes();
         self.mark_active(true, cx);
@@ -236,8 +256,15 @@ impl Ferry {
         }
     }
 
-    /// Puts the keyboard back in the pane that has it: a file browser, or a terminal.
+    /// Puts the keyboard back in the pane that has it, a file browser or a terminal, or in the
+    /// dialog over it.
     pub(super) fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((v, _)) = self.find_in.as_ref().filter(|_| self.find_in_on) {
+            return v.update(cx, |v, cx| v.focus_text(window, cx));
+        }
+        if let Some((v, _)) = &self.space {
+            return window.focus(&v.read(cx).focus_handle(cx), cx);
+        }
         match self.tab().leaf(self.tab().focus) {
             Some(Leaf::Term(t)) => t.view.update(cx, |t, cx| t.focus(window, cx)),
             _ => self.active_pane().update(cx, |p, cx| p.focus(window, cx)),
@@ -393,6 +420,21 @@ impl Ferry {
         cx.notify();
     }
 
+    /// Closes leaf `at` of the shown tab, leaving the rest of the tab: not the only file browser
+    /// beside terminals, which would take their shells with it.
+    pub(super) fn close_one(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab();
+        let files = tab.leaf(at).is_some_and(|l| l.pane().is_some());
+        if files && self.panes.len() < 2 && tab.count() > 1 {
+            let words = "This is the tab's only file browser, and a tab needs one. Close the tab \
+                         to close its terminals too.";
+            self.active_pane()
+                .update(cx, |p, cx| p.tell(words.into(), true, cx));
+            return;
+        }
+        self.close_leaf(self.tab_on, at, window, cx);
+    }
+
     /// Closes the shown tab's panes but the file browser used last.
     pub(super) fn close_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keep = self.active_pane();
@@ -417,18 +459,93 @@ impl Ferry {
 
     /// Moves the file browser with the keyboard to a tab of its own, after this one.
     pub(super) fn pane_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panes.len() < 2 {
-            return;
+        let tab = self.tab();
+        if let Some(leaf) = tab.leaf(tab.focus) {
+            self.pane_to_strip(leaf.id(), self.tab_on + 1, window, cx);
         }
-        let tab = self.tab_mut();
-        if tab.leaf(tab.focus).is_none_or(|l| l.pane().is_none()) {
-            return;
-        }
-        let Some(Leaf::Files(p)) = tab.take(tab.focus) else {
+    }
+
+    /// Makes pane `id` of the shown tab a tab of its own, before tab `to`. A tab always has a file
+    /// browser, so a terminal can't be one, nor the last file browser leave its terminals.
+    pub(super) fn pane_to_strip(
+        &mut self,
+        id: gpui::EntityId,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.tab().leaf_with(id) else {
             return;
         };
-        self.tabs.insert(self.tab_on + 1, Tab::one(p));
-        self.show_tab(self.tab_on + 1, window, cx);
+        let files = self.tab().leaf(at).is_some_and(|l| l.pane().is_some());
+        if !files || self.panes.len() < 2 {
+            // Alone, it's a tab of its own already.
+            if self.tab().count() > 1 {
+                let words = if files {
+                    "This is the tab's only file browser, and a tab needs one. Drag the whole \
+                     tab instead, or close its terminals first."
+                } else {
+                    "A tab needs a file browser, so a terminal can't be a tab of its own."
+                };
+                self.active_pane()
+                    .update(cx, |p, cx| p.tell(words.into(), true, cx));
+            }
+            return;
+        }
+        let Some(Leaf::Files(p)) = self.tab_mut().take(at) else {
+            return;
+        };
+        let to = to.min(self.tabs.len());
+        self.tabs.insert(to, Tab::one(p));
+        if to <= self.tab_on {
+            self.tab_on += 1;
+        }
+        self.show_tab(to, window, cx);
+        self.remember(cx);
+    }
+
+    /// Puts pane `id` of the shown tab on the `side` of leaf `to` there.
+    fn move_pane(
+        &mut self,
+        id: gpui::EntityId,
+        (to, side): (usize, Side),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.tab_mut();
+        let Some(from) = tab.leaf_with(id).filter(|from| *from != to) else {
+            return;
+        };
+        let at;
+        (tab.tree, at) = tab.tree.clone().moved(from, to, side);
+        tab.zoom = false;
+        self.focus_leaf(at, window, cx);
+        self.remember(cx);
+    }
+
+    /// Something is dragged at `p` over leaf `at`, which has `b`: the side of it nearest to `p` is
+    /// where it would go, unless it's the leaf's own (`own`).
+    fn drag_over_leaf(
+        &mut self,
+        at: usize,
+        (p, b): (gpui::Point<gpui::Pixels>, gpui::Bounds<gpui::Pixels>),
+        own: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = (b.contains(&p) && !own).then(|| {
+            let (x, y) = (p.x - b.left(), p.y - b.top());
+            let (w, h) = (b.size.width, b.size.height);
+            Side::nearest(x.into(), y.into(), w.into(), h.into())
+        });
+        let was = self.drop_at;
+        match now {
+            Some(side) => self.drop_at = Some((at, side)),
+            None if was.is_some_and(|d| d.0 == at) => self.drop_at = None,
+            None => {}
+        }
+        if self.drop_at != was {
+            cx.notify();
+        }
     }
 
     /// Gives the pane on the `side` of the one with the keyboard the keyboard.
@@ -614,8 +731,12 @@ impl Ferry {
                 // refreshed: the choices, colours, focus and a drag in progress all do that.
                 let view = gpui::AnyView::from(p.clone())
                     .cached(gpui::StyleRefinement::default().size_full());
-                (draw.paper)(on && draw.tab.count() > 1 && !draw.term)
-                    .child(view)
+                let several = draw.tab.count() > 1;
+                (draw.paper)(on && several && !draw.term)
+                    .flex()
+                    .flex_col()
+                    .when(several, |d| d.child(self.pane_head(p, at, on, cx)))
+                    .child(div().flex_1().min_h_0().child(view))
                     .into_any_element()
             }
             // Its own sheet, edged while it has the keyboard.
@@ -639,27 +760,25 @@ impl Ferry {
             .relative()
             .size_full()
             .flex()
-            // A tab dropped on a pane shares its room, on the side it's dropped nearest to.
+            // A tab or another pane dropped on a pane shares its room, on the side it's dropped
+            // nearest to.
             .on_drag_move(
                 cx.listener(move |this, e: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
-                    let (p, b) = (e.event.position, e.bounds);
                     let own = e.drag(cx).i == this.tab_on;
-                    let now = (b.contains(&p) && !own).then(|| {
-                        let (x, y) = (p.x - b.left(), p.y - b.top());
-                        let (w, h) = (b.size.width, b.size.height);
-                        Side::nearest(x.into(), y.into(), w.into(), h.into())
-                    });
-                    let was = this.drop_at;
-                    match now {
-                        Some(side) => this.drop_at = Some((at, side)),
-                        None if was.is_some_and(|d| d.0 == at) => this.drop_at = None,
-                        None => {}
-                    }
-                    if this.drop_at != was {
-                        cx.notify();
-                    }
+                    this.drag_over_leaf(at, (e.event.position, e.bounds), own, cx);
                 }),
             )
+            .on_drag_move(
+                cx.listener(move |this, e: &gpui::DragMoveEvent<DraggedPane>, _, cx| {
+                    let own = this.tab().leaf_with(e.drag(cx).id) == Some(at);
+                    this.drag_over_leaf(at, (e.event.position, e.bounds), own, cx);
+                }),
+            )
+            .on_drop(cx.listener(move |this, d: &DraggedPane, window, cx| {
+                if let Some(to) = this.drop_at.take().filter(|to| to.0 == at) {
+                    this.move_pane(d.id, to, window, cx);
+                }
+            }))
             .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
                 if let Some(to) = this.drop_at.take().filter(|to| to.0 == at) {
                     this.join_tab(d.i, to, window, cx);
@@ -683,6 +802,88 @@ impl Ferry {
                         .border_color(t.accent)
                         .bg(gpui::Hsla::from(t.accent).opacity(0.12)),
                 )
+            })
+            .into_any_element()
+    }
+
+    /// The line over a file browser that shares its tab: its name, by which it's dragged to
+    /// another place, and its Close. A terminal has both in its own bar.
+    fn pane_head(
+        &self,
+        pane: &Entity<Pane>,
+        at: usize,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let t = theme(cx);
+        let p = pane.read(cx);
+        let (name, kind) = (p.tab_name(cx), p.kind());
+        let drag = DraggedPane {
+            id: pane.entity_id(),
+            name: name.clone(),
+        };
+        let focus = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if this.tab().focus != at {
+                this.focus_leaf(at, window, cx);
+            }
+        };
+        div()
+            .id(("pane-head", at))
+            .debug_selector(move || format!("pane-head-{at}"))
+            .flex_none()
+            .h(px(PANE_HEAD))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .pl_2()
+            .pr_1()
+            .border_b_1()
+            .border_color(t.line)
+            .text_xs()
+            .text_color(if on { t.text } else { t.muted })
+            .cursor_grab()
+            .child(crate::widgets::sized_icon(Icon::Grip, 12., t.subtle))
+            .child(crate::widgets::sized_icon(
+                super::tabs::kind_icon(kind),
+                12.,
+                if on { t.accent } else { t.subtle },
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .line_clamp(1)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("close-pane-{at}"))
+                    .child(icon_button(
+                        ("close-pane", at),
+                        Icon::Close,
+                        crate::pane::keys("Close pane (⌘W)", "Close pane (Ctrl+W)"),
+                        true,
+                        t,
+                        cx.listener(move |this, _, window, cx| this.close_one(at, window, cx)),
+                    )),
+            )
+            .tooltip(|_, cx| crate::widgets::Tip::view(DRAG_PANE.into(), cx))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, window, cx| focus(this, window, cx)),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    focus(this, window, cx);
+                    this.split_menu = Some(e.position);
+                    cx.notify();
+                }),
+            )
+            .on_drag(drag, |d: &DraggedPane, at, _, cx| {
+                crate::widgets::near_pointer(d.clone(), at, cx)
             })
             .into_any_element()
     }
@@ -802,7 +1003,7 @@ impl Ferry {
                 "Close pane",
                 keys("⌘W", "Ctrl+W"),
                 several,
-                |this, w, cx| this.close_tab(&CloseTab, w, cx),
+                |this, w, cx| this.close_one(this.tab().focus, w, cx),
                 cx,
             ))
             .child(item(

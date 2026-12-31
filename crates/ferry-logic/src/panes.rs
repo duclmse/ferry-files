@@ -167,6 +167,21 @@ impl<L> Node<L> {
         (left, gone)
     }
 
+    /// The tree with leaf `from` put on the `side` of leaf `to`, sharing its room, and which leaf
+    /// it is then; as it was when they're the same one, or either isn't there.
+    pub fn moved(self, from: usize, to: usize, side: Side) -> (Node<L>, usize) {
+        let n = self.count();
+        if from == to || from >= n || to >= n {
+            return (self, from);
+        }
+        let (Some(left), Some(gone)) = self.remove(from) else {
+            unreachable!("two leaves, and `from` is one of them");
+        };
+        let to = to - usize::from(from < to);
+        let at = to + usize::from(matches!(side, Side::Right | Side::Down));
+        (left.insert(to, side, Node::Leaf(gone)), at)
+    }
+
     /// Each leaf's place, in reading order.
     pub fn places(&self) -> Vec<Place> {
         fn go<L>(n: &Node<L>, p: Place, out: &mut Vec<Place>) {
@@ -283,6 +298,30 @@ mod tests {
         assert_eq!(left.places()[0].h, 1.0);
         assert_eq!(three().remove(7), (Some(three()), None));
         assert_eq!(Node::Leaf(1).remove(0), (None, Some(1)));
+    }
+
+    #[test]
+    fn a_pane_moves_to_the_side_of_another() {
+        for from in 0..3 {
+            for to in 0..3 {
+                for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
+                    let was: Vec<u8> = three().leaves().into_iter().copied().collect();
+                    let (t, at) = three().moved(from, to, side);
+                    if from == to {
+                        assert_eq!((t, at), (three(), from));
+                        continue;
+                    }
+                    assert_eq!(t.count(), 3);
+                    assert_eq!(*t.leaves()[at], was[from]);
+                    // What it went beside is what it's now beside, on that side.
+                    let beside = t.leaves().iter().position(|l| **l == was[to]).unwrap();
+                    assert_eq!(t.neighbour(beside, side), Some(at), "{from} {to} {side:?}");
+                }
+            }
+        }
+        assert_eq!(three().moved(0, 9, Side::Up), (three(), 0));
+        assert_eq!(three().moved(9, 0, Side::Up), (three(), 9));
+        assert_eq!(Node::Leaf(1).moved(0, 0, Side::Up), (Node::Leaf(1), 0));
     }
 
     #[test]

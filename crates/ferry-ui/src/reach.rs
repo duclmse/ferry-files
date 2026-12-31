@@ -15,7 +15,7 @@ actions!(reach, [NextControl, PrevControl, Leave]);
 pub const CONTEXT: &str = "Control";
 
 /// Dialogs whose own box has the keyboard: Tab in one goes to its buttons.
-const DIALOGS: &str = "OverSettings || OverOptions || OverMerge || OverClash";
+const DIALOGS: &str = "OverSettings || OverSpace || OverOptions || OverMerge || OverClash";
 
 thread_local! {
     /// The ring's colour while buttons can be reached. Read as every button is built, which has

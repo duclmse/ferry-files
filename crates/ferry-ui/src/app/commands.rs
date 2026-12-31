@@ -253,6 +253,7 @@ impl Ferry {
                 Box::new(MaximisePane),
             ),
             act("App", "Move pane to a new tab", "", Box::new(PaneToTab)),
+            act("App", "Close pane", "", Box::new(ClosePane)),
             act("App", "The other pane", "Tab", Box::new(OtherPane)),
             act(
                 "App",

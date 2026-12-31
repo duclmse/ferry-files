@@ -52,7 +52,9 @@
 - **Tabs of panes** (⌘T, ⌘W, ⇧⌘T reopens a closed one): each tab holds files
   and terminals side by side or one over the other. ⌘D splits to the right, ⇧⌘D
   down, ⌘\\ goes between one pane and two, ⌥⌘ and an arrow moves between them,
-  and ⇧⌘Return fills the tab with one. Drag a tab onto a pane to put it there.
+  and ⇧⌘Return fills the tab with one. Drag a pane by the line with its name to
+  another pane's side, or to the tabs to make it one; drag a tab onto a pane to put
+  it there. The × on that line closes the pane.
   The panes and their sizes are remembered; a terminal comes back as a new shell
   in its folder.
 - **Files** as a list, thumbnails or columns. The list can show a folder tree
@@ -60,7 +62,7 @@
   kind, date or size.
 - **Four layouts** (Settings > General): each pane a card (Tiles), no gaps
   (Studio), tabs in a list on the left (Rail) or under the pane (Dock). On a
-  Mac the tabs can go in the window's title bar.
+  Mac the tabs are in the window's title bar, unless you turn that off.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), or a command after `>` (`> code .`) to run it in the folder's terminal.
   Type a name's first letters to pick it, show hidden files (⌘.), and sort by a
@@ -143,7 +145,7 @@
   expression, match case, whole word, kind, size and date. Replace with (⌘R)
   renames what it shows.
 - **Find in folder** (⌥⌘F, Ctrl+Alt+F on Windows and Linux): the words inside the
-  files of the project (the git root, else the folder), with match case, whole
+  files of the project (the git root, else the folder), in a dialog over the window, with match case, whole
   word, a regular expression (⌥⌘C, ⌥⌘W and ⌥⌘R, as in the Editor) and names to look in
   or leave out. Lines come grouped
   by file as they're found, and one opens with its match selected; unsaved tabs

@@ -855,6 +855,7 @@ impl Pane {
         };
         let facts = cx.try_global::<crate::app::MenuFacts>();
         let split = facts.is_some_and(|f| f.split);
+        let several = facts.is_some_and(|f| f.several);
         let mut m = menu_box(t);
         if on_item {
             // Only what can be done with what's picked: an item that couldn't is left out, not
@@ -1426,7 +1427,7 @@ impl Pane {
             parts.push(Some(item(
                 "m-split",
                 Icon::Columns,
-                if split {
+                if several {
                     "Close the other panes"
                 } else {
                     "Split into two panes"
@@ -1436,6 +1437,17 @@ impl Pane {
                 Box::new(crate::app::Split),
                 cx,
             )));
+            if several {
+                parts.push(Some(item(
+                    "m-close-pane",
+                    Icon::Close,
+                    "Close pane",
+                    "",
+                    true,
+                    Box::new(crate::app::ClosePane),
+                    cx,
+                )));
+            }
             // Only with a second pane to compare with.
             if split {
                 parts.push(Some(item(

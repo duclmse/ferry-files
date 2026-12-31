@@ -13,7 +13,7 @@ impl Ferry {
         let keep = |l: &Leaf| match l {
             Leaf::Files(p) => {
                 let p = p.read(cx);
-                p.dupes_view().is_none() && p.find_in_view().is_none()
+                p.dupes_view().is_none()
             }
             Leaf::Term(t) => t.src == "pc",
         };

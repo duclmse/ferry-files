@@ -112,6 +112,7 @@ actions!(
         TerminalBelow,
         MaximisePane,
         PaneToTab,
+        ClosePane,
         FocusLeft,
         FocusRight,
         FocusUp,
@@ -302,6 +303,8 @@ pub struct MenuFacts {
     /// since.
     pub wrote: Held,
     pub split: bool,
+    /// The tab has several panes, terminals counted.
+    pub several: bool,
 }
 
 impl gpui::Global for MenuFacts {}
@@ -398,18 +401,38 @@ struct DraggedTab {
 
 impl Render for DraggedTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        div()
-            .px_3()
-            .py_1()
-            .rounded(crate::theme::size::r8())
-            .bg(t.overlay)
-            .shadow(t.floating())
-            .border_1()
-            .border_color(t.accent)
-            .text_color(t.text)
-            .child(self.name.clone())
+        dragged(&self.name, cx)
     }
+}
+
+pub(crate) use tab::DRAG_PANE;
+
+/// A pane being dragged, by its grip: the file browser or terminal it is, and its name.
+#[derive(Clone)]
+pub(crate) struct DraggedPane {
+    pub(crate) id: gpui::EntityId,
+    pub(crate) name: SharedString,
+}
+
+impl Render for DraggedPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        dragged(&self.name, cx)
+    }
+}
+
+/// The name of what's dragged, under the pointer.
+fn dragged(name: &SharedString, cx: &gpui::App) -> gpui::Div {
+    let t = theme(cx);
+    div()
+        .px_3()
+        .py_1()
+        .rounded(crate::theme::size::r8())
+        .bg(t.overlay)
+        .shadow(t.floating())
+        .border_1()
+        .border_color(t.accent)
+        .text_color(t.text)
+        .child(name.clone())
 }
 
 /// The tab shown once tab `closed` is gone, of `left` tabs: the same one unless it was the one
@@ -526,6 +549,11 @@ pub struct Ferry {
     strip_at: std::cell::Cell<Option<(usize, usize, crate::settings::Layout)>>,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
+    /// Find in folder, kept with what it found, and whether it's shown: a dialog over the window.
+    find_in: Option<(Entity<FindInView>, Subscription)>,
+    find_in_on: bool,
+    /// What takes space, a dialog over the window while it's open.
+    space: Option<(Entity<crate::space::SpaceView>, Subscription)>,
     /// Settings, a dialog over the window while it's open.
     settings: Option<(Entity<SettingsView>, Subscription)>,
     /// The actions that can be undone, oldest first: what each was, and how.
@@ -980,6 +1008,9 @@ impl Ferry {
             strip: Default::default(),
             strip_at: Default::default(),
             panel: None,
+            find_in: None,
+            find_in_on: false,
+            space: None,
             settings: None,
             undos: vec![],
             redos: vec![],
@@ -1220,15 +1251,16 @@ impl Render for Ferry {
             });
         }
         let t = theme(cx);
-        let n = self.panes.len();
+        let (n, several) = (self.panes.len(), self.tab().count() > 1);
         if self.drop_at.is_some() && !cx.has_active_drag() {
             self.drop_at = None;
         }
         if cx
             .try_global::<MenuFacts>()
-            .is_none_or(|f| f.split != (n > 1))
+            .is_none_or(|f| (f.split, f.several) != (n > 1, several))
         {
-            cx.default_global::<MenuFacts>().split = n > 1;
+            let facts = cx.default_global::<MenuFacts>();
+            (facts.split, facts.several) = (n > 1, several);
         }
         let layout = crate::settings::prefs_ref(cx).layout;
         // One surface: no gaps, and a line where the parts meet.
@@ -1320,6 +1352,9 @@ impl Render for Ferry {
             }))
             .on_action(cx.listener(|this, _: &MaximisePane, _, cx| this.toggle_zoom(cx)))
             .on_action(cx.listener(|this, _: &PaneToTab, window, cx| this.pane_to_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
+                this.close_one(this.tab().focus, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
                 this.focus_side(Side::Left, window, cx)
             }))
@@ -1361,7 +1396,7 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &FindSimilarPictures, window, cx| {
                 this.open_dupes(crate::dupes::Look::Pictures, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ShowSpace, _, cx| this.open_space(cx)))
+            .on_action(cx.listener(|this, _: &ShowSpace, window, cx| this.open_space(window, cx)))
             .on_action(cx.listener(|this, _: &ShowChanges, _, cx| this.open_changes(cx)))
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
             .on_action(cx.listener(|this, _: &CompareMarks, _, cx| {
@@ -1555,6 +1590,7 @@ impl Render for Ferry {
                         )
                     }),
             )
+            .children(self.dialog_layer(cx))
             // Notifications float at the bottom right, under the settings when they're open.
             .child(self.notifications(cx))
             .when_some(

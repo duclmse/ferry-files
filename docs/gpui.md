@@ -13,9 +13,9 @@ feature. The root `AGENTS.md` applies here too.
 The root `README.md` lists what the app does. A few things that aren't obvious
 from it:
 
-- **Tabs** are a folder's files, a database, a Search tab, Find duplicates or
-  Find in folder (`TabKind`). The first three come back at launch (`Reopen`) when
-  they're first shown; the last two aren't kept. A search or database opens in a
+- **Tabs** are a folder's files, a database, a Search tab or Find duplicates
+  (`TabKind`). The first three come back at launch (`Reopen`) when they're first
+  shown; the last isn't kept. A search or database opens in a
   new tab, and what goes to a folder from outside a pane uses
   `Ferry::files_pane`, which leaves those, a book and a preview filling the pane
   as they are. A folder opened from a search's results takes the Search tab's
@@ -27,7 +27,12 @@ from it:
   under them (`Pane::script_items`). Closing a pane, tab, workspace or the
   window with unsaved edits stops at the pane that has them. A tab holds up to
   12 panes, of files or a terminal (`app/tab.rs`); a tab dragged onto a pane's
-  edge puts its panes there.
+  edge puts its panes there. With more than one, each file browser has a line over
+  it (`Ferry::pane_head`) with its name and Close, and is dragged by it
+  (`DraggedPane`): to a side of another pane (`move_pane`, `Node::moved`), or to
+  the tabs, to be one (`pane_to_strip`). A terminal is dragged by its title. A tab
+  keeps at least one file browser, so its only one neither leaves nor closes
+  while there are terminals (`close_one`).
 - **Columns** start at a folder opened from elsewhere (`Pane::open_place`,
   `show_file`, a new tab); `Pane::go` is for going on from the files listed, and
   keeps the columns before. The folder shown is the column with the focus, and
@@ -235,7 +240,8 @@ like). Add one there when the app gets another.
 | `keys.rs`                                                                  | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                                                                                |
 | `search.rs`                                                                | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                                                                           |
 | `palette.rs`, `palette/quick.rs`                                           | The command palette (⇧⌘P): actions, places, and fsd's search; in `palette/quick.rs`, quick open (⌘O), its files listed and searched off the UI thread (ferry-core's `walk` and `quick`).                                                                                                                                                                                                                                                                 |
-| `find_in.rs`                                                               | Find in folder (⌥⌘F), in a pane's tab of its own: the fields, the lines found grouped by file, and opening one (`Pane::open_line`); the search is ferry-core's `find_in`, run off the UI thread and stopped by dropping it. With Replace: its field, the ticks, and each line as it will be. A document's match (Include documents) opens in the preview: `Pane::show_document` hands a `Look` to `Preview::look_for`, and the reader finds the same text itself and goes to that match (`look` and `land` in `pdf/find.rs` and `epub_peek/find.rs`, `OfficeView::look`). |
+| `find_in.rs`                                                               | Find in folder (⌥⌘F), in a dialog over the window (`Ferry::dialog_layer`), which keeps what it found until it's opened on another project: the fields, the lines found grouped by file, and opening one (`Ferry::open_found`, `Pane::open_line`); the search is ferry-core's `find_in`, run off the UI thread and stopped by dropping it. With Replace: its field, the ticks, and each line as it will be. A document's match (Include documents) opens in the preview: `Pane::show_document` hands a `Look` to `Preview::look_for`, and the reader finds the same text itself and goes to that match (`look` and `land` in `pdf/find.rs` and `epub_peek/find.rs`, `OfficeView::look`). |
+| `space.rs`                                                                 | What takes space, in the same dialog: a folder's sizes as a list or a map. |
 | `code_index.rs`, `app/code_index.rs`, `settings/code.rs`                   | fsd's code folders: what the app asks of fsd goes through `code_index::Api` (a test sets its own as `code_index::Seam`), the offer as a git project opens in the Editor, the menu's and Find in folder's "Index this folder", and Settings > Search's list. |
 | `app/replace.rs`                                                           | Replace in folder, once asked: files with changes not saved are changed in their tabs, the rest by ferry-core's `find_in::replace` as a job. `app/history.rs` undoes both in one step. |
 | `ask.rs`, `ask/`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's or PDF's password (`ask::password`); the name of a file about to be made (`ask::name`).                                                                                                                                                                                                                                                                                              |
@@ -270,13 +276,15 @@ like). Add one there when the app gets another.
   the ways to do it and the button, the one it's synced into what changes in it.
   The folder synced is always on the left: Swap exchanges the two panes. It ends
   when one of them closes (`stop_sync`).
-- **In a pane** (the editor, a book, a database, Find in folder) a view replaces the pane's
+- **In a pane** (the editor, a book, a database) a view replaces the pane's
   files while it's open: the pane holds `Option<(Entity<…>, Subscription)>` and
   its `render` returns that view instead.
 - **Over the window**: Settings, the palette and the server form, in an
   absolute, occluding layer. Settings (`Ferry::settings`, `open_settings_at`)
   dims the window, closes on Escape or a click outside, and hands the keyboard
-  back to the active pane.
+  back to the active pane. So do Find in folder and what takes space
+  (`dialog_layer`), one at a time: showing a tab, a pane or a panel puts them away
+  (`hide_dialog`), and `refocus` gives an open one the keyboard.
 - **Settings** are `Prefs`, a GPUI global (`prefs(cx)`); change it with
   `cx.set_global(p)` and `remember` saves it. Add a field with
   `#[serde(default)]` so older `ferry.settings.json` files still load.
@@ -467,7 +475,8 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   `Prefs` while drawing. The New tab button is outside the strip that scrolls,
   so it stays at the right when the tabs don't fit. What draws on the frame beside the tabs takes its colour
   from the layout: in Studio the frame is `bg`, not `side`.
-- **Tabs in the title bar** (`app/title.rs`, `Prefs::title_tabs`, macOS only): the
+- **Tabs in the title bar** (`app/title.rs`, `Prefs::title_tabs`, saved as
+  `tabs_in_title`, macOS only): on unless turned off in Settings > General. The
   window is opened with a transparent title bar, and the system draws only its
   three buttons, over the top left. GPUI decides that as the window opens, so
   drawing follows `Ferry::title_tabs` (how it was opened), never the setting.

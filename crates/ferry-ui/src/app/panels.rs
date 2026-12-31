@@ -1,4 +1,6 @@
-//! The panels shown in place of the panes, and Settings and the database connection dialog: Run script, Find duplicates, Import photos, Rename several.
+//! The panels shown in place of the panes, and the dialogs over them: Find in folder, what takes
+//! space, Settings and the database connection's. The panels are Run script, Find duplicates,
+//! Import photos and Rename several.
 
 use super::*;
 
@@ -9,6 +11,7 @@ impl Ferry {
         sub: Subscription,
         cx: &mut Context<Self>,
     ) {
+        self.hide_dialog();
         self.panel = Some(Panel {
             view,
             tool: "",
@@ -320,24 +323,21 @@ impl Ferry {
         }
     }
 
-    /// Find in folder, over the project `dir` (else the active pane's folder) is in, in a tab of
-    /// its own: the one open for it, if there is.
+    /// Find in folder, a dialog over the window, on the project `dir` (else the active pane's
+    /// folder) is in: with what it last found, when that was in the same one.
     pub(super) fn open_find_in(
         &mut self,
         dir: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // From Find in folder itself: the same one again.
+        if dir.is_none() && self.find_in_on {
+            return self.refocus(window, cx);
+        }
         let act = self.active_pane();
         let (src, at, hidden) = {
             let p = act.read(cx);
-            // From Find in folder itself: the same one again.
-            if dir.is_none()
-                && let Some(v) = p.find_in_view().cloned()
-            {
-                v.update(cx, |v, cx| v.focus_text(window, cx));
-                return;
-            }
             (p.src.clone(), p.path.clone(), p.hidden())
         };
         let dir = dir.unwrap_or(at);
@@ -353,18 +353,77 @@ impl Ferry {
             return;
         }
         let root = ferry_core::find_in::project(&dir);
-        let open = self.find_pane(cx, |p| {
-            p.find_in_view().is_some_and(|v| v.read(cx).root() == root)
-        });
-        if let Some(pane) = open {
-            self.show_pane(&pane, window, cx);
-            return;
+        self.hide_dialog();
+        if (self.find_in.as_ref()).is_none_or(|(v, _)| v.read(cx).root() != root) {
+            let v = cx.new(|cx| FindInView::new(root, hidden, window, cx));
+            let sub = cx.subscribe_in(&v, window, Self::find_in_event);
+            self.find_in = Some((v, sub));
         }
-        let v = cx.new(|cx| FindInView::new(root.clone(), hidden, window, cx));
-        let sub = cx.subscribe_in(&v, window, Self::find_in_event);
-        let tab = self.open_tab(Some((src, dir)), window, cx);
-        tab.update(cx, |p, cx| p.show_find_in(v, sub, cx));
-        tab.update(cx, |p, cx| p.focus(window, cx));
+        self.find_in_on = true;
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    /// Puts away Find in folder or what takes space; whether one was open. What was found is kept
+    /// for the next time.
+    pub(super) fn hide_dialog(&mut self) -> bool {
+        std::mem::take(&mut self.find_in_on) | self.space.take().is_some()
+    }
+
+    /// As `hide_dialog`, and the active pane has the keyboard again.
+    pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hide_dialog() {
+            self.refocus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Find in folder or what takes space, whichever is open, over the dimmed window: a click on
+    /// the dimmed part closes it.
+    pub(super) fn dialog_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let t = theme(cx);
+        let find = self.find_in.as_ref().filter(|_| self.find_in_on);
+        let (view, context, name): (gpui::AnyView, _, _) = match (find, &self.space) {
+            (Some((v, _)), _) => (v.clone().into(), "OverFind", "Find in folder"),
+            (None, Some((v, _))) => (v.clone().into(), "OverSpace", "What takes space"),
+            (None, None) => return None,
+        };
+        let layer = div()
+            .id("dialog-layer")
+            .key_context(context)
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .bg(t.veil)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
+            )
+            .child(
+                div()
+                    .id("dialog")
+                    .debug_selector(|| "dialog".into())
+                    .role(gpui::Role::Dialog)
+                    .aria_label(name)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .w(px(960.))
+                    .h(px(720.))
+                    .max_w_full()
+                    .max_h_full()
+                    .overflow_hidden()
+                    .bg(t.overlay)
+                    .text_color(t.text)
+                    .rounded(crate::theme::size::r12())
+                    .border_1()
+                    .border_color(t.line)
+                    .shadow(t.dialog())
+                    .child(view),
+            );
+        Some(layer.into_any_element())
     }
 
     fn find_in_event(
@@ -375,15 +434,7 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         match ev {
-            FindInEvent::Close => {
-                // Later: closing the tab drops the subscription, which is running.
-                let (handle, me, v) = (self.window, cx.entity(), v.clone());
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        me.update(cx, |this, cx| this.close_find_in(&v, window, cx))
-                    });
-                });
-            }
+            FindInEvent::Close => self.close_dialog(window, cx),
             FindInEvent::Search => {
                 let top = format!("{}/", v.read(cx).root().trim_end_matches('/'));
                 let mut unsaved = HashMap::new();
@@ -405,19 +456,18 @@ impl Ferry {
             }
             FindInEvent::Open { path, line, cols } => {
                 let root = v.read(cx).root().to_string();
-                self.open_found(v, &root, path.clone(), (*line, cols.clone()), window, cx);
+                self.open_found(&root, path.clone(), (*line, cols.clone()), window, cx);
             }
             FindInEvent::OpenDocument { path, look } => {
-                self.open_found_document(v, path.clone(), look.clone(), window, cx);
+                self.open_found_document(path.clone(), look.clone(), window, cx);
             }
         }
     }
 
-    /// Shows a document Find in folder `v` found, in the preview: of the computer's files beside
-    /// the results, else of a tab with some, else of a new one.
+    /// Shows a document Find in folder found, in the preview: of the active pane when it has the
+    /// computer's files, else of another with some, else of a new tab.
     fn open_found_document(
         &mut self,
-        v: &gpui::Entity<FindInView>,
         path: String,
         look: crate::find_in::Look,
         window: &mut Window,
@@ -425,27 +475,15 @@ impl Ferry {
     ) {
         let files =
             |p: &Pane| p.kind() == crate::pane::TabKind::Files && !p.covered(cx) && p.src == "pc";
-        let beside = |p: &&Entity<Pane>| {
-            let p = p.read(cx);
-            p.find_in_view() != Some(v) && files(p)
-        };
-        let beside = self.panes.iter().find(beside).cloned();
-        let pane = match beside.or_else(|| self.find_pane(cx, files)) {
-            Some(p) => {
-                self.show_pane(&p, window, cx);
-                p
-            }
-            None => self.add_tab(cx),
-        };
-        pane.update(cx, |p, cx| p.show_document(path, look, cx));
-        cx.notify();
+        let pane = self.found_in(&[&files], cx);
+        self.show_found_in(pane, window, cx)
+            .update(cx, |p, cx| p.show_document(path, look, cx));
     }
 
-    /// Opens a line Find in folder `v` found: in the tab that has the file open, else the
-    /// computer's files beside the results, else a tab already in the Editor, else a new one.
+    /// Opens a line Find in folder found: in the tab that has the file open, else the active pane
+    /// or another already in the Editor, else a new tab, which leaves the files listed as they are.
     fn open_found(
         &mut self,
-        v: &gpui::Entity<FindInView>,
         root: &str,
         path: String,
         (line, cols): (usize, std::ops::Range<usize>),
@@ -453,46 +491,44 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         let files = |p: &Pane| p.kind() == crate::pane::TabKind::Files && !p.covered(cx);
-        let beside = |p: &&Entity<Pane>| {
-            let p = p.read(cx);
-            p.find_in_view() != Some(v) && files(p) && p.src == "pc"
-        };
+        let open = |p: &Pane| files(p) && p.has_open(&path, cx);
         let code = |p: &Pane| files(p) && p.src == "pc" && p.view == crate::pane::View::Code;
-        let at = self
-            .find_pane(cx, |p| files(p) && p.has_open(&path, cx))
-            .or_else(|| self.panes.iter().find(beside).cloned())
-            .or_else(|| self.find_pane(cx, code));
-        let pane = match at {
+        let pane = self.found_in(&[&open, &code], cx);
+        self.show_found_in(pane, window, cx)
+            .update(cx, |p, cx| p.open_line(root, path, line, cols, cx));
+    }
+
+    /// The file browser the first of `kinds` that any fits says yes to: the active one before the
+    /// others of its tab, and those before the other tabs'.
+    fn found_in(&self, kinds: &[&dyn Fn(&Pane) -> bool], cx: &gpui::App) -> Option<Entity<Pane>> {
+        let mut all = vec![self.active_pane()];
+        all.extend(self.panes.iter().cloned());
+        all.extend(self.every());
+        let first = |f: &&dyn Fn(&Pane) -> bool| all.iter().find(|p| f(p.read(cx))).cloned();
+        kinds.iter().find_map(first)
+    }
+
+    /// `pane`, else a new tab, in sight and with the keyboard, for what was found to open in.
+    fn show_found_in(
+        &mut self,
+        pane: Option<Entity<Pane>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        self.hide_dialog();
+        self.panel = None;
+        cx.notify();
+        match pane {
             Some(p) => {
                 self.show_pane(&p, window, cx);
                 p
             }
             None => self.add_tab(cx),
-        };
-        pane.update(cx, |p, cx| p.open_line(root, path, line, cols, cx));
-        cx.notify();
-    }
-
-    /// Closes Find in folder `v`'s tab; the last tab shows its folder instead.
-    pub(super) fn close_find_in(
-        &mut self,
-        v: &gpui::Entity<FindInView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pane) = self.find_pane(cx, |p| p.find_in_view() == Some(v)) else {
-            return;
-        };
-        if !self.alone(&pane) {
-            self.close_pane(&pane, window, cx);
-        } else {
-            pane.update(cx, |p, cx| p.drop_find_in(cx));
-            pane.update(cx, |p, cx| p.focus(window, cx));
         }
     }
 
-    /// What takes space in the active pane's folder, on the computer.
-    pub(super) fn open_space(&mut self, cx: &mut Context<Self>) {
+    /// What takes space in the active pane's folder, on the computer, in a dialog over the window.
+    pub(super) fn open_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let act = self.active_pane();
         let (src, dir) = {
             let p = act.read(cx);
@@ -507,20 +543,25 @@ impl Ferry {
             return;
         }
         let v = cx.new(|cx| crate::space::SpaceView::new(dir, cx));
-        let sub = cx.subscribe(&v, |this, _, ev: &crate::space::SpaceEvent, cx| match ev {
-            crate::space::SpaceEvent::Close => {
-                this.panel = None;
-                cx.notify();
-            }
-            crate::space::SpaceEvent::Prefs => this.remember(cx),
-            crate::space::SpaceEvent::Show(path) => {
-                this.panel = None;
-                let pane = this.files_pane(cx);
-                pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx));
-                cx.notify();
-            }
-        });
-        self.show_panel(v.into(), sub, cx);
+        use crate::space::SpaceEvent;
+        let sub = cx.subscribe_in(
+            &v,
+            window,
+            |this, _, ev: &SpaceEvent, window, cx| match ev {
+                SpaceEvent::Close => this.close_dialog(window, cx),
+                SpaceEvent::Prefs => this.remember(cx),
+                SpaceEvent::Show(path) => {
+                    this.panel = None;
+                    let pane = this.files_pane(cx);
+                    pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx));
+                    this.close_dialog(window, cx);
+                }
+            },
+        );
+        self.hide_dialog();
+        self.space = Some((v, sub));
+        self.refocus(window, cx);
+        cx.notify();
     }
 
     /// What Ferry Service saw change in the active pane's folder, on the computer.

@@ -210,6 +210,7 @@ impl FindInView {
         let field = |hint: &str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 let mut f = TextField::new("", 0..0, cx);
+                f.set_bare();
                 f.set_hint(hint.to_string());
                 f
             })
@@ -1353,7 +1354,6 @@ impl Render for FindInView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(true, cx)))

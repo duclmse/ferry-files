@@ -141,7 +141,6 @@ pub enum TabKind {
     Search,
     /// Find duplicates or Find similar pictures.
     Duplicates,
-    FindIn,
 }
 
 /// What a tab put back from the last run opens again, once its folder is listed: the search
@@ -562,8 +561,6 @@ pub struct Pane {
     dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
     /// Find duplicates' results, shown in place of the files; the window follows its events.
     dupes: Option<(Entity<crate::dupes::DupesView>, Subscription)>,
-    /// Find in folder, shown in place of the files.
-    finds: Option<(Entity<crate::find_in::FindInView>, Subscription)>,
     /// What Find in folder asked to be selected once a file is open in the Editor: its path,
     /// line and bytes of it.
     go_to: Option<(String, usize, std::ops::Range<usize>)>,
@@ -887,7 +884,6 @@ impl Pane {
             book: None,
             dbv: None,
             dupes: None,
-            finds: None,
             go_to: None,
             hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
@@ -1008,11 +1004,6 @@ impl Pane {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
-        if let Some((v, _)) = &self.finds {
-            let v = v.clone();
-            v.update(cx, |v, cx| v.focus_text(window, cx));
-            return;
-        }
         match &self.dupes {
             Some((d, _)) => {
                 let h = gpui::Focusable::focus_handle(d.read(cx), cx);
@@ -1421,9 +1412,7 @@ impl Pane {
 
     /// What the tab shows.
     pub fn kind(&self) -> TabKind {
-        if self.finds.is_some() {
-            TabKind::FindIn
-        } else if self.dupes.is_some() {
+        if self.dupes.is_some() {
             TabKind::Duplicates
         } else if self.dbv.is_some() {
             TabKind::Database
@@ -1443,10 +1432,6 @@ impl Pane {
 
     /// The tab's name: the database's, the search's, else the folder's.
     pub fn tab_name(&self, cx: &App) -> SharedString {
-        if let Some((v, _)) = &self.finds {
-            let root = v.read(cx).root();
-            return format!("Find in {}", folder_name(&self.label, root)).into();
-        }
         if let Some((v, _)) = &self.dupes {
             return v.read(cx).title().into();
         }
@@ -1467,9 +1452,6 @@ impl Pane {
         match self.kind() {
             TabKind::Files if self.src == "pc" => self.shown_path(&self.path).into(),
             TabKind::Files => format!("{}: {}", self.label, self.path).into(),
-            TabKind::FindIn => self.finds.as_ref().map_or_else(Default::default, |(v, _)| {
-                format!("Find in {}", self.shown_path(v.read(cx).root())).into()
-            }),
             TabKind::Search if !self.is_from_anywhere() => format!(
                 "{} in {}",
                 self.tab_name(cx),
@@ -1510,30 +1492,6 @@ impl Pane {
     /// Find duplicates' results shown in place of the files, if they are.
     pub fn dupes_view(&self) -> Option<&Entity<crate::dupes::DupesView>> {
         self.dupes.as_ref().map(|d| &d.0)
-    }
-
-    /// Shows Find in folder `v` in place of the files, the window following it with `sub`.
-    pub fn show_find_in(
-        &mut self,
-        v: Entity<crate::find_in::FindInView>,
-        sub: Subscription,
-        cx: &mut Context<Self>,
-    ) {
-        self.finds = Some((v, sub));
-        self.focus_next = true;
-        cx.notify();
-    }
-
-    /// Find in folder put away: the files shown again.
-    pub fn drop_find_in(&mut self, cx: &mut Context<Self>) {
-        self.finds = None;
-        self.focus_next = true;
-        cx.notify();
-    }
-
-    /// Find in folder shown in place of the files, if it is.
-    pub fn find_in_view(&self) -> Option<&Entity<crate::find_in::FindInView>> {
-        self.finds.as_ref().map(|d| &d.0)
     }
 
     /// The database shown in place of the files, if one is.
@@ -1704,8 +1662,7 @@ impl Render for Pane {
             .as_ref()
             .map(|b| b.0.clone().into())
             .or_else(|| self.dbv.as_ref().map(|d| d.0.clone().into()))
-            .or_else(|| self.dupes.as_ref().map(|d| d.0.clone().into()))
-            .or_else(|| self.finds.as_ref().map(|d| d.0.clone().into()));
+            .or_else(|| self.dupes.as_ref().map(|d| d.0.clone().into()));
         if let Some(pl) = shown {
             return div()
                 .id("pane")

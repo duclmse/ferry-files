@@ -91,8 +91,8 @@ pub struct Prefs {
     #[serde(default)]
     pub layout: Layout,
     /// The tabs go in the window's title bar, beside the system's buttons (macOS): read as the
-    /// window opens.
-    #[serde(default)]
+    /// window opens. Not saved as `title_tabs`, which was off unless asked for.
+    #[serde(default = "yes", rename = "tabs_in_title")]
     pub title_tabs: bool,
     /// Lower rows and less room around things (`theme::size::compact`).
     #[serde(default)]
@@ -357,7 +357,7 @@ impl Default for Prefs {
             look: Look::System,
             accent: Default::default(),
             layout: Layout::default(),
-            title_tabs: false,
+            title_tabs: true,
             compact: false,
             ui_font: String::new(),
             code_font: String::new(),
@@ -1207,6 +1207,19 @@ mod tests {
         assert_eq!(tree_width(90., 1000.), 140.);
         assert_eq!(tree_width(400., 1000.), 400.);
         assert_eq!(tree_width(900., 1000.), 700.);
+    }
+
+    #[test]
+    fn tabs_are_in_the_title_bar_until_turned_off() {
+        let read = |json: &str| serde_json::from_str::<Prefs>(json).unwrap().title_tabs;
+        assert!(Prefs::default().title_tabs && read("{}"));
+        // As saved while it was off unless asked for: nobody's choice.
+        assert!(read(r#"{"title_tabs": false}"#));
+        let off = Prefs {
+            title_tabs: false,
+            ..Prefs::default()
+        };
+        assert!(!read(&serde_json::to_string(&off).unwrap()));
     }
 
     #[test]

@@ -416,8 +416,12 @@ impl Ferry {
         }
     }
 
-    /// Closes the pane with the keyboard, or the tab when it's the only one in it.
+    /// Closes the pane with the keyboard, or the tab when it's the only one in it; first, the
+    /// dialog over them.
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.covered(cx), Some("OverFind" | "OverSpace")) {
+            return self.close_dialog(window, cx);
+        }
         self.close_leaf(self.tab_on, self.tab().focus, window, cx);
     }
 
@@ -541,6 +545,8 @@ impl Ferry {
             (crate::browse::showing(cx).is_some(), "OverBrowse"),
             (self.palette.is_some(), "OverPalette"),
             (self.settings.is_some(), "OverSettings"),
+            (self.find_in_on, "OverFind"),
+            (self.space.is_some(), "OverSpace"),
         ]
         .into_iter()
         .find_map(|(on, name)| on.then_some(name))
@@ -675,11 +681,7 @@ impl Ferry {
                 };
                 let kind = match p.kind() {
                     _ if several => Icon::Split,
-                    crate::pane::TabKind::Files => Icon::Folder,
-                    crate::pane::TabKind::Database => Icon::Database,
-                    crate::pane::TabKind::Search => Icon::Search,
-                    crate::pane::TabKind::Duplicates => Icon::Copy,
-                    crate::pane::TabKind::FindIn => Icon::Search,
+                    kind => kind_icon(kind),
                 };
                 let shown = i == on;
                 // The shown tab is on a light wash of the accent.
@@ -797,8 +799,19 @@ impl Ferry {
                         let to = if drop_after(d.i, i) { i + 1 } else { i };
                         this.move_tab(d.i, to, cx)
                     }))
+                    // A pane dropped on it is a tab of its own before it.
+                    .drag_over::<DraggedPane>(move |s, _, _, cx| {
+                        let s = s.border_color(theme(cx).accent);
+                        match rail {
+                            false => s.border_l_2().pl(px(10.)),
+                            true => s.border_t_2().pb(px(2.)),
+                        }
+                    })
+                    .on_drop(cx.listener(move |this, d: &DraggedPane, window, cx| {
+                        this.pane_to_strip(d.id, i, window, cx)
+                    }))
             }));
-        // The strip's empty end: a tab dropped here goes last.
+        // The strip's empty end: a tab or a pane dropped here goes last.
         let end = div()
             .id("tabs-end")
             .debug_selector(|| "tabs-end".into())
@@ -815,7 +828,11 @@ impl Ferry {
             .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
             .on_drop(
                 cx.listener(|this, d: &DraggedTab, _, cx| this.move_tab(d.i, this.tabs.len(), cx)),
-            );
+            )
+            .drag_over::<DraggedPane>(|s, _, _, cx| s.border_color(theme(cx).accent))
+            .on_drop(cx.listener(|this, d: &DraggedPane, window, cx| {
+                this.pane_to_strip(d.id, this.tabs.len(), window, cx)
+            }));
         let menu = self.tab_menu_view(cx).map(|m| m.into_any_element());
         let menus = menu.into_iter().chain(self.split_menu_view(cx));
         let (high, under) = super::title::tab_row();
@@ -1067,5 +1084,16 @@ impl Ferry {
         } else {
             self.split_pane(New::Files, Side::Right, window, cx);
         }
+    }
+}
+
+/// What a tab or a pane of `kind` is marked with.
+pub(super) fn kind_icon(kind: crate::pane::TabKind) -> Icon {
+    use crate::pane::TabKind;
+    match kind {
+        TabKind::Files => Icon::Folder,
+        TabKind::Database => Icon::Database,
+        TabKind::Search => Icon::Search,
+        TabKind::Duplicates => Icon::Copy,
     }
 }
