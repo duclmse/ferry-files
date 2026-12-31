@@ -1,4 +1,4 @@
-//! The terminal under the files, and the row of files above it.
+//! The row of files with the preview beside it, and a script's log under them.
 
 use super::*;
 
@@ -7,15 +7,7 @@ const FILES_MIN: f32 = 240.;
 /// The least the preview is given: in a narrower room it isn't shown.
 const PREVIEW_MIN: f32 = 240.;
 
-/// The terminal under the files: its height, as its top edge was dragged.
-pub(super) const TERM: crate::split::Part = crate::split::Part {
-    key: "terminal",
-    from: crate::split::From::Bottom,
-    min: 80.,
-    rest: 120.,
-};
-
-/// The sheet a script's log is in, under the files (and the terminal).
+/// The sheet a script's log is in, under the files.
 pub(super) const SCRIPT_LOG: crate::split::Part = crate::split::Part {
     key: "script-log",
     from: crate::split::From::Bottom,
@@ -61,6 +53,12 @@ impl Pane {
         cx.notify();
     }
 
+    pub(super) fn script_running(&self, cx: &App) -> bool {
+        self.script_run
+            .as_ref()
+            .is_some_and(|r| r.0.read(cx).running())
+    }
+
     /// The script's log, when there's one: a third of the pane's height until its top edge is
     /// dragged.
     pub(super) fn script_strip(&self, cx: &App) -> Option<gpui::AnyElement> {
@@ -77,68 +75,13 @@ impl Pane {
         )
     }
 
-    /// Shows the terminal in the folder `path` on `src`, going there first when it's on another
-    /// device: a sidebar folder's Open in terminal.
-    pub fn terminal_at(
-        &mut self,
-        src: &str,
-        path: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if src != self.src {
-            self.open_place(src, path.clone(), cx);
-        }
-        if !self.term_on {
-            self.toggle_terminal(&ToggleTerminal, window, cx);
-        }
-        if let Some((t, _, _)) = &self.term {
-            t.update(cx, |t, cx| t.cd(&path, cx));
-        }
-    }
-
-    /// Runs `command`, typed in the path bar, in the terminal, in the folder shown.
-    pub(super) fn run_command(
-        &mut self,
-        command: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Shown for another device: closed, so that it opens for this one.
-        if self.term.as_ref().is_some_and(|t| t.1 != self.src) {
-            self.term_on = false;
-        }
-        if !self.term_on {
-            self.toggle_terminal(&ToggleTerminal, window, cx);
-        }
-        let path = self.path.clone();
-        if let Some((t, _, _)) = &self.term {
-            t.update(cx, |t, cx| {
-                t.run(&path, command, cx);
-                t.focus(window, cx);
-            });
-        }
-    }
-
-    /// The terminal, when it's shown: 40% of the pane's height until its top edge is dragged.
-    /// Whether the keyboard is in this pane's terminal: then the terminal, not the pane, is
-    /// edged with the accent.
-    pub fn term_focused(&self, window: &Window, cx: &App) -> bool {
-        self.term
-            .as_ref()
-            .filter(|_| self.term_on)
-            .is_some_and(|(t, ..)| t.focus_handle(cx).is_focused(window))
-    }
-
-    pub(super) fn term_strip(&self, cx: &App) -> Option<gpui::AnyElement> {
-        let term = self.term.as_ref().filter(|_| self.term_on)?.0.clone();
-        // A sheet of its own inside the pane's, inset from its edges.
-        let strip = div().relative().flex_none().px_1p5().pb_1p5().child(term);
-        let strip = match crate::split::dragged(TERM.key, cx) {
-            Some(h) => strip.h(px(h)),
-            None => strip.h(gpui::relative(0.4)),
-        };
-        Some(strip.child(crate::split::edge(&TERM)).into_any_element())
+    /// Runs `command`, typed in the path bar, in the terminal under this pane, in the folder shown.
+    pub(super) fn run_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        cx.emit(PaneEvent::OpenTerm {
+            src: self.src.clone(),
+            path: self.path.clone(),
+            how: OpenTerm::Run(command.to_string()),
+        });
     }
 
     /// The least the files are given: in columns, the shown folder's column, whole.

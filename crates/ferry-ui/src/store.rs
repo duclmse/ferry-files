@@ -168,13 +168,18 @@ pub struct SavedPane {
     /// A kept connection shown in the tab, connected again when the tab is first shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub db: Option<crate::db::connect::Saved>,
+    /// One file of the computer's, or two compared, shown without the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one: Option<crate::pane::Opening>,
 }
 
 impl SavedPane {
     /// What the tab opens again once its folder is listed.
     pub fn reopen(&self) -> Option<crate::pane::Reopen> {
         use crate::pane::Reopen;
-        if let Some(q) = &self.search {
+        if let Some(o) = &self.one {
+            Some(Reopen::One(o.clone()))
+        } else if let Some(q) = &self.search {
             Some(Reopen::Search(q.clone()))
         } else if let Some(q) = &self.search_here {
             Some(Reopen::SearchHere(q.clone()))

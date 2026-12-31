@@ -40,10 +40,7 @@ impl Pane {
             crate::db::DbView::from_session(mac, session, allow, title, driver, sql_dir, cx)
         });
         let sub = cx.subscribe(&v, |_, _, ev: &crate::db::DbEvent, cx| {
-            if matches!(ev, crate::db::DbEvent::Close) {
-                // The window closes the pane, or, the last one, has it show its files.
-                cx.emit(PaneEvent::DbClosed);
-            }
+            Self::db_event(ev, cx)
         });
         self.dbv = Some((v, sub));
         cx.notify();
@@ -130,54 +127,18 @@ impl Pane {
         }
     }
 
-    /// Edits the selected file as text, in the pane.
-    /// ⌃`: shows the terminal (a shell on the pane's device, in its folder) or hides it.
+    /// ⌃`: the terminal under this pane (a shell on its device, in its folder), opened or gone to.
     pub(super) fn toggle_terminal(
         &mut self,
         _: &ToggleTerminal,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.term_on {
-            self.term_on = false;
-            self.focus(window, cx);
-            cx.notify();
-            return;
-        }
-        // On another device than the one shown now: a new shell, on this one.
-        if self.term.as_ref().is_some_and(|t| t.1 != self.src) {
-            self.term = None;
-        }
-        if self.term.is_none() {
-            let (dev, path, label) = (self.dev.clone(), self.path.clone(), self.label.clone());
-            let on_computer = self.on_disk();
-            let v = cx.new(|cx| TermView::new(dev, path, label, on_computer, cx));
-            let sub = cx.subscribe_in(&v, window, |this, _, ev: &TermEvent, window, cx| match ev {
-                TermEvent::Hide => {
-                    this.term_on = false;
-                    this.focus(window, cx);
-                    cx.notify();
-                }
-                TermEvent::New => {
-                    let path = this.path.clone();
-                    if let Some((t, _, _)) = &this.term {
-                        t.update(cx, |t, cx| t.new_shell(&path, cx));
-                    }
-                }
-                TermEvent::CdHere => {
-                    let path = this.path.clone();
-                    if let Some((t, _, _)) = &this.term {
-                        t.update(cx, |t, cx| t.cd(&path, cx));
-                    }
-                }
-            });
-            self.term = Some((v, self.src.clone(), sub));
-        }
-        self.term_on = true;
-        if let Some((t, _, _)) = &self.term {
-            t.update(cx, |x, cx| x.focus(window, cx));
-        }
-        cx.notify();
+        cx.emit(PaneEvent::OpenTerm {
+            src: self.src.clone(),
+            path: self.path.clone(),
+            how: OpenTerm::Go,
+        });
     }
 
     /// The EPUB picked, opened in the book view: to read and edit, or checked first.
@@ -886,7 +847,7 @@ impl Pane {
         self.open_text(path, false, cx)
     }
 
-    fn open_text(&mut self, path: String, keep: bool, cx: &mut Context<Self>) {
+    pub(super) fn open_text(&mut self, path: String, keep: bool, cx: &mut Context<Self>) {
         if let Some(i) = self
             .docs
             .iter()
@@ -963,12 +924,14 @@ impl Pane {
                             this.peek = None;
                         }
                         this.peek_on = false;
+                        this.sync_one(cx);
                         this.show_editor(cx);
                         this.select_found(cx);
                         this.focus_next = true;
                     }
                     Err(e) => {
                         this.go_to = None;
+                        this.one_failed(e.clone());
                         this.notice = Some(Notice::Error(e))
                     }
                 }

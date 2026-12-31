@@ -73,6 +73,13 @@ impl Ferry {
             act("Here", "Open as archive", "", Box::new(p::OpenAsArchive)),
             act("Here", "Open as video", "", Box::new(p::OpenAsVideo)),
             act("Here", "Open in a new tab", "", Box::new(p::OpenInTab)),
+            act("Here", "Open in a new pane", "", Box::new(p::OpenInPane)),
+            act(
+                "Here",
+                "Compare in a new pane",
+                "",
+                Box::new(p::ComparePane),
+            ),
             act("Here", "Add to Favourites", "", Box::new(p::AddFav)),
             act("Here", "List again", "", Box::new(p::Refresh)),
             act("Here", crate::pane::QUICK_LOOK, "", Box::new(p::QuickLook)),

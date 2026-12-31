@@ -52,7 +52,7 @@ impl Pane {
 
     /// Whether a file of this name opens in the editor rather than its own app.
     /// None when only what's in the file tells (`if_text`): a name with no ending, or one not known.
-    pub(super) fn opens_as_text(name: &str) -> Option<bool> {
+    pub(crate) fn opens_as_text(name: &str) -> Option<bool> {
         let x = name
             .rsplit_once('.')
             .map(|(_, x)| x.to_lowercase())
@@ -208,6 +208,15 @@ impl Pane {
         self.open_other(e, cx);
     }
 
+    pub(super) fn db_event(ev: &crate::db::DbEvent, cx: &mut Context<Self>) {
+        match ev {
+            // The window closes the pane, or, the last one, has it show its files.
+            crate::db::DbEvent::Close => cx.emit(PaneEvent::DbClosed),
+            crate::db::DbEvent::Kinds(at) => cx.emit(PaneEvent::Kinds(*at)),
+            _ => {}
+        }
+    }
+
     /// Shows the database file `e` in this pane, in place of its files until it's closed.
     pub(crate) fn open_db(&mut self, e: Entry, cx: &mut Context<Self>) {
         {
@@ -215,10 +224,7 @@ impl Pane {
             let v = cx
                 .new(|cx| crate::db::DbView::new(dev, self.st.pc.clone(), e.path.clone(), mac, cx));
             let sub = cx.subscribe(&v, |_, _, ev: &crate::db::DbEvent, cx| {
-                if matches!(ev, crate::db::DbEvent::Close) {
-                    // The window closes the pane, or, the last one, has it show its files.
-                    cx.emit(PaneEvent::DbClosed);
-                }
+                Self::db_event(ev, cx)
             });
             self.dbv = Some((v.clone(), sub));
             cx.emit(PaneEvent::DbOpened(v, None));

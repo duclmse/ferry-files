@@ -49,10 +49,14 @@
 
 ## Browse
 
-- **Tabs of panes** (⌘T, ⌘W, ⇧⌘T reopens a closed one): each tab holds files
-  and terminals side by side or one over the other. ⌘D splits to the right, ⇧⌘D
-  down, and the split button's menu has both, with files or a terminal; no pane
-  is split to 100 px or less. ⌘\\ goes between one pane and two, ⌥⌘ and an arrow
+- **Tabs of panes** (⌘T, ⌘W, ⇧⌘T reopens a closed one): each tab holds panes
+  side by side or one over the other. A pane is a file browser, a terminal, a text
+  file in the editor, a document (a PDF, picture, video…), two files compared, or
+  a database. ⌘D splits to the right, ⇧⌘D down, and the split button's menu has
+  both, with every kind of pane; right-click New tab to choose what it starts
+  with. The button at the start of a pane's status bar changes what it is, unless
+  it has unsaved changes or something is still running in it. No pane is split to
+  100 px or less. ⌘\\ goes between one pane and two, ⌥⌘ and an arrow
   moves between them, and ⇧⌘Return fills the tab with one. Drag a pane by the
   dots at the start of its address bar to another pane's side, or to the tabs to
   make it one; drag a tab onto a pane to put it there. The × at the bar's end
@@ -209,7 +213,8 @@
   OpenCollection or OpenAPI file, ⌘↵ sends the requests selected and shows their
   answers under the text or beside it, and the ▶ in the gutter sends the one
   beside it ([docs/requests.md](docs/requests.md)).
-- **Terminal** on this computer, an adb phone or an SFTP server.
+- **Terminal** on this computer, an adb phone or an SFTP server, in a pane under
+  the files it was opened from.
 - **Books**: read, check and edit EPUBs; the editor changes only what you edit
   and keeps every other byte.
 - **Scripts**: Lua 5.4 on the files picked, books (EPUB), databases and searches

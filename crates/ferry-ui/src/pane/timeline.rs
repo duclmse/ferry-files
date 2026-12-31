@@ -204,6 +204,19 @@ impl Pane {
                     cx.listener(move |this, _, _, cx| this.compare_save(other.clone(), !whole, cx)),
                 ))
             })
+            .children(self.doc().map(|ed| {
+                let now = Half::File(ed.read(cx).path().to_string());
+                let what =
+                    Opening::Compare(Half::Save(c.of.clone().into(), entry.clone().into()), now);
+                icon_button(
+                    "compare-pane",
+                    Icon::Split,
+                    "Compare with the saved file in a pane of its own",
+                    true,
+                    t,
+                    cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenOne(what.clone()))),
+                )
+            }))
             .child(word_button(
                 "compare-back",
                 Some(Icon::Restore),
@@ -409,8 +422,11 @@ impl Pane {
 }
 
 /// Words in place of the comparison.
-fn note_in(t: Theme, words: &str) -> gpui::AnyElement {
+pub(super) fn note_in(t: Theme, words: &str) -> gpui::AnyElement {
     div()
+        .id("note")
+        .role(gpui::Role::Status)
+        .aria_label(words.to_string())
         .flex_1()
         .p_4()
         .text_color(t.muted)

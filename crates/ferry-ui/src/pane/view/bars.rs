@@ -532,6 +532,7 @@ impl Pane {
             .text_color(t.subtle)
             .border_t_1()
             .border_color(t.line)
+            .child(self.kind_button(cx))
             // In a narrow pane the counts are cut short, not run into the free space.
             .child(
                 div()
@@ -596,6 +597,7 @@ impl Pane {
             .text_color(t.subtle)
             .border_t_1()
             .border_color(t.line)
+            .child(self.kind_button(cx))
             .map(|d| match text {
                 Some(e) => d.child(e.update(cx, |e, cx| e.status_line(cx))),
                 None => d.child(div().flex_1()).child(self.device_label(cx)),
@@ -603,9 +605,57 @@ impl Pane {
             .child(self.view_seg(cx))
     }
 
-    /// The four ways to show the folder (the one in use lit) and the terminal's button.
+    /// As `code_status`, for a pane showing one file: without the ways to show a folder.
+    pub(in crate::pane) fn one_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let text = self.doc().map(|d| d.read(cx).text.clone());
+        div()
+            .debug_selector(|| "one-status".into())
+            .px_3()
+            .h(px(28.))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(t.subtle)
+            .border_t_1()
+            .border_color(t.line)
+            .child(self.kind_button(cx))
+            .map(|d| match text {
+                Some(e) => d.child(e.update(cx, |e, cx| e.status_line(cx))),
+                None => d.child(div().flex_1()).child(self.device_label(cx)),
+            })
+            .child(self.term_button(cx))
+    }
+
+    /// What the pane is, at the start of its status bar: it's changed from there.
+    fn kind_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let me = cx.entity().downgrade();
+        let icon = crate::app::kind_icon(self.kind());
+        crate::app::kind_button(icon, theme(cx), move |at, _, cx| {
+            let _ = me.update(cx, |_, cx| cx.emit(PaneEvent::Kinds(at)));
+        })
+    }
+
+    fn term_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let term = cx.entity().downgrade();
+        Self::status_toggle(
+            "terminal",
+            Icon::Terminal,
+            "Terminal: a shell in this folder, in a pane under this one (Ctrl+`)",
+            false,
+            move |_, w, cx| {
+                let _ = term.update(cx, |this, cx| this.toggle_terminal(&ToggleTerminal, w, cx));
+            },
+            theme(cx),
+        )
+    }
+
+    /// The four ways to show the folder (the one in use lit), and the terminal's button.
     fn view_seg(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let (me, now, term_on, t) = (cx.entity().downgrade(), self.view, self.term_on, theme(cx));
+        let (me, now, t) = (cx.entity().downgrade(), self.view, theme(cx));
         let views = [
             (View::List, "view-list", Icon::List, "Show as a list"),
             (View::Thumbs, "view-thumbs", Icon::Grid, "Show thumbnails"),
@@ -622,7 +672,6 @@ impl Pane {
                 "Editor: a folder tree and text files in tabs",
             ),
         ];
-        let term = me.clone();
         div()
             .flex()
             .flex_row()
@@ -652,21 +701,7 @@ impl Pane {
                         )
                     })),
             )
-            .child(Self::status_toggle(
-                "terminal",
-                Icon::Terminal,
-                if term_on {
-                    "Hide the terminal (Ctrl+`)"
-                } else {
-                    "Terminal: a shell on this device, in this folder (Ctrl+`)"
-                },
-                term_on,
-                move |_, w, cx| {
-                    let _ =
-                        term.update(cx, |this, cx| this.toggle_terminal(&ToggleTerminal, w, cx));
-                },
-                t,
-            ))
+            .child(self.term_button(cx))
     }
 
     /// A small button in the status bar, lit while `on`.

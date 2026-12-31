@@ -274,6 +274,7 @@ impl Pane {
             },
             None => return,
         };
+        self.sync_one(cx);
         self.closed_doc(file);
         if matches!(&self.docs.get(i), Some(Doc::Text { ed, .. }) if Some(ed) == self.loose.as_ref())
         {
@@ -295,6 +296,10 @@ impl Pane {
     /// With no tab left, the Editor goes back to the view a file was opened from; picked itself,
     /// it stays, empty.
     fn leave_code(&mut self, cx: &mut Context<Self>) {
+        // A pane of one file goes with it.
+        if self.one.is_some() && self.docs.is_empty() && self.peek.is_none() {
+            return cx.emit(PaneEvent::DbClosed);
+        }
         if self.docs.is_empty()
             && self.peek.is_none()
             && let Some(v) = self.from_view.emptied()
@@ -459,7 +464,7 @@ impl Pane {
     }
 
     /// The file shown in the Editor, if one is.
-    fn shown_file(&self, cx: &App) -> Option<String> {
+    pub(super) fn shown_file(&self, cx: &App) -> Option<String> {
         self.tab_file((!self.peek_on).then_some(self.doc_at), cx)
     }
 
@@ -670,7 +675,7 @@ impl Pane {
     }
 
     /// Shows `e`, a file that isn't text, in the preview tab, or its own tab when it has one.
-    fn peek_doc(&mut self, e: Entry, cx: &mut Context<Self>) {
+    pub(super) fn peek_doc(&mut self, e: Entry, cx: &mut Context<Self>) {
         if let Some(i) = self
             .docs
             .iter()
@@ -702,6 +707,7 @@ impl Pane {
         }
         self.peek = Some((e, pv));
         self.peek_on = true;
+        self.sync_one(cx);
         cx.notify();
     }
 
@@ -785,11 +791,13 @@ impl Pane {
         } else if let Some(i) = kept {
             self.docs[i] = Doc::File(next, pv.clone());
         }
+        self.sync_one(cx);
+        cx.emit(PaneEvent::Moved);
         cx.notify();
     }
 
     /// The preview tab's file, kept open in a tab of its own.
-    fn keep_peek(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn keep_peek(&mut self, cx: &mut Context<Self>) {
         if let Some((e, pv)) = self.peek.take() {
             self.docs.push(Doc::File(e, pv));
             self.doc_at = self.docs.len() - 1;
@@ -929,6 +937,8 @@ impl Pane {
             })
             .detach();
         }
+        self.one_moved(moved);
+        self.sync_one(cx);
         self.code_rows = None;
         let was_open = self.code_open.contains_key(old);
         self.code_open
@@ -1104,9 +1114,12 @@ impl Pane {
                         true,
                         {
                             let p = p.clone();
-                            move |this, window, cx| {
-                                let src = this.src.clone();
-                                this.terminal_at(&src, p.clone(), window, cx)
+                            move |this, _, cx| {
+                                cx.emit(PaneEvent::OpenTerm {
+                                    src: this.src.clone(),
+                                    path: p.clone(),
+                                    how: OpenTerm::New,
+                                })
                             }
                         },
                         cx,
@@ -1274,9 +1287,12 @@ impl Pane {
                         true,
                         {
                             let p = p.clone();
-                            move |this, window, cx| {
-                                let src = this.src.clone();
-                                this.terminal_at(&src, p.clone(), window, cx)
+                            move |this, _, cx| {
+                                cx.emit(PaneEvent::OpenTerm {
+                                    src: this.src.clone(),
+                                    path: p.clone(),
+                                    how: OpenTerm::New,
+                                })
                             }
                         },
                         cx,

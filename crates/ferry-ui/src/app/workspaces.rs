@@ -2,6 +2,7 @@
 
 use super::tab::{Leaf, Tab};
 use super::*;
+use crate::pane::Reopen;
 use crate::store::SavedTab;
 
 impl Ferry {
@@ -24,7 +25,7 @@ impl Ferry {
                 .into_iter()
                 .map(|l| all || keep(l))
                 .collect();
-            let has = |l: &Leaf| l.pane().is_some() && (all || keep(l));
+            let has = |l: &Leaf| all || keep(l);
             if !t.tree.leaves().into_iter().any(has) {
                 return None;
             }
@@ -32,6 +33,8 @@ impl Ferry {
             let layout = t.tree.clone().filter_map(&mut |l| {
                 left.next()?.then(|| match &l {
                     Leaf::Files(p) => self.saved_pane(p, cx),
+                    // Nothing else is there to keep: a shell elsewhere is a file browser here.
+                    Leaf::Term(x) if x.src != "pc" => self.saved_pane(&t.files, cx),
                     Leaf::Term(t) => SavedPane {
                         path: t.view.read(cx).dir().to_string(),
                         term: true,
@@ -76,6 +79,18 @@ impl Ferry {
     pub(super) fn saved_pane(&self, pane: &Entity<Pane>, cx: &gpui::App) -> SavedPane {
         let p = pane.read(cx);
         let (mut db_file, mut db) = (None, None);
+        let mut one = p.one().cloned();
+        let (mut search, mut search_here) = (p.global.clone(), p.in_folder.clone());
+        // One not shown since it was put back still has to open what it's for.
+        match &p.reopen {
+            Some(Reopen::One(what)) => one = Some(what.clone()),
+            Some(Reopen::DbFile(f)) => db_file = Some(f.clone()),
+            Some(Reopen::DbConn(c)) => db = Some(c.clone()),
+            Some(Reopen::Search(q)) => search = Some(q.clone()),
+            Some(Reopen::SearchHere(q)) => search_here = Some(q.clone()),
+            Some(Reopen::Listed(_)) | None => {}
+        }
+        let one = one.filter(|_| p.src == "pc");
         if let Some(v) = p.db_view() {
             db = self.db_from(v);
             if db.is_none() {
@@ -94,16 +109,17 @@ impl Ferry {
                 .then(|| p.col_root())
                 .flatten(),
             list_w: p.list_w.clone(),
-            code: p.view == crate::pane::View::Code,
+            code: p.view == crate::pane::View::Code && p.one().is_none(),
             preview: p.preview_on,
             tree: p.tree,
             group: p.group,
-            search: p.global.clone(),
+            search,
             // Not a phone's or server's, as its folder isn't kept.
-            search_here: p.in_folder.clone().filter(|_| p.src == "pc"),
+            search_here: search_here.filter(|_| p.src == "pc"),
             db_file,
             db,
             term: false,
+            one,
         }
     }
 
@@ -153,7 +169,7 @@ impl Ferry {
             // Numbers are counted before the missing folders are left out: it's the first one
             // kept from there on.
             let there = |p: &SavedPane| !gone.contains(&p.path);
-            if !t.layout.leaves().into_iter().any(|p| there(p) && !p.term) {
+            if !t.layout.leaves().into_iter().any(there) {
                 continue;
             }
             let focus = t.layout.leaves().into_iter().take(t.on);
@@ -184,7 +200,8 @@ impl Ferry {
                     p
                 })))
             });
-            if let Some(tab) = tree.and_then(|t| Tab::of(t, focus)) {
+            if let Some(tree) = tree {
+                let tab = self.tab_from(tree, focus, cx);
                 if i < shown {
                     on += 1;
                 }

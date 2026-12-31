@@ -141,12 +141,10 @@ impl Ferry {
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, cx| {
                         me.update(cx, |this, cx| {
-                            // Closing the pane lets its database go too. A tab's only file
-                            // browser stays for the terminals beside it.
-                            let tab = this.tab_of(&pane).map(|t| &this.tabs[t]);
-                            let only = tab.is_some_and(|t| t.count() > 1 && t.panes().len() < 2);
-                            if only || this.alone(&pane) {
-                                this.let_db_go(&pane, cx)
+                            // Closing the pane lets its database go too.
+                            if this.alone(&pane) {
+                                this.let_db_go(&pane, cx);
+                                pane.update(cx, |p, cx| p.drop_one(cx));
                             } else {
                                 this.close_pane(&pane, window, cx)
                             }
@@ -157,7 +155,8 @@ impl Ferry {
             PaneEvent::SaveSearch(q) => self.save_search(q.clone(), cx),
             PaneEvent::OpenDb(e) => {
                 let src = pane.read(cx).src.clone();
-                let new = self.db_pane_new((src, ferry_core::device::dirname(&e.path)), cx);
+                let at = (src, ferry_core::device::dirname(&e.path));
+                let new = self.side_pane(at, |p| p.db_view().is_some(), cx);
                 new.update(cx, |p, cx| p.open_db(e.clone(), cx));
             }
             PaneEvent::OpenLocation(path) => {
@@ -186,6 +185,25 @@ impl Ferry {
                     });
                 }
             }
+            PaneEvent::OpenTerm { src, path, how } => {
+                let (at, how) = ((src.clone(), path.clone()), how.clone());
+                let (handle, me) = (self.window, cx.entity());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| this.open_term(&pane, at, how, window, cx))
+                    });
+                });
+            }
+            PaneEvent::OpenOne(what) => {
+                let (src, what) = (pane.read(cx).src.clone(), what.clone());
+                let (handle, me) = (self.window, cx.entity());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| this.open_beside(src, what, window, cx))
+                    });
+                });
+            }
+            PaneEvent::Kinds(at) => self.ask_kind(pane.entity_id(), *at, cx),
             PaneEvent::ToggleNotifications => {
                 self.notes.update(cx, |n, cx| n.toggle(cx));
             }

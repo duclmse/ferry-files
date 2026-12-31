@@ -529,7 +529,8 @@ impl Ferry {
                 cx.listener(move |this, _, window, cx| {
                     close(this, cx);
                     let pane = this.active_pane();
-                    pane.update(cx, |pane, cx| pane.terminal_at(&s, p.clone(), window, cx));
+                    let (at, how) = ((s.clone(), p.clone()), crate::pane::OpenTerm::New);
+                    this.open_term(&pane, at, how, window, cx);
                 }),
             ));
         }
@@ -630,7 +631,7 @@ impl Ferry {
                 t,
                 cx.listener(move |this, _, _, cx| {
                     close(this, cx);
-                    let pane = this.active_pane();
+                    let pane = this.files_pane(cx);
                     pane.update(cx, |pane, cx| pane.show_info(p.clone(), cx));
                 }),
             ));
@@ -718,7 +719,7 @@ impl Ferry {
                 t,
                 cx.listener(move |this, _, window, cx| {
                     close(this, cx);
-                    let pane = this.active_pane();
+                    let pane = this.files_pane(cx);
                     pane.update(cx, |pane, cx| {
                         pane.act_on(&s, p.clone(), crate::pane::FolderAct::Delete, cx)
                     });

@@ -555,7 +555,7 @@ impl Ferry {
                     crate::db::DbEvent::SqlDir(dir) => this.keep_sql_dir(id, dir.clone(), cx),
                     crate::db::DbEvent::Show(path) => this.show_in_tab(path.clone(), cx),
                     crate::db::DbEvent::Reveal => this.reveal_db(id, cx),
-                    crate::db::DbEvent::Close => {}
+                    crate::db::DbEvent::Close | crate::db::DbEvent::Kinds(_) => {}
                 },
             ),
         ];
@@ -641,7 +641,9 @@ impl Ferry {
         if let Some(id) = pane.read(cx).db_view().map(|v| v.entity_id()) {
             self.dbs.retain(|d| d.view.entity_id() != id);
         }
-        pane.update(cx, |p, cx| p.drop_db(cx));
+        pane.update(cx, |p, cx| {
+            p.drop_db(cx);
+        });
         cx.notify();
     }
 

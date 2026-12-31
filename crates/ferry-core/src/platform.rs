@@ -90,6 +90,20 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     c
 }
 
+/// The process that leads what runs in front in a terminal: the shell itself at its prompt. None
+/// when it isn't known, as on Windows, whose terminals don't tell.
+pub fn in_front(master: &dyn portable_pty::MasterPty) -> Option<u32> {
+    #[cfg(unix)]
+    return master
+        .process_group_leader()
+        .and_then(|p| u32::try_from(p).ok());
+    #[cfg(not(unix))]
+    {
+        let _ = master;
+        None
+    }
+}
+
 /// The memory that process `pid`, one Ferry started, and those it started hold, in bytes; 0 when
 /// it isn't known.
 #[cfg(feature = "bun")]

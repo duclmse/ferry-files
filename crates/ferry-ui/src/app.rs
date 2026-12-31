@@ -48,6 +48,7 @@ mod developer;
 mod devices;
 mod events;
 mod history;
+mod kinds;
 mod nearby;
 mod notes;
 mod panels;
@@ -405,7 +406,9 @@ impl Render for DraggedTab {
     }
 }
 
+pub(crate) use kinds::kind_button;
 pub(crate) use tab::{DRAG_PANE, pane_grip};
+pub(crate) use tabs::kind_icon;
 
 /// A pane being dragged, by its grip: the file browser or terminal it is, and its name.
 #[derive(Clone)]
@@ -626,6 +629,12 @@ pub struct Ferry {
     tab_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
     /// The split button's menu, when it's open.
     split_menu: Option<tab::SplitMenu>,
+    /// The menu of kinds of pane, open.
+    kind_menu: Option<kinds::KindMenu>,
+    /// The file browsers that panes changed to something else were, by the pane there now.
+    behind: HashMap<gpui::EntityId, Entity<Pane>>,
+    /// The terminal said to change though what runs in it can't be told.
+    sure: Option<gpui::EntityId>,
     /// How large what's under the tabs was when last drawn: the shown tab's panes share it.
     tab_room: std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
@@ -1049,6 +1058,9 @@ impl Ferry {
             tag_menu: None,
             tab_menu: None,
             split_menu: None,
+            kind_menu: None,
+            behind: HashMap::new(),
+            sure: None,
             tab_room: Default::default(),
             side_open: HashMap::new(),
             side_held: Default::default(),
@@ -1345,16 +1357,16 @@ impl Render for Ferry {
             }))
             .on_action(cx.listener(Self::split))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
-                this.split_pane(tab::New::Files, Side::Right, window, cx)
+                this.split_pane(kinds::New::Files, Side::Right, window, cx)
             }))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
-                this.split_pane(tab::New::Files, Side::Down, window, cx)
+                this.split_pane(kinds::New::Files, Side::Down, window, cx)
             }))
             .on_action(cx.listener(|this, _: &TerminalRight, window, cx| {
-                this.split_pane(tab::New::Term, Side::Right, window, cx)
+                this.split_pane(kinds::New::Term, Side::Right, window, cx)
             }))
             .on_action(cx.listener(|this, _: &TerminalBelow, window, cx| {
-                this.split_pane(tab::New::Term, Side::Down, window, cx)
+                this.split_pane(kinds::New::Term, Side::Down, window, cx)
             }))
             .on_action(cx.listener(|this, _: &MaximisePane, _, cx| this.toggle_zoom(cx)))
             .on_action(cx.listener(|this, _: &PaneToTab, window, cx| this.pane_to_tab(window, cx)))
@@ -1592,7 +1604,7 @@ impl Render for Ferry {
                                     Layout::Tiles | Layout::Studio => d.flex_col(),
                                 })
                                 .children(bar)
-                                .child(self.tab_body(&paper, window, cx)),
+                                .child(self.tab_body(&paper, cx)),
                         )
                     }),
             )

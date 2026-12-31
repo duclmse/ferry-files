@@ -13,10 +13,10 @@ feature. The root `AGENTS.md` applies here too.
 The root `README.md` lists what the app does. A few things that aren't obvious
 from it:
 
-- **Tabs** are a folder's files, a database, a Search tab or Find duplicates
-  (`TabKind`). The first three come back at launch (`Reopen`) when they're first
-  shown; the last isn't kept. A search opens in a new tab, a
-  database in a pane beside the files (`Ferry::db_pane_new`), and what goes to a
+- **Tabs** are a folder's files, a database, a Search tab, one file alone, two
+  files compared or Find duplicates (`TabKind`). All but the last come back at
+  launch (`Reopen`) when they're first shown. A search opens in a new tab, a
+  database in a pane beside the files (`Ferry::side_pane`), and what goes to a
   folder from outside a pane uses `Ferry::files_pane`: the files beside a
   database, else a new tab, which leaves a search, a book and a preview filling
   the pane as they are. A folder opened from a search's results takes the Search tab's
@@ -27,7 +27,7 @@ from it:
   when the filter box narrows them, and a script gets them, never the folder
   under them (`Pane::script_items`). Closing a pane, tab, workspace or the
   window with unsaved edits stops at the pane that has them. A tab holds up to
-  12 panes, of files or a terminal (`app/tab.rs`), and nothing makes one of
+  12 panes (`app/tab.rs`), and nothing makes one of
   100 px or less across or down (`Ferry::cramps`, `Node::cramps`): a split, a
   move or a drop with no room is refused and said, and a database opens in a new
   tab. A window made smaller may still leave one. A tab dragged onto a pane's
@@ -38,8 +38,19 @@ from it:
   pane" is never a database (`Tab::other`), whose folder isn't seen. The grip drags the pane
   (`DraggedPane`): to a side of another pane (`move_pane`, `Node::moved`), or to
   the tabs, to be one (`pane_to_strip`). A terminal is dragged by its grip or title. A tab
-  keeps at least one file browser, so its only one neither leaves nor closes
-  while there are terminals (`close_one`).
+  may have no file browser at all, only a terminal.
+- **Kinds of pane** (`app/kinds.rs`, `New`): files, a terminal, the editor on one
+  file, a document, two files compared, a database. The split button's menus, a
+  right-click on New tab and the button at the start of every pane's status bar
+  (`kind_button`) offer the same ones through `Ferry::make`, which uses the files
+  picked or asks for them. Changing a pane goes through `Ferry::stopped` first:
+  unsaved edits, work going on (`Pane::held`) or a program running in a terminal
+  (`terminal::busy`) refuse it. The file browser a pane was is kept in
+  `Ferry::behind`, so changing back finds it as it was. A pane showing one file
+  (`pane/one.rs`) is a pane whose `one` is set; its file is one of the Editor's
+  `docs`, so saving and closing are the Editor's, and a second file opened there
+  makes it the whole Editor. Ask `Pane::shows_files` before treating a pane as a
+  folder.
 - **Columns** start at a folder opened from elsewhere (`Pane::open_place`,
   `show_file`, a new tab); `Pane::go` is for going on from the files listed, and
   keeps the columns before. The folder shown is the column with the focus, and
@@ -234,15 +245,15 @@ like). Add one there when the app gets another.
 | File                                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                                                                  | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                                                                                                                                                                                                                                                                                                       |
-| `app.rs`, `app/`                                                           | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`: the strip, `tab`: one tab's panes, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows).                                                    |
+| `app.rs`, `app/`                                                           | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`: the strip, `tab`: one tab's panes, `kinds`: what a pane is and changing it, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows).                                                    |
 | `app_icon.rs`                                                              | The app's icon on each system, in the accent colour (the Dock on macOS; the windows on Windows and X11; the app id on Linux).                                                                                                                                                                                                                                                                                                                            |
 | `split.rs`                                                                 | Parts dragged to resize: the edge (`split::edge`, of a part on the left, right or bottom), a left column with its edge (`split::column`), a table's heading cell with its edge (`split::heading`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go.                                                                                                |
-| `pane.rs`, `pane/`                                                         | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`).                                                                                                                      |
+| `pane.rs`, `pane/`                                                         | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `one` (one file, or two compared, without a folder), `view` with `view/bars` and `view/thumbs`; tests in `tests`).                                                                                                                      |
 | `preview.rs`, `preview/`, `pdf.rs`, `pdf/`                                 | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`, `tree`: archives and file indexes); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`, `outline`: editing the contents, `pages`: turning, moving, deleting and extracting pages).                                                                                                                                                                                                                            |
 | `editor.rs`, `editor/`                                                     | The text editor, which knows nothing of where its text is kept: `Editor::new` (a view with a status bar: a book's chapter), `text_box` (a box in a form, in a language) and `log_box` (read only). Its owner keeps the text on `EditorEvent::Save`. `editor/` has `moves`, `edits`, `find`, `whole`, `mouse`, `text`, `draw`, `input` (the IME input handler) `layout` (Format and Minify, `ferry_core::code`), `runs` (the gutter's ▶ beside each request or SQL statement) and `changes` (the lines changed since the last commit, going from one to the next, and the status bar's blame). Columns are the characters seen (`text::cells`: a combining mark takes none, 中 and emoji two), and text is drawn in pieces at their columns, so a substitute font's widths move nothing after them. |
 | `file_editor.rs`                                                           | A text file on a device, in a pane or as an SQL script: the editor with the file's version, Save, the choice after a conflict, its local history, and what git's last commit has of it (`file_editor/changes.rs`, looked at every few seconds).                                                                                                                                                                                                                                                                                                    |
 | `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs`     | The player, in the preview and in a window of its own (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic), `follow` (through a rename or move)); shown in a pane in place of the files: a book (`books/`: `panels`, `save`, `info`, `find`, `text`, `reading`, `select`, `typing`, `prose`, and the Library panel, `library`), a database (and the connection panel). |
-| `terminal.rs`                                                              | The terminal under a pane, or as a pane of its own (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                                                                               |
+| `terminal.rs`                                                              | A terminal, a pane of its own (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                                                                               |
 | `backups.rs`, `dupes.rs`, `import.rs`, `scripts.rs`, `batch.rs`, `wifi.rs`, `nearby.rs` | Panels shown in place of the panes (Backups is a tab of Settings): Find duplicates, Import photos, Run script, Rename several, Connect over Wi-Fi, Nearby computers.                                                                                                                                                                                                                                                                                                       |
 | `settings.rs`, `settings/`                                                 | Settings, the dialog (`Prefs`, a global kept in `ferry.settings.json`): General (look, accent colour), Files, Search (fsd), Keyboard, Formatters (`settings/formatters.rs`: the user's commands for Format), Backups (`BackupsView`) and History (what can be undone; `settings/records.rs`).                                                                                                                                                                                                                                   |
 | `keys.rs`                                                                  | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                                                                                |
@@ -262,8 +273,9 @@ like). Add one there when the app gets another.
 
 - **`Ferry`** (app.rs) owns the tabs: `tabs`, with `tab_on` the one shown. A tab
   (`app/tab.rs`) is a tree of splits (`ferry_core::panes`, no GPUI) whose leaves
-  are its panes, files or a terminal, and `focus` is the one with the keyboard.
-  `active_pane` is always files: with a terminal focused, the files last used.
+  are its panes, a `Pane` or a terminal, and `focus` is the one with the keyboard.
+  `active_pane` is always a `Pane`: with a terminal focused, the one last used,
+  which in a tab of only a terminal is one that isn't shown (`Tab::behind`).
   The sizes of a tab's splits are in its tree, kept with the session
   (`store::SavedTab`), not in `Prefs::sizes`. Go through all panes with `every`,
   the shown tab's with `tab()`. `Ferry` subscribes to each pane's `PaneEvent`s and

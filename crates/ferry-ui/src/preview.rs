@@ -54,7 +54,7 @@ use self::pictures::{Pic, turn, turned_size};
 use self::pictures::{is_heif, is_raw};
 use self::text::text;
 use self::tree::{IndexTree, ZipTree};
-pub(crate) use diffs::comparable;
+pub(crate) use diffs::{COMPARE_MAX, comparable, read_text};
 pub use find::bind_keys;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;

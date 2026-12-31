@@ -1,7 +1,8 @@
 //! The tabs: making, showing, stepping through, moving and closing them. What's in one is
 //! `tab.rs`'s.
 
-use super::tab::{Leaf, New, Tab};
+use super::kinds::New;
+use super::tab::{Leaf, Tab};
 use super::*;
 use crate::widgets::Named as _;
 use ferry_core::panes::{Node, Side};
@@ -137,9 +138,9 @@ impl Ferry {
         self.tabs.iter().position(|t| t.leaf_of(pane).is_some())
     }
 
-    /// Whether `pane` is the only file browser there is, which can't close.
+    /// Whether `pane` is the only one there is, which can't close.
     pub(super) fn alone(&self, pane: &Entity<Pane>) -> bool {
-        self.tabs.len() < 2 && self.tab().panes() == [pane.clone()]
+        self.tabs.len() < 2 && self.tab().count() == 1 && self.tab().panes() == [pane.clone()]
     }
 
     /// Shows `pane`'s tab, with the keyboard in it.
@@ -156,7 +157,7 @@ impl Ferry {
         self.show_tab(tab, window, cx);
     }
 
-    /// Closes `pane`, and its tab when it's the only file browser in it.
+    /// Closes `pane`, and its tab when it's the only one in it.
     pub(super) fn close_pane(
         &mut self,
         pane: &Entity<Pane>,
@@ -240,7 +241,7 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::shows(&self.active_pane(), src, path, cx) {
+        if !self.tab().behind() && Self::shows(&self.active_pane(), src, path, cx) {
             return;
         }
         let there = self.every().into_iter();
@@ -363,15 +364,30 @@ impl Ferry {
             opened.push(pane.clone());
             Some(Leaf::Files(pane))
         });
-        let Some(tab) = tree.and_then(|t| Tab::of(t, c.focus)) else {
+        let Some(tree) = tree else {
             return;
         };
+        let tab = self.tab_from(tree, c.focus, cx);
         for p in &opened {
             self.watch(p, cx);
         }
         let at = c.at.min(self.tabs.len());
         self.tabs.insert(at, tab);
         self.show_tab(at, window, cx);
+    }
+
+    /// The tab of `tree`, with the keyboard in leaf `focus`.
+    pub(super) fn tab_from(
+        &mut self,
+        tree: Node<Leaf>,
+        focus: usize,
+        cx: &mut Context<Self>,
+    ) -> Tab {
+        let terms = tree.leaves().into_iter().all(|l| l.pane().is_none());
+        let spare = terms.then(|| self.spare(&tree, cx));
+        Tab::of(tree, focus, || {
+            spare.expect("one is made for terminals alone")
+        })
     }
 
     /// Whether any of `panes` has changes not saved. The first that has is shown and says so,
@@ -632,10 +648,17 @@ impl Ferry {
         let new_tab = div()
             .flex_none()
             .debug_selector(|| "new-tab".into())
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.ask_tab_kind(e.position, cx)
+                }),
+            )
             .child(icon_button(
                 "new-tab",
                 Icon::Plus,
-                "New tab",
+                "New tab (right-click for a terminal, a file…)",
                 true,
                 t,
                 cx.listener(|this, _, window, cx| {
@@ -663,7 +686,15 @@ impl Ferry {
             })
             .children(tabs.iter().enumerate().map(|(i, tab)| {
                 let p = tab.files.read(cx);
-                let name = p.tab_name(cx);
+                // Only terminals: named for the folder the first one's shell started in.
+                let shell = tab.tree.leaves().into_iter().find_map(|l| match l {
+                    Leaf::Term(t) if tab.behind() => Some(t.view.read(cx).dir().to_string()),
+                    _ => None,
+                });
+                let name = match &shell {
+                    Some(d) => crate::pane::folder_name("", d),
+                    None => p.tab_name(cx),
+                };
                 let panes = tab.panes();
                 let several = tab.count() > 1;
                 let tip = if several {
@@ -677,11 +708,14 @@ impl Ferry {
                         n => all.push(format!("{n} terminals")),
                     }
                     all.join("  |  ").into()
+                } else if let Some(d) = &shell {
+                    format!("Terminal in {d}").into()
                 } else {
                     p.tab_tip(cx)
                 };
                 let kind = match p.kind() {
                     _ if several => Icon::Split,
+                    _ if shell.is_some() => Icon::Terminal,
                     kind => kind_icon(kind),
                 };
                 let shown = i == on;
@@ -835,7 +869,10 @@ impl Ferry {
                 this.pane_to_strip(d.id, this.tabs.len(), window, cx)
             }));
         let menu = self.tab_menu_view(cx).map(|m| m.into_any_element());
-        let menus = menu.into_iter().chain(self.split_menu_view(cx));
+        let menus = menu
+            .into_iter()
+            .chain(self.split_menu_view(cx))
+            .chain(self.kind_menu_view(cx));
         let (high, under) = super::title::tab_row();
         let row = div().flex().flex_row().items_center().gap_0p5().flex_none();
         if rail {
@@ -903,13 +940,15 @@ impl Ferry {
     /// copying its folder's path.
     fn tab_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (at, i) = self.tab_menu?;
-        let tab = self.tabs.get(i)?.files.clone();
+        let tab = self.tabs.get(i)?;
+        let shell = tab.behind();
+        let tab = tab.files.clone();
         let t = theme(cx);
         let n = self.tabs.len();
         let only = n < 2;
         let path = {
             let p = tab.read(cx);
-            (p.kind() == crate::pane::TabKind::Files).then(|| p.tab_tip(cx).to_string())
+            (!shell && p.kind() == crate::pane::TabKind::Files).then(|| p.tab_tip(cx).to_string())
         };
         let item = |id: &'static str,
                     ic: Icon,
@@ -1129,12 +1168,15 @@ impl Ferry {
 }
 
 /// What a tab or a pane of `kind` is marked with.
-pub(super) fn kind_icon(kind: crate::pane::TabKind) -> Icon {
+pub(crate) fn kind_icon(kind: crate::pane::TabKind) -> Icon {
     use crate::pane::TabKind;
     match kind {
         TabKind::Files => Icon::Folder,
         TabKind::Database => Icon::Database,
         TabKind::Search => Icon::Search,
         TabKind::Duplicates => Icon::Copy,
+        TabKind::Editor => Icon::FileText,
+        TabKind::Document => Icon::Eye,
+        TabKind::Compare => Icon::Compare,
     }
 }

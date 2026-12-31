@@ -1237,6 +1237,30 @@ impl Pane {
         cx.emit(PaneEvent::AddFav(self.src.clone(), path));
     }
 
+    /// Shows the file picked in a pane of its own: text in the editor, another in the preview.
+    pub(super) fn open_in_pane(&mut self, _: &OpenInPane, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen().as_slice()
+            && !e.dir
+        {
+            self.if_text(
+                e.clone(),
+                |_, e, cx| cx.emit(PaneEvent::OpenOne(Opening::Text(e.path))),
+                |_, e, cx| cx.emit(PaneEvent::OpenOne(Opening::File(e.path))),
+                cx,
+            );
+        }
+    }
+
+    /// Compares the two files picked in a pane of its own.
+    pub(super) fn compare_pane(&mut self, _: &ComparePane, _: &mut Window, cx: &mut Context<Self>) {
+        if let [a, b] = self.chosen().as_slice()
+            && crate::preview::comparable(a, b)
+        {
+            let half = |e: &Entry| Half::File(e.path.clone());
+            cx.emit(PaneEvent::OpenOne(Opening::Compare(half(a), half(b))));
+        }
+    }
+
     /// Opens the selected folder in a new tab.
     pub(super) fn open_in_tab(&mut self, _: &OpenInTab, _: &mut Window, cx: &mut Context<Self>) {
         if let [e] = self.chosen().as_slice()

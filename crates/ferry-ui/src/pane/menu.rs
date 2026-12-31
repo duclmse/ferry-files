@@ -805,6 +805,11 @@ impl Pane {
             [e] if e.dir => Some(e.name.clone()),
             _ => None,
         };
+        let (one_file, two) = match self.chosen().as_slice() {
+            [e] => (!e.dir, false),
+            [a, b] => (false, crate::preview::comparable(a, b)),
+            _ => (false, false),
+        };
         let mac = cfg!(target_os = "macos");
         // Inside a ZIP files can be changed, brought in and moved, but not converted there; inside
         // another archive, nothing. What can't be done isn't offered.
@@ -885,6 +890,28 @@ impl Pane {
                     "",
                     true,
                     Box::new(OpenAsArchive),
+                    cx,
+                )));
+            }
+            if one_file {
+                parts.push(Some(item(
+                    "m-pane",
+                    Icon::Split,
+                    "Open in new pane",
+                    "",
+                    true,
+                    Box::new(OpenInPane),
+                    cx,
+                )));
+            }
+            if two {
+                parts.push(Some(item(
+                    "m-compare-pane",
+                    Icon::Compare,
+                    "Compare in new pane",
+                    "",
+                    true,
+                    Box::new(ComparePane),
                     cx,
                 )));
             }

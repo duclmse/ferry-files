@@ -225,7 +225,7 @@ impl Pane {
         let events = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
             match ev {
                 FieldEvent::Changed(text) => this.path_changed(text, cx),
-                FieldEvent::Submit(text) => this.path_submit(text, window, cx),
+                FieldEvent::Submit(text) => this.path_submit(text, cx),
                 FieldEvent::Cancel => {
                     this.path_close();
                     this.focus(window, cx);
@@ -325,7 +325,7 @@ impl Pane {
     }
 
     /// Does what the list offered.
-    fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
+    fn take_offer(&mut self, offer: Offer, cx: &mut Context<Self>) {
         match offer {
             Offer::Search(q) => {
                 self.path_close();
@@ -335,7 +335,7 @@ impl Pane {
             Offer::Run(c) if c.is_empty() => {}
             Offer::Run(c) => {
                 self.path_close();
-                self.run_command(&c, window, cx);
+                self.run_command(&c, cx);
             }
         }
         cx.notify();
@@ -402,13 +402,13 @@ impl Pane {
     /// column view then starts there. A file's path shows it picked in its folder, and words
     /// that are neither search the folder shown and its subfolders, as the filter box does. After
     /// a `>`, a command runs in the terminal.
-    fn path_submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn path_submit(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(c) = command(text) {
-            self.take_offer(Offer::Run(c.to_string()), window, cx);
+            self.take_offer(Offer::Run(c.to_string()), cx);
             return;
         }
         if let Some(i) = self.path_ui.picked {
-            self.path_pick(i, window, cx);
+            self.path_pick(i, cx);
             return;
         }
         if text.trim().is_empty() {
@@ -469,10 +469,10 @@ impl Pane {
     }
 
     /// Opens the folder `i` in the list as a place, as Enter does.
-    fn path_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn path_pick(&mut self, i: usize, cx: &mut Context<Self>) {
         // The line offered, picked.
         if let Some(offer) = self.offer(cx) {
-            self.take_offer(offer, window, cx);
+            self.take_offer(offer, cx);
             return;
         }
         let Some(name) = self.path_ui.shown.get(i) else {
@@ -979,9 +979,9 @@ impl Pane {
                             // Pressed, not clicked: the field keeps the focus until it goes.
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, window, cx| {
+                                cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.path_pick(i, window, cx);
+                                    this.path_pick(i, cx);
                                 }),
                             )
                     }))
@@ -1008,9 +1008,9 @@ impl Pane {
                             .child(offer.words())
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, window, cx| {
+                                cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.take_offer(offer.clone(), window, cx);
+                                    this.take_offer(offer.clone(), cx);
                                 }),
                             )
                     })),

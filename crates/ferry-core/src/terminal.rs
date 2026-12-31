@@ -14,6 +14,9 @@ struct Term {
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    /// The shell's process, when it's one of the computer's own: elsewhere it's what reaches the
+    /// device (`ssh`, `adb`), which says nothing of what runs there.
+    shell: Option<u32>,
 }
 
 static TERMS: LazyLock<Mutex<HashMap<u32, Arc<Term>>>> = LazyLock::new(Default::default);
@@ -90,6 +93,7 @@ pub fn open(
         writer: Mutex::new(writer),
         master: Mutex::new(pair.master),
         killer: Mutex::new(child.clone_killer()),
+        shell: child.process_id().filter(|_| dev.kind() == "pc"),
     };
     terms().insert(id, Arc::new(t));
     std::thread::spawn(move || {
@@ -125,6 +129,19 @@ pub fn resize(id: u32, rows: u16, cols: u16) -> Result<(), String> {
         .unwrap_or_else(|e| e.into_inner())
         .resize(size(rows, cols));
     r.map_err(|e| e.to_string())
+}
+
+/// Whether a program runs in terminal `id`'s shell, in front of its prompt (one sent to the
+/// background isn't seen). None when that can't be told: on another device, and on Windows.
+pub fn busy(id: u32) -> Option<bool> {
+    let Ok(t) = term(id) else {
+        // It ended, and what ran in it too.
+        return Some(false);
+    };
+    let master = t.master.lock().unwrap_or_else(|e| e.into_inner());
+    crate::platform::in_front(master.as_ref())
+        .zip(t.shell)
+        .map(|(now, shell)| now != shell)
 }
 
 /// Ends terminal `id`'s shell. Fine when it has already ended.
@@ -194,6 +211,42 @@ mod tests {
         ] {
             assert_eq!(run("/not there", command), "", "{command}");
         }
+    }
+
+    #[test]
+    fn a_program_in_front_of_the_prompt_is_seen() {
+        let pair = portable_pty::native_pty_system()
+            .openpty(size(24, 80))
+            .unwrap();
+        // `-i`: each program gets a group of its own only in an interactive shell.
+        let mut c = std::process::Command::new("sh");
+        c.arg("-i").current_dir("/").env_remove("ENV");
+        let child = pair.slave.spawn_command(builder(&c)).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let t = Term {
+            writer: Mutex::new(pair.master.take_writer().unwrap()),
+            master: Mutex::new(pair.master),
+            killer: Mutex::new(child.clone_killer()),
+            shell: child.process_id(),
+        };
+        terms().insert(id, Arc::new(t));
+        let comes = |want: bool| {
+            (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                busy(id) == Some(want)
+            })
+        };
+        assert!(comes(false), "at its prompt");
+        write(id, b"sleep 30\r").unwrap();
+        assert!(comes(true), "a program runs");
+        // ⌃C ends it.
+        write(id, &[3]).unwrap();
+        assert!(comes(false), "back at its prompt");
+        close(id);
+        assert_eq!(busy(id), Some(false));
     }
 
     #[test]

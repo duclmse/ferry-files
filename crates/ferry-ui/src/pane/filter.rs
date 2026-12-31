@@ -150,6 +150,7 @@ impl Pane {
                 );
             }
             Reopen::DbFile(_) => {}
+            Reopen::One(what) => self.open_one(what, cx),
             Reopen::DbConn(saved) => {
                 // Forgotten since: nothing to connect to.
                 if !crate::settings::prefs_ref(cx).db_conns.contains(&saved) {

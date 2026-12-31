@@ -230,12 +230,14 @@ impl Opening {
 }
 
 pub enum TermEvent {
-    /// Hide the terminal (the shell keeps running).
+    /// Close the terminal; its shell ends.
     Hide,
     /// Go to the pane's folder.
     CdHere,
     /// Start a new shell in the pane's folder (`new_shell`).
     New,
+    /// The button that changes what the pane is was clicked, at this point.
+    Kinds(gpui::Point<Pixels>),
 }
 
 pub struct TermView {
@@ -271,8 +273,6 @@ pub struct TermView {
     /// A shell was started once: the terminal doesn't start another by itself.
     started_once: bool,
     line_h: f32,
-    /// It has a pane of a tab to itself: hiding it closes it.
-    alone: bool,
     /// Part of a line the wheel moved, in pixels.
     wheel_rem: f32,
     /// The PTY's new size, when the screen's has stopped changing.
@@ -348,16 +348,10 @@ impl TermView {
             tail: vec![],
             started_once: false,
             line_h: (FONT * 1.35).round(),
-            alone: false,
             wheel_rem: 0.,
             resize: None,
             wtx,
         }
-    }
-
-    /// It has a pane of a tab to itself, not a strip under a file browser.
-    pub fn own_pane(&mut self) {
-        self.alone = true;
     }
 
     /// The folder its shell was started in.
@@ -856,6 +850,54 @@ fn runs(
     out
 }
 
+impl TermView {
+    /// Whether a program runs in it, in front of the shell's prompt; None when that can't be told
+    /// (a shell on another device, or on Windows). One left running in the background isn't seen.
+    pub fn busy(&self) -> Option<bool> {
+        match self.id {
+            Some(id) => ferry_core::terminal::busy(id),
+            None => Some(self.starting),
+        }
+    }
+
+    /// The line at the bottom, as a file browser has: what the pane shows, to change it, and where
+    /// the shell started.
+    fn status_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let me = cx.entity().downgrade();
+        let kind = crate::app::kind_button(Icon::Terminal, t, move |at, _, cx| {
+            let _ = me.update(cx, |_, cx| cx.emit(TermEvent::Kinds(at)));
+        });
+        let state = match (self.id.is_some(), self.starting) {
+            (true, _) => "",
+            (_, true) => "Starting…",
+            _ => "Its shell ended",
+        };
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_1p5()
+            .h(px(28.))
+            .border_t_1()
+            .border_color(t.line)
+            .text_xs()
+            .text_color(t.subtle)
+            .child(kind)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .line_clamp(1)
+                    .child(self.dir.clone()),
+            )
+            .child(state)
+    }
+}
+
 impl Render for TermView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -915,8 +957,12 @@ impl Render for TermView {
         let title: SharedString = format!("Terminal · {}", self.place).into();
         let scrolled = screen.scrollback() > 0;
         // As a file browser's sheet: in Studio they meet, with only a line between them.
-        let flush =
-            self.alone && crate::settings::prefs_ref(cx).layout == crate::settings::Layout::Studio;
+        let flush = crate::settings::prefs_ref(cx).layout == crate::settings::Layout::Studio;
+        let grip = crate::app::pane_grip(cx.entity_id(), title.clone(), t);
+        let drag = crate::app::DraggedPane {
+            id: cx.entity_id(),
+            name: title.clone(),
+        };
         div()
             .size_full()
             .flex()
@@ -934,13 +980,11 @@ impl Render for TermView {
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .px_2()
+                    .pl_1()
+                    .pr_2()
                     .h(px(28.))
-                    // With a pane to itself, it's dragged by its grip or name to another place.
-                    .when(self.alone, |d| {
-                        let grip = crate::app::pane_grip(cx.entity_id(), title.clone(), t);
-                        d.pl_1().child(grip.debug_selector(|| "grip-term".into()))
-                    })
+                    // It's dragged by its grip or name to another place.
+                    .child(grip.debug_selector(|| "grip-term".into()))
                     .child(
                         div()
                             .id("term-title")
@@ -951,19 +995,13 @@ impl Render for TermView {
                             .text_color(t.muted)
                             .text_ellipsis()
                             .line_clamp(1)
-                            .child(title.clone())
-                            .when(self.alone, |d| {
-                                let drag = crate::app::DraggedPane {
-                                    id: cx.entity_id(),
-                                    name: title,
-                                };
-                                d.cursor_grab()
-                                    .tooltip(|_, cx| {
-                                        crate::widgets::Tip::view(crate::app::DRAG_PANE.into(), cx)
-                                    })
-                                    .on_drag(drag, |d, at, _, cx| {
-                                        crate::widgets::near_pointer(d.clone(), at, cx)
-                                    })
+                            .child(title)
+                            .cursor_grab()
+                            .tooltip(|_, cx| {
+                                crate::widgets::Tip::view(crate::app::DRAG_PANE.into(), cx)
+                            })
+                            .on_drag(drag, |d, at, _, cx| {
+                                crate::widgets::near_pointer(d.clone(), at, cx)
                             }),
                     )
                     .when(scrolled, |d| {
@@ -1027,11 +1065,7 @@ impl Render for TermView {
                     .child(icon_button(
                         "term-hide",
                         Icon::Close,
-                        if self.alone {
-                            "Close the terminal (its shell ends)"
-                        } else {
-                            "Hide the terminal (the shell keeps running)"
-                        },
+                        "Close the terminal (its shell ends)",
                         true,
                         t,
                         cx.listener(|_, _, _, cx| cx.emit(TermEvent::Hide)),
@@ -1091,6 +1125,7 @@ impl Render for TermView {
                     });
                 },
             ))
+            .child(self.status_bar(cx))
     }
 }
 

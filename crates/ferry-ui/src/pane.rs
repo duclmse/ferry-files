@@ -8,7 +8,6 @@ use crate::file_editor::{FileEditor, FileEvent};
 use crate::folder::{self, Entry, Group, Row, Sort, SortKey};
 use crate::icons::Icon;
 use crate::preview::{Preview, is_epub};
-use crate::terminal::{TermEvent, TermView};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{Theme, theme};
 use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
@@ -43,6 +42,7 @@ pub(crate) mod keys;
 mod load;
 pub(crate) mod menu;
 mod nav;
+mod one;
 mod pathbar;
 mod shown;
 mod strip;
@@ -61,6 +61,7 @@ pub use self::helpers::typed_match;
 use self::helpers::*;
 pub use self::helpers::{folder_name, next_picture};
 pub use self::keys::*;
+pub use self::one::{Half, Opening};
 use self::terminal::*;
 use self::words::*;
 pub use self::words::{FROM_WEB, PROPERTIES, QUICK_LOOK, SEND_NEARBY, keys, trash_name};
@@ -141,6 +142,12 @@ pub enum TabKind {
     Search,
     /// Find duplicates or Find similar pictures.
     Duplicates,
+    /// One text file, without its folder.
+    Editor,
+    /// One file in the preview, without its folder.
+    Document,
+    /// Two texts compared.
+    Compare,
 }
 
 /// What a tab put back from the last run opens again, once its folder is listed: the search
@@ -151,6 +158,8 @@ pub enum Reopen {
     /// A search from the path bar, in the tab's folder.
     SearchHere(String),
     DbFile(String),
+    /// One file, or two compared.
+    One(Opening),
     DbConn(crate::db::connect::Saved),
     /// What a script listed (`ferry.show`), looked up again. Not kept for the next run.
     Listed(Listed),
@@ -196,6 +205,17 @@ pub enum FolderAct {
     FolderMenu(Point<Pixels>),
 }
 
+/// Which terminal opens under a pane.
+#[derive(Clone)]
+pub enum OpenTerm {
+    /// The one opened from it before, else a new one.
+    Go,
+    /// A new one.
+    New,
+    /// As `Go`, unless a program runs in that one, and with this command run in it.
+    Run(String),
+}
+
 /// What a pane tells the window.
 pub enum PaneEvent {
     /// It was clicked or got the keyboard: commands go to it.
@@ -224,12 +244,22 @@ pub enum PaneEvent {
     OpenLocation(String),
     /// Open this database file (on the same device) in a pane beside this one.
     OpenDb(Entry),
+    /// Show one file, or two compared, in a pane of its own.
+    OpenOne(Opening),
     /// Keep this search of the computer in the sidebar.
     SaveSearch(String),
     /// Its database was closed (its ×): the pane goes, or shows its files when it's the last.
     DbClosed,
     /// Close this pane of its tab (its ×).
     ClosePane,
+    /// A terminal under this pane, in this folder on `src`.
+    OpenTerm {
+        src: String,
+        path: String,
+        how: OpenTerm,
+    },
+    /// The status bar's button that changes what the pane is was clicked, at this point.
+    Kinds(Point<Pixels>),
     /// Show or hide the list of notifications (the status bar's device was clicked).
     ToggleNotifications,
     /// An action that can be undone was done: what it was, and how.
@@ -571,11 +601,10 @@ pub struct Pane {
     go_to: Option<(String, usize, std::ops::Range<usize>)>,
     /// A book open to read or edit, shown in place of the files.
     book: Option<(Entity<crate::books::BookView>, Subscription)>,
-    /// The terminal under the files, and the device it runs on; kept running while hidden.
-    term: Option<(Entity<TermView>, String, Subscription)>,
-    /// A script running or run, in a sheet at the bottom as the terminal is.
+    /// A script running or run, in a sheet at the bottom.
     script_run: Option<(Entity<crate::scripts::run::ScriptRun>, Subscription)>,
-    term_on: bool,
+    /// Set while it shows one thing instead of its folder.
+    one: Option<one::One>,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: thumbcache::Cache<Arc<gpui::RenderImage>>,
     /// Thumbnails let go of, freed from the atlas at the next render: the frame on screen may
@@ -883,9 +912,8 @@ impl Pane {
             tree_scroll: Default::default(),
             tree_folded: false,
             tree_reveal: None,
-            term: None,
             script_run: None,
-            term_on: false,
+            one: None,
             book: None,
             dbv: None,
             dupes: None,
@@ -1293,6 +1321,13 @@ impl Pane {
         folder::outermost(self.chosen())
     }
 
+    #[cfg(test)]
+    pub(crate) fn pick_named(&mut self, names: &[&str]) {
+        let all = self.entries.iter().enumerate();
+        let all = all.filter(|(_, e)| names.contains(&e.name.as_str()));
+        self.selected = all.map(|(i, _)| i).collect();
+    }
+
     /// Nothing picked any more, and nowhere for a shift-click to select from.
     fn pick_none(&mut self) {
         self.selected.clear();
@@ -1422,6 +1457,8 @@ impl Pane {
             TabKind::Duplicates
         } else if self.dbv.is_some() {
             TabKind::Database
+        } else if let Some(o) = self.one() {
+            o.kind()
         } else if self.is_search() {
             TabKind::Search
         } else {
@@ -1446,6 +1483,9 @@ impl Pane {
         if let Some((v, _)) = &self.dupes {
             return v.read(cx).title().into();
         }
+        if let (None, Some(o)) = (&self.dbv, self.one()) {
+            return o.name().into();
+        }
         match (&self.dbv, self.global.as_ref().or(self.in_folder.as_ref())) {
             (Some((v, _)), _) => v.read(cx).name().into(),
             _ if self.listed.is_some() => self
@@ -1462,6 +1502,13 @@ impl Pane {
     pub fn tab_tip(&self, cx: &App) -> SharedString {
         match self.kind() {
             TabKind::Files if self.src == "pc" => self.shown_path(&self.path).into(),
+            TabKind::Editor | TabKind::Document => {
+                let path = self.one().map_or("", Opening::path);
+                match self.src == "pc" {
+                    true => self.shown_path(path).into(),
+                    false => format!("{}: {path}", self.label).into(),
+                }
+            }
             TabKind::Files => format!("{}: {}", self.label, self.path).into(),
             TabKind::Search if !self.is_from_anywhere() => format!(
                 "{} in {}",
@@ -1695,6 +1742,9 @@ impl Render for Pane {
                 .child(div().flex_1().min_h_0().child(pl))
                 .into_any_element();
         }
+        if self.one.is_some() {
+            return self.one_view(cx);
+        }
         // The Editor: the toolbar, then the tree and the tabs in place of the files and the
         // status bar. Only the pane's shortcuts that don't act on the files work in it, so keys
         // the editor leaves don't reach a list that isn't shown.
@@ -1757,11 +1807,9 @@ impl Render for Pane {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .on_drag_move(crate::split::follow(TERM))
                         .on_drag_move(crate::split::follow(SCRIPT_LOG))
                         .on_drop(crate::split::done)
                         .child(self.code_view(cx))
-                        .children(self.term_strip(cx))
                         .children(self.script_strip(cx)),
                 )
                 .child(self.code_status(cx))
@@ -1833,6 +1881,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::view_code))
             .on_action(cx.listener(Self::add_fav))
             .on_action(cx.listener(Self::open_in_tab))
+            .on_action(cx.listener(Self::open_in_pane))
+            .on_action(cx.listener(Self::compare_pane))
             .on_action(cx.listener(Self::edit_text))
             .on_action(cx.listener(Self::read_book))
             .on_action(cx.listener(Self::check_book))
@@ -1920,11 +1970,9 @@ impl Render for Pane {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .on_drag_move(crate::split::follow(TERM))
                     .on_drag_move(crate::split::follow(SCRIPT_LOG))
                     .on_drop(crate::split::done)
                     .child(self.files_row(files, cx))
-                    .children(self.term_strip(cx))
                     .children(self.script_strip(cx)),
             )
             .child(self.status(cx))

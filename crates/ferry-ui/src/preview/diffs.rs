@@ -9,7 +9,7 @@ use ferry_core::encoding::Encoding;
 /// Patches bigger than this are shown as text.
 const PATCH_MAX: u64 = 32 << 20;
 /// Files bigger than this aren't compared.
-const COMPARE_MAX: u64 = 8 << 20;
+pub(crate) const COMPARE_MAX: u64 = 8 << 20;
 
 /// Changes read, to show once their view is made on the UI thread: a patch's with the patch and
 /// its file's folder, or two files'.
@@ -43,7 +43,7 @@ pub(super) fn read_patch(dev: &Device, e: &Entry, any: bool) -> Option<Shown> {
 }
 
 /// Reads `e` as text to compare: Err when it's too big or isn't text.
-fn read_text(dev: &Device, e: &Entry) -> Result<String, String> {
+pub(crate) fn read_text(dev: &Device, e: &Entry) -> Result<String, String> {
     if e.size > COMPARE_MAX {
         return Err(format!("{} is too big to compare.", e.name));
     }

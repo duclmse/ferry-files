@@ -1,6 +1,7 @@
 //! Tests of the tabs in the whole window: more than fit, and several panes in one.
 
-use super::tab::{Leaf, New};
+use super::kinds::New;
+use super::tab::Leaf;
 use super::window_tests::{all_named, drag, draw, tree, window};
 use super::*;
 use crate::store::SavedTab;
@@ -361,54 +362,54 @@ fn panes_are_dragged_by_their_grips_and_closed(cx: &mut TestAppContext) {
     assert!(one.bottom() < two.top() && two.right() < three.left());
     assert!(app.read_with(cx, |a, _| a.drop_at.is_none()));
 
-    // A terminal is dragged by its title, and the only file browser past it.
+    // A terminal is dragged by its title.
     split(&app, New::Term, Side::Right, cx);
     assert_eq!(shown(&app, cx), ["b", "c", "top", "term*"]);
     let first = at("paper-0", cx);
     let to = gpui::point(first.left() + px(10.), first.center().y);
     drag_pane("term-title", to, cx).expect("nothing says where");
     assert_eq!(shown(&app, cx), ["term*", "b", "c", "top"]);
-    // It can't be a tab, which needs a file browser.
+    // Any pane can be a tab: last on the strip's empty end, or before the tab it's dropped on.
     let end = at("tabs-end", cx).center();
     drag_pane("grip-term", end, cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 1);
-    assert_eq!(shown(&app, cx), ["term*", "b", "c", "top"]);
-
-    // A file browser can: last on the strip's empty end, or before the tab it's dropped on.
-    drag_pane("grip-pane-3", end, cx);
+    assert_eq!(shown(&app, cx), ["term*"]);
+    app.update_in(cx, |a, window, cx| {
+        assert_eq!((a.tabs.len(), a.tab_on), (2, 1));
+        a.show_tab(0, window, cx)
+    });
+    draw(cx);
+    let end = at("tabs-end", cx).center();
+    drag_pane("grip-pane-2", end, cx);
     assert_eq!(shown(&app, cx), ["top*"]);
     app.update_in(cx, |a, window, cx| a.show_tab(0, window, cx));
     draw(cx);
     // The one beside it has the keyboard there.
-    assert_eq!(shown(&app, cx), ["term", "b", "c*"]);
+    assert_eq!(shown(&app, cx), ["b", "c*"]);
     let first = at("tab-0", cx).center();
-    drag_pane("grip-pane-2", first, cx);
+    drag_pane("grip-pane-1", first, cx);
     assert_eq!(shown(&app, cx), ["c*"]);
-    assert_eq!(app.read_with(cx, |a, _| (a.tabs.len(), a.tab_on)), (3, 0));
+    assert_eq!(app.read_with(cx, |a, _| (a.tabs.len(), a.tab_on)), (4, 0));
     // Alone again, it has neither.
     assert!(cx.debug_bounds("grip-pane-0").is_none() && cx.debug_bounds("close-pane-0").is_none());
 
-    // The only file browser stays with its terminal: neither dragged off nor closed, but moved.
+    // The only file browser can be closed: the terminal beside it stays.
     app.update_in(cx, |a, window, cx| a.show_tab(1, window, cx));
     draw(cx);
-    assert_eq!(shown(&app, cx), ["term", "b*"]);
-    drag_pane("grip-pane-1", first, cx);
-    click("close-pane-1", cx);
-    assert_eq!(shown(&app, cx), ["term", "b*"]);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
-    let term = at("paper-0", cx);
-    let to = gpui::point(term.center().x, term.top() + px(5.));
-    drag_pane("grip-pane-1", to, cx).expect("nothing says where");
-    assert_eq!(shown(&app, cx), ["b*", "term"]);
+    split(&app, New::Term, Side::Right, cx);
+    assert_eq!(shown(&app, cx), ["b", "term*"]);
+    click("close-pane-0", cx);
+    assert_eq!(shown(&app, cx), ["term*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 4);
 
     // Each pane's Close closes that one, the keyboard staying where it is.
     split(&app, New::Files, Side::Right, cx);
-    assert_eq!(shown(&app, cx), ["b", "b*", "term"]);
-    click("close-pane-0", cx);
-    assert_eq!(shown(&app, cx), ["b*", "term"]);
+    split(&app, New::Files, Side::Right, cx);
+    assert_eq!(shown(&app, cx), ["term", "b", "b*"]);
+    click("close-pane-1", cx);
+    assert_eq!(shown(&app, cx), ["term", "b*"]);
     cx.update(|window, cx| window.dispatch_action(Box::new(ClosePane), cx));
     draw(cx);
-    assert_eq!(shown(&app, cx), ["b*", "term"]);
+    assert_eq!(shown(&app, cx), ["term*"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -514,16 +515,15 @@ fn a_database_opens_in_a_pane_beside_the_files(cx: &mut TestAppContext) {
     drag_pane("grip-pane-1", end, cx);
     assert_eq!(named(&app, cx), ["one.sqlite*"]);
     assert!(cx.debug_bounds("grip-pane-0").is_none() && cx.debug_bounds("db-close").is_some());
-    // With only a terminal beside it, closing it shows its folder, and the shell stays.
+    // Closed, the terminal beside it has the tab.
     split(&app, New::Term, Side::Right, cx);
     assert_eq!(named(&app, cx), ["one.sqlite", "term*"]);
     click("close-pane-0", cx);
-    assert_eq!(named(&app, cx).len(), 2);
+    assert_eq!(named(&app, cx), ["term*"]);
     assert_eq!(
         app.read_with(cx, |a, _| (a.tabs.len(), a.dbs.len())),
         (2, 0)
     );
-    assert!(named(&app, cx)[0].starts_with("top"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -732,5 +732,201 @@ fn a_pane_with_changes_not_saved_isnt_closed(cx: &mut TestAppContext) {
         assert_eq!((a.tabs.len(), a.tab_on, a.tab().focus), (2, 0, 1));
     });
     assert_eq!(unsaved(cx), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The kinds of the shown tab's panes.
+fn kinds(app: &Entity<Ferry>, cx: &mut VisualTestContext) -> Vec<Option<crate::pane::TabKind>> {
+    app.read_with(cx, |a, cx| {
+        let leaves = a.tab().tree.leaves().into_iter();
+        leaves
+            .map(|l| l.pane().map(|p| p.read(cx).kind()))
+            .collect()
+    })
+}
+
+/// Picks files `names` of the folder shown.
+fn pick(app: &Entity<Ferry>, names: &[&str], cx: &mut VisualTestContext) {
+    app.update(cx, |a, cx| {
+        a.active_pane().update(cx, |p, cx| {
+            p.pick_named(names);
+            cx.notify();
+        })
+    });
+    draw(cx);
+}
+
+/// Waits for what's read in the background.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        draw(cx);
+    }
+}
+
+#[gpui::test]
+fn the_terminal_opens_under_its_files_and_is_used_again(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("termdown", cx);
+    split(&app, New::Files, Side::Right, cx);
+    app.update_in(cx, |a, window, cx| a.focus_leaf(0, window, cx));
+    draw(cx);
+    cx.simulate_keystrokes("ctrl-`");
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top", "term*", "top"]);
+    let (files, term, beside) = (at("paper-0", cx), at("paper-1", cx), at("paper-2", cx));
+    assert!(files.bottom() < term.top() && files.left() == term.left());
+    assert!(term.right() < beside.left());
+    // From the files again: the same one.
+    app.update_in(cx, |a, window, cx| a.focus_leaf(0, window, cx));
+    draw(cx);
+    cx.simulate_keystrokes("ctrl-`");
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top", "term*", "top"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_new_tab_starts_as_the_kind_picked(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("tabkind", cx);
+    let to = at("new-tab", cx).center();
+    cx.simulate_mouse_down(to, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(to, gpui::MouseButton::Right, Default::default());
+    draw(cx);
+    all_named(&tree(cx));
+    assert!(cx.debug_bounds("tab-kind-files").is_some());
+    click("tab-kind-term", cx);
+    assert_eq!(shown(&app, cx), ["term*"]);
+    let kept = app.update(cx, |a, cx| {
+        assert!(a.kind_menu.is_none());
+        assert_eq!((a.tabs.len(), a.tab_on), (2, 1));
+        a.snapshot("w".into(), cx)
+    });
+    all_named(&tree(cx));
+    // It comes back as it was.
+    let json = serde_json::to_string(&kept).unwrap();
+    let back: Workspace = serde_json::from_str(&json).unwrap();
+    assert!(app.update_in(cx, |a, window, cx| a.apply_now(
+        back,
+        &HashSet::new(),
+        window,
+        cx
+    )));
+    draw(cx);
+    assert_eq!(app.read_with(cx, |a, _| (a.tabs.len(), a.tab_on)), (2, 1));
+    assert_eq!(shown(&app, cx), ["term*"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_pane_shows_one_file_and_comes_back(cx: &mut TestAppContext) {
+    use crate::pane::TabKind;
+    let (app, dir, cx) = on_top("onefile", cx);
+    let top = dir.join("top");
+    std::fs::write(top.join("new.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(top.join("old.txt"), "one\nthree\n").unwrap();
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
+    let old = std::fs::File::options()
+        .write(true)
+        .open(top.join("old.txt"))
+        .unwrap();
+    old.set_modified(past).unwrap();
+    go(&app, &top, cx);
+
+    pick(&app, &["new.txt"], cx);
+    split(&app, New::Editor, Side::Right, cx);
+    settle(cx);
+    assert_eq!(named(&app, cx), ["top", "new.txt*"]);
+    app.update_in(cx, |a, window, cx| a.focus_leaf(0, window, cx));
+    split(&app, New::Document, Side::Down, cx);
+    settle(cx);
+    assert_eq!(named(&app, cx), ["top", "new.txt*", "new.txt"]);
+    app.update_in(cx, |a, window, cx| a.focus_leaf(0, window, cx));
+    pick(&app, &["new.txt", "old.txt"], cx);
+    split(&app, New::Compare, Side::Down, cx);
+    settle(cx);
+    // The older is first.
+    let want = ["top", "old.txt ↔ new.txt*", "new.txt", "new.txt"];
+    assert_eq!(named(&app, cx), want);
+    let all = [
+        TabKind::Files,
+        TabKind::Compare,
+        TabKind::Document,
+        TabKind::Editor,
+    ];
+    assert_eq!(kinds(&app, cx), all.map(Some));
+    all_named(&tree(cx));
+
+    let kept = app.update(cx, |a, cx| a.snapshot("w".into(), cx));
+    let json = serde_json::to_string(&kept).unwrap();
+    let back: Workspace = serde_json::from_str(&json).unwrap();
+    std::fs::remove_file(top.join("old.txt")).unwrap();
+    assert!(app.update_in(cx, |a, window, cx| a.apply_now(
+        back,
+        &HashSet::new(),
+        window,
+        cx
+    )));
+    settle(cx);
+    assert_eq!(kinds(&app, cx), all.map(Some));
+    // One that's gone says so in its pane.
+    let said = format!("{:?}", tree(cx));
+    assert!(said.contains("old.txt isn't there any more."), "{said}");
+    cx.simulate_keystrokes("secondary-w");
+    settle(cx);
+    assert_eq!(named(&app, cx).len(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_panes_kind_is_changed_and_changed_back(cx: &mut TestAppContext) {
+    use crate::pane::TabKind;
+    let (app, dir, cx) = on_top("changekind", cx);
+    std::fs::write(dir.join("top/a.txt"), "one\n").unwrap();
+    go(&app, &dir.join("top"), cx);
+    let files = app.read_with(cx, |a, _| a.active_pane().entity_id());
+    // The first thing in the status bar.
+    let (pane, kind) = (at("paper-0", cx), at("pane-kind", cx));
+    assert!(kind.left() - pane.left() < px(16.) && pane.bottom() - kind.bottom() < px(12.));
+    click("pane-kind", cx);
+    all_named(&tree(cx));
+    click("kind-term", cx);
+    assert_eq!(shown(&app, cx), ["term*"]);
+    // No shell was started here, so nothing runs in it.
+    let id = app.read_with(cx, |a, _| a.tab().leaf(0).unwrap().id());
+    let back = super::kinds::Place::Change(id);
+    let change = |new, cx: &mut VisualTestContext| {
+        app.update_in(cx, |a, window, cx| a.make(new, back, window, cx));
+        settle(cx);
+    };
+    change(New::Files, cx);
+    assert_eq!(shown(&app, cx), ["top*"]);
+    // The same one, as it was.
+    assert_eq!(app.read_with(cx, |a, _| a.active_pane().entity_id()), files);
+
+    // One file, then changed text: it stays until that's saved.
+    pick(&app, &["a.txt"], cx);
+    click("pane-kind", cx);
+    click("kind-editor", cx);
+    settle(cx);
+    assert_eq!(kinds(&app, cx), [Some(TabKind::Editor)]);
+    cx.simulate_input("x");
+    draw(cx);
+    click("pane-kind", cx);
+    click("kind-files", cx);
+    assert_eq!(kinds(&app, cx), [Some(TabKind::Editor)]);
+    let said = format!("{:?}", tree(cx));
+    assert!(said.contains("a.txt"), "{said}");
+    cx.simulate_keystrokes("secondary-s");
+    settle(cx);
+    click("pane-kind", cx);
+    click("kind-files", cx);
+    settle(cx);
+    assert_eq!(kinds(&app, cx), [Some(TabKind::Files)]);
+    assert_eq!(shown(&app, cx), ["top*"]);
+    assert!(
+        std::fs::read_to_string(dir.join("top/a.txt"))
+            .unwrap()
+            .contains('x')
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

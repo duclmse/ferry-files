@@ -131,6 +131,8 @@ fn find_driver(name: &str) -> Result<Box<dyn db::Driver>, String> {
 
 pub enum DbEvent {
     Close,
+    /// The pane type button was clicked, here.
+    Kinds(gpui::Point<gpui::Pixels>),
     /// The scripts were moved to this folder (its menu's Change the folder): for the kept
     /// connection to keep.
     SqlDir(String),
@@ -1042,6 +1044,11 @@ impl DbView {
         }
     }
 
+    /// Whether a query or a change is running.
+    pub(crate) fn working(&self) -> bool {
+        self.busy
+    }
+
     /// The bar along the bottom: how many rows, and exporting them to Downloads.
     fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -1059,6 +1066,12 @@ impl DbView {
             .border_color(t.line)
             .text_xs()
             .text_color(t.muted)
+            .child(crate::app::kind_button(Icon::Database, t, {
+                let me = cx.entity().downgrade();
+                move |at, _, cx| {
+                    let _ = me.update(cx, |_, cx| cx.emit(DbEvent::Kinds(at)));
+                }
+            }))
             .child(
                 div()
                     .flex_none()

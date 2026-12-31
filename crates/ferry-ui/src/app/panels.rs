@@ -119,7 +119,7 @@ impl Ferry {
                             let p = this.active_pane();
                             let p = p.read(cx);
                             let here = (p.src.clone(), p.path.clone());
-                            this.db_pane_new(here, cx)
+                            this.side_pane(here, |p| p.db_view().is_some(), cx)
                         });
                     let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
                     let dir = saved.scripts_dir();

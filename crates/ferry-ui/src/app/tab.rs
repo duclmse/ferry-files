@@ -1,6 +1,8 @@
 //! What a tab holds: file browsers and terminals beside and over each other, the lines between
-//! them to drag, and the one with the keyboard. A tab always has a file browser.
+//! them to drag, and the one with the keyboard. With only terminals in it, a tab keeps a file
+//! browser behind them, not drawn, which stands for its folder where one is asked for.
 
+use super::kinds::Place;
 use super::*;
 use crate::terminal::{TermEvent, TermView};
 use ferry_core::panes::{Axis, Node, Side, fair};
@@ -54,6 +56,8 @@ pub(super) enum Leaf {
 pub(super) struct Term {
     pub(super) view: Entity<TermView>,
     pub(super) src: String,
+    /// The pane it was opened from, which goes to it again.
+    pub(super) from: Option<gpui::EntityId>,
     _sub: Rc<Subscription>,
 }
 
@@ -62,7 +66,8 @@ pub(super) struct Tab {
     pub(super) tree: Node<Leaf>,
     /// The pane with the keyboard, of `tree`'s leaves.
     pub(super) focus: usize,
-    /// The file browser used last, and the one before it.
+    /// The file browser used last, and the one before it. With only terminals in `tree`, this one
+    /// is behind them (`behind`).
     pub(super) files: Entity<Pane>,
     before: Option<Entity<Pane>>,
     /// Only the pane with the keyboard shows.
@@ -83,9 +88,11 @@ impl Tab {
         }
     }
 
-    /// The tab of `tree`, with the keyboard in leaf `focus`; None when it has no file browser.
-    pub(super) fn of(tree: Node<Leaf>, focus: usize) -> Option<Tab> {
-        let files = tree.leaves().into_iter().find_map(Leaf::pane)?.clone();
+    /// The tab of `tree`, with the keyboard in leaf `focus`, and with only terminals in it,
+    /// `spare` behind them.
+    pub(super) fn of(tree: Node<Leaf>, focus: usize, spare: impl FnOnce() -> Entity<Pane>) -> Tab {
+        let files = tree.leaves().into_iter().find_map(Leaf::pane).cloned();
+        let files = files.unwrap_or_else(spare);
         let mut tab = Tab {
             tree,
             focus: 0,
@@ -94,7 +101,12 @@ impl Tab {
             zoom: false,
         };
         tab.focus_on(focus);
-        Some(tab)
+        tab
+    }
+
+    /// Its file browser isn't drawn: it has only terminals.
+    pub(super) fn behind(&self) -> bool {
+        self.leaf_of(&self.files).is_none()
     }
 
     /// Its file browsers, in reading order.
@@ -126,7 +138,7 @@ impl Tab {
     /// besides it, else the next. Never a database, whose folder isn't seen.
     pub(super) fn other(&self, pane: &Entity<Pane>, cx: &gpui::App) -> Option<Entity<Pane>> {
         let all = self.panes();
-        let fits = |p: &&Entity<Pane>| *p != pane && p.read(cx).db_view().is_none();
+        let fits = |p: &&Entity<Pane>| *p != pane && p.read(cx).shows_files();
         let last = [Some(&self.files), self.before.as_ref()];
         last.into_iter()
             .flatten()
@@ -138,9 +150,13 @@ impl Tab {
             .cloned()
     }
 
-    /// The file browser used last, or with a database used since, the one before it.
+    /// The file browser used last, or with a database used since, the one before it; None with only
+    /// terminals.
     pub(super) fn listing(&self, cx: &gpui::App) -> Option<Entity<Pane>> {
-        if self.files.read(cx).db_view().is_none() {
+        if self.behind() {
+            return None;
+        }
+        if self.files.read(cx).shows_files() {
             return Some(self.files.clone());
         }
         self.other(&self.files, cx)
@@ -166,11 +182,18 @@ impl Tab {
         self.tree = self.tree.clone().insert(at, side, new);
         self.zoom = false;
         self.focus_on(first + focus);
+        // The one behind goes when others come in, with the keyboard in a terminal.
+        if self.behind()
+            && let Some(p) = self.panes().into_iter().next()
+        {
+            self.files = p;
+        }
     }
 
-    /// Takes leaf `at` out; not the last file browser. The keyboard goes from it to the file
-    /// browser used last.
-    fn take(&mut self, at: usize) -> Option<Leaf> {
+    /// Takes leaf `at` out; not the last leaf. The keyboard goes from it to the file browser used
+    /// last. When that was the last one, `spare` goes behind the terminals.
+    fn take(&mut self, at: usize, spare: impl FnOnce() -> Entity<Pane>) -> Option<Leaf> {
+        let behind = self.behind();
         let (Some(left), Some(gone)) = self.tree.clone().remove(at) else {
             return None;
         };
@@ -180,22 +203,29 @@ impl Tab {
             .into_iter()
             .flatten()
             .find(|p| has(p))
-            .or_else(|| left.leaves().into_iter().find_map(Leaf::pane))?
-            .clone();
+            .or_else(|| left.leaves().into_iter().find_map(Leaf::pane))
+            .cloned()
+            .unwrap_or_else(|| match behind {
+                true => self.files.clone(),
+                false => spare(),
+            });
         self.before = self.before.take().filter(|p| has(p) && *p != files);
         self.files = files;
         self.tree = left;
         self.zoom = false;
         match at.cmp(&self.focus) {
             std::cmp::Ordering::Less => self.focus -= 1,
-            std::cmp::Ordering::Equal => self.focus = self.leaf_of(&self.files).unwrap_or(0),
+            std::cmp::Ordering::Equal => {
+                let next = self.focus.min(self.count() - 1);
+                self.focus = self.leaf_of(&self.files).unwrap_or(next);
+            }
             std::cmp::Ordering::Greater => {}
         }
         Some(gone)
     }
 
     /// Which leaf the file browser or terminal `id` is.
-    fn leaf_with(&self, id: gpui::EntityId) -> Option<usize> {
+    pub(super) fn leaf_with(&self, id: gpui::EntityId) -> Option<usize> {
         let all = self.tree.leaves();
         all.iter().position(|l| l.id() == id)
     }
@@ -223,7 +253,7 @@ impl Leaf {
         }
     }
 
-    fn id(&self) -> gpui::EntityId {
+    pub(super) fn id(&self) -> gpui::EntityId {
         match self {
             Leaf::Files(p) => p.entity_id(),
             Leaf::Term(t) => t.view.entity_id(),
@@ -236,13 +266,6 @@ impl Leaf {
             Leaf::Term(t) => t.view.read(cx).focus_handle(cx),
         }
     }
-}
-
-/// What a new pane is.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum New {
-    Files,
-    Term,
 }
 
 /// Where a submenu's item is, and how wide the window is: to open the submenu where there's room.
@@ -284,9 +307,19 @@ impl Ferry {
     /// Takes the shown tab's file browsers up again, after its panes or the tab shown changed.
     pub(super) fn refresh_panes(&mut self) {
         let tab = self.tab();
-        let panes = tab.panes();
+        let mut panes = tab.panes();
+        if panes.is_empty() {
+            panes.push(tab.files.clone());
+        }
         let active = panes.iter().position(|p| *p == tab.files).unwrap_or(0);
         (self.panes, self.active) = (panes, active);
+        // A file browser kept behind a pane goes with it.
+        if !self.behind.is_empty() {
+            let there: HashSet<_> = (self.tabs.iter())
+                .flat_map(|t| t.tree.leaves().into_iter().map(Leaf::id))
+                .collect();
+            self.behind.retain(|id, _| there.contains(id));
+        }
     }
 
     /// Gives leaf `at` of the shown tab the keyboard, a dialog over it put away.
@@ -303,6 +336,8 @@ impl Ferry {
     /// haven't listed their folder yet.
     pub(super) fn mark_active(&mut self, wake: bool, cx: &mut Context<Self>) {
         let on = self.tab().leaf(self.tab().focus);
+        // One behind terminals lists its folder when it's first shown.
+        let wake = wake && !self.tab().behind();
         for p in &self.panes {
             let active = on.as_ref().and_then(Leaf::pane) == Some(p);
             p.update(cx, |p, cx| {
@@ -347,13 +382,10 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) -> Term {
         let on_computer = src == "pc" && !ferry_core::inside::is_inside(&dir);
-        let view = cx.new(|cx| {
-            let mut t = TermView::new(dev, dir, label, on_computer, cx);
-            t.own_pane();
-            t
-        });
-        let sub = cx.subscribe_in(&view, window, |this, v, ev: &TermEvent, window, cx| {
-            let dir = this.active_pane().read(cx).path.clone();
+        let view = cx.new(|cx| TermView::new(dev, dir, label, on_computer, cx));
+        let on = src.clone();
+        let sub = cx.subscribe_in(&view, window, move |this, v, ev: &TermEvent, window, cx| {
+            let dir = this.term_folder(v, &on, cx);
             match ev {
                 TermEvent::Hide => {
                     // Later: closing it drops this subscription, which is running.
@@ -368,59 +400,135 @@ impl Ferry {
                 }
                 TermEvent::New => v.update(cx, |t, cx| t.new_shell(&dir, cx)),
                 TermEvent::CdHere => v.update(cx, |t, cx| t.cd(&dir, cx)),
+                TermEvent::Kinds(at) => this.ask_kind(v.entity_id(), *at, cx),
             }
         });
         Term {
             view,
             src,
+            from: None,
             _sub: Rc::new(sub),
         }
     }
 
-    /// Splits the pane with the keyboard: a file browser on the folder shown, or a terminal in
-    /// it, on its `side`.
-    pub(super) fn split_pane(
+    /// The folder terminal `v`, whose shell is on `src`, is sent to: that of the pane it was opened
+    /// from, else of the file browser used last, when they're beside it and on its device; else its
+    /// own.
+    fn term_folder(&self, v: &Entity<TermView>, src: &str, cx: &gpui::App) -> String {
+        let tab = self.tab();
+        let from = tab.tree.leaves().into_iter().find_map(|l| match l {
+            Leaf::Term(t) if t.view == *v => t.from,
+            _ => None,
+        });
+        let from = from.and_then(|id| tab.panes().into_iter().find(|p| p.entity_id() == id));
+        let last = (!tab.behind()).then(|| tab.files.clone());
+        let mut there = from.into_iter().chain(last);
+        there
+            .find_map(|p| {
+                let p = p.read(cx);
+                (p.src == src).then(|| p.path.clone())
+            })
+            .unwrap_or_else(|| v.read(cx).dir().to_string())
+    }
+
+    /// A file browser for `tab` to have behind its terminals, in the folder one of them is in. It
+    /// lists it when it's shown.
+    pub(super) fn spare(&mut self, tree: &Node<Leaf>, cx: &mut Context<Self>) -> Entity<Pane> {
+        let dir = tree.leaves().into_iter().find_map(|l| match l {
+            Leaf::Term(t) if t.src == "pc" => Some(t.view.read(cx).dir().to_string()),
+            _ => None,
+        });
+        let dir = dir.unwrap_or_else(crate::places::home);
+        let st = self.st.clone();
+        let pane = cx.new(|cx| Pane::idle(st, dir, cx));
+        self.watch(&pane, cx);
+        pane
+    }
+
+    /// Takes leaf `at` out of tab `tab`, not its last.
+    fn take_leaf(&mut self, tab: usize, at: usize, cx: &mut Context<Self>) -> Option<Leaf> {
+        let t = &self.tabs[tab];
+        // Its last file browser: another goes behind the terminals left.
+        let last = t.panes().len() == 1 && t.leaf(at).is_some_and(|l| l.pane().is_some());
+        let spare = match last && t.count() > 1 {
+            true => self.spare(&t.tree.clone(), cx),
+            false => t.files.clone(),
+        };
+        self.tabs[tab].take(at, || spare)
+    }
+
+    /// A terminal under `pane`, in `path` of `src`: the one opened from it before, which gets the
+    /// keyboard again, or a new one, as `how` asks.
+    pub(super) fn open_term(
         &mut self,
-        new: New,
-        side: Side,
+        pane: &Entity<Pane>,
+        (src, path): (String, String),
+        how: crate::pane::OpenTerm,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::pane::OpenTerm;
+        if self
+            .tab()
+            .leaf(self.tab().focus)
+            .and_then(|l| l.pane().cloned())
+            .as_ref()
+            != Some(pane)
+        {
+            self.show_pane(pane, window, cx);
+        }
+        let from = Some(pane.entity_id());
+        let all = self.tab().tree.leaves().into_iter().enumerate();
+        let there = all.filter_map(|(i, l)| match l {
+            Leaf::Term(t) if t.from == from && t.src == src => Some((i, t.view.clone())),
+            _ => None,
+        });
+        let there = there.into_iter().find(|(_, v)| match how {
+            OpenTerm::Go => true,
+            OpenTerm::New => false,
+            // Typed into a program, a command would be what it reads.
+            OpenTerm::Run(_) => v.read(cx).busy() != Some(true),
+        });
+        if let Some((at, view)) = there {
+            if let OpenTerm::Run(c) = &how {
+                view.update(cx, |t, cx| t.run(&path, c, cx));
+            }
+            return self.focus_leaf(at, window, cx);
+        }
         if self.full(1, cx) {
             return;
         }
-        if !self.can_split(self.tab().focus, side, cx) {
+        if !self.can_split(self.tab().focus, Side::Down, cx) {
             return self.say_cramped(cx);
         }
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => return pane.update(cx, |p, cx| p.tell(e, true, cx)),
+        };
+        let label = dev.label();
+        let mut term = self.new_term(dev, (src, path.clone(), label), window, cx);
+        term.from = from;
+        if let OpenTerm::Run(c) = &how {
+            term.view.update(cx, |t, cx| t.run(&path, c, cx));
+        }
         self.panel = None;
-        let from = self.active_pane();
-        let (src, dir, label, view, root) = {
-            let p = from.read(cx);
-            let (src, dir, label) = (p.src.clone(), p.path.clone(), p.label.clone());
-            (src, dir, label, p.view, p.col_root())
+        self.put(Leaf::Term(term), Side::Down, window, cx);
+    }
+
+    /// From terminal leaf `at` back to the pane it was opened from, or the file browser used last.
+    fn leave_term(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab();
+        let from = match tab.leaf(at) {
+            Some(Leaf::Term(t)) => t.from.and_then(|id| tab.leaf_with(id)),
+            _ => None,
         };
-        let leaf = match new {
-            New::Files => {
-                let pane = self.pane_at(src, dir, view, cx);
-                if root.is_some() {
-                    pane.update(cx, |p, cx| p.restore_columns(root, cx));
-                }
-                self.watch(&pane, cx);
-                Leaf::Files(pane)
-            }
-            New::Term => {
-                let dev = match self.st.source(Some(&src)) {
-                    Ok(d) => d,
-                    Err(e) => return from.update(cx, |p, cx| p.tell(e, true, cx)),
-                };
-                Leaf::Term(self.new_term(dev, (src, dir, label), window, cx))
-            }
-        };
-        self.put(leaf, side, window, cx);
+        if let Some(to) = from.or_else(|| tab.leaf_of(&tab.files)) {
+            self.focus_leaf(to, window, cx);
+        }
     }
 
     /// Whether the shown tab has no room for `more` panes, which is said.
-    fn full(&self, more: usize, cx: &mut Context<Self>) -> bool {
+    pub(super) fn full(&self, more: usize, cx: &mut Context<Self>) -> bool {
         let full = self.tab().count() + more > MOST;
         if full {
             let words = format!("A tab holds up to {MOST} panes. Close one, or open a new tab.");
@@ -431,7 +539,7 @@ impl Ferry {
     }
 
     /// Whether leaf `at` of the shown tab has room for another pane on its `side`.
-    fn can_split(&self, at: usize, side: Side, cx: &gpui::App) -> bool {
+    pub(super) fn can_split(&self, at: usize, side: Side, cx: &gpui::App) -> bool {
         !self.cramps(|t| t.insert(at, side, Node::Leaf(None)), cx)
     }
 
@@ -456,7 +564,7 @@ impl Ferry {
         was.cramps(&new, (room.width.into(), room.height.into()), gap)
     }
 
-    fn say_cramped(&self, cx: &mut Context<Self>) {
+    pub(super) fn say_cramped(&self, cx: &mut Context<Self>) {
         let words = "There's no room for another pane there. Make the pane larger, or open a new \
                      tab.";
         self.active_pane()
@@ -481,21 +589,22 @@ impl Ferry {
     /// A new pane for a database, in the shown tab: beside the file browser used last, which
     /// keeps its files, or under the databases already there. It gets the keyboard. With no room left
     /// in the tab, it's a new one.
-    pub(super) fn db_pane_new(
+    pub(super) fn side_pane(
         &mut self,
         (src, path): (String, String),
+        like: impl Fn(&Pane) -> bool,
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
-        let view = self.active_pane().read(cx).view;
+        let view = crate::pane::View::List;
         if self.tab().count() >= MOST {
             return self.add_tab_as(self.tab_on + 1, (src, path, view), cx);
         }
         let tab = self.tab();
         let leaves = tab.tree.leaves();
-        let is_db = |l: &&Leaf| l.pane().is_some_and(|p| p.read(cx).db_view().is_some());
-        let (at, side) = match leaves.iter().rposition(is_db) {
+        let same = |l: &&Leaf| l.pane().is_some_and(|p| like(p.read(cx)));
+        let (at, side) = match leaves.iter().rposition(same) {
             Some(at) => (at, Side::Down),
-            None => (tab.leaf_of(&self.active_pane()).unwrap_or(0), Side::Right),
+            None => (tab.leaf_of(&tab.files).unwrap_or(tab.focus), Side::Right),
         };
         if !self.can_split(at, side, cx) {
             return self.add_tab_as(self.tab_on + 1, (src, path, view), cx);
@@ -508,7 +617,8 @@ impl Ferry {
         new
     }
 
-    /// Closes leaf `leaf` of tab `tab`: the whole tab with its last file browser.
+    /// Closes leaf `leaf` of tab `tab`: the tab with its last one. The window's last terminal leaves
+    /// a file browser.
     pub(super) fn close_leaf(
         &mut self,
         tab: usize,
@@ -517,13 +627,17 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         let Some(t) = self.tabs.get(tab) else { return };
+        let last = t.count() < 2;
         let gone = match t.leaf(leaf) {
             None => return,
+            Some(Leaf::Term(_)) if last && self.tabs.len() < 2 => {
+                self.tabs[tab] = Tab::one(t.files.clone());
+                self.focus_leaf(0, window, cx);
+                return self.remember(cx);
+            }
+            Some(_) if last => return self.close_tab_of(tab, window, cx),
             Some(Leaf::Term(_)) => None,
             Some(Leaf::Files(p)) => {
-                if t.panes().len() < 2 {
-                    return self.close_tab_of(tab, window, cx);
-                }
                 if self.keeps_unsaved(vec![p.clone()], window, cx) {
                     return;
                 }
@@ -532,7 +646,7 @@ impl Ferry {
                 Some(p)
             }
         };
-        self.tabs[tab].take(leaf);
+        self.take_leaf(tab, leaf, cx);
         if tab == self.tab_on {
             let at = self.tabs[tab].focus;
             self.focus_leaf(at, window, cx);
@@ -545,34 +659,22 @@ impl Ferry {
         cx.notify();
     }
 
-    /// Closes leaf `at` of the shown tab, leaving the rest of the tab: not the only file browser
-    /// beside terminals, which would take their shells with it.
+    /// Closes leaf `at` of the shown tab, leaving the rest of the tab.
     pub(super) fn close_one(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.tab();
-        let files = tab.leaf(at).is_some_and(|l| l.pane().is_some());
-        if files && self.panes.len() < 2 && tab.count() > 1 {
-            // A database there is what's closed, and its folder shows.
-            if let Some(v) = self.active_pane().read(cx).db_view().cloned() {
-                return v.update(cx, |v, cx| v.close(cx));
-            }
-            let words = "This is the tab's only file browser, and a tab needs one. Close the tab \
-                         to close its terminals too.";
-            self.active_pane()
-                .update(cx, |p, cx| p.tell(words.into(), true, cx));
-            return;
-        }
         self.close_leaf(self.tab_on, at, window, cx);
     }
 
-    /// Closes the shown tab's panes but the file browser used last.
+    /// Closes the shown tab's panes but the file browser used last, or with only terminals, the one
+    /// with the keyboard.
     pub(super) fn close_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keep = self.active_pane();
         let others: Vec<_> = self.panes.iter().filter(|p| **p != keep).cloned().collect();
         if self.keeps_unsaved(others, window, cx) {
             return;
         }
+        let stays = self.tab().leaf_of(&keep).unwrap_or(self.tab().focus);
         for at in (0..self.tab().count()).rev() {
-            if self.tab().leaf_of(&keep) != Some(at) {
+            if at != stays {
                 self.close_leaf(self.tab_on, at, window, cx);
             }
         }
@@ -586,7 +688,7 @@ impl Ferry {
         cx.notify();
     }
 
-    /// Moves the file browser with the keyboard to a tab of its own, after this one.
+    /// Moves the pane with the keyboard to a tab of its own, after this one.
     pub(super) fn pane_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab();
         if let Some(leaf) = tab.leaf(tab.focus) {
@@ -594,8 +696,7 @@ impl Ferry {
         }
     }
 
-    /// Makes pane `id` of the shown tab a tab of its own, before tab `to`. A tab always has a file
-    /// browser, so a terminal can't be one, nor the last file browser leave its terminals.
+    /// Makes pane `id` of the shown tab a tab of its own, before tab `to`.
     pub(super) fn pane_to_strip(
         &mut self,
         id: gpui::EntityId,
@@ -606,26 +707,23 @@ impl Ferry {
         let Some(at) = self.tab().leaf_with(id) else {
             return;
         };
-        let files = self.tab().leaf(at).is_some_and(|l| l.pane().is_some());
-        if !files || self.panes.len() < 2 {
-            // Alone, it's a tab of its own already.
-            if self.tab().count() > 1 {
-                let words = if files {
-                    "This is the tab's only file browser, and a tab needs one. Drag the whole \
-                     tab instead, or close its terminals first."
-                } else {
-                    "A tab needs a file browser, so a terminal can't be a tab of its own."
-                };
-                self.active_pane()
-                    .update(cx, |p, cx| p.tell(words.into(), true, cx));
-            }
+        // Alone, it's a tab of its own already.
+        if self.tab().count() < 2 {
             return;
         }
-        let Some(Leaf::Files(p)) = self.tab_mut().take(at) else {
+        let Some(leaf) = self.take_leaf(self.tab_on, at, cx) else {
             return;
         };
+        let new = match leaf {
+            Leaf::Files(p) => Tab::one(p),
+            leaf => {
+                let tree = Node::Leaf(leaf);
+                let spare = self.spare(&tree, cx);
+                Tab::of(tree, 0, || spare)
+            }
+        };
         let to = to.min(self.tabs.len());
-        self.tabs.insert(to, Tab::one(p));
+        self.tabs.insert(to, new);
         if to <= self.tab_on {
             self.tab_on += 1;
         }
@@ -722,18 +820,10 @@ impl Ferry {
     pub(super) fn tab_body(
         &self,
         paper: &dyn Fn(bool) -> gpui::Div,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let tab = self.tab().clone();
-        let draw = Draw {
-            tab: &tab,
-            paper,
-            term: tab
-                .panes()
-                .iter()
-                .any(|p| p.read(cx).term_focused(window, cx)),
-        };
+        let draw = Draw { tab: &tab, paper };
         let body = match tab.leaf(tab.focus).filter(|_| tab.zoom) {
             Some(l) => self.draw_leaf(&l, tab.focus, &draw, cx),
             None => self.draw_node(&tab.tree, &mut 0, &mut 0, &draw, cx),
@@ -865,8 +955,7 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let t = theme(cx);
-        // Of several, the one with the keyboard is edged with the accent, unless the keyboard is
-        // in its own terminal, which is edged instead.
+        // Of several, the one with the keyboard is edged with the accent.
         let on = at == draw.tab.focus;
         let sheet = match leaf {
             Leaf::Files(p) => {
@@ -886,7 +975,7 @@ impl Ferry {
                     view.cached(gpui::StyleRefinement::default().size_full())
                         .into_any_element()
                 };
-                (draw.paper)(on && several && !draw.term)
+                (draw.paper)(on && several)
                     .flex()
                     .flex_col()
                     .when(several && !bar, |d| d.child(self.pane_head(p, at, on, cx)))
@@ -901,6 +990,11 @@ impl Ferry {
                         this.focus_leaf(at, window, cx);
                     }
                 }))
+                .on_action(
+                    cx.listener(move |this, _: &crate::pane::ToggleTerminal, window, cx| {
+                        this.leave_term(at, window, cx)
+                    }),
+                )
                 .child(x.view.clone())
                 .into_any_element(),
         };
@@ -1067,7 +1161,6 @@ impl Ferry {
         let t = theme(cx);
         let tab = self.tab();
         let several = tab.count() > 1;
-        let files = tab.leaf(tab.focus).is_some_and(|l| l.pane().is_some());
         type Do = fn(&mut Ferry, &mut Window, &mut Context<Ferry>);
         let item = |id: &'static str,
                     ic: Icon,
@@ -1098,56 +1191,13 @@ impl Ferry {
         let right = self.can_split(tab.focus, Side::Right, cx);
         let down = self.can_split(tab.focus, Side::Down, cx);
         let sub = match menu.sub {
-            Some(Side::Right) if right => Some((
-                &menu.items[0],
-                [
-                    item(
-                        "sp-right-files",
-                        Icon::Folder,
-                        "File browser",
-                        keys("⌘D", "Ctrl+D"),
-                        true,
-                        |this, w, cx| this.split_pane(New::Files, Side::Right, w, cx),
-                        cx,
-                    ),
-                    item(
-                        "sp-right-term",
-                        Icon::Terminal,
-                        "Terminal",
-                        "",
-                        true,
-                        |this, w, cx| this.split_pane(New::Term, Side::Right, w, cx),
-                        cx,
-                    ),
-                ],
-            )),
-            Some(Side::Down) if down => Some((
-                &menu.items[1],
-                [
-                    item(
-                        "sp-down-files",
-                        Icon::Folder,
-                        "File browser",
-                        keys("⇧⌘D", "Ctrl+Shift+D"),
-                        true,
-                        |this, w, cx| this.split_pane(New::Files, Side::Down, w, cx),
-                        cx,
-                    ),
-                    item(
-                        "sp-down-term",
-                        Icon::Terminal,
-                        "Terminal",
-                        "",
-                        true,
-                        |this, w, cx| this.split_pane(New::Term, Side::Down, w, cx),
-                        cx,
-                    ),
-                ],
-            )),
+            Some(Side::Right) if right => Some((&menu.items[0], "sp-right", Side::Right)),
+            Some(Side::Down) if down => Some((&menu.items[1], "sp-down", Side::Down)),
             _ => None,
         };
         // Beside the menu, not in it: GPUI panics on a `deferred` in another.
-        let sub = sub.and_then(|(place, items)| {
+        let sub = sub.and_then(|(place, prefix, side)| {
+            let items = self.kind_items(prefix, Place::Split(side), cx);
             let at = menu.sub_at.clone();
             let sub = crate::widgets::menu_box(t)
                 .id("split-sub")
@@ -1186,7 +1236,7 @@ impl Ferry {
                 Icon::NewTab,
                 "Move pane to a new tab",
                 "",
-                files && self.panes.len() > 1,
+                several,
                 |this, w, cx| this.pane_to_tab(w, cx),
                 cx,
             ))
@@ -1304,8 +1354,6 @@ struct Draw<'a> {
     tab: &'a Tab,
     /// A raised sheet, edged with the accent or not.
     paper: &'a dyn Fn(bool) -> gpui::Div,
-    /// The keyboard is in a file browser's own terminal.
-    term: bool,
 }
 
 /// The first part's share when the line after it is dragged `to` px into a `room` of px, neither

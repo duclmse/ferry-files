@@ -204,12 +204,13 @@ pub const COMMANDS: &[Command] = &[
         "Pane",
         "secondary-shift-4",
     ),
-    c(
+    ce(
         "terminal",
-        "Show or hide the terminal",
+        "Terminal under the files, or back to them",
         "pane::ToggleTerminal",
         "Pane",
         "ctrl-`",
+        &[("ctrl-`", "Terminal")],
     ),
     c(
         "replace",
