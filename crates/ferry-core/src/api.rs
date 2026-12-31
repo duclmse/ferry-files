@@ -157,7 +157,7 @@ pub fn read(format: Format, text: &str, dir: Option<&Path>) -> Result<Requests, 
     let cases = |tests: Vec<TestCase>,
                  vars: HashMap<String, String>,
                  how: &dyn Fn(&TestCase) -> Vec<String>| {
-        let mut list: Vec<Request> = tests.iter().map(from_case).collect();
+        let mut list: Vec<Request> = tests.iter().map(|t| from_case(t, dir)).collect();
         place(&mut list, &tests, text, how);
         Requests { list, vars }
     };
@@ -169,7 +169,7 @@ pub fn read(format: Format, text: &str, dir: Option<&Path>) -> Result<Requests, 
         Format::Bruno => {
             let t = BrunoAdapter::import(text)
                 .map_err(|e| format!("This Bruno file can't be read: {e}"))?;
-            let mut r = from_case(&t);
+            let mut r = from_case(&t, dir);
             r.at = 0..text.len();
             Ok(Requests {
                 list: vec![r],
@@ -307,14 +307,16 @@ fn place(
     }
 }
 
-fn from_case(t: &TestCase) -> Request {
+/// The request in a collection's `t`. `dir` is the collection's folder on the computer, where its
+/// scripts import files from.
+fn from_case(t: &TestCase, dir: Option<&Path>) -> Request {
     let js = |s: &Option<String>, name: &str| {
         s.as_ref().map(|code| {
             Script::Js(Code {
                 name: name.into(),
                 code: code.clone(),
                 line: 0,
-                dir: None,
+                dir: dir.map(Path::to_path_buf),
             })
         })
     };
@@ -386,7 +388,7 @@ fn read_curl(text: &str) -> Requests {
         let end = if is_curl(line) {
             let end = pos + curl_end(&text[pos..]);
             if let Ok(t) = CurlAdapter::import(text[pos..end].trim(), None) {
-                let mut r = from_case(&t);
+                let mut r = from_case(&t, None);
                 r.at = pos..end;
                 list.push(r);
             }

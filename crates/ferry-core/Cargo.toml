@@ -35,7 +35,15 @@ libav = []
 # Requests' JavaScript and TypeScript scripts (`api::js`), run in this program by QuickJS
 # (rquickjs, its C built with the app), TypeScript's types taken out by oxc. A script gets no
 # files, programs or network but what Ferry gives it.
-js = ["dep:rquickjs", "dep:oxc", "dep:sha1", "dep:sha3", "rusqlite/hooks", "rusqlite/limits"]
+js = [
+    "dep:rquickjs", "dep:oxc", "dep:sha1", "dep:sha3", "rusqlite/hooks", "rusqlite/limits",
+    "dep:url", "dep:icu_locale", "dep:icu_decimal", "dep:icu_plurals", "dep:icu_collator",
+    "dep:icu_list", "dep:icu_datetime", "dep:icu_segmenter", "dep:icu_experimental",
+    "dep:fixed_decimal", "dep:icu_time", "dep:icu_calendar", "dep:icu_provider", "dep:writeable",
+    "dep:jiff", "dep:aes", "dep:aes-gcm", "dep:cbc", "dep:ctr", "dep:hkdf",
+    "dep:pbkdf2", "dep:p256", "dep:p384", "dep:rsa", "dep:ed25519-dalek", "dep:rand_core", "dep:signature",
+    "dep:getrandom4",
+]
 # Find similar pictures with an AI model too (DINOv2, `fs_protocol::pictures::dino`, which fsd
 # shares), on candle: crops, edits and mirrored copies that the perceptual hash misses. The
 # model is downloaded when asked for, never bundled. On macOS it runs on the GPU with Metal.
@@ -160,6 +168,38 @@ oxc = { version = "=0.165.1", features = ["transformer", "codegen", "semantic"],
 # JetBrains' crypto.sha1 and crypto.sha3, beside md5 and sha2 above.
 sha1 = { version = "0.11", optional = true }
 sha3 = { version = "0.11", optional = true }
+# A script's URL, as browsers read one.
+url = { version = "2.5", optional = true }
+# A script's Intl: ICU4X with its locale data built in.
+icu_locale = { version = "2.4", optional = true }
+icu_decimal = { version = "2.4", features = ["unstable"], optional = true }
+icu_plurals = { version = "2.4", optional = true }
+icu_collator = { version = "2.4", optional = true }
+icu_list = { version = "2.4", optional = true }
+icu_datetime = { version = "2.4", features = ["unstable"], optional = true }
+icu_segmenter = { version = "2.4", optional = true }
+icu_experimental = { version = "0.7", optional = true }
+fixed_decimal = { version = "0.7", features = ["ryu"], optional = true }
+icu_time = { version = "2.4", optional = true }
+icu_calendar = { version = "2.4", optional = true }
+icu_provider = { version = "2.4", optional = true }
+writeable = { version = "0.6", optional = true }
+jiff = { version = "0.2", optional = true }
+# A script's crypto.subtle. The versions russh has (`fs-ext-sftpd`), pinned as they're
+# pre-releases; a move of russh's moves these.
+aes = { version = "=0.9.4", optional = true }
+aes-gcm = { version = "=0.11.0-rc.3", optional = true }
+cbc = { version = "=0.2.1", features = ["alloc"], optional = true }
+ctr = { version = "=0.10.1", optional = true }
+hkdf = { version = "0.13", optional = true }
+pbkdf2 = { version = "0.13", optional = true }
+p256 = { version = "=0.14.0-rc.7", features = ["ecdsa", "ecdh", "pkcs8"], optional = true }
+p384 = { version = "=0.14.0-rc.7", features = ["ecdsa", "ecdh", "pkcs8"], optional = true }
+rsa = { version = "=0.10.0-rc.16", features = ["sha2"], optional = true }
+ed25519-dalek = { version = "=3.0.0-pre.6", features = ["pkcs8", "alloc", "rand_core"], optional = true }
+rand_core = { version = "0.10", optional = true }
+signature = { version = "3.0", optional = true }
+getrandom4 = { package = "getrandom", version = "0.4", features = ["sys_rng"], optional = true }
 # Terminals: a real pseudo-terminal (ConPTY on Windows), so programs can ask for input.
 portable-pty = "0.9"
 # FTP and FTPS (rustls with its root certificates, no OpenSSL).

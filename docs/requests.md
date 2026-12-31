@@ -162,29 +162,51 @@ hashes are there without an import.
   Bruno's `bru.setVar`, then the request's own (`pm.variables`,
   `request.variables`). A value a pre-script replaces is used in the parts of the
   request it left alone.
-- `import … from "./x"` takes `.js`, `.ts`, `.mjs` and `.mts` files (the ending
-  may be left out) in the `.http` file's folder or below it, read by Ferry: up to
-  200, of 4 MB each. A script can read, and so send away, any such file there
-  whose name it knows. Dynamic `import()` of files, `.json` files, packages and
-  imports in collections' scripts don't work.
+- `import … from "./x"`, `import("./x")` and `require("./x")` take `.js`,
+  `.ts`, `.mjs`, `.mts`, `.cjs`, `.cts` and `.json` files (the ending may be left
+  out) in the request file's or collection's folder or below it, read by Ferry:
+  up to 200, of 4 MB each. `require` runs CommonJS files (`module.exports`); an
+  ES module is imported. A script can read, and so send away, any such file there
+  whose name it knows. Packages (`node_modules`) aren't read.
 - `sandbox:kv` lasts for the run, in memory; `sandbox:sqlite` is an empty
   database in memory for each script.
 - `pm.sendRequest` and `fetch` are sent by Ferry, up to 20 for a script, and
   listed under **Script**.
 - A script is stopped after 10 s, not counting its own requests, or when it
-  holds 512 MB of memory; its database, at 256 MB.
-- `console`, timers, `TextEncoder`, `URLSearchParams`, `Headers`,
-  `structuredClone`, `crypto.randomUUID` and `getRandomValues` are Ferry's own,
-  as a browser has them. `fetch` waits for its answer, which has `status`, `ok`,
-  `headers`, `text()` and `json()`.
+  holds 512 MB of memory; its database, at 256 MB, and each of the 3 more it may
+  open with `bun:sqlite` at 64 MB.
+- What a browser has, as it has it: `console`, timers, `TextEncoder`,
+  `TextDecoder`, `URL`, `URLSearchParams`, `Headers`, `Request`, `Response`,
+  `Blob`, `File`, `FormData`, `AbortController`, `EventTarget`, `Event`,
+  `DOMException`, `structuredClone`, `performance`, `atob`, `btoa`, and
+  `fetch`, which sends http and https only, and text bodies.
+- `crypto.subtle`: SHA-1 and SHA-2 digests; HMAC; AES-GCM (12-byte IV,
+  128-bit tag), AES-CBC and AES-CTR; RSASSA-PKCS1-v1_5, RSA-PSS and
+  RSA-OAEP (up to 8192 bits); ECDSA and ECDH on P-256 and P-384; Ed25519;
+  PBKDF2 and HKDF. Keys go in and out as raw, PKCS #8, SPKI and JWK.
+- `Intl` (`NumberFormat`, `DateTimeFormat` with time zones, `PluralRules`,
+  `Collator`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `Segmenter`,
+  `Locale`) and `toLocaleString` are ICU4X's, with its data for every locale
+  built in. Units' names (`style: "unit"`) are English in every locale, and
+  Chinese, Japanese and Thai text isn't split into words.
+- Node's `Buffer`, `process` (its `env` empty, `exit` ending the script),
+  `require`, and the modules `buffer`, `crypto` (hashes, HMAC, random bytes,
+  PBKDF2, HKDF, AES ciphers, signatures and keys from PEM), `events`,
+  `assert`, `util`, `path`, `querystring`, `string_decoder`, `url` and `zlib`
+  (gzip and deflate; not brotli or streams), with or without `node:`.
+- Bun's `Bun` (`CryptoHasher`, `sleep`, `gzipSync`, `escapeHTML`,
+  `deepEquals`, `inspect`, `randomUUIDv7`, `Cookie`…) and `bun:sqlite`, in
+  memory only.
 - In TypeScript, an import only of types needs `import type`: any other import is
   kept, and fails when the file exports no such value.
 - Not there: `pm.visualizer` (it says so under **Script**), JetBrains'
-  `TextStreamResponse`, `jwt` and common blocks (`={% … %}`), `URL`, `Intl`,
-  `crypto.subtle`, Node's and Bun's modules.
+  `TextStreamResponse`, `jwt` and common blocks (`={% … %}`), and Node's and
+  Bun's modules that reach files, programs, the network or the computer (`fs`,
+  `child_process`, `net`, `http`, `os`, `Bun.file`, `Bun.spawn`…).
 
 QuickJS has no files, programs or network of its own, and Ferry gives a script
-none: no `require`, `process`, `os` or `std`, no workers or WebAssembly. What it
+none: no `fs`, `child_process`, `os` or `std`, no workers or WebAssembly, and
+`process.env` is empty. What it
 can reach is what Ferry hands it, the same on every system: the request and its
 answer, the variables, the files it may import, and the time. Whatever it sees it
 can send away with `pm.sendRequest`.
@@ -263,8 +285,8 @@ A flow runs only from the computer's files, as its steps are files beside it.
 ## What isn't done
 
 - JavaScript and TypeScript scripts run in QuickJS, not V8 as hello_api's
-  (`hello_sandbox`): slower where a script computes much, and without `URL`,
-  `Intl` or `crypto.subtle`.
+  (`hello_sandbox`): slower where a script computes much. `Intl`'s units are
+  English, and it doesn't split Chinese, Japanese or Thai into words.
 - Lua scripts run in Ferry's own Lua 5.4, not hello_api's Luau, so Luau's own
   syntax (types, `+=`, `continue`) isn't understood.
 - gRPC streams (from either side) aren't sent, nor calls found by the server's
@@ -279,7 +301,7 @@ A flow runs only from the computer's files, as its steps are files beside it.
 `ferry_core::api` reads a file (`format`, `read`), picks requests by a
 selection's byte range (`picked`), fills in variables (`filled`) and sends one
 (`send`, blocking, with ureq), or runs one with its scripts (`run`, the scripts
-in `api/lua.rs`, what they import in `api/imports.rs`, and in `api/js.rs` with its runner `api/js.js` and `api/typescript.rs`; gRPC in `api/grpc.rs`, with protox and prost-reflect), and
+in `api/lua.rs`, what they import in `api/imports.rs`, and in `api/js.rs` with its runner `api/js.js`, what scripts have of browsers, Node and Bun in `api/js/web.js`, `Intl` in `api/js/intl.rs`, `crypto.subtle` in `api/js/subtle.rs`, and `api/typescript.rs`; gRPC in `api/grpc.rs`, with protox and prost-reflect), and
 reads flows (`api/flow.rs`, its own reader, as hello_api's knows no places in
 the text); its tests send to a server on 127.0.0.1. The parsers and the scripts'
 assertions (`assert_framework.lua`) are in `crates/ferry-request`. The editor

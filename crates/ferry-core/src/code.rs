@@ -121,7 +121,7 @@ fn laid_out(code: &Code) -> Result<String, String> {
         Lang::Xml => xml::format(text, &layout),
         Lang::Css => css::format(text, &layout),
         Lang::Sql => script::laid_out(text, code.driver.as_deref().unwrap_or("")),
-        Lang::Js => tools::format(tools::Lang::Web, code, "js").map(|s| with_end(s, text)),
+        Lang::Js => tools::format(tools::Lang::Script, code, "js").map(|s| with_end(s, text)),
         Lang::Tool(l) => {
             tools::format(l, code, &ext(&code.name, code.lang)).map(|s| with_end(s, text))
         }

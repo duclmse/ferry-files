@@ -203,7 +203,7 @@
   as you type, F7 and ⇧F7 go from change to change, and the status bar can say
   who last changed the caret's line (Settings > General, off at first). Format
   (⌥⌘L) lays out JSON, XML, CSS and SQL, and other languages with their own
-  formatter when it's installed (rustfmt, gofmt, prettier, clang-format, ruff…)
+  formatter when it's installed (rustfmt, gofmt, oxfmt, prettier, clang-format, ruff…)
   or a command of yours (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML,
   CSS, JavaScript and SQL small.
 - **Databases** in a pane beside the files: SQLite and file indexes (`.fsid`, `.efu`), and

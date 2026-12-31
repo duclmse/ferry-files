@@ -3,12 +3,15 @@
 //! (`typescript.rs`). `js.js` is what runs them: hello_api's `pm`, `test`, `expect`, `res`, `req`
 //! and `bru`, and JetBrains' `client`.
 //!
+//! `js/web.js` runs first: what a script has of a browser (fetch, URL, crypto.subtle, Intl…),
+//! of Node (Buffer, `node:crypto`, `node:zlib`…) and of Bun (`Bun.CryptoHasher`, `bun:sqlite`…).
+//!
 //! Request files come from anywhere. QuickJS has no files, programs, network or environment of
 //! its own; a script gets only the functions here: its requests are sent by Ferry (`send_for`),
 //! each among its logs, the files it imports are read by Ferry from the request file's folder
-//! alone (`imports.rs`), and its SQLite database is in memory, refused other files. It's stopped
-//! after 10 seconds, its requests not counted, or when it holds 512 MB. Each runs on a thread of
-//! its own, with a runtime of its own that goes with it.
+//! alone (`imports.rs`), and its SQLite databases are in memory, refused other files. It's
+//! stopped after 10 seconds, its requests not counted, or when it holds 512 MB. Each runs on a
+//! thread of its own, with a runtime of its own that goes with it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,11 +20,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use rquickjs::context::EvalOptions;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{CatchResultExt, Context, Ctx, Error, Exception, Function, Module, Object, Runtime};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+mod intl;
+mod subtle;
 
 use super::lua::Code;
 use super::typescript;
@@ -30,19 +37,24 @@ use super::{Local, Protocol, Ran, Request, Response, Vars, filled, imports, send
 const TIME: Duration = Duration::from_secs(10);
 /// The most memory a script may hold, in QuickJS and in its database.
 const MEMORY: usize = 512 << 20;
-/// Its database's pages, and the longest text or blob in it.
+/// Its first database's pages (`sandbox:sqlite`), the longest text or blob in one, and how many
+/// more it may open (`bun:sqlite`), each a quarter of the first's size.
 const PAGES: u32 = (256 << 20) / 4096;
+const DATABASES: usize = 4;
 const LENGTH: i32 = 32 << 20;
 /// The most requests a script may send, and random bytes it may ask for at once.
 const SENDS: usize = 20;
 const RANDOM: usize = 1 << 16;
 /// The files a script may import, and those that are TypeScript.
-const ENDINGS: [&str; 4] = [".js", ".ts", ".mjs", ".mts"];
-const TYPED: [&str; 2] = [".ts", ".mts"];
+const ENDINGS: [&str; 7] = [".js", ".ts", ".mjs", ".mts", ".cjs", ".cts", ".json"];
+const TYPED: [&str; 3] = [".ts", ".mts", ".cts"];
+/// The most a script may unzip at once.
+const UNZIPPED: u64 = 64 << 20;
 /// The stack of a script's thread, and how much of it QuickJS may take.
 const STACK: usize = 32 << 20;
 const JS_STACK: usize = 8 << 20;
 const RUNNER: &str = include_str!("js.js");
+const WEB: &str = include_str!("js/web.js");
 const SCRIPT: &str = "ferry:script";
 const FILE: &str = "ferry:file/";
 
@@ -183,7 +195,10 @@ struct State {
     sends: usize,
     /// A file that couldn't be made into JavaScript: where.
     wrong: Option<Place>,
-    db: Option<rusqlite::Connection>,
+    /// Its databases, by the number the script knows them by: 0 is `sandbox:sqlite`'s.
+    dbs: HashMap<u32, rusqlite::Connection>,
+    collators: intl::Collators,
+    began: Instant,
 }
 
 struct Job {
@@ -208,7 +223,9 @@ impl Job {
                 files: 0,
                 sends: 0,
                 wrong: None,
-                db: None,
+                dbs: HashMap::new(),
+                collators: intl::Collators::new(),
+                began: Instant::now(),
             })),
             end: Arc::new(Mutex::new(Instant::now() + TIME)),
             stopped: Arc::default(),
@@ -264,6 +281,10 @@ impl Job {
             }
         };
         self.install(ctx).map_err(failed)?;
+        let mut o = EvalOptions::default();
+        o.filename = Some("ferry:web".into());
+        o.global = true;
+        ctx.eval_with_options::<(), _>(WEB, o).map_err(failed)?;
         ctx.globals().set("__given", given).map_err(failed)?;
         let done = Module::evaluate(ctx.clone(), "ferry:runner", RUNNER).map_err(failed)?;
         loop {
@@ -389,19 +410,67 @@ impl Job {
             "sql",
             Function::new(
                 ctx.clone(),
-                move |text: String, params: String, rows: bool| {
+                move |id: u32, text: String, params: String, rows: bool| {
                     let mut s = state.borrow_mut();
-                    let got = database(&mut s.db, &end)
+                    let got = database(&mut s.dbs, id, &end)
                         .map_err(|e| e.to_string())
                         .and_then(|db| sql(db, &text, &params, rows));
-                    match got {
-                        Ok(v) => json!({ "value": v }),
-                        Err(e) => json!({ "error": e }),
-                    }
-                    .to_string()
+                    got.unwrap_or_else(|e| json!({ "error": e })).to_string()
                 },
             )?,
         )?;
+        let state = self.state.clone();
+        f.set(
+            "clock",
+            Function::new(ctx.clone(), move || {
+                state.borrow().began.elapsed().as_secs_f64()
+            })?,
+        )?;
+        let state = self.state.clone();
+        f.set(
+            "intl",
+            Function::new(ctx.clone(), move |op: String, a: String| {
+                let a: Value = serde_json::from_str(&a).unwrap_or_default();
+                let mut s = state.borrow_mut();
+                answered(intl::ask(&op, &a, &mut s.collators))
+            })?,
+        )?;
+        f.set(
+            "subtle",
+            Function::new(ctx.clone(), |op: String, a: String| {
+                let a: Value = serde_json::from_str(&a).unwrap_or_default();
+                answered(subtle::ask(&op, &a))
+            })?,
+        )?;
+        f.set(
+            "url",
+            Function::new(ctx.clone(), |op: String, a: String| {
+                let a: Value = serde_json::from_str(&a).unwrap_or_default();
+                answered(url(&op, &a))
+            })?,
+        )?;
+        f.set(
+            "zlib",
+            Function::new(ctx.clone(), |op: String, a: String| {
+                let a: Value = serde_json::from_str(&a).unwrap_or_default();
+                answered(zipped(&op, &a))
+            })?,
+        )?;
+        let state = self.state.clone();
+        f.set(
+            "file",
+            Function::new(ctx.clone(), move |from: String, name: String| {
+                let mut s = state.borrow_mut();
+                match required(&mut s, &from, &name) {
+                    Ok((module, code, json)) => {
+                        json!({"module": module, "code": code, "json": json})
+                    }
+                    Err(e) => json!({ "error": e }),
+                }
+                .to_string()
+            })?,
+        )?;
+        f.set("script", Function::new(ctx.clone(), evaluated)?)?;
         ctx.globals().set("__ferry", f)
     }
 }
@@ -435,22 +504,29 @@ impl Resolver for Resolve {
         if name == SCRIPT {
             return Ok(name.into());
         }
-        if name.starts_with("sandbox:") {
-            let known: Object = ctx.globals().get("__modules")?;
-            if !known.contains_key(name)? {
-                return Err(Exception::throw_message(
-                    ctx,
-                    &format!("Ferry has no {name}."),
-                ));
-            }
+        let known: Object = ctx.globals().get("__modules")?;
+        if known.contains_key(name)? {
             return Ok(name.into());
+        }
+        if name.starts_with("sandbox:") {
+            return Err(Exception::throw_message(
+                ctx,
+                &format!("Ferry has no {name}."),
+            ));
+        }
+        let bare = name.strip_prefix("node:").unwrap_or(name);
+        if name.starts_with("node:") || name.starts_with("bun:") || NO_MODULES.contains(&bare) {
+            return Err(Exception::throw_message(
+                ctx,
+                &format!("Ferry has no {name}: a script gets no files, programs or network."),
+            ));
         }
         if !(name.starts_with("./") || name.starts_with("../")) {
             return Err(Exception::throw_message(
                 ctx,
                 &format!(
                     "A script can't import {name}: only files in the request file's folder \
-                     (./name), and Ferry's sandbox: modules."
+                     (./name), Ferry's sandbox: modules, and Node's and Bun's that Ferry has."
                 ),
             ));
         }
@@ -482,13 +558,19 @@ impl Loader for Load {
         name: &str,
         _: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        if name.starts_with("sandbox:") {
-            let all: Object = ctx.globals().get("__modules")?;
-            let it: Object = all.get(name)?;
-            let mut source = format!("const m = globalThis.__modules[{name:?}];\n");
-            for key in it.keys::<String>() {
-                let key = key?;
-                source += &format!("export const {key} = m[{key:?}];\n");
+        let all: Object = ctx.globals().get("__modules")?;
+        if all.contains_key(name)? {
+            let keys: Vec<String> = ctx.eval(format!(
+                "Object.getOwnPropertyNames(globalThis.__modules[{}])",
+                json!(name)
+            ))?;
+            let mut source = format!(
+                "const m = globalThis.__modules[{0}];\n\
+                 export default Object.prototype.hasOwnProperty.call(m, \"default\") ? m.default : m;\n",
+                json!(name)
+            );
+            for key in keys.iter().filter(|k| exported(k)) {
+                source += &format!("export const {key} = m[{}];\n", json!(key));
             }
             return Module::declare(ctx.clone(), name, source);
         }
@@ -496,6 +578,19 @@ impl Loader for Load {
         let Some(code) = s.sources.get(name).cloned() else {
             return Err(Error::new_loading(name));
         };
+        if name.ends_with(".json") {
+            // Read here first, as JSON is all it may be.
+            let line = match serde_json::from_str::<Value>(&code) {
+                Ok(_) => None,
+                Err(e) => Some(e.line()),
+            };
+            if let Some(line) = line {
+                s.wrong = Some((name.strip_prefix(FILE).map(String::from), line));
+                return Err(Exception::throw_syntax(ctx, "it isn't JSON."));
+            }
+            drop(s);
+            return Module::declare(ctx.clone(), name, format!("export default {code};"));
+        }
         // The script is TypeScript, and so are the .ts files it imports.
         let code = if name == SCRIPT || TYPED.iter().any(|e| name.ends_with(e)) {
             match typescript::made(&code) {
@@ -575,58 +670,83 @@ fn digest(alg: &str, key: Option<&[u8]>, data: &[u8]) -> Result<Vec<u8>, String>
     Ok(hash(&[pad(0x5c), inner].concat()))
 }
 
-/// The script's database, made the first time it's asked for: in memory, refused other files,
-/// held to its size and stopped with the script.
+/// A script's database `id`, made the first time it's asked for: in memory, refused other
+/// files, held to its size and stopped with the script.
 fn database<'a>(
-    db: &'a mut Option<rusqlite::Connection>,
+    dbs: &'a mut HashMap<u32, rusqlite::Connection>,
+    id: u32,
     end: &Arc<Mutex<Instant>>,
-) -> rusqlite::Result<&'a mut rusqlite::Connection> {
+) -> Result<&'a mut rusqlite::Connection, String> {
     use rusqlite::hooks::{AuthAction, Authorization};
     use rusqlite::limits::Limit;
-    if db.is_none() {
-        let mut c = rusqlite::Connection::open_in_memory()?;
-        c.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
-        c.set_limit(Limit::SQLITE_LIMIT_LENGTH, LENGTH)?;
-        c.pragma_update(None, "max_page_count", PAGES)?;
-        // ATTACH and VACUUM INTO would open or write a file.
-        c.authorizer(Some(|a: rusqlite::hooks::AuthContext<'_>| match a.action {
-            AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
-            _ => Authorization::Allow,
-        }))?;
-        let end = end.clone();
-        c.progress_handler(10_000, Some(move || Instant::now() >= *held(&end)))?;
-        *db = Some(c);
+    if !dbs.contains_key(&id) {
+        if dbs.len() >= DATABASES {
+            return Err(format!("A script can open {DATABASES} databases, no more."));
+        }
+        let made = || -> rusqlite::Result<rusqlite::Connection> {
+            let mut c = rusqlite::Connection::open_in_memory()?;
+            c.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+            c.set_limit(Limit::SQLITE_LIMIT_LENGTH, LENGTH)?;
+            c.pragma_update(
+                None,
+                "max_page_count",
+                if id == 0 { PAGES } else { PAGES / 4 },
+            )?;
+            // ATTACH and VACUUM INTO would open or write a file.
+            c.authorizer(Some(|a: rusqlite::hooks::AuthContext<'_>| match a.action {
+                AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))?;
+            let end = end.clone();
+            c.progress_handler(10_000, Some(move || Instant::now() >= *held(&end)))?;
+            Ok(c)
+        };
+        dbs.insert(id, made().map_err(|e| e.to_string())?);
     }
-    Ok(db.as_mut().expect("made above"))
+    Ok(dbs.get_mut(&id).expect("made above"))
 }
 
-/// Runs `text` with `params` (JSON): its rows, or how many it changed.
+/// Runs `text` with `params` (JSON: a list, or an object by name): its rows and their columns,
+/// or how many it changed.
 fn sql(db: &rusqlite::Connection, text: &str, params: &str, rows: bool) -> Result<Value, String> {
     use base64::Engine;
     use rusqlite::types::{Value as Sql, ValueRef};
     let b64 = base64::engine::general_purpose::STANDARD;
-    let params: Vec<Value> = serde_json::from_str(params).map_err(|e| e.to_string())?;
-    let params = params
-        .into_iter()
-        .map(|v| match v {
-            Value::Null => Ok(Sql::Null),
-            Value::Bool(b) => Ok(Sql::Integer(b as i64)),
-            Value::Number(n) => Ok(n
-                .as_i64()
-                .map_or_else(|| Sql::Real(n.as_f64().unwrap_or(0.)), Sql::Integer)),
-            Value::String(s) => Ok(Sql::Text(s)),
-            Value::Object(o) => match o.get("blob").and_then(Value::as_str) {
-                Some(b) => b64.decode(b).map(Sql::Blob).map_err(|e| e.to_string()),
-                None => Ok(Sql::Text(Value::Object(o).to_string())),
-            },
-            other => Ok(Sql::Text(other.to_string())),
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let value = |v: Value| match v {
+        Value::Null => Ok(Sql::Null),
+        Value::Bool(b) => Ok(Sql::Integer(b as i64)),
+        Value::Number(n) => Ok(n
+            .as_i64()
+            .map_or_else(|| Sql::Real(n.as_f64().unwrap_or(0.)), Sql::Integer)),
+        Value::String(s) => Ok(Sql::Text(s)),
+        Value::Object(o) => match o.get("blob").and_then(Value::as_str) {
+            Some(b) => b64.decode(b).map(Sql::Blob).map_err(|e| e.to_string()),
+            None => Ok(Sql::Text(Value::Object(o).to_string())),
+        },
+        other => Ok(Sql::Text(other.to_string())),
+    };
+    let params: Value = serde_json::from_str(params).map_err(|e| e.to_string())?;
     let mut st = db.prepare(text).map_err(|e| e.to_string())?;
+    match params {
+        Value::Object(named) => {
+            for (k, v) in named {
+                if let Some(i) = st.parameter_index(&k).map_err(|e| e.to_string())? {
+                    st.raw_bind_parameter(i, value(v)?)
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Value::Array(list) => {
+            for (i, v) in list.into_iter().enumerate() {
+                st.raw_bind_parameter(i + 1, value(v)?)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        _ => {}
+    }
     let width = st.column_count();
-    let mut got = st
-        .query(rusqlite::params_from_iter(params))
-        .map_err(|e| e.to_string())?;
+    let columns: Vec<String> = st.column_names().map(String::from).collect();
+    let mut got = st.raw_query();
     let mut all = vec![];
     while let Some(row) = got.next().map_err(|e| e.to_string())? {
         if !rows {
@@ -646,11 +766,252 @@ fn sql(db: &rusqlite::Connection, text: &str, params: &str, rows: bool) -> Resul
     }
     drop(got);
     drop(st);
-    Ok(if rows {
-        Value::Array(all)
+    Ok(json!({
+        "value": all,
+        "columns": columns,
+        "changes": db.changes(),
+        "lastInsertRowid": db.last_insert_rowid(),
+    }))
+}
+
+/// Runs `code` as a classic script named `name`: its value (`require`'s CommonJS wrapper).
+fn evaluated<'js>(
+    ctx: Ctx<'js>,
+    code: String,
+    name: String,
+) -> rquickjs::Result<rquickjs::Value<'js>> {
+    let mut o = EvalOptions::default();
+    o.filename = Some(name);
+    o.global = true;
+    ctx.eval_with_options(code, o)
+}
+
+/// Node's modules a script gets none of: they're files, programs, the network or the computer.
+const NO_MODULES: [&str; 26] = [
+    "fs",
+    "fs/promises",
+    "child_process",
+    "net",
+    "http",
+    "https",
+    "http2",
+    "dgram",
+    "dns",
+    "os",
+    "tls",
+    "cluster",
+    "worker_threads",
+    "vm",
+    "v8",
+    "inspector",
+    "module",
+    "repl",
+    "readline",
+    "tty",
+    "perf_hooks",
+    "async_hooks",
+    "stream",
+    "wasi",
+    "constants",
+    "trace_events",
+];
+
+/// Whether `key` can be a module's export by its name.
+fn exported(key: &str) -> bool {
+    const RESERVED: [&str; 40] = [
+        "await",
+        "break",
+        "case",
+        "catch",
+        "class",
+        "const",
+        "continue",
+        "debugger",
+        "default",
+        "delete",
+        "do",
+        "else",
+        "enum",
+        "export",
+        "extends",
+        "false",
+        "finally",
+        "for",
+        "function",
+        "if",
+        "import",
+        "in",
+        "instanceof",
+        "new",
+        "null",
+        "return",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "true",
+        "try",
+        "typeof",
+        "var",
+        "void",
+        "while",
+        "with",
+        "yield",
+        "let",
+        "static",
+    ];
+    let mut chars = key.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        && !RESERVED.contains(&key)
+        && !["prototype", "length", "name", "caller", "arguments"].contains(&key)
+}
+
+/// What one of Ferry's answers is to the script: {value} or {error}.
+fn answered(got: Result<Value, String>) -> String {
+    match got {
+        Ok(v) => json!({ "value": v }),
+        Err(e) => json!({ "error": e }),
+    }
+    .to_string()
+}
+
+/// A URL read, or one of its parts set, as browsers do: its parts.
+fn url(op: &str, a: &Value) -> Result<Value, String> {
+    use url::{Url, quirks};
+    let text = |k: &str| a.get(k).and_then(Value::as_str);
+    let invalid = |s: &str| format!("Invalid URL: {s}");
+    let input = text("input").or(text("href")).unwrap_or("");
+    let mut u = match text("base") {
+        Some(base) => {
+            let base = Url::parse(base).map_err(|_| invalid(base))?;
+            base.join(input).map_err(|_| invalid(input))?
+        }
+        None => Url::parse(input).map_err(|_| invalid(input))?,
+    };
+    if op == "set" {
+        let v = text("value").unwrap_or("");
+        // A part that can't be set is left as it was, as browsers do.
+        match text("part").unwrap_or("") {
+            "href" => quirks::set_href(&mut u, v).map_err(|_| invalid(v))?,
+            "protocol" => {
+                let _ = quirks::set_protocol(&mut u, v);
+            }
+            "username" => {
+                let _ = quirks::set_username(&mut u, v);
+            }
+            "password" => {
+                let _ = quirks::set_password(&mut u, v);
+            }
+            "host" => {
+                let _ = quirks::set_host(&mut u, v);
+            }
+            "hostname" => {
+                let _ = quirks::set_hostname(&mut u, v);
+            }
+            "port" => {
+                let _ = quirks::set_port(&mut u, v);
+            }
+            "pathname" => quirks::set_pathname(&mut u, v),
+            "search" => quirks::set_search(&mut u, v),
+            "hash" => quirks::set_hash(&mut u, v),
+            p => return Err(format!("A URL has no {p}.")),
+        }
+    }
+    Ok(json!({
+        "href": quirks::href(&u), "origin": quirks::origin(&u), "protocol": quirks::protocol(&u),
+        "username": quirks::username(&u), "password": quirks::password(&u), "host": quirks::host(&u),
+        "hostname": quirks::hostname(&u), "port": quirks::port(&u), "pathname": quirks::pathname(&u),
+        "search": quirks::search(&u), "hash": quirks::hash(&u),
+    }))
+}
+
+/// Bytes (hex) gzipped, deflated, or back: no more than `UNZIPPED` comes out.
+fn zipped(op: &str, a: &Value) -> Result<Value, String> {
+    use flate2::Compression;
+    use std::io::{Read, Write};
+    let data = hex::decode(a.get("data").and_then(Value::as_str).unwrap_or(""))
+        .map_err(|e| e.to_string())?;
+    let level = a
+        .get("level")
+        .and_then(Value::as_i64)
+        .filter(|l| (0..=9).contains(l))
+        .map_or(Compression::default(), |l| Compression::new(l as u32));
+    let mut out = vec![];
+    let read = |r: &mut dyn Read, out: &mut Vec<u8>| -> Result<(), String> {
+        r.take(UNZIPPED + 1)
+            .read_to_end(out)
+            .map_err(|e| format!("incorrect header check: {e}"))?;
+        if out.len() as u64 > UNZIPPED {
+            return Err(format!("It unzips to over {} MB.", UNZIPPED >> 20));
+        }
+        Ok(())
+    };
+    match op {
+        "gzip" => {
+            let mut e = flate2::write::GzEncoder::new(vec![], level);
+            e.write_all(&data).map_err(|e| e.to_string())?;
+            out = e.finish().map_err(|e| e.to_string())?;
+        }
+        "deflate" => {
+            let mut e = flate2::write::ZlibEncoder::new(vec![], level);
+            e.write_all(&data).map_err(|e| e.to_string())?;
+            out = e.finish().map_err(|e| e.to_string())?;
+        }
+        "deflateRaw" => {
+            let mut e = flate2::write::DeflateEncoder::new(vec![], level);
+            e.write_all(&data).map_err(|e| e.to_string())?;
+            out = e.finish().map_err(|e| e.to_string())?;
+        }
+        "gunzip" => read(&mut flate2::read::MultiGzDecoder::new(&data[..]), &mut out)?,
+        "inflate" => read(&mut flate2::read::ZlibDecoder::new(&data[..]), &mut out)?,
+        "inflateRaw" => read(&mut flate2::read::DeflateDecoder::new(&data[..]), &mut out)?,
+        "unzip" if data.starts_with(&[0x1f, 0x8b]) => {
+            read(&mut flate2::read::MultiGzDecoder::new(&data[..]), &mut out)?
+        }
+        "unzip" => read(&mut flate2::read::ZlibDecoder::new(&data[..]), &mut out)?,
+        _ => return Err(format!("zlib has no {op}.")),
+    }
+    Ok(json!(hex::encode(out)))
+}
+
+/// What `require(name)` in module `from` ("" for the script) reads: its module's name, its
+/// JavaScript, and whether it's JSON.
+fn required(s: &mut State, from: &str, name: &str) -> Result<(String, String, bool), String> {
+    s.files += 1;
+    if s.files > imports::FILES {
+        return Err(format!(
+            "A script can import {} files, no more.",
+            imports::FILES
+        ));
+    }
+    let from = from.strip_prefix(FILE).unwrap_or(&s.js.name).to_string();
+    let (file, code) = imports::read(s.js.dir.as_deref(), imports::folder(&from), name, &ENDINGS)?;
+    let module = format!("{FILE}{file}");
+    if file.ends_with(".json") {
+        serde_json::from_str::<Value>(&code).map_err(|e| format!("{file} isn't JSON: {e}"))?;
+        return Ok((module, code, true));
+    }
+    let code = if TYPED.iter().any(|e| file.ends_with(e)) {
+        match typescript::made(&code) {
+            Ok(m) => {
+                let code = m.code.clone();
+                s.made.insert(module.clone(), m);
+                code
+            }
+            Err(e) => {
+                if let Some(line) = e.line {
+                    s.wrong = Some((Some(file.clone()), line));
+                }
+                return Err(e.message);
+            }
+        }
     } else {
-        json!(db.changes())
-    })
+        code
+    };
+    Ok((module, code, false))
 }
 
 #[cfg(test)]

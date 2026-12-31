@@ -1,4 +1,4 @@
-//! Languages' own formatters (rustfmt, gofmt, prettier…): the text goes in on standard input and
+//! Languages' own formatters (rustfmt, gofmt, oxfmt, prettier…): the text goes in on standard input and
 //! comes back on standard output, so nothing on the disk changes.
 //!
 //! A folder opened may be anyone's, so nothing in it is run: a formatter is looked for only where
@@ -20,7 +20,9 @@ pub enum Lang {
     Python,
     /// Languages with braces clang-format knows.
     C,
-    /// What prettier does: JavaScript, TypeScript, SCSS, HTML, Markdown, YAML…
+    /// JavaScript and TypeScript: oxfmt, or prettier.
+    Script,
+    /// What prettier does besides: SCSS, HTML, Markdown, YAML…
     Web,
     Shell,
     Toml,
@@ -35,8 +37,9 @@ pub fn lang(ext: &str) -> Option<Lang> {
         "py" | "pyi" | "pyw" => Lang::Python,
         "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "m" | "mm" | "java" | "cs"
         | "proto" => Lang::C,
-        "ts" | "mts" | "cts" | "tsx" | "scss" | "less" | "html" | "htm" | "vue" | "md"
-        | "markdown" | "yaml" | "yml" | "graphql" | "gql" => Lang::Web,
+        "ts" | "mts" | "cts" | "tsx" => Lang::Script,
+        "scss" | "less" | "html" | "htm" | "vue" | "md" | "markdown" | "yaml" | "yml"
+        | "graphql" | "gql" => Lang::Web,
         "sh" | "bash" => Lang::Shell,
         "toml" => Lang::Toml,
         "lua" => Lang::Lua,
@@ -55,6 +58,10 @@ fn programs(lang: Lang) -> (&'static [&'static str], &'static str) {
         Lang::Go => (&["gofmt"], "gofmt (it comes with Go)"),
         Lang::Python => (&["ruff", "black"], "ruff or black"),
         Lang::C => (&["clang-format"], "clang-format (it comes with LLVM)"),
+        Lang::Script => (
+            &["oxfmt", "prettier"],
+            "oxfmt or prettier (npm install -g oxfmt)",
+        ),
         Lang::Web => (&["prettier"], "prettier (npm install -g prettier)"),
         Lang::Shell => (&["shfmt"], "shfmt"),
         Lang::Toml => (&["taplo"], "taplo"),
@@ -68,6 +75,11 @@ const WAIT: Duration = Duration::from_secs(30);
 
 pub fn format(lang: Lang, code: &Code, ext: &str) -> Result<String, String> {
     let (names, get) = programs(lang);
+    let mut names = names.to_vec();
+    // A folder laid out by prettier stays so.
+    if lang == Lang::Script && code.folder.as_deref().is_some_and(prettier_folder) {
+        names.reverse();
+    }
     let Some((name, exe)) = names.iter().find_map(|n| Some((*n, find(n)?))) else {
         return Err(format!(
             "Format needs a program that isn't installed: {get}. Install it, and format again."
@@ -146,6 +158,15 @@ fn args(name: &str, path: &Path, folder: Option<&Path>) -> Result<Vec<OsString>,
             }
             a
         }
+        "oxfmt" => {
+            let mut a = vec![with("--stdin-filepath=")];
+            if let Some(c) = folder.map(oxfmt_settings).transpose()?.flatten() {
+                let mut flag = OsString::from("--config=");
+                flag.push(c);
+                a.push(flag);
+            }
+            a
+        }
         "shfmt" => vec!["-filename".into(), path.into()],
         "taplo" => {
             let mut a: Vec<OsString> = vec!["format".into()];
@@ -185,32 +206,34 @@ fn edition(folder: Option<&Path>) -> String {
         .unwrap_or_else(|| "2024".into())
 }
 
+/// prettier's settings, data and code.
+const PRETTIER_DATA: &[&str] = &[
+    ".prettierrc",
+    ".prettierrc.json",
+    ".prettierrc.yaml",
+    ".prettierrc.yml",
+    ".prettierrc.json5",
+    ".prettierrc.toml",
+];
+const PRETTIER_CODE: &[&str] = &[
+    ".prettierrc.js",
+    ".prettierrc.mjs",
+    ".prettierrc.cjs",
+    ".prettierrc.ts",
+    ".prettierrc.mts",
+    ".prettierrc.cts",
+    "prettier.config.js",
+    "prettier.config.mjs",
+    "prettier.config.cjs",
+    "prettier.config.ts",
+    "prettier.config.mts",
+    "prettier.config.cts",
+];
+
 /// The prettier settings nearest to `folder`. Some are code, or name plugins, which are code too:
 /// those aren't followed, and laying the file out in another style would be wrong, so it's an
 /// error.
 fn prettier_settings(folder: &Path) -> Result<Option<PathBuf>, String> {
-    const DATA: &[&str] = &[
-        ".prettierrc",
-        ".prettierrc.json",
-        ".prettierrc.yaml",
-        ".prettierrc.yml",
-        ".prettierrc.json5",
-        ".prettierrc.toml",
-    ];
-    const CODE: &[&str] = &[
-        ".prettierrc.js",
-        ".prettierrc.mjs",
-        ".prettierrc.cjs",
-        ".prettierrc.ts",
-        ".prettierrc.mts",
-        ".prettierrc.cts",
-        "prettier.config.js",
-        "prettier.config.mjs",
-        "prettier.config.cjs",
-        "prettier.config.ts",
-        "prettier.config.mts",
-        "prettier.config.cts",
-    ];
     let code = |p: &Path| {
         Err(format!(
             "Not formatted: this folder's prettier settings run code ({}), and Ferry doesn't run a \
@@ -233,17 +256,78 @@ fn prettier_settings(folder: &Path) -> Result<Option<PathBuf>, String> {
                 code(&package)
             };
         }
-        if let Some(p) = DATA.iter().map(|n| dir.join(n)).find(|p| p.is_file()) {
+        if let Some(p) = PRETTIER_DATA
+            .iter()
+            .map(|n| dir.join(n))
+            .find(|p| p.is_file())
+        {
             return match std::fs::read_to_string(&p) {
                 Ok(t) if is_data(&t) => Ok(Some(p)),
                 _ => code(&p),
             };
         }
-        if let Some(p) = CODE.iter().map(|n| dir.join(n)).find(|p| p.is_file()) {
+        if let Some(p) = PRETTIER_CODE
+            .iter()
+            .map(|n| dir.join(n))
+            .find(|p| p.is_file())
+        {
             return code(&p);
         }
     }
     Ok(None)
+}
+
+/// oxfmt's settings, data and code.
+const OXFMT_DATA: &[&str] = &[".oxfmtrc.json", ".oxfmtrc.jsonc"];
+const OXFMT_CODE: &[&str] = &[
+    "oxfmt.config.ts",
+    "oxfmt.config.mts",
+    "oxfmt.config.cts",
+    "oxfmt.config.js",
+    "oxfmt.config.mjs",
+    "oxfmt.config.cjs",
+];
+
+/// The oxfmt settings nearest to `folder`; as with prettier's, ones that are code are an error.
+fn oxfmt_settings(folder: &Path) -> Result<Option<PathBuf>, String> {
+    for dir in folder.ancestors() {
+        if let Some(p) = OXFMT_DATA.iter().map(|n| dir.join(n)).find(|p| p.is_file()) {
+            return match std::fs::read_to_string(&p) {
+                Ok(t) if is_data(&t) => Ok(Some(p)),
+                _ => Err(format!(
+                    "Not formatted: this folder's oxfmt settings name plugins ({}), and Ferry \
+                     doesn't run a folder's code. Run oxfmt in a terminal.",
+                    p.display()
+                )),
+            };
+        }
+        if let Some(p) = OXFMT_CODE.iter().map(|n| dir.join(n)).find(|p| p.is_file()) {
+            return Err(format!(
+                "Not formatted: this folder's oxfmt settings run code ({}), and Ferry doesn't \
+                 run a folder's code. Run oxfmt in a terminal.",
+                p.display()
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the folder has prettier's settings nearer than oxfmt's, or only those.
+fn prettier_folder(folder: &Path) -> bool {
+    let has = |dir: &Path, names: &[&str]| names.iter().any(|n| dir.join(n).is_file());
+    folder
+        .ancestors()
+        .find_map(|dir| {
+            if has(dir, OXFMT_DATA) || has(dir, OXFMT_CODE) {
+                return Some(false);
+            }
+            let package = std::fs::read(dir.join("package.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .is_some_and(|v| v.get("prettier").is_some());
+            (package || has(dir, PRETTIER_DATA) || has(dir, PRETTIER_CODE)).then_some(true)
+        })
+        .unwrap_or(false)
 }
 
 /// Whether prettier settings are options alone: not the name of a package of them, no plugins and
@@ -445,6 +529,22 @@ mod tests {
         );
         put("package.json", "{\"prettier\": \"./x.js\"}");
         assert!(prettier_settings(&dir).is_err());
+
+        // JavaScript is prettier's where its settings are nearer than oxfmt's.
+        assert!(prettier_folder(&dir));
+        assert_eq!(oxfmt_settings(&dir).unwrap(), None);
+        std::fs::write(tmp.path().join("a/.oxfmtrc.json"), "{\"semi\": false}").unwrap();
+        assert!(!prettier_folder(&dir));
+        let a = args("oxfmt", &dir.join("a.ts"), Some(&dir)).unwrap();
+        let mut said = OsString::from("--config=");
+        said.push(tmp.path().join("a").join(".oxfmtrc.json"));
+        assert_eq!(a[1], said);
+        std::fs::write(tmp.path().join("a/.oxfmtrc.json"), "{\"plugins\": [\"x\"]}").unwrap();
+        assert!(oxfmt_settings(&dir).is_err());
+        std::fs::remove_file(tmp.path().join("a/.oxfmtrc.json")).unwrap();
+        std::fs::write(dir.join("oxfmt.config.ts"), "").unwrap();
+        assert!(oxfmt_settings(&dir).is_err());
+        assert!(!prettier_folder(&dir));
     }
 
     #[test]
@@ -492,6 +592,13 @@ mod tests {
                 "package a\n\nvar x = 1\n",
             ),
             (Lang::C, "clang-format", "a.c", "int  a ;\n", "int a;\n"),
+            (
+                Lang::Script,
+                "oxfmt",
+                "a.ts",
+                "const  a:number=1",
+                "const a: number = 1;\n",
+            ),
         ] {
             // A rustup proxy without its component is found but can't run.
             let Some(exe) = find(prog) else { continue };

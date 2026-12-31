@@ -10,195 +10,11 @@ delete globalThis.__ferry;
 delete globalThis.__given;
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-
-// Bytes: Uint8Arrays, to and from text, hex and base64.
-const utf8 = (s) => {
-  const out = [];
-  for (const ch of String(s)) {
-    let c = ch.codePointAt(0);
-    if (c < 0x80) out.push(c);
-    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-  }
-  return Uint8Array.from(out);
-};
-const fromUtf8 = (b) => {
-  let s = "";
-  for (let i = 0; i < b.length; ) {
-    const c = b[i++];
-    let n =
-      c < 0x80 ? c
-      : c < 0xe0 ? ((c & 31) << 6) | (b[i++] & 63)
-      : c < 0xf0 ? ((c & 15) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63)
-      : ((c & 7) << 18) | ((b[i++] & 63) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63);
-    if (Number.isNaN(n)) n = 0xfffd;
-    s += String.fromCodePoint(n);
-  }
-  return s;
-};
-const toHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-const fromHex = (s) => Uint8Array.from(String(s).match(/../g) ?? [], (h) => parseInt(h, 16));
-const latin = (b) => Array.from(b, (x) => String.fromCharCode(x)).join("");
-const toBase64 = (b, url) => {
-  const s = btoa(latin(b));
-  return url ? s.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : s;
-};
-const fromBase64 = (s) => {
-  let t = String(s).replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");
-  while (t.length % 4) t += "=";
-  return Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
-};
-const bytes = (s, encoding = "utf8") => {
-  if (s instanceof Uint8Array) return s;
-  if (s instanceof ArrayBuffer) return new Uint8Array(s);
-  const e = String(encoding).toLowerCase();
-  if (e === "hex") return fromHex(s);
-  if (e === "base64" || e === "base64url") return fromBase64(s);
-  if (e === "latin1" || e === "binary" || e === "ascii") return Uint8Array.from(String(s), (c) => c.charCodeAt(0) & 255);
-  return utf8(s);
-};
-
-class TextEncoder {
-  get encoding() { return "utf-8"; }
-  encode(s = "") { return utf8(s); }
-}
-class TextDecoder {
-  get encoding() { return "utf-8"; }
-  decode(b) { return b == null ? "" : fromUtf8(b instanceof Uint8Array ? b : new Uint8Array(b.buffer ?? b)); }
-}
-
-// How Node shows a value in a log line.
-const inspect = (v, depth = 0, seen = new Set()) => {
-  if (typeof v === "string") return depth ? JSON.stringify(v) : v;
-  if (typeof v === "function") return `[Function: ${v.name || "(anonymous)"}]`;
-  if (typeof v === "bigint") return `${v}n`;
-  if (typeof v === "symbol") return v.toString();
-  if (v === null || typeof v !== "object") return String(v);
-  if (seen.has(v)) return "[Circular]";
-  if (v instanceof Date) return v.toISOString();
-  if (v instanceof RegExp) return String(v);
-  if (v instanceof Error) return v.stack ? `${v.name}: ${v.message}` : String(v);
-  if (depth > 2) return Array.isArray(v) ? "[Array]" : "[Object]";
-  seen.add(v);
-  const inner = (x) => inspect(x, depth + 1, seen);
-  let out;
-  if (Array.isArray(v) || ArrayBuffer.isView(v)) {
-    const items = Array.from(v, inner);
-    out = items.length ? `[ ${items.join(", ")} ]` : "[]";
-  } else if (v instanceof Map) {
-    out = `Map(${v.size}) { ${[...v].map(([k, x]) => `${inner(k)} => ${inner(x)}`).join(", ")} }`;
-  } else if (v instanceof Set) {
-    out = `Set(${v.size}) { ${[...v].map(inner).join(", ")} }`;
-  } else {
-    const key = (k) => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k));
-    const items = Object.keys(v).map((k) => `${key(k)}: ${inner(v[k])}`);
-    out = items.length ? `{ ${items.join(", ")} }` : "{}";
-  }
-  seen.delete(v);
-  return out;
-};
-
-const deepEquals = (a, b) => {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-  if (a instanceof Date) return a.getTime() === b.getTime();
-  if (a instanceof Map || a instanceof Set) {
-    if (a.size !== b.size) return false;
-    if (a instanceof Set) return [...a].every((x) => b.has(x));
-    return [...a].every(([k, x]) => b.has(k) && deepEquals(x, b.get(k)));
-  }
-  const ka = Object.keys(a), kb = Object.keys(b);
-  return ka.length === kb.length && ka.every((k) => own(b, k) && deepEquals(a[k], b[k]));
-};
+// What `web.js` made: bytes, logs, the browser's pieces.
+const web = globalThis.__web;
+delete globalThis.__web;
+const { utf8, toHex, fromHex, toBase64, fromBase64, bytes, join, inspect, deepEquals, logs, log, random, randomUUID, digest, cookieOf: cookie, EXIT, URLSearchParams } = web;
 const copy = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
-const structuredClone = (v) => {
-  const seen = new Map();
-  const c = (x) => {
-    if (x === null || typeof x !== "object") return x;
-    if (seen.has(x)) return seen.get(x);
-    if (x instanceof Date) return new Date(x.getTime());
-    if (x instanceof RegExp) return new RegExp(x.source, x.flags);
-    if (ArrayBuffer.isView(x)) return x.slice();
-    if (x instanceof Map) { const m = new Map(); seen.set(x, m); for (const [k, y] of x) m.set(c(k), c(y)); return m; }
-    if (x instanceof Set) { const s = new Set(); seen.set(x, s); for (const y of x) s.add(c(y)); return s; }
-    const o = Array.isArray(x) ? [] : {};
-    seen.set(x, o);
-    for (const k of Object.keys(x)) o[k] = c(x[k]);
-    return o;
-  };
-  return c(v);
-};
-
-// Logs.
-const logs = [];
-const log = (...a) => void logs.push(a.map((v) => inspect(v)).join(" "));
-const console = {};
-for (const k of ["log", "info", "warn", "error", "debug", "trace"]) console[k] = log;
-
-// Timers: Ferry waits for the next when nothing else is left to run (`js.rs`).
-const timers = new Map();
-let timerIds = 0;
-const setTimeout = (f, ms = 0, ...args) => {
-  const id = ++timerIds;
-  timers.set(id, { at: Date.now() + Math.max(0, Number(ms) || 0), run: () => f(...args) });
-  return id;
-};
-const clearTimeout = (id) => void timers.delete(id);
-const setInterval = (f, ms = 0, ...args) => {
-  const id = ++timerIds;
-  const every = Math.max(1, Number(ms) || 0);
-  const again = () => {
-    timers.set(id, { at: Date.now() + every, run: () => { again(); f(...args); } });
-  };
-  again();
-  return id;
-};
-globalThis.__timers = {
-  // How long until the next timer is due, in milliseconds; -1 without one.
-  next: () => {
-    let first = null;
-    for (const t of timers.values()) if (!first || t.at < first.at) first = t;
-    return first ? Math.max(0, first.at - Date.now()) : -1;
-  },
-  fire: () => {
-    let first = null;
-    for (const [id, t] of timers) if (!first || t.at < first[1].at) first = [id, t];
-    if (!first) return;
-    timers.delete(first[0]);
-    first[1].run();
-  },
-};
-
-// Form fields: what URLSearchParams has, enough for a body.
-class URLSearchParams {
-  constructor(init = "") {
-    this.list = [];
-    if (typeof init === "string") {
-      for (const p of init.replace(/^\?/, "").split("&").filter(Boolean)) {
-        const [k, ...v] = p.split("=");
-        const d = (s) => decodeURIComponent(s.replace(/\+/g, " "));
-        this.list.push([d(k), d(v.join("="))]);
-      }
-    } else if (init instanceof URLSearchParams) this.list = init.list.map((p) => [...p]);
-    else if (Array.isArray(init)) this.list = init.map(([k, v]) => [String(k), String(v)]);
-    else if (init) this.list = Object.entries(init).map(([k, v]) => [k, String(v)]);
-  }
-  append(k, v) { this.list.push([String(k), String(v)]); }
-  set(k, v) { this.delete(k); this.append(k, v); }
-  get(k) { return this.list.find(([n]) => n === k)?.[1] ?? null; }
-  getAll(k) { return this.list.filter(([n]) => n === k).map(([, v]) => v); }
-  has(k) { return this.list.some(([n]) => n === k); }
-  delete(k) { this.list = this.list.filter(([n]) => n !== k); }
-  entries() { return this.list[Symbol.iterator](); }
-  [Symbol.iterator]() { return this.entries(); }
-  forEach(f) { for (const [k, v] of this.list) f(v, k, this); }
-  toString() {
-    const e = (s) => encodeURIComponent(s).replace(/%20/g, "+");
-    return this.list.map(([k, v]) => `${e(k)}=${e(v)}`).join("&");
-  }
-}
 
 // Variables, by where they're kept (`Vars` in api.rs). `local` lasts for this request
 // (pm.variables, request.variables); the others for the run. Kept as text, and read back by this
@@ -240,14 +56,6 @@ const variables = {
   has: (k) => scopes.some((s) => s.has(k)),
   toObject: () => Object.assign({}, ...scopes.map((s) => s.toObject())),
   replaceIn: (s) => fill(s, variables.get),
-};
-const random = (n) => fromHex(ferry.random(n));
-const randomUUID = () => {
-  const b = random(16);
-  b[6] = (b[6] & 15) | 0x40;
-  b[8] = (b[8] & 63) | 0x80;
-  const h = toHex(b);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
 const dynamic = {
   $guid: () => randomUUID(),
@@ -295,33 +103,8 @@ const send = async (r) => {
   if (got.error) throw new Error(got.error);
   return got;
 };
-class Headers {
-  constructor(h) { this.list = pairs(h); }
-  get(n) { const all = this.list.filter(([k]) => same(k, n)).map(([, v]) => v); return all.length ? all.join(", ") : null; }
-  has(n) { return find(this.list, n) !== null; }
-  set(n, v) { drop(this.list, n); this.list.push([String(n), String(v)]); }
-  append(n, v) { this.list.push([String(n), String(v)]); }
-  delete(n) { drop(this.list, n); }
-  entries() { return this.list.map(([k, v]) => [k.toLowerCase(), v])[Symbol.iterator](); }
-  [Symbol.iterator]() { return this.entries(); }
-  forEach(f) { for (const [k, v] of this.entries()) f(v, k, this); }
-}
-const fetched = async (url, o = {}) => {
-  if (url !== null && typeof url === "object" && !(url instanceof URLSearchParams)) url = url.url ?? url.href ?? url;
-  const { body } = o;
-  if (body != null && typeof body !== "string" && !(body instanceof URLSearchParams))
-    throw new Error("fetch takes text as its body here.");
-  const r = await send({ url: String(url), method: o.method, headers: o.headers, body: body?.toString() });
-  // 204, 205 and 304 come without a body.
-  const text = [101, 204, 205, 304].includes(r.status) ? "" : r.body;
-  return {
-    status: r.status, statusText: r.reason, ok: r.ok, url: String(url), redirected: false,
-    headers: new Headers(r.headers),
-    text: async () => text,
-    json: async () => JSON.parse(text),
-    arrayBuffer: async () => utf8(text).buffer,
-  };
-};
+web.setSender(send);
+const fetched = globalThis.fetch;
 const sentBody = (b) => {
   if (b == null || typeof b === "string") return [b ?? null, null];
   const list = (l) => (l || []).filter((p) => !p.disabled).map((p) => [variables.replaceIn(p.key), variables.replaceIn(p.value ?? "")]);
@@ -436,7 +219,6 @@ class Assertion {
 
 // Tests. Those that take time are waited for at the end of the script.
 const waiting = [];
-const EXIT = new Error("client.exit() ended the script.");
 const test = (name, f) => {
   const failed = (e) => {
     if (e === EXIT) throw e;
@@ -533,30 +315,6 @@ const bru = {
 };
 const wrapResponse = (r) => answer({ reason: "", ...r });
 
-// A Set-Cookie header, read as a browser reads one.
-const cookie = (line) => {
-  const [first, ...rest] = String(line).split(";").map((p) => p.trim());
-  const at = first.indexOf("=");
-  const c = {
-    name: at < 0 ? first : first.slice(0, at), value: at < 0 ? "" : decodeURIComponent(first.slice(at + 1)),
-    domain: null, path: "/", expires: null, maxAge: null, secure: false, httpOnly: false, sameSite: "lax", partitioned: false,
-  };
-  for (const p of rest) {
-    const i = p.indexOf("=");
-    const k = (i < 0 ? p : p.slice(0, i)).toLowerCase();
-    const v = i < 0 ? "" : p.slice(i + 1);
-    if (k === "domain") c.domain = v;
-    else if (k === "path") c.path = v;
-    else if (k === "expires") c.expires = new Date(v);
-    else if (k === "max-age") c.maxAge = Number(v);
-    else if (k === "secure") c.secure = true;
-    else if (k === "httponly") c.httpOnly = true;
-    else if (k === "samesite") c.sameSite = v.toLowerCase();
-    else if (k === "partitioned") c.partitioned = true;
-  }
-  return c;
-};
-
 // JetBrains' HTTP Client: client, request, response, and more of crypto.
 const headersKept = given.vars.headers;
 const none = (v) => (v === undefined ? null : v);
@@ -626,13 +384,6 @@ const jbResponse = (r) => {
 };
 
 // Hashes: what's added is kept here, and Ferry makes the digest (`js.rs`).
-const digest = (algorithm, data, key = null) => fromHex(ferry.digest(algorithm, key === null ? null : toHex(key), toHex(data)));
-const join = (parts) => {
-  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) all.set(p, at), (at += p.length);
-  return all;
-};
 const hasher = (algorithm, key = null) => {
   const parts = [];
   const more = (b) => (parts.push(b), hash);
@@ -657,15 +408,8 @@ for (const a of ["md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3"])
     withBase64Secret: (s) => hasher(name(bits), fromBase64(s)),
   });
 }
-const crypto = {
-  randomUUID,
-  getRandomValues: (a) => {
-    const b = random(a.byteLength);
-    new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(b);
-    return a;
-  },
-  ...hashes,
-};
+const crypto = globalThis.crypto;
+Object.assign(crypto, hashes);
 
 // sandbox:kv is kept for the run; sandbox:sqlite's database, in memory, for this script.
 const kept = new Map(Object.entries(given.vars.kv));
@@ -677,9 +421,9 @@ const kv = {
 };
 const bound = (l = []) => l.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v instanceof Uint8Array ? { blob: toBase64(v) } : v !== null && typeof v === "object" ? JSON.stringify(v) : v));
 const sql = (text, params, rows) => {
-  const got = JSON.parse(ferry.sql(String(text), JSON.stringify(bound(params)), rows));
+  const got = JSON.parse(ferry.sql(0, String(text), JSON.stringify(bound(params)), rows));
   if (got.error) throw new Error(got.error);
-  return got.value;
+  return rows ? got.value : got.changes;
 };
 const db = {
   query: async (text, params) => sql(text, params, true),
@@ -700,8 +444,8 @@ const modules = {
     },
   },
 };
-// What `js.rs` loads a `sandbox:` module from.
-globalThis.__modules = modules;
+// What `js.rs` loads a `sandbox:` module from, beside Node's and Bun's.
+Object.assign(globalThis.__modules, modules);
 
 // The script, its imports taken out of it so that the rest can `await` and `return`, on the lines
 // it had.
@@ -718,11 +462,7 @@ try {
   if (imports.startsWith("!")) throw new Error(`Ferry has no ${imports.slice(1)}.`);
   // As in hello_api, a script that names `pm` gets its expect, else the other.
   const { expect } = modules[/\bpm\./.test(code) ? "sandbox:pm" : "sandbox:test"];
-  Object.assign(globalThis, {
-    pm, res, req, bru, test, expect, results, wrapResponse, fetch: fetched, client, request: jbRequest,
-    console, crypto, setTimeout, clearTimeout, setInterval, clearInterval: clearTimeout, structuredClone,
-    TextEncoder, TextDecoder, URLSearchParams, Headers,
-  });
+  Object.assign(globalThis, { pm, res, req, bru, test, expect, results, wrapResponse, client, request: jbRequest });
   if (!before) globalThis.response = jbResponse(given.response);
   globalThis._request = copy(request);
   globalThis._response = copy(given.response);
@@ -732,6 +472,8 @@ try {
   };
   const left = (e) => {
     if (e !== EXIT) throw e;
+    const code = Number(globalThis.process.exitCode ?? 0);
+    if (code) throw new Error(`it exited with code ${code}.`);
   };
   // On one line, for the script to keep its own.
   ferry.define(`${imports}export default async () => {${body}\n}`);
