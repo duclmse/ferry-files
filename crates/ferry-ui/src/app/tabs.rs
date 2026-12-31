@@ -782,6 +782,11 @@ impl Ferry {
             )
             .scrollbars();
         let menu = self.tab_menu_view(side, cx);
+        // As high as the tabs, or the buttons beside them when those are higher, with 4 px between
+        // the tabs, which are in its middle, and the pane.
+        let tab = crate::theme::size::row() - 2.;
+        let high = tab.max(crate::theme::size::CTL_SM);
+        let under = 4. - (high - tab) / 2.;
         // The first side's strip ends with the button that splits the window in two, or joins
         // it again; outside the strip, so it stays put when the tabs scroll.
         Some(
@@ -790,8 +795,8 @@ impl Ferry {
                 .flex_row()
                 .items_center()
                 .gap_0p5()
-                .h(px(34.))
-                .pb_1()
+                .h(px(high + under))
+                .pb(px(under))
                 .child(strip)
                 .children(menu)
                 .when(side == 0, |d| {
