@@ -45,7 +45,7 @@ scripts/ferry.sh build --debug                # the app bundle
 ```
 
 The other crates' tests are `cargo test -p NAME`. Features off in ferry-core and
-on in ferry-ui (`fsd`, `archive`, `libav`, `grpc`, `bun`) have to build both ways.
+on in ferry-ui (`fsd`, `archive`, `libav`, `grpc`, `js`) have to build both ways.
 `ferry.sh clean` takes long to build again: run it only when asked. Change
 `scripts/ferry.sh` and `scripts/ferry.ps1` together.
 

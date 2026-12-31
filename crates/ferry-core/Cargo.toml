@@ -32,10 +32,10 @@ archive = ["dep:ferry-ext-archive"]
 # from the app's ffmpeg folder, never linked in), not by an ffmpeg process each
 # (`preview::media::ffmpeg::libav`). Without the libraries, the ffmpeg program is run as before.
 libav = []
-# Requests' JavaScript and TypeScript scripts (`api::bun`), run by the Bun program installed on
-# the computer, kept from files and the network by macOS's sandbox or bubblewrap on Linux; not
-# run on Windows. Adds no crate and carries no Bun.
-bun = []
+# Requests' JavaScript and TypeScript scripts (`api::js`), run in this program by QuickJS
+# (rquickjs, its C built with the app), TypeScript's types taken out by oxc. A script gets no
+# files, programs or network but what Ferry gives it.
+js = ["dep:rquickjs", "dep:oxc", "dep:sha1", "dep:sha3", "rusqlite/hooks", "rusqlite/limits"]
 # Find similar pictures with an AI model too (DINOv2, `fs_protocol::pictures::dino`, which fsd
 # shares), on candle: crops, edits and mirrored copies that the perceptual hash misses. The
 # model is downloaded when asked for, never bundled. On macOS it runs on the GPU with Metal.
@@ -153,6 +153,13 @@ hex = "0.4"
 base64 = "0.23"
 # Run script…: Lua 5.4, built from source with the app (needs a C compiler).
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
+# Feature `js`: QuickJS-ng, and oxc for TypeScript. Both are young and change their API between
+# minor versions, so they're pinned: check `api::js`'s tests when moving them.
+rquickjs = { version = "=0.15.0", features = ["loader"], optional = true }
+oxc = { version = "=0.165.1", features = ["transformer", "codegen", "semantic"], optional = true }
+# JetBrains' crypto.sha1 and crypto.sha3, beside md5 and sha2 above.
+sha1 = { version = "0.11", optional = true }
+sha3 = { version = "0.11", optional = true }
 # Terminals: a real pseudo-terminal (ConPTY on Windows), so programs can ask for input.
 portable-pty = "0.9"
 # FTP and FTPS (rustls with its root certificates, no OpenSSL).

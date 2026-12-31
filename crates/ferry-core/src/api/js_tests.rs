@@ -1,24 +1,7 @@
-//! JavaScript scripts run by the Bun installed here. Without Bun, or where it can't be confined,
-//! they pass without checking anything, and say so; with FERRY_TEST_BUN set (CI) they fail.
+//! JavaScript and TypeScript scripts, run by QuickJS in Ferry.
 
 use super::tests::echo;
 use super::*;
-
-fn can() -> bool {
-    match js_refusal() {
-        None => true,
-        Some(why) => {
-            assert!(
-                std::env::var("FERRY_TEST_BUN")
-                    .unwrap_or_default()
-                    .is_empty(),
-                "{why}"
-            );
-            eprintln!("not checked: {why}");
-            false
-        }
-    }
-}
 
 fn script(code: &str) -> Request {
     let text = format!("GET http://127.0.0.1:9/\n\n> {{%\n{code}\n%}}\n");
@@ -51,9 +34,6 @@ fn after_answer(code: &str, body: &str) -> Result<Ran, String> {
 
 #[test]
 fn runs_javascript_before_and_after_a_request() {
-    if !can() {
-        return;
-    }
     let (one, s1) = echo();
     let (token, s2) = echo();
     let text = format!(
@@ -106,9 +86,6 @@ pm.environment.unset("token");
 
 #[test]
 fn runs_both_kinds_of_checks() {
-    if !can() {
-        return;
-    }
     let ran = after_answer(
         r#"import { expect, wrapResponse,
   results } from "sandbox:test";
@@ -131,9 +108,6 @@ return results();"#,
 
 #[test]
 fn runs_postmans_and_brunos_scripts() {
-    if !can() {
-        return;
-    }
     let (at, server) = echo();
     let text = format!(
         "meta {{\n  name: Me\n}}\n\nget {{\n  url: {at}/me?u={{{{user}}}}\n}}\n\nvars:pre-request {{\n  \
@@ -172,9 +146,6 @@ fn runs_postmans_and_brunos_scripts() {
 
 #[test]
 fn says_where_a_script_failed() {
-    if !can() {
-        return;
-    }
     let failed = |code: &str| after_answer(code, "").unwrap_err();
     // The script's first line is the file's fourth.
     assert!(
@@ -187,148 +158,127 @@ fn says_where_a_script_failed() {
         "{e}"
     );
     assert!(failed("import { x } from 'sandbox:nope';").ends_with("Ferry has no sandbox:nope."));
-    assert!(failed("process.exit(0)").contains("ended early"));
+    assert!(failed("process.exit(0)").ends_with("ReferenceError: process is not defined"));
+    assert!(
+        failed("await new Promise(() => {});")
+            .ends_with("it waited for something that never came.")
+    );
     assert!(failed("while (true) {}").ends_with("ran for 10 seconds and was stopped."));
 }
 
-/// What a script from anywhere mustn't do, tried.
+/// What a script from anywhere mustn't do, tried: QuickJS has none of it, and its database
+/// opens no file.
 #[test]
 fn a_script_gets_no_files_programs_or_network() {
-    if !can() {
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("ferry-api-bun-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ferry-api-js-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(dir).unwrap();
     std::fs::write(dir.join("secret"), "secret").unwrap();
-    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = server.local_addr().unwrap().port();
     let code = r#"
-const fs = require("fs"), dir = DIR;
+import { db } from "sandbox:sqlite";
+const dir = DIR;
 const tries = {
-  read: () => fs.readFileSync(dir + "/secret"),
-  bun: () => Bun.file(dir + "/secret").text(),
-  list: () => fs.readdirSync(dir),
-  see: () => fs.statSync(dir + "/secret"),
-  write: () => fs.writeFileSync(dir + "/new", "x"),
-  remove: () => fs.unlinkSync(dir + "/secret"),
-  home: () => fs.readdirSync(HOME),
-  users: () => fs.readFileSync("/etc/passwd"),
-  program: () => Bun.spawnSync(["/bin/echo"]),
-  itself: () => Bun.spawnSync([process.execPath, "--version"]),
-  shell: async () => { if ((await Bun.$`/bin/cat ${dir}/secret`.quiet().nothrow()).exitCode) throw 1; },
-  connect: () => new Promise((yes, no) => {
-    const s = require("net").connect(PORT, "127.0.0.1", yes);
-    s.on("error", no);
-  }),
-  fetched: () => Bun.fetch("http://127.0.0.1:PORT/"),
-  parent: () => process.kill(process.ppid, 0),
+  require: () => require("fs"),
+  process: () => process.env,
+  bun: () => Bun.file(dir + "/secret"),
+  deno: () => Deno.readTextFile(dir + "/secret"),
+  os: () => import("os"),
+  std: () => import("std"),
+  qjs: () => import("qjs:os"),
+  absolute: () => import(dir + "/secret"),
+  fileUrl: () => import("file://" + dir + "/secret"),
+  worker: () => new Worker("x.js"),
+  attach: () => db.execute(`attach '${dir}/new.db' as d`),
+  vacuum: () => db.execute(`vacuum into '${dir}/new.db'`),
+  wasm: () => WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
 };
 for (const [name, f] of Object.entries(tries)) {
   try { await f(); console.log(name); } catch {}
 }
-const env = Object.keys(process.env).filter((k) => !["PWD", "SHLVL", "_"].includes(k));
-console.log("env", env.sort().map((k) => k + "=" + process.env[k]).join());
+const own = Object.getOwnPropertyNames(globalThis).filter((k) => k.startsWith("__"));
+console.log("hidden", own.join());
 "#
-    .replace("DIR", &serde_json::json!(dir).to_string())
-    .replace(
-        "HOME",
-        &serde_json::json!(dirs::home_dir().unwrap()).to_string(),
-    )
-    .replace("PORT", &port.to_string());
+    .replace("DIR", &serde_json::json!(dir).to_string());
     let ran = after_answer(&code, "").unwrap();
-    // In bubblewrap the program is alone among the processes, so its parent is bubblewrap's own,
-    // and it may start itself, as confined.
-    let logs: Vec<_> = ran
-        .logs
-        .into_iter()
-        .filter(|l| {
-            !cfg!(target_os = "linux") || !["parent", "itself", "program"].contains(&l.as_str())
-        })
-        .collect();
-    let env = match cfg!(target_os = "macos") {
-        true => "env HOME=/,USER=nobody",
-        false => "env ",
-    };
-    assert_eq!(logs, [env]);
-    assert!(dir.join("secret").exists() && !dir.join("new").exists());
+    assert_eq!(ran.logs, ["hidden __timers,__modules"]);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Through `bun:ffi` a script can call the system itself: that mustn't tell it what the user's
-/// other programs were started with (tokens are often there), nor which there are. Asked of a
-/// second Bun, as macOS hides this of its own programs from everyone.
-#[cfg(target_os = "macos")]
+/// Scripts get the parts of a browser that Ferry gives: timers, text and bytes, form fields,
+/// headers, cookies and random numbers.
 #[test]
-fn a_script_learns_nothing_of_other_programs() {
-    if !can() {
-        return;
-    }
-    let bun = std::fs::canonicalize(crate::code::tools::find("bun").unwrap()).unwrap();
-    let mut other = std::process::Command::new(&bun)
-        .args(["-e", "console.log(1); setTimeout(() => {}, 60_000)"])
-        .arg("ferry-secret-argument")
-        .env("FERRY_SECRET", "ferry-secret-variable")
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    // It runs once it says so.
-    let mut said = [0];
-    std::io::Read::read_exact(other.stdout.as_mut().unwrap(), &mut said).unwrap();
-    let code = r#"
-const { dlopen } = require("bun:ffi");
-const c = dlopen("/usr/lib/libSystem.B.dylib", {
-  sysctl: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "usize"], returns: "i32" },
-  sysctlbyname: { args: ["ptr", "ptr", "ptr", "ptr", "usize"], returns: "i32" },
-  proc_listallpids: { args: ["ptr", "i32"], returns: "i32" },
-  proc_pidpath: { args: ["i32", "ptr", "u32"], returns: "i32" },
-  proc_pidinfo: { args: ["i32", "i32", "u64", "ptr", "i32"], returns: "i32" },
-  getfsstat: { args: ["ptr", "i32", "i32"], returns: "i32" },
-  gethostuuid: { args: ["ptr", "ptr"], returns: "i32" },
-}).symbols;
-const buf = new Uint8Array(4 << 20);
-const sysctl = (...mib) => {
-  // It refuses to give arguments to more room than they can take.
-  const len = new BigUint64Array([BigInt(mib[1] === 14 ? buf.length : 1 << 20)]);
-  const failed = c.sysctl(new Int32Array(mib), mib.length, buf, len, null, 0);
-  return failed ? "" : Buffer.from(buf.subarray(0, Number(len[0]))).toString("latin1");
-};
-const byName = (name) => {
-  const len = new BigUint64Array([BigInt(buf.length)]);
-  return c.sysctlbyname(Buffer.from(name + "\0"), buf, len, null, 0) === 0;
-};
-const started = sysctl(1, 49, PID); // KERN_PROCARGS2
-const learnt = {
-  argument: started.includes("ferry-secret-argument"),
-  variable: started.includes("ferry-secret-variable"),
-  older: sysctl(1, 38, PID).includes("ferry-secret"), // KERN_PROCARGS
-  programs: sysctl(1, 14, 0).length > 0, // KERN_PROC_ALL
-  ids: c.proc_listallpids(buf, buf.length) > 1,
-  path: c.proc_pidpath(PID, buf, 4096) > 0,
-  about: c.proc_pidinfo(PID, 3, 0, buf, 136) > 0, // PROC_PIDTBSDINFO
-  computer: byName("kern.hostname"),
-  network: sysctl(4, 17, 0, 0, 3, 0).length > 0, // NET_RT_IFLIST
-  disks: c.getfsstat(null, 0, 2) > 0,
-  hardware: c.gethostuuid(buf, new BigInt64Array([1n, 0n])) === 0,
-};
-console.log("learnt", Object.keys(learnt).filter((k) => learnt[k]).join());
-"#
-    .replace("PID", &other.id().to_string());
-    let free = std::process::Command::new(&bun)
-        .args(["-e", &code])
-        .output();
-    let confined = after_answer(&code, "");
-    let _ = other.kill();
-    let _ = other.wait();
-    // Unconfined it learns all that: what's asked is asked right.
-    let free = String::from_utf8(free.unwrap().stdout).unwrap();
-    for what in [
-        "argument", "variable", "older", "programs", "ids", "path", "about", "computer", "network",
-        "disks", "hardware",
-    ] {
-        assert!(free.contains(what), "{what} of {free}");
-    }
-    assert_eq!(confined.unwrap().logs, ["learnt "]);
+fn has_what_scripts_use_of_a_browser() {
+    let code = r#"const began = Date.now();
+await new Promise((r) => setTimeout(r, 30));
+const waited = Date.now() - began >= 25;
+let ticks = 0;
+await new Promise((r) => { const t = setInterval(() => { if (++ticks === 3) { clearInterval(t); r(); } }, 1); });
+const bytes = new TextEncoder().encode("é€😀");
+const form = new URLSearchParams({ a: "1 2", b: "&" });
+form.append("c", "3");
+const h = new Headers({ "X-A": "1" });
+const c = response.cookies();
+console.log(waited, ticks, bytes.length, new TextDecoder().decode(bytes), form.toString(), h.get("x-a"));
+console.log(crypto.randomUUID().length, crypto.getRandomValues(new Uint8Array(4)).length, structuredClone(new Map([[1, { a: [2] }]])).get(1).a[0]);
+console.log(c[0].name, c[0].value, c[0].httpOnly, c[0].path, response.cookiesByName("b")[0].secure);
+console.log({ a: [1, "x"], b: null, "c d": undefined }, [], new Set([1]), atob(btoa("hi")));"#;
+    let r = script(code);
+    let resp = Response {
+        status: 200,
+        reason: "OK".into(),
+        headers: vec![
+            ("Set-Cookie".into(), "s=x%25y; Path=/; HttpOnly".into()),
+            ("Set-Cookie".into(), "b=1; Secure".into()),
+        ],
+        body: String::new(),
+        size: 0,
+        cut: false,
+        took: Duration::ZERO,
+    };
+    let ran = after(
+        r.post.as_ref().unwrap(),
+        &r,
+        &resp,
+        &mut Vars::default(),
+        &Local::new(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        ran.logs,
+        [
+            "true 3 9 é€😀 a=1+2&b=%26&c=3 1",
+            "36 4 2",
+            "s x%y true / true",
+            r#"{ a: [ 1, "x" ], b: null, "c d": undefined } [] Set(1) { 1 } hi"#,
+        ]
+    );
+}
+
+/// TypeScript: its types and `enum`s, and the lines its errors name as written.
+#[test]
+fn runs_typescript() {
+    let ran = after_answer(
+        r#"interface Item { id: number; name?: string }
+enum Kind { A = 1, B }
+const items: Item[] = [{ id: 1 }, { id: 2, name: "two" }];
+function first<T>(l: T[]): T | undefined { return l[0]; }
+const n = first(items)!.id as number;
+console.log(n, Kind.B, items.map((i: Item) => i.name ?? "-").join());"#,
+        "",
+    )
+    .unwrap();
+    assert_eq!(ran.logs, ["1 2 -,two"]);
+    let e = after_answer(
+        "type T = { a: number };
+
+const t: T = { a: 1 };
+null.x;",
+        "",
+    )
+    .unwrap_err();
+    assert!(e.starts_with("The post-script failed on line 7: "), "{e}");
 }
 
 /// Sends the requests of `text`, a file in `dir`, one after another: each needs an `echo`.
@@ -344,9 +294,6 @@ fn logs(ran: &Option<Result<Ran, String>>) -> &[String] {
 
 #[test]
 fn keeps_each_kind_of_variable_apart() {
-    if !can() {
-        return;
-    }
     let (one, s1) = echo();
     let (two, s2) = echo();
     let text = format!(
@@ -401,7 +348,7 @@ GET {two}/{{{{v}}}}
     let second = logs(&sent[1].pre);
     assert_eq!(
         second[0].replace('\n', ""),
-        "runtime {  deep: [ 1 ],} [ \"m\", \"n\" ] null"
+        "runtime { deep: [ 1 ] } [ \"m\", \"n\" ] null"
     );
     assert_eq!(second[1], "env {\"a\":1} dev");
     // Each cleared no longer hides the next: client.global's, then the file's own, which hides
@@ -420,9 +367,6 @@ GET {two}/{{{{v}}}}
 
 #[test]
 fn runs_jetbrains_scripts() {
-    if !can() {
-        return;
-    }
     let (at, server) = echo();
     let text = format!(
         r#"@path = me
@@ -476,9 +420,6 @@ X-A: 1
 
 #[test]
 fn keeps_a_table_in_sqlite_and_has_no_pages() {
-    if !can() {
-        return;
-    }
     let ran = after_answer(
         r#"import { db } from "sandbox:sqlite";
 await db.execute("create table t (a integer, b text)");
@@ -501,9 +442,6 @@ pm.visualizer.set("<b>{{a}}</b>", {});"#,
 
 #[test]
 fn imports_scripts_from_the_request_files_folder_only() {
-    if !can() {
-        return;
-    }
     let top = std::env::temp_dir().join(format!("ferry-api-imports-{}", std::process::id()));
     let dir = top.join("in");
     std::fs::create_dir_all(dir.join("lib")).unwrap();
@@ -596,11 +534,8 @@ fn imports_scripts_from_the_request_files_folder_only() {
 
 #[test]
 fn stops_a_script_that_takes_too_much_memory() {
-    if !can() {
-        return;
-    }
     let e = after_answer(
-        "const a = []; for (;;) { a.push(Buffer.alloc(8 << 20, 1)); await Bun.sleep(1); }",
+        "const a = []; for (;;) { a.push(new Uint8Array(8 << 20).fill(1)); await 0; }",
         "",
     )
     .unwrap_err();

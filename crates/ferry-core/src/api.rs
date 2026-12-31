@@ -2,18 +2,20 @@
 //! OpenAPI/Swagger and HAR files, and curl commands, read with `ferry-request`'s
 //! parsers. `read` lists a file's requests with where each is written, `picked` the ones a
 //! selection covers, `send` sends one (blocking: off the UI thread), and `run` sends one with its
-//! Lua scripts (`lua.rs`) or, with the `bun` feature, its JavaScript ones (Postman's, Bruno's,
-//! `> {% … %}`) in the Bun installed here (`bun.rs`). gRPC requests are sent with the `grpc`
+//! Lua scripts (`lua.rs`) or, with the `js` feature, its JavaScript and TypeScript ones
+//! (Postman's, Bruno's, `> {% … %}`) in QuickJS (`js.rs`). gRPC requests are sent with the `grpc`
 //! feature (`grpc.rs`). hello_api's `.flow` files (`flow.rs`) run requests of other files in order,
 //! passing values of one's answer to the next.
 
-#[cfg(feature = "bun")]
-mod bun;
 pub mod flow;
 #[cfg(feature = "grpc")]
 mod grpc;
 mod imports;
+#[cfg(feature = "js")]
+mod js;
 mod lua;
+#[cfg(feature = "js")]
+mod typescript;
 pub use lua::{Code, Ran, Script};
 
 use ferry_request::client_parser::{RequestSpans, request_collection_with_spans};
@@ -1188,11 +1190,11 @@ pub struct Sent {
 }
 
 /// Why JavaScript scripts (Postman's, Bruno's, `> {% … %}`) aren't run here, if they aren't:
-/// requests are then sent without them. Looks for programs on the disk.
+/// requests are then sent without them.
 pub fn js_refusal() -> Option<String> {
-    #[cfg(feature = "bun")]
-    return bun::refusal();
-    #[cfg(not(feature = "bun"))]
+    #[cfg(feature = "js")]
+    return js::refusal();
+    #[cfg(not(feature = "js"))]
     Some("this Ferry was built without what runs them.".into())
 }
 
@@ -1256,7 +1258,7 @@ impl Vars {
 /// Runs a pre-script on `r`, filled in (`raw` as it's written): what it did, the request as it
 /// changed it, and its request's own variables; what it keeps goes into `vars`. None when it
 /// can't be run here.
-#[cfg_attr(not(feature = "bun"), allow(unused_variables))]
+#[cfg_attr(not(feature = "js"), allow(unused_variables))]
 fn before(
     script: &Script,
     raw: &Request,
@@ -1271,8 +1273,9 @@ fn before(
                 (ran, r, Local::new())
             })
         }
-        #[cfg(feature = "bun")]
-        Script::Js(js) if js_refusal().is_none() => bun::pre(js, raw, r, vars),
+        #[cfg(feature = "js")]
+        Script::Js(code) => js::pre(code, raw, r, vars),
+        #[cfg(not(feature = "js"))]
         Script::Js(_) => return None,
         Script::Unread(e) => Err(format!("Its pre-script wasn't run: {e}")),
     })
@@ -1280,7 +1283,7 @@ fn before(
 
 /// Runs a post-script on `r`'s answer; what it keeps goes into `vars`. None when it can't be run
 /// here.
-#[cfg_attr(not(feature = "bun"), allow(unused_variables))]
+#[cfg_attr(not(feature = "js"), allow(unused_variables))]
 fn after(
     script: &Script,
     r: &Request,
@@ -1293,8 +1296,9 @@ fn after(
             let got = lua::post(code, r, resp, &vars.all());
             got.inspect(|ran| keep(ran, vars))
         }
-        #[cfg(feature = "bun")]
-        Script::Js(js) if js_refusal().is_none() => bun::post(js, r, resp, vars, local),
+        #[cfg(feature = "js")]
+        Script::Js(code) => js::post(code, r, resp, vars, local),
+        #[cfg(not(feature = "js"))]
         Script::Js(_) => return None,
         Script::Unread(e) => Err(format!("Its post-script wasn't run: {e}")),
     })
@@ -1451,7 +1455,7 @@ pub fn send(r: &Request) -> Result<Response, String> {
     })
 }
 
-#[cfg(all(test, feature = "bun"))]
-mod bun_tests;
+#[cfg(all(test, feature = "js"))]
+mod js_tests;
 #[cfg(test)]
 mod tests;

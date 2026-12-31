@@ -759,7 +759,7 @@ mod tests {
 
     /// A request's JavaScript runs from the editor, its logs and failed checks shown; where
     /// it can't run here, the request is sent all the same.
-    #[cfg(feature = "bun")]
+    #[cfg(feature = "js")]
     #[gpui::test]
     fn a_requests_javascript_runs_from_the_editor(cx: &mut gpui::TestAppContext) {
         use std::io::{BufRead, BufReader, Write};

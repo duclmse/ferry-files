@@ -35,7 +35,7 @@ const TIME: Duration = Duration::from_secs(10);
 pub enum Script {
     /// Lua, which Ferry runs.
     Lua(Code),
-    /// JavaScript or TypeScript, which Bun runs (`bun.rs`), where it can (`js_refusal`).
+    /// JavaScript or TypeScript, which QuickJS runs (`js.rs`), with the `js` feature (`js_refusal`).
     Js(Code),
     /// A script file that couldn't be read: why.
     Unread(String),

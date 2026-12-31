@@ -57,15 +57,8 @@ jobs:
         shell: bash
         run: bash scripts/ferry.sh libs pdfium
 
-      # Request scripts in JavaScript run in it, not on Windows.
-      - uses: oven-sh/setup-bun@v2
-        if: runner.os != 'Windows'
-
-      # FERRY_TEST_BUN: those scripts' tests fail where they can't run. On Windows they never do.
       - name: Backend tests
-        run: cargo test -p ferry-core -p ferry-request -p ferry-zip --features ferry-core/fsd,ferry-core/bun,ferry-zip/aes
-        env:
-          FERRY_TEST_BUN: ${{ runner.os != 'Windows' && '1' || '' }}
+        run: cargo test -p ferry-core -p ferry-request -p ferry-zip --features ferry-core/fsd,ferry-core/js,ferry-zip/aes
 
       # As the web page has it: without AES, and on miniz_oxide.
       - name: Zip tests

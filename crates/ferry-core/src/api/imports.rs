@@ -1,5 +1,5 @@
 //! What a request's script imports from the files beside it: Lua's `require` (`lua.rs`) and
-//! JavaScript's `import` (`bun.rs`). Request files come from anywhere, so only scripts of the
+//! JavaScript's `import` (`js.rs`). Request files come from anywhere, so only scripts of the
 //! same language in the request file's folder, or below it, are read.
 
 use std::path::{Component, Path};
