@@ -298,44 +298,6 @@ fn grpc_reads_its_params() {
     assert!(send(g).unwrap_err().contains("without gRPC"));
 }
 
-#[test]
-fn lists_request_files_and_makes_new_ones() {
-    let dir = std::env::temp_dir().join(format!("ferry-api-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("users")).unwrap();
-    std::fs::write(dir.join("users/get.bru"), "get {\n url: x\n}\n").unwrap();
-    std::fs::write(dir.join("notes.txt"), "no").unwrap();
-    std::fs::write(dir.join("data.json"), "{\"a\": 1}").unwrap();
-    std::fs::write(
-        dir.join("api.json"),
-        "{\"info\": {\"_postman_id\": \"1\"}, \"item\": []}",
-    )
-    .unwrap();
-    let first = new_file(&dir).unwrap();
-    let second = new_file(&dir).unwrap();
-    assert!(first.ends_with("/requests.http") && second.ends_with("/requests 2.http"));
-    // A new file's requests read, and each is found by the cursor.
-    let text = std::fs::read_to_string(crate::platform::native(&first)).unwrap();
-    let got = read(Format::Http, &text, None).unwrap();
-    let names: Vec<&str> = got.list.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["Get something", "Send JSON"]);
-    assert_eq!(got.vars["host"], "https://httpbin.org");
-    let listed: Vec<(String, Format)> = files(&dir)
-        .into_iter()
-        .map(|f| (f.name, f.format))
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            ("api.json".to_string(), Format::Postman),
-            ("requests 2.http".into(), Format::Http),
-            ("requests.http".into(), Format::Http),
-            ("users/get.bru".into(), Format::Bruno),
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// Lua scripts run before and after their request: a pre-script's variables and changes go into
 /// the request, a post-script's assertions are reported, and what they set reaches the next one.
 #[test]

@@ -15,12 +15,6 @@ before it. Several that start on one line are chosen between first. The buttons
 are found again a moment after typing (`editor/runs.rs` in ferry-ui,
 `api::starts` in ferry-core); text over 8 MB has none.
 
-The Developer view (⌘2) lists the request files in the requests folder
-(`requests` in Ferry's data folder, and the folders in it), each with its
-format; a click edits one. **+** makes a new `.http` file there, with two
-requests to start from. A request file anywhere else runs the same way when it's
-opened in the editor.
-
 The files are read by [ferry-request](../crates/ferry-request/README.md), which
 began as hello_api's parsers:
 

@@ -206,8 +206,8 @@
   when allowed, change data ([docs/databases.md](docs/databases.md)).
 - **Requests**: in a `.http`, `.bru`, `.har` or `.curl` file, or a Postman,
   OpenCollection or OpenAPI file, ⌘↵ sends the requests selected and shows their
-  answers under the text, and the ▶ in the gutter sends the one beside it; the
-  Developer view lists the request files ([docs/requests.md](docs/requests.md)).
+  answers under the text, and the ▶ in the gutter sends the one beside it
+  ([docs/requests.md](docs/requests.md)).
 - **Terminal** on this computer, an adb phone or an SFTP server.
 - **Books**: read, check and edit EPUBs; the editor changes only what you edit
   and keeps every other byte.

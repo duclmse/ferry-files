@@ -2538,8 +2538,7 @@ fn text_of_any_name_opens_in_the_editor(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A request file picked in the Developer view while another folder is shown is edited, and
-/// takes what's typed.
+/// A request file opened while another folder is shown is edited, and takes what's typed.
 #[gpui::test]
 fn a_request_file_of_another_folder_is_edited(cx: &mut gpui::TestAppContext) {
     let dir = std::env::temp_dir().join(format!("ferry-edit-request-{}", std::process::id()));
