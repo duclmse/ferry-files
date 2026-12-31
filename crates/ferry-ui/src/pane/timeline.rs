@@ -12,10 +12,10 @@ use crate::widgets::Named as _;
 use ferry_core::diff;
 use ferry_core::local_history::{self, Resource};
 
-/// The Timeline's state: open or folded, whose saves it lists, and them.
+/// The Timeline's state: open or folded (as it starts), whose saves it lists, and them.
 #[derive(Default)]
 pub(super) struct Timeline {
-    folded: bool,
+    open: bool,
     of: Option<Resource>,
     entries: Vec<local_history::Entry>,
     /// Counts the lists asked for, so an answer for another file is dropped.
@@ -270,7 +270,7 @@ impl Pane {
     pub(super) fn timeline_view(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         self.timeline.of.as_ref()?;
         let t = theme(cx);
-        let folded = self.timeline.folded;
+        let open = self.timeline.open;
         let n = self.timeline.entries.len();
         // The save compared now, marked in the list.
         let shown_id = self
@@ -281,7 +281,8 @@ impl Pane {
             .map(|c| c.entry.id.clone());
         let head = div()
             .id("timeline-head")
-            .fold_named("Timeline", !folded)
+            .debug_selector(|| "timeline-head".into())
+            .fold_named("Timeline", open)
             .flex()
             .flex_row()
             .items_center()
@@ -293,13 +294,13 @@ impl Pane {
             .text_color(t.muted)
             .cursor_pointer()
             .hover(|s| s.bg(t.hover))
-            .child(icon(if folded { Icon::Right } else { Icon::Down }, t.muted))
+            .child(icon(if open { Icon::Down } else { Icon::Right }, t.muted))
             .child("TIMELINE")
             .when(n > 0, |d| {
                 d.child(div().text_color(t.subtle).child(format!("{n}")))
             })
             .on_click(cx.listener(|this, _, _, cx| {
-                this.timeline.folded = !this.timeline.folded;
+                this.timeline.open = !this.timeline.open;
                 cx.notify();
             }));
         let rows = self.timeline.entries.iter().enumerate().map(|(i, e)| {
@@ -401,7 +402,7 @@ impl Pane {
                 .border_t_1()
                 .border_color(t.line)
                 .child(head)
-                .when(!folded, |d| d.child(body))
+                .when(open, |d| d.child(body))
                 .into_any_element(),
         )
     }

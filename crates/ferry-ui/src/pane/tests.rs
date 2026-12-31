@@ -2568,6 +2568,16 @@ fn a_request_file_of_another_folder_is_edited(cx: &mut gpui::TestAppContext) {
         })
     });
     assert!(text.read_with(cx, |e, _| e.all_text()).starts_with("# GET"));
+    // The Timeline is only its heading until that's clicked, at the bottom of the tree.
+    let head = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("timeline-head").unwrap();
+    let shut = head(cx);
+    cx.simulate_click(shut.center(), Default::default());
+    cx.run_until_parked();
+    let open = head(cx);
+    assert!(open.top() < shut.top(), "{shut:?} {open:?}");
+    cx.simulate_click(open.center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(head(cx), shut);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
