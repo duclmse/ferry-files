@@ -445,15 +445,29 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   (`r8()`), 12 for the paper, menus and dialogs (`r12()`), and `r6()`/`r2()`
   where GPUI's `rounded_md`/`rounded_sm` would go. Settings > General's Compact
   (`size::compact`, set with the theme in `app::look`) changes spacing only:
-  rows 26 and the gap around the paper (`inset()`) 4 instead of 8, so take row
+  rows 26 and the gap around the paper (`inset()`) 2 instead of 4, so take row
   heights and that gap from `theme::size`, never as numbers. Its text sizes are
   Settings > General's too: the app's sets the window's rem (`size::rem`, 4/3 of
   it, so `text_xs` is the size picked), so give text sizes in rems (`text_xs`,
   `text_sm`), and the code editor's is `size::code_text()` with lines
-  `code_line()` tall. Tabs are 100 to 150 px wide. `widgets/` has the pieces
+  `code_line()` tall. Tabs are 100 to 200 px wide. `widgets/` has the pieces
   built to these rules (`buttons`, `groups`, `menus`, `dialogs` with
   `dialog_box`, `empty_state` and `panel_label`, `fields`): use them before
   drawing a new one.
+- **Layouts** (`settings::Layout`, Settings > General): Tiles is the look above,
+  Studio has the panes flush with a line between them, Rail has each side's tabs
+  in a list on its left (`RAILS`, a width each) and Dock has them under the pane.
+  Only `app.rs`'s frame and `tab_bar` know of them, and read the choice from
+  `Prefs` while drawing. What draws on the frame beside the tabs takes its colour
+  from the layout: in Studio the frame is `bg`, not `side`.
+- **Tabs in the title bar** (`app/title.rs`, `Prefs::title_tabs`, macOS only): the
+  window is opened with a transparent title bar, and the system draws only its
+  three buttons, over the top left. GPUI decides that as the window opens, so
+  drawing follows `Ferry::title_tabs` (how it was opened), never the setting.
+  The app then moves the window itself (`app_owns_titlebar_drag`): an empty part
+  of the top gets `Ferry::grip`, and what's drawn at the top left keeps clear of
+  the buttons (`top`, `clear_of_buttons`), except in full screen, which has none.
+  Windows and Linux would need buttons of our own, so they keep the system's bar.
 - **Hover colours**: `.hover(|s| s.bg(..))` works, but
   `.hover(|s| s.text_color(..))` never shows, as text is laid out, its colour
   with it, before the pointer is known. Text that changes colour under the

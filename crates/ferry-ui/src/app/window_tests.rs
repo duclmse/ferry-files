@@ -1384,3 +1384,167 @@ fn settings_lists_the_code_folders(cx: &mut TestAppContext) {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui::test]
+fn each_layout_puts_the_tabs_in_their_place_and_works(cx: &mut TestAppContext) {
+    use crate::settings::{Layout, Prefs};
+    let (app, dir, cx) = window("layouts", cx);
+    app.update_in(cx, |a, window, cx| {
+        a.toggle_split(window, cx);
+        a.active = 0;
+        a.open_tab(None, window, cx);
+    });
+    let count = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |a, _| a.tabs.iter().map(Vec::len).collect::<Vec<_>>())
+    };
+    assert_eq!(count(cx), [2, 1]);
+    for l in Layout::ALL {
+        cx.update(|window, cx| {
+            cx.global_mut::<Prefs>().layout = l;
+            window.refresh();
+        });
+        draw(cx);
+        all_named(&tree(cx));
+        let at = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).unwrap();
+        for (tabs, paper) in [("tabs-0", "paper-0"), ("tabs-1", "paper-1")] {
+            let (tabs, paper) = (at(tabs, cx), at(paper, cx));
+            assert!(
+                paper.size.width > gpui::px(180.) && paper.size.height > gpui::px(500.),
+                "{l:?}: {paper:?}"
+            );
+            match l {
+                Layout::Tiles | Layout::Studio => assert!(tabs.bottom() <= paper.top(), "{l:?}"),
+                Layout::Rail => assert!(tabs.right() <= paper.left(), "{l:?}"),
+                Layout::Dock => assert!(tabs.top() >= paper.bottom(), "{l:?}"),
+            }
+        }
+        // Only the one surface reaches the window's edges, with nothing but a line between.
+        let (first, last) = (at("paper-0", cx), at("paper-1", cx));
+        let flush = last.right() == gpui::px(1200.) && last.bottom() == gpui::px(800.);
+        assert_eq!(flush, l == Layout::Studio, "{last:?}");
+        if flush {
+            assert_eq!(last.left() - first.right(), gpui::px(1.));
+        }
+
+        // A click shows a tab, and one dragged goes after the one it's dropped on.
+        let (one, two) = (at("tab-0-0", cx), at("tab-0-1", cx));
+        assert_eq!(one.left() == two.left(), l == Layout::Rail, "{l:?}");
+        let ids = |cx: &mut VisualTestContext| {
+            app.read_with(cx, |a, _| {
+                a.tabs[0].iter().map(|p| p.entity_id()).collect::<Vec<_>>()
+            })
+        };
+        cx.simulate_click(two.center(), Default::default());
+        draw(cx);
+        assert_eq!(app.read_with(cx, |a, _| a.tab_on[0]), 1, "{l:?}");
+        cx.simulate_click(one.center(), Default::default());
+        draw(cx);
+        assert_eq!(app.read_with(cx, |a, _| a.tab_on[0]), 0, "{l:?}");
+        let was = ids(cx);
+        drag(one.center(), two.center(), cx);
+        assert_eq!(ids(cx), [was[1], was[0]], "{l:?}");
+        assert_eq!(count(cx), [2, 1]);
+    }
+
+    // The second side's list is made wider by its own edge, and the first's stays.
+    cx.update(|window, cx| {
+        cx.global_mut::<Prefs>().layout = Layout::Rail;
+        window.refresh();
+    });
+    draw(cx);
+    let (first, second) = (
+        cx.debug_bounds("tabs-0").unwrap(),
+        cx.debug_bounds("paper-1").unwrap(),
+    );
+    let edge = gpui::point(second.left() - gpui::px(2.), gpui::px(500.));
+    drag(edge, edge + gpui::point(gpui::px(30.), gpui::px(0.)), cx);
+    assert_eq!(cx.debug_bounds("tabs-0").unwrap(), first);
+    let moved = cx.debug_bounds("paper-1").unwrap().left() - second.left();
+    assert!((f32::from(moved) - 30.).abs() < 4., "{moved:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn drag(
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    cx: &mut VisualTestContext,
+) {
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(from, left, Default::default());
+    for i in 1..=4 {
+        cx.simulate_mouse_move(
+            from + (to - from) * (i as f32 / 4.),
+            left,
+            Default::default(),
+        );
+        draw(cx);
+    }
+    cx.simulate_mouse_up(to, left, Default::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn tabs_in_the_title_bar_keep_clear_of_its_buttons(cx: &mut TestAppContext) {
+    use crate::settings::{Layout, Prefs};
+    use gpui::px;
+    let (app, dir, cx) = window("title", cx);
+    let show = |l: Layout, title: bool, side: bool, cx: &mut VisualTestContext| {
+        app.update(cx, |a, _| (a.title_tabs, a.sidebar_on) = (title, side));
+        cx.update(|window, cx| {
+            cx.global_mut::<Prefs>().layout = l;
+            window.refresh();
+        });
+        draw(cx);
+    };
+    let press = |at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+        let moves = app.read_with(cx, |a, _| a.gripped);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+        moves
+    };
+    for l in Layout::ALL {
+        // The system's own title bar: nothing is kept free, and nothing moves the window.
+        show(l, false, true, cx);
+        assert!(cx.debug_bounds("top-activity").is_none());
+        let end = cx.debug_bounds("tabs-end-0").unwrap().center();
+        assert!(!press(end, cx), "{l:?}");
+        let plain = cx.debug_bounds("paper-0").unwrap();
+
+        for side in [true, false] {
+            show(l, true, side, cx);
+            // What's under the buttons, which end at 72: a strip that moves the window, or
+            // nothing.
+            let top = cx.debug_bounds("top-activity").unwrap();
+            assert!(press(top.center(), cx), "{l:?}");
+            let (paper, tab) = (
+                cx.debug_bounds("paper-0").unwrap(),
+                cx.debug_bounds("tab-0-0").unwrap(),
+            );
+            assert_eq!(paper.top(), top.bottom(), "{l:?}");
+            let over = matches!(l, Layout::Tiles | Layout::Studio);
+            if over {
+                // The tabs are up there with them, where they were, so no room is taken.
+                assert_eq!(paper.top(), plain.top(), "{l:?}");
+                assert!(tab.left() >= px(80.), "{l:?}: {tab:?}");
+                assert!(!press(tab.center(), cx), "a tab is pressed, not the window");
+                let end = cx.debug_bounds("tabs-end-0").unwrap().center();
+                assert!(press(end, cx), "{l:?}");
+            } else {
+                assert!(tab.top() >= top.bottom(), "{l:?}: {tab:?}");
+                let strip = cx.debug_bounds("top-panes").unwrap();
+                assert!(press(strip.center(), cx), "{l:?}");
+            }
+        }
+        // Full screen has no buttons to keep clear of.
+        cx.update(|window, _| window.toggle_fullscreen());
+        draw(cx);
+        assert!(cx.debug_bounds("top-activity").is_none(), "{l:?}");
+        cx.update(|window, _| window.toggle_fullscreen());
+    }
+    // A panel has no tabs over it.
+    show(Layout::Tiles, true, false, cx);
+    app.update(cx, |a, cx| a.open_scripts(cx));
+    draw(cx);
+    assert!(cx.debug_bounds("top-panes").is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}

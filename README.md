@@ -53,6 +53,9 @@
   drag them between panes), as a list, thumbnails or columns. The list can show
   a folder tree (an open folder with only a folder in it is on its row) and group by
   name, kind, date or size. Pane sizes are remembered.
+- **Four layouts** (Settings > General): each pane a card (Tiles), no gaps
+  (Studio), tabs in a list on the left (Rail) or under the pane (Dock). On a
+  Mac the tabs can go in the window's title bar.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), or a command after `>` (`> code .`) to run it in the folder's terminal.
   Type a name's first letters to pick it, show hidden files (⌘.), and sort by a

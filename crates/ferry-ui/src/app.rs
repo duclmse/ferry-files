@@ -12,7 +12,7 @@ use crate::pane::{Named, Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
-use crate::settings::{Look, Prefs, ServerRow, SettingsEvent, SettingsView, prefs};
+use crate::settings::{Layout, Look, Prefs, ServerRow, SettingsEvent, SettingsView, prefs};
 use crate::store::{Saved, SavedPane, Workspace};
 use crate::sync::{Pair, SyncBar, SyncEvent, SyncSide};
 use crate::theme::{Theme, theme};
@@ -54,6 +54,7 @@ mod replace;
 mod servers;
 mod sidebar;
 mod tabs;
+pub(crate) mod title;
 mod web_downloads;
 #[cfg(test)]
 mod window_tests;
@@ -62,6 +63,8 @@ mod window_tests;
 /// and the widest, past which a long name is cut short.
 pub const TAB_MIN: f32 = 100.;
 pub const TAB_MAX: f32 = 200.;
+/// How wide the Rail layout's list of tabs is, until it's dragged.
+const RAIL: f32 = 180.;
 mod transfers;
 pub(crate) use transfers::left_words;
 mod workspaces;
@@ -564,6 +567,11 @@ pub struct Ferry {
     favs: Vec<String>,
     /// The sidebar is shown (File browser, ⌘1, hides it).
     sidebar_on: bool,
+    /// The window was opened with the tabs in its title bar (`title.rs`), a press on an empty
+    /// part of it that hasn't moved yet, and how far down the window's buttons were put.
+    title_tabs: bool,
+    gripped: bool,
+    buttons_y: Option<f32>,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
     /// Settings, a dialog over the window while it's open.
@@ -1011,6 +1019,9 @@ impl Ferry {
             db_form: None,
             favs: saved.favs,
             sidebar_on: true,
+            title_tabs: saved.prefs.tabs_in_title(),
+            gripped: false,
+            buttons_y: None,
             panel: None,
             settings: None,
             undos: vec![],
@@ -1226,6 +1237,19 @@ const PANES: crate::split::Part = crate::split::Part {
     rest: 0.,
 };
 
+/// Each side's list of tabs in the Rail layout. A key each: every listener hears every edge, and
+/// both would measure from their own left.
+const RAILS: [crate::split::Part; 2] = [rail("rail"), rail("rail-2")];
+
+const fn rail(key: &'static str) -> crate::split::Part {
+    crate::split::Part {
+        key,
+        from: crate::split::From::Left,
+        min: 100.,
+        rest: 180.,
+    }
+}
+
 impl Render for Ferry {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = cx.entity_id();
@@ -1255,7 +1279,16 @@ impl Render for Ferry {
         {
             cx.default_global::<MenuFacts>().split = n > 1;
         }
-        let inset = crate::theme::size::inset();
+        let layout = crate::settings::prefs_ref(cx).layout;
+        // One surface: no gaps, and a line where the parts meet.
+        let flush = layout == Layout::Studio;
+        let inset = if flush {
+            0.
+        } else {
+            crate::theme::size::inset()
+        };
+        self.place_buttons(window, cx);
+        let top = self.top(window, cx);
         // A raised sheet of paper on the frame, for the panes and the panels.
         // What fills it leaves the background to it: `overflow_hidden` clips to a rectangle, so a
         // background of its own would cover the round corners.
@@ -1265,10 +1298,14 @@ impl Render for Ferry {
                 .min_h_0()
                 .min_w_0()
                 .bg(t.bg)
-                .rounded(crate::theme::size::r12())
-                .border_1()
                 .border_color(if lit { t.accent } else { t.line })
-                .shadow(t.raised())
+                .map(|d| match flush {
+                    true => d.border_t_1(),
+                    false => d
+                        .rounded(crate::theme::size::r12())
+                        .border_1()
+                        .shadow(t.raised()),
+                })
                 .overflow_hidden()
         };
         // A pane is drawn again only when it (or something in it) changed, or the whole window
@@ -1277,8 +1314,18 @@ impl Render for Ferry {
             gpui::AnyView::from(p.clone()).cached(gpui::StyleRefinement::default().size_full())
         };
         let split_zone = n == 1 && self.tabs[0].len() > 1 && self.tab_dragging(cx);
+        // The tabs are the window's top where they're over the panes; elsewhere it's a strip.
+        let tabs_on_top = matches!(layout, Layout::Tiles | Layout::Studio) && self.panel.is_none();
+        let strip = top.filter(|_| !tabs_on_top).map(|h| h - inset);
         let bars: Vec<Option<gpui::AnyElement>> = (0..n)
-            .map(|i| self.tab_bar(i, cx).map(|b| b.into_any_element()))
+            .map(|i| {
+                let clear = if i == 0 {
+                    self.clear_of_buttons(inset)
+                } else {
+                    0.
+                };
+                self.tab_bar(i, top.filter(|_| tabs_on_top).map(|_| clear), cx)
+            })
             .collect();
         // The font picked in Settings > General, for everything that doesn't name its own.
         let ui_font = crate::settings::prefs_ref(cx).ui_font.clone();
@@ -1311,6 +1358,7 @@ impl Render for Ferry {
                 crate::reach::end(&files, window, cx)
             }))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.gripped = false;
                 let files = this.active_pane().read(cx).focus_handle(cx);
                 crate::reach::end_by_mouse(files, window)
             }))
@@ -1436,7 +1484,20 @@ impl Render for Ferry {
             .text_sm()
             // A pane's items dragged past the window's edge go on to other apps.
             .child(crate::drag_out::follow())
-            .child(self.activity_bar(cx))
+            .child(
+                div()
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .when_some(top, |d, h| {
+                        let strip = self.top_strip("top-activity", h, cx);
+                        // With no sidebar the buttons are over the panes' part too: one colour.
+                        let one = flush && !self.sidebar_on;
+                        d.child(strip.when(one, |d| d.bg(t.bg)))
+                    })
+                    .child(div().flex_1().min_h_0().child(self.activity_bar(cx))),
+            )
             .when(self.sidebar_on, |d| {
                 d.child(
                     div()
@@ -1446,6 +1507,7 @@ impl Render for Ferry {
                         .flex_col()
                         .w(px(crate::settings::prefs_ref(cx).sidebar_w))
                         .h_full()
+                        .when_some(top, |d, h| d.child(self.top_strip("top-sidebar", h, cx)))
                         .child(if self.dev_on {
                             div()
                                 .flex_1()
@@ -1489,10 +1551,16 @@ impl Render for Ferry {
                     .flex()
                     .flex_col()
                     .gap(px(inset))
-                    .pt(px(inset))
+                    .when(strip.is_none(), |d| d.pt(px(inset)))
                     .pr(px(inset))
                     .pb(px(inset))
                     .when(!self.sidebar_on, |d| d.pl(px(inset)))
+                    .when(flush, |d| d.bg(t.bg))
+                    // The activity bar has a line of its own.
+                    .when(flush && self.sidebar_on, |d| {
+                        d.border_l_1().border_color(t.line)
+                    })
+                    .when_some(strip, |d, h| d.child(self.top_strip("top-panes", h, cx)))
                     .when_some(self.panel.as_ref(), |d, p| d.child(paper(false).child(p.view())))
                     .when(self.panel.is_none(), |d| {
                         // The first side's share of the width, as its edge was dragged.
@@ -1522,7 +1590,15 @@ impl Render for Ferry {
                                     .min_w_0()
                                     .h_full()
                                     .flex()
-                                    .flex_col()
+                                    .map(|d| match layout {
+                                        Layout::Rail => {
+                                            d.flex_row().on_drag_move(crate::split::follow(
+                                                RAILS[i.min(1)],
+                                            ))
+                                        }
+                                        Layout::Dock => d.flex_col_reverse(),
+                                        Layout::Tiles | Layout::Studio => d.flex_col(),
+                                    })
                                     // A tab dropped on another side's body goes last there,
                                     // shown; the side's own tabs stay as they are.
                                     .drag_over::<DraggedTab>(move |s, d, _, cx| {
@@ -1541,7 +1617,11 @@ impl Render for Ferry {
                                         },
                                     ))
                                     .children(bar)
-                                    .child(paper(lit).child(cached(p)))
+                                    .child(
+                                        paper(lit)
+                                            .debug_selector(move || format!("paper-{i}"))
+                                            .child(cached(p)),
+                                    )
                                     .into_any_element()
                             });
                         // The gap between the sides is their edge, dragged to share the
@@ -1549,7 +1629,18 @@ impl Render for Ferry {
                         let mut row: Vec<gpui::AnyElement> = vec![];
                         for (i, side) in sides.enumerate() {
                             if i > 0 {
-                                row.push(crate::split::edge(&PANES).into_any_element());
+                                let edge = crate::split::edge(&PANES);
+                                row.push(match flush {
+                                    // A line alone is too thin to hit: it's also over the end
+                                    // of the side before it.
+                                    true => edge
+                                        .w(px(4.))
+                                        .ml(px(-3.))
+                                        .border_r_1()
+                                        .border_color(t.line)
+                                        .into_any_element(),
+                                    false => edge.into_any_element(),
+                                });
                             }
                             row.push(side);
                         }

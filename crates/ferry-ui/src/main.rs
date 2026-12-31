@@ -167,12 +167,16 @@ fn main() {
             }
         })
         .detach();
+        // With the tabs in the title bar, the app draws it and moves the window (`app/title.rs`).
+        let title_tabs = saved.prefs.tabs_in_title();
         let options = WindowOptions {
             app_id: Some(app_icon::APP_ID.into()),
             titlebar: Some(TitlebarOptions {
                 title: Some("Ferry".into()),
+                appears_transparent: title_tabs,
                 ..Default::default()
             }),
+            app_owns_titlebar_drag: title_tabs,
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(1280.), px(800.)),

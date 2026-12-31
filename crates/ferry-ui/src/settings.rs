@@ -43,6 +43,43 @@ pub enum Look {
     Dark,
 }
 
+/// How the window is laid out: whether its panes are cards or one surface, and where their tabs
+/// are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    Studio,
+    Rail,
+    Dock,
+    /// Also what a name this Ferry doesn't know is read as: one from a newer Ferry mustn't
+    /// lose the rest of the settings.
+    #[default]
+    #[serde(other)]
+    Tiles,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 4] = [Layout::Tiles, Layout::Studio, Layout::Rail, Layout::Dock];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Tiles => "Tiles",
+            Layout::Studio => "Studio",
+            Layout::Rail => "Rail",
+            Layout::Dock => "Dock",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Layout::Tiles => "Each pane is a card, with its tabs above it",
+            Layout::Studio => "No gaps: the panes fill the window, with a line between them",
+            Layout::Rail => "Each pane's tabs are in a list on its left",
+            Layout::Dock => "Each pane's tabs are under it",
+        }
+    }
+}
+
 /// The app's choices, as Settings > General has them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
@@ -51,6 +88,12 @@ pub struct Prefs {
     /// The accent colour.
     #[serde(default)]
     pub accent: crate::theme::Accent,
+    #[serde(default)]
+    pub layout: Layout,
+    /// The tabs go in the window's title bar, beside the system's buttons (macOS): read as the
+    /// window opens.
+    #[serde(default)]
+    pub title_tabs: bool,
     /// Lower rows and less room around things (`theme::size::compact`).
     #[serde(default)]
     pub compact: bool,
@@ -301,11 +344,20 @@ fn code_size() -> f32 {
     crate::theme::size::CODE_TEXT.1
 }
 
+impl Prefs {
+    /// Whether a window opened now has the tabs in its title bar.
+    pub fn tabs_in_title(&self) -> bool {
+        self.title_tabs && commands::has_use("p-title-tabs")
+    }
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             look: Look::System,
             accent: Default::default(),
+            layout: Layout::default(),
+            title_tabs: false,
             compact: false,
             ui_font: String::new(),
             code_font: String::new(),
@@ -616,21 +668,7 @@ impl SettingsView {
         let t = theme(cx);
         let p = prefs(cx);
         let look = |l: Look, words: &'static str, cx: &mut Context<Self>| {
-            let on = p.look == l;
-            div()
-                .id(words)
-                .named(gpui::Role::RadioButton, words)
-                .reached()
-                .aria_toggled(on.into())
-                .px_2()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .rounded(crate::theme::size::r6())
-                .border_1()
-                .border_color(if on { t.accent } else { t.line_strong })
-                .when(on, |d| d.bg(t.selected))
-                .child(words)
+            choice(words, p.look == l, t)
                 .on_click(cx.listener(move |this, _, _, cx| this.set(move |p| p.look = l, cx)))
         };
         div()
@@ -686,6 +724,34 @@ impl SettingsView {
                             }))
                     })),
             )
+            .child(div().pt_2().text_color(t.muted).child("Layout"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .children(Layout::ALL.map(|l| {
+                        let on = p.layout == l;
+                        choice(l.name(), on, t)
+                            .aria_description(l.about())
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(l.about().into(), cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set(move |p| p.layout = l, cx)
+                            }))
+                    })),
+            )
+            .child(div().text_color(t.subtle).child(p.layout.about()))
+            .when(commands::has_use("p-title-tabs"), |d| {
+                d.child(self.pref_check("p-title-tabs", cx).tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "The tabs are at the window's top, beside its close, minimize and full \
+                         screen buttons. Drag the empty part beside them to move the window. In \
+                         Rail and Dock, and over a panel, that part is empty."
+                            .into(),
+                        cx,
+                    )
+                }))
+            })
             .child(div().pt_2().text_color(t.muted).child("Fonts"))
             .child(self.font_rows(cx))
             .child(div().pt_2().text_color(t.muted).child("View"))
@@ -1106,6 +1172,24 @@ impl Render for SettingsView {
     }
 }
 
+/// One of a few choices in a row, of which one is on.
+fn choice(words: &'static str, on: bool, t: crate::theme::Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(words)
+        .named(gpui::Role::RadioButton, words)
+        .reached()
+        .aria_toggled(on.into())
+        .px_2()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(crate::theme::size::r6())
+        .border_1()
+        .border_color(if on { t.accent } else { t.line_strong })
+        .when(on, |d| d.bg(t.selected))
+        .child(words)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1123,6 +1207,25 @@ mod tests {
         assert_eq!(tree_width(90., 1000.), 140.);
         assert_eq!(tree_width(400., 1000.), 400.);
         assert_eq!(tree_width(900., 1000.), 700.);
+    }
+
+    #[test]
+    fn a_layout_is_kept_and_an_unknown_one_loses_nothing() {
+        for l in Layout::ALL {
+            let p = Prefs {
+                layout: l,
+                ..Default::default()
+            };
+            let said = serde_json::to_string(&p).unwrap();
+            assert_eq!(serde_json::from_str::<Prefs>(&said).unwrap().layout, l);
+        }
+        let p: Prefs = serde_json::from_str(r#"{"layout": "float", "compact": true}"#).unwrap();
+        assert_eq!(p.layout, Layout::Tiles);
+        assert!(p.compact);
+        assert_eq!(
+            serde_json::from_str::<Prefs>("{}").unwrap().layout,
+            Layout::Tiles
+        );
     }
 
     #[test]

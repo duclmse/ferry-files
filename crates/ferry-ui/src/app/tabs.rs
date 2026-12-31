@@ -596,28 +596,82 @@ impl Ferry {
         flag && on
     }
 
-    /// A side's tabs above it, always, even with one: each the folder's name and a Close, then
+    /// A side's tabs above it (or where the layout has them: under it, or in a list on its left,
+    /// where "along" is down), always, even with one: each the folder's name and a Close, then
     /// New tab. Tabs are dragged along the strip (dropped on a tab, they go there; on the empty
     /// end, last) or to another side's strip, with an accent line where they land.
-    pub(super) fn tab_bar(&self, side: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    ///
+    /// `title` when they're in the window's title bar: the room left before them for the window's
+    /// buttons. Their empty end then moves the window.
+    pub(super) fn tab_bar(
+        &self,
+        side: usize,
+        title: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let tabs = self.tabs.get(side)?;
         let t = theme(cx);
+        let layout = crate::settings::prefs_ref(cx).layout;
+        let rail = layout == Layout::Rail;
+        // What the tabs are on.
+        let frame = if layout == Layout::Studio {
+            t.bg
+        } else {
+            t.side
+        };
         let on = self.tab_on[side];
         let lit = side == self.active;
         // The very last tab can't be closed: the app always shows a folder.
         let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
+        let new_tab = icon_button(
+            SharedString::from(format!("new-tab-{side}")),
+            Icon::Plus,
+            "New tab",
+            true,
+            t,
+            cx.listener(move |this, _, window, cx| {
+                this.active = side;
+                this.open_tab(None, window, cx);
+            }),
+        );
+        // The first side's tabs end with the button that splits the window in two, or joins it
+        // again; outside the strip, so it stays put when the tabs scroll.
+        let split = (side == 0).then(|| {
+            icon_button(
+                "split",
+                Icon::Split,
+                if self.panes.len() > 1 {
+                    "One pane"
+                } else {
+                    "Two panes side by side"
+                },
+                true,
+                t,
+                cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
+            )
+        });
+        // Among the tabs where they're in a row, over them where they're in a list.
+        let (over, among) = match rail {
+            true => (Some(new_tab), None),
+            false => (None, Some(new_tab)),
+        };
         let strip = div()
             .id(("tabs", side))
             .role(gpui::Role::TabList)
             .aria_label("Tabs")
+            .debug_selector(move || format!("tabs-{side}"))
             .flex_1()
-            .min_w_0()
             .flex()
-            .flex_row()
-            .items_center()
             .gap_0p5()
-            .h_full()
-            .overflow_x_scroll()
+            .map(|d| match rail {
+                true => d.min_h_0().w_full().flex_col().overflow_y_scroll(),
+                false => d
+                    .min_w_0()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .overflow_x_scroll(),
+            })
             .children(tabs.iter().enumerate().map(|(i, p)| {
                 let p = p.read(cx);
                 let name = p.tab_name(cx);
@@ -650,6 +704,7 @@ impl Ferry {
                     .aria_selected(shown)
                     .aria_position_in_set(i + 1)
                     .aria_size_of_set(tabs.len())
+                    .debug_selector(move || format!("tab-{side}-{i}"))
                     .relative()
                     .flex()
                     .flex_row()
@@ -659,8 +714,10 @@ impl Ferry {
                     .pl_3()
                     .pr_3()
                     // Short names don't make a tab too small to hit, long ones are cut.
-                    .min_w(px(TAB_MIN))
-                    .max_w(px(TAB_MAX))
+                    .map(|d| match rail {
+                        true => d.w_full(),
+                        false => d.min_w(px(TAB_MIN)).max_w(px(TAB_MAX)),
+                    })
                     .flex_none()
                     .rounded(crate::theme::size::r8())
                     .when(shown, |d| d.bg(ground).text_color(t.text))
@@ -696,7 +753,7 @@ impl Ferry {
                     .when(!only, |d| {
                         d.child(crate::widgets::hover_over(
                             SharedString::from(format!("tab-{side}-{i}")),
-                            t.side,
+                            frame,
                             Some(if shown { ground } else { t.hover }),
                             icon_button(
                                 SharedString::from(format!("close-tab-{side}-{i}")),
@@ -738,11 +795,12 @@ impl Ferry {
                     // The line is on the edge the tab will land at: a border on that side
                     // only, with the padding there cut by as much, so the name stays put.
                     .drag_over::<DraggedTab>(move |s, d, _, cx| {
-                        let c = theme(cx).accent;
-                        if drop_after(d.side, d.i, side, i) {
-                            s.border_r_2().pr(px(10.)).border_color(c)
-                        } else {
-                            s.border_l_2().pl(px(10.)).border_color(c)
+                        let s = s.border_color(theme(cx).accent);
+                        match (rail, drop_after(d.side, d.i, side, i)) {
+                            (false, true) => s.border_r_2().pr(px(10.)),
+                            (false, false) => s.border_l_2().pl(px(10.)),
+                            (true, true) => s.border_b_2().pt(px(2.)),
+                            (true, false) => s.border_t_2().pb(px(2.)),
                         }
                     })
                     .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
@@ -754,25 +812,21 @@ impl Ferry {
                         this.move_tab((d.side, d.i), (side, to), window, cx)
                     }))
             }))
-            .child(icon_button(
-                SharedString::from(format!("new-tab-{side}")),
-                Icon::Plus,
-                "New tab",
-                true,
-                t,
-                cx.listener(move |this, _, window, cx| {
-                    this.active = side;
-                    this.open_tab(None, window, cx);
-                }),
-            ))
+            .children(among)
             // The strip's empty end: a tab dropped here goes last.
             .child(
                 div()
                     .id(("tabs-end", side))
+                    .debug_selector(move || format!("tabs-end-{side}"))
+                    .map(|d| match title {
+                        Some(_) => self.grip(d, cx),
+                        None => d,
+                    })
                     .flex_1()
-                    .min_w(px(24.))
-                    .h_full()
-                    .border_l_2()
+                    .map(|d| match rail {
+                        true => d.min_h(px(24.)).w_full().border_t_2(),
+                        false => d.min_w(px(24.)).h_full().border_l_2(),
+                    })
                     .border_color(gpui::transparent_black())
                     .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
                     .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
@@ -782,37 +836,47 @@ impl Ferry {
             )
             .scrollbars();
         let menu = self.tab_menu_view(side, cx);
-        // As high as the tabs, or the buttons beside them when those are higher, with 4 px between
-        // the tabs, which are in its middle, and the pane.
-        let tab = crate::theme::size::row() - 2.;
-        let high = tab.max(crate::theme::size::CTL_SM);
-        let under = 4. - (high - tab) / 2.;
-        // The first side's strip ends with the button that splits the window in two, or joins
-        // it again; outside the strip, so it stays put when the tabs scroll.
+        let (high, under) = super::title::tab_row();
+        let row = div().flex().flex_row().items_center().gap_0p5().flex_none();
+        if rail {
+            let edge = &RAILS[side.min(1)];
+            return Some(
+                crate::split::column(
+                    edge,
+                    RAIL,
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .pr(px(4.))
+                        .child(row.children(over).child(div().flex_1()).children(split))
+                        .child(strip)
+                        .children(menu),
+                    cx,
+                )
+                // As wide as it was dragged, but never most of a pane made narrower since.
+                .max_w(gpui::relative(0.5))
+                .into_any_element(),
+            );
+        }
         Some(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_0p5()
-                .h(px(high + under))
-                .pb(px(under))
+            row.h(px(high + under))
+                .map(|d| match layout {
+                    Layout::Dock => d.pt(px(under)),
+                    // Nothing around the window's one surface keeps the tabs off its edges.
+                    Layout::Studio => d
+                        .h(px(high + under + 4.))
+                        .pt(px(4.))
+                        .px(px(4.))
+                        .pb(px(under)),
+                    Layout::Tiles | Layout::Rail => d.pb(px(under)),
+                })
+                .when_some(title.filter(|w| *w > 0.), |d, w| d.pl(px(w)))
                 .child(strip)
                 .children(menu)
-                .when(side == 0, |d| {
-                    d.child(icon_button(
-                        "split",
-                        Icon::Split,
-                        if self.panes.len() > 1 {
-                            "One pane"
-                        } else {
-                            "Two panes side by side"
-                        },
-                        true,
-                        t,
-                        cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
-                    ))
-                }),
+                .children(split)
+                .into_any_element(),
         )
     }
 

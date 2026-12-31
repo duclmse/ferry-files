@@ -31,6 +31,14 @@ pub(super) const PREF_FLAGS: &[(Tab, Flag<Prefs>)] = &[
     (
         Tab::General,
         flag!(
+            "p-title-tabs",
+            "Tabs in the window's title bar (from the next launch)",
+            title_tabs
+        ),
+    ),
+    (
+        Tab::General,
+        flag!(
             "p-compact",
             "Compact: lower rows and less room around the panes",
             compact
@@ -204,9 +212,14 @@ pub(super) fn fsd_flag(id: &str) -> &'static Flag<FsdSettings> {
 }
 
 /// Whether this computer has a use for the choice `id`: on Windows a disk has a letter of its
-/// own, never a place inside another folder indexed.
+/// own, never a place inside another folder indexed; elsewhere than on the Mac, a window without
+/// the system's title bar has none of its buttons.
 pub(super) fn has_use(id: &str) -> bool {
-    id != "fsd-unplugged" || !cfg!(windows)
+    match id {
+        "fsd-unplugged" => !cfg!(windows),
+        "p-title-tabs" => cfg!(target_os = "macos"),
+        _ => true,
+    }
 }
 
 /// What a Settings command does.
@@ -215,6 +228,7 @@ pub enum SettingsDo {
     Page(Tab),
     Look(Look),
     Accent(crate::theme::Accent),
+    Layout(Layout),
     Pref(&'static str),
     FontSize(Which, f32),
     HoldSpeed(f64),
@@ -276,7 +290,9 @@ impl SettingsDo {
                 .iter()
                 .find(|(_, f)| f.id == id)
                 .map_or(Tab::General, |(t, _)| *t),
-            Look(_) | Accent(_) | FontSize(..) | ResetSidebar | DefaultBrowser(_) => Tab::General,
+            Look(_) | Accent(_) | Layout(_) | FontSize(..) | ResetSidebar | DefaultBrowser(_) => {
+                Tab::General
+            }
             HoldSpeed(_) | SubSize(_) | SubColor(_) | SubBox(_) | UseModel(_) | GetModel(_)
             | RemoveModel(_) => Tab::Media,
             Service(_) | Tidy | FsdFlag(_) | FsdLogs | FsdInfo | FsdAllow | FsdAsk
@@ -367,6 +383,15 @@ pub fn offered(cx: &App, open: Option<&SettingsView>) -> Vec<(&'static str, Stri
             ));
         }
     }
+    for l in Layout::ALL {
+        if p.layout != l {
+            out.push((
+                general,
+                format!("Layout: {} ({})", l.name(), l.about()),
+                D::Layout(l),
+            ));
+        }
+    }
     for (which, name) in [
         (Which::Ui, "the app's text"),
         (Which::Code, "the code editor's text"),
@@ -382,7 +407,7 @@ pub fn offered(cx: &App, open: Option<&SettingsView>) -> Vec<(&'static str, Stri
             D::FontSize(which, -1.),
         ));
     }
-    for (t, f) in PREF_FLAGS {
+    for (t, f) in PREF_FLAGS.iter().filter(|(_, f)| has_use(f.id)) {
         out.push((page_name(*t).1, turn((f.on)(p), f.words), D::Pref(f.id)));
     }
     // Whether it is now takes asking the system, so both are offered.
@@ -623,6 +648,7 @@ impl SettingsView {
         match d {
             D::Page(_) => {}
             D::Look(l) => self.set(move |p| p.look = l, cx),
+            D::Layout(l) => self.set(move |p| p.layout = l, cx),
             D::Accent(a) => {
                 self.set(move |p| p.accent = a, cx);
                 crate::app_icon::show(a);
