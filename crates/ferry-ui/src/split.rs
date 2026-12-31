@@ -18,6 +18,8 @@ pub struct Edge(pub &'static str);
 pub enum From {
     /// A column on the left: its width.
     Left,
+    /// A column on the right: its width.
+    Right,
     /// A strip along the bottom: its height.
     Bottom,
     /// The first of two parts side by side: its share of the width, 0 to 1.
@@ -56,6 +58,7 @@ pub fn measure(part: &Part, bounds: Bounds<Pixels>, at: Point<Pixels>) -> f32 {
     let fit = |v: f32, room: f32| v.min(room - part.rest).max(part.min);
     match part.from {
         From::Left => fit(f32::from(at.x - bounds.left()), w),
+        From::Right => fit(f32::from(bounds.right() - at.x), w),
         From::Bottom => fit(f32::from(bounds.bottom() - at.y), h),
         From::Column { max } => f32::from(at.x - bounds.left()).clamp(part.min, max),
         From::ColumnEnd { max } => f32::from(bounds.right() - at.x).clamp(part.min, max),
@@ -101,6 +104,13 @@ pub fn edge(part: &Part) -> Stateful<gpui::Div> {
             .top_0()
             .bottom_0()
             .right_0()
+            .w(px(6.))
+            .cursor_col_resize(),
+        From::Right => d
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
             .w(px(6.))
             .cursor_col_resize(),
         From::Bottom => d
@@ -225,6 +235,13 @@ mod tests {
         assert_eq!(measure(&left, b(), point(px(400.), px(0.))), 300.);
         assert_eq!(measure(&left, b(), point(px(150.), px(0.))), 150.);
         assert_eq!(measure(&left, b(), point(px(1050.), px(0.))), 700.);
+        let right = Part {
+            from: From::Right,
+            ..left
+        };
+        assert_eq!(measure(&right, b(), point(px(700.), px(0.))), 400.);
+        assert_eq!(measure(&right, b(), point(px(1050.), px(0.))), 150.);
+        assert_eq!(measure(&right, b(), point(px(150.), px(0.))), 700.);
     }
 
     #[test]

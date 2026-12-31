@@ -5,8 +5,10 @@ A request file opened in Ferry's editor sends its requests: ⌘↵ (Ctrl+Enter, 
 request, and shows the answers under the text. Of several, it marks the one the
 cursor is in and asks: ↵ or ⌘↵ again sends it, ↑ and ↓ mark another, ⌘A marks
 all, and Esc, typing or moving the cursor gives it up. Each answer gets a tab with its
-status, and its body (JSON laid out) or its headers. Drag the strip's top edge
-to resize it; × closes it.
+status, and its body (JSON laid out) or its headers. The button before the
+strip's × puts it beside the text, or under it again, and is remembered
+(`Prefs::answers_beside`). Drag the edge between them to resize it, each place
+keeping its own size; × closes it.
 
 The ▶ in the gutter beside a request sends that one alone, wherever the cursor
 is. In a `.http` file it's beside the request line; elsewhere it's where the

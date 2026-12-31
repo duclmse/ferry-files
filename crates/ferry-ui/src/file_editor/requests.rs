@@ -1,5 +1,5 @@
 //! A request file's requests run from its editor: ⌘↵ (Ctrl+Enter) sends the ones the selection
-//! touches; with none, it marks the one the cursor is in, to be sent or another chosen, and their answers show under the text. Reading and
+//! touches; with none, it marks the one the cursor is in, to be sent or another chosen, and their answers show under the text, or beside it. Reading and
 //! sending are ferry-core's (`api`), on a background thread.
 
 use super::FileEditor;
@@ -34,6 +34,15 @@ const ANSWERS: crate::split::Part = crate::split::Part {
     from: crate::split::From::Bottom,
     min: 80.,
     rest: 100.,
+};
+
+/// The answers beside the text (`Prefs::answers_beside`): their width, as their left edge was
+/// dragged.
+const BESIDE: crate::split::Part = crate::split::Part {
+    key: "api-answers-beside",
+    from: crate::split::From::Right,
+    min: 240.,
+    rest: 240.,
 };
 
 /// One request sent, and its answer when it came.
@@ -435,9 +444,11 @@ impl FileEditor {
         cx.notify();
     }
 
-    /// The answers' strip under the text, or None before a run.
+    /// The answers' strip under the text or beside it, or None before a run.
     pub(super) fn answers_view(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let t = theme(cx);
+        let beside = crate::settings::prefs_ref(cx).answers_beside;
+        let part = if beside { &BESIDE } else { &ANSWERS };
         let a = self.answers.as_mut()?;
         let shown = a.shown.min(a.list.len().saturating_sub(1));
         // An answer without scripts has no Script to show.
@@ -571,19 +582,25 @@ impl FileEditor {
                 })
         };
         let close = me.clone();
+        let text = gpui::Focusable::focus_handle(self.text.read(cx), cx);
         Some(
             div()
-                .debug_selector(|| ANSWERS.key.into())
+                .debug_selector(|| part.key.into())
                 .relative()
-                .map(|d| match crate::split::dragged(ANSWERS.key, cx) {
-                    Some(h) => d.h(px(h)),
-                    None => d.h(gpui::relative(0.4)),
+                .map(|d| match (beside, crate::split::dragged(part.key, cx)) {
+                    (true, Some(w)) => d.w(px(w)),
+                    (true, None) => d.w(gpui::relative(0.5)),
+                    (false, Some(h)) => d.h(px(h)),
+                    (false, None) => d.h(gpui::relative(0.4)),
                 })
-                .max_h(gpui::relative(0.85))
+                // The pane may be smaller than when it was dragged.
+                .map(|d| match beside {
+                    true => d.h_full().max_w(gpui::relative(0.85)).border_l_1(),
+                    false => d.max_h(gpui::relative(0.85)).border_t_1(),
+                })
                 .flex_none()
                 .flex()
                 .flex_col()
-                .border_t_1()
                 .border_color(t.line)
                 .bg(t.bg)
                 .text_sm()
@@ -602,6 +619,27 @@ impl FileEditor {
                         .when(has_script, |d| {
                             d.child(pick("api-script", "Script", Show::Script))
                         })
+                        .child(div().debug_selector(|| "api-answers-place".into()).child(
+                            icon_button(
+                                "api-answers-place",
+                                if beside { Icon::SplitDown } else { Icon::Split },
+                                if beside {
+                                    "Show the answers under the text"
+                                } else {
+                                    "Show the answers beside the text"
+                                },
+                                true,
+                                t,
+                                move |_, window, cx| {
+                                    let mut p = crate::settings::prefs(cx);
+                                    p.answers_beside = !p.answers_beside;
+                                    cx.set_global(p);
+                                    window.dispatch_action(Box::new(crate::split::Remember), cx);
+                                    window.refresh();
+                                    window.focus(&text, cx);
+                                },
+                            ),
+                        ))
                         .child(icon_button(
                             "api-answers-close",
                             Icon::Close,
@@ -635,30 +673,34 @@ impl FileEditor {
                         .border_color(t.line)
                         .child(body),
                 )
-                .child(crate::split::edge(&ANSWERS))
+                .child(crate::split::edge(part))
                 .into_any_element(),
         )
     }
 
-    /// The text with the answers under it, resized by dragging their top edge.
+    /// The text with the answers under it or beside it, resized by dragging the edge between.
     pub(super) fn with_answers(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let answers = self.answers_view(cx);
+        let beside = crate::settings::prefs_ref(cx).answers_beside;
         div()
             .key_context(KEYS_CONTEXT)
             .on_action(cx.listener(|this, _: &RunRequests, _, cx| this.run_requests(cx)))
             .size_full()
             .flex()
-            .flex_col()
+            .when(!beside, |d| d.flex_col())
             .child(
                 div()
+                    .debug_selector(|| "api-text".into())
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(self.text.clone()),
             )
             .children(answers)
             .on_drag_move(crate::split::follow(ANSWERS))
+            .on_drag_move(crate::split::follow(BESIDE))
             .on_drop(crate::split::done)
             .into_any_element()
     }

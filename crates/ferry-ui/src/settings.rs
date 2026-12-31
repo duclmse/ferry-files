@@ -123,6 +123,9 @@ pub struct Prefs {
     /// The editor (the code view, a book's Raw content, scripts) wraps long lines.
     #[serde(default)]
     pub wrap_code: bool,
+    /// A request file's answers show beside its text, not under it.
+    #[serde(default)]
+    pub answers_beside: bool,
     /// The editor's status bar says who last changed the caret's line (git blame).
     #[serde(default)]
     pub blame: bool,
@@ -368,6 +371,7 @@ impl Default for Prefs {
             colour: true,
             wrap_text: true,
             wrap_code: false,
+            answers_beside: false,
             blame: false,
             line_numbers: true,
             local_history: true,

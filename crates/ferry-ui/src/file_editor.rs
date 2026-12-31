@@ -872,6 +872,45 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("secondary-a enter");
         assert_eq!(sent(cx), ["one", "two"]);
+        // The answers show under the text, or beside it when asked, and either is dragged.
+        cx.simulate_keystrokes("ctrl-enter");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let press = |cx: &mut gpui::VisualTestContext| {
+            let at = cx.debug_bounds("api-answers-place").unwrap().center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        let (text, under) = (cx.debug_bounds("api-text"), cx.debug_bounds("api-answers"));
+        let (text, under) = (text.unwrap(), under.unwrap());
+        assert!(under.top() >= text.bottom() && under.size.width == text.size.width);
+        press(cx);
+        assert!(cx.debug_bounds("api-answers").is_none());
+        let sides = |cx: &mut gpui::VisualTestContext| {
+            let (l, r) = (
+                cx.debug_bounds("api-text").unwrap(),
+                cx.debug_bounds("api-answers-beside").unwrap(),
+            );
+            assert!(r.left() >= l.right() && r.size.height == l.size.height);
+            assert_eq!(r.right(), text.right());
+            r
+        };
+        let was = sides(cx);
+        let from = gpui::point(was.left() + gpui::px(2.), was.center().y);
+        cx.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
+        for by in [20., 60.] {
+            let to = from + gpui::point(gpui::px(by), gpui::px(0.));
+            cx.simulate_mouse_move(to, gpui::MouseButton::Left, Default::default());
+        }
+        let to = from + gpui::point(gpui::px(60.), gpui::px(0.));
+        cx.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        assert_eq!(sides(cx).size.width, was.size.width - gpui::px(62.));
+        assert!(cx.update(|_, cx| crate::settings::prefs(cx).answers_beside));
+        press(cx);
+        assert_eq!(cx.debug_bounds("api-answers"), Some(under));
+        assert_eq!(sent(cx), ["one"]);
         // Typing gives the choice up, and is typed.
         cx.simulate_keystrokes("ctrl-enter");
         cx.run_until_parked();
