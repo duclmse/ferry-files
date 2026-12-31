@@ -75,7 +75,15 @@ pub fn opens(name: &str) -> bool {
         .rsplit_once('.')
         .map(|(_, x)| x.to_lowercase())
         .unwrap_or_default();
-    DB_EXTS.contains(&x.as_str()) || fsid::EXTS.contains(&x.as_str())
+    DB_EXTS.contains(&x.as_str()) || fsid::EXTS.contains(&x.as_str()) || is_parquet(name)
+}
+
+/// The driver Parquet files open with: an extension, which says how to turn it on when it's off.
+const PARQUET: &str = "ferry-db-parquet";
+
+fn is_parquet(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, x)| x.eq_ignore_ascii_case("parquet"))
 }
 
 /// Whether file `name` opens in Databases from the preview: a database, an index or text.
@@ -83,19 +91,21 @@ pub fn queries(name: &str) -> bool {
     opens(name) || crate::preview::is_delimited(name)
 }
 
-/// Whether the file at `path` is opened only to be read: an index, delimited text, or a file in
-/// an archive, which is a copy of it.
+/// Whether the file at `path` is opened only to be read: an index, delimited text, a Parquet
+/// file, or a file in an archive, which is a copy of it.
 fn reads_only(path: &str) -> bool {
     is_index(path) && !is_list(path)
         || crate::preview::is_delimited(path)
+        || is_parquet(path)
         || ferry_core::inside::is_inside(path)
 }
 
-/// Whether the driver `name` takes no changes; not asked of extensions, which do.
+/// Whether the driver `name` takes no changes. Extensions can't say, and all but Parquet's do.
 fn driver_reads_only(name: &str) -> bool {
-    drivers()
-        .iter()
-        .any(|d| d.read_only() && d.info().name == name)
+    name == PARQUET
+        || drivers()
+            .iter()
+            .any(|d| d.read_only() && d.info().name == name)
 }
 
 /// Whether file `name` is an index or a file list.
@@ -398,6 +408,8 @@ impl DbView {
             fsid::driver_for(&path)
         } else if crate::preview::is_delimited(&path) {
             "delimited"
+        } else if is_parquet(&path) {
+            PARQUET
         } else {
             "sqlite"
         };
@@ -514,6 +526,10 @@ impl DbView {
                         s
                     } else if crate::preview::is_delimited(&path) {
                         Arc::new(fsid::open_delimited(&local)?)
+                    } else if is_parquet(&path) {
+                        let file = ferry_core::platform::app_path(&local);
+                        let fields = [("path".to_string(), file)].into();
+                        Arc::from(db::find_driver(PARQUET)?.connect(&fields, Opts::default())?)
                     } else if allow {
                         let d = dev.clone();
                         let backup: db::Backup = Arc::new(
@@ -551,6 +567,13 @@ impl DbView {
                         this.index = index;
                         this.allow = allow;
                         this.tables = tables;
+                        // The file is one table, the first: the rest only say how it's made.
+                        let first = this.tables.first().map(|t| t.t.clone());
+                        if let Some(t) =
+                            first.filter(|_| this.driver == PARQUET && this.table.is_none())
+                        {
+                            this.open_table(t, cx);
+                        }
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -1415,6 +1438,9 @@ mod tests {
         assert_eq!(shown(&Cell::int(5)), "5");
         assert_eq!(shown(&Cell::Bytes { len: 3, mime: None }), "(3 bytes)");
         assert!(opens("a.SQLite") && !opens("a.txt"));
+        assert!(opens("a.Parquet") && !opens("parquet"));
+        assert!(reads_only("/a.parquet") && !reads_only("/a.sqlite"));
+        assert!(driver_reads_only(PARQUET) && !driver_reads_only("sqlite"));
     }
 
     #[test]

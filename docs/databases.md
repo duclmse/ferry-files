@@ -28,8 +28,8 @@ view never asks which kind it's talking to. A session gives:
   Ferry can write.
 - `cancel`, usable while a query runs.
 
-SQLite and file indexes are built in; the servers' drivers are extensions
-(below).
+SQLite and file indexes are built in; the servers' drivers and Parquet's are
+extensions (below).
 
 `Caps` says what a driver can do (schemas, transactions, cancel, edits, keyset
 paging); the view hides the rest. Each column carries its database type name.
@@ -40,6 +40,7 @@ paging); the view hides the rest. Each column carries its database type name.
 | PostgreSQL (`crates/db/ferry-db-postgres`)                                   | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it.                                                                                                                   |
 | MySQL, MariaDB (`crates/db/ferry-db-mysql`)                                  | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third.                                                                                                                                                              |
 | Redis, Valkey (`crates/db/ferry-db-redis`)                                   | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI.                                                                                                                              |
+| Parquet (`crates/db/ferry-db-parquet`)                                       | The file as one table through a SQLite virtual table, so it takes SQLite's SQL. A query decodes only the columns it reads, and passes over the row groups whose statistics rule its condition out. `rowid` is the row's place in the file. `parquet_columns`, `parquet_row_groups` and `parquet_metadata` say how the file is made. An authorizer refuses all but reading. Built on arrow-rs' `parquet`, not DuckDB or DataFusion, for a small driver. |
 | File indexes (`ferry-ui/src/db/fsid.rs`, [file-indexes.md](file-indexes.md)) | Unpacks fsd's `index.fsid` or an Everything `.efu` list once into a temporary file, and SQLite reads the ranges a query needs of it as a virtual table (`files`), so it takes SQLite's SQL; what's in a folder is found by walking down to it. An authorizer refuses all but reading; a list opened for changes also takes them to its rows, written through `Device::write`. |
 | This computer's index (`ferry-ui/src/db/fsid/live.rs`)                       | The running fsd's own index as the same tables, `files` read through fsd's IPC a page at a time as each query runs, with the conditions fsd can check passed on as an fsd search. Read-only.                                                                                                            |
 | Delimited text (`ferry-ui/src/db/fsid/delimited.rs`)                         | A `.csv`, `.tsv`, `.tab` or `.psv` as one table named after the file, read from the file a line at a time at each query, so a file of any size is never held whole. Opened from the preview's Open in Databases, or a connection of this kind. Read-only.                                               |
@@ -117,12 +118,12 @@ folder (`platform::db_ext_dir`, shown in Settings > Databases). Nothing on
   which Ferry logs. Stdin closing means shut down. The password is sent over
   stdin, never on the command line or in the environment.
 - **SDK:** implement the crate's `Driver` and `Session` and call `serve`;
-  Ferry's side is `Client`. The PostgreSQL, MySQL and Redis drivers are written
-  this way, depend on no other Ferry crate than `ferry-db-protocol`, and aren't
+  Ferry's side is `Client`. The PostgreSQL, MySQL, Redis and Parquet drivers are
+  written this way, depend on no other Ferry crate than `ferry-db-protocol`, and aren't
   bundled: build one, put it in the drivers folder, turn it on.
 
 Tests:
-`cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis`;
+`cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis -p ferry-db-parquet`;
 the server tests do nothing unless `FERRY_TEST_PG`, `FERRY_TEST_MYSQL` or
 `FERRY_TEST_REDIS` names a server, and the app's test on a real index unless
 `FERRY_TEST_FSID` names it (see `docs/agents/testing.md`).
@@ -159,6 +160,9 @@ through `Device`, version checked and backed up.
   list, or under the databases already there, as a connection kept for the
   session unless kept in the list. Drag its grip to the tabs for a tab of its
   own, or make it fill the tab (⇧⌘↩, Ctrl+Shift+Enter).
+- **A Parquet file** (`.parquet`) opens the same way at its rows, only to be read,
+  when the `ferry-db-parquet` driver is on; a notice says how to turn it on when
+  it isn't.
 - **Diagram:** a schema's tables as boxes, with a line for each foreign key
   (`db::diagram`, at most 150 tables).
 - **Command palette,** after `#`: "Connect to …" for each saved connection.

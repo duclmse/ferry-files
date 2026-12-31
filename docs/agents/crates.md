@@ -10,9 +10,9 @@ ferry-core function, runs it off the UI thread and passes progress on;
 ferry-core takes callbacks for that (`emit: impl Fn(Progress)` in `transfer`,
 `fsd::follow(changed)`). Put new logic in ferry-core and only the view in
 `ferry-ui`. SQLite is built in, and file indexes are the app's own driver
-(`ferry-ui/src/db/fsid.rs`, the one kept there); database servers' drivers
-(`crates/db`) are programs of their own, so ferry-core takes no server's client
-library. Its `test-support` feature gives other crates' tests its sample
+(`ferry-ui/src/db/fsid.rs`, the one kept there); database servers' and
+Parquet's drivers (`crates/db`) are programs of their own, so ferry-core takes no
+server's client library. Its `test-support` feature gives other crates' tests its sample
 database (`db::testdb`).
 
 Logic that needs nothing of the computer it runs on (no files, devices, threads,

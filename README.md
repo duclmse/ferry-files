@@ -207,7 +207,7 @@
   or a command of yours (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML,
   CSS, JavaScript and SQL small.
 - **Databases** in a pane beside the files: SQLite and file indexes (`.fsid`, `.efu`), and
-  PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,
+  PostgreSQL, MySQL, Redis and Parquet files through driver extensions; browse, run SQL and,
   when allowed, change data ([docs/databases.md](docs/databases.md)).
 - **Requests**: in a `.http`, `.bru`, `.har` or `.curl` file, or a Postman,
   OpenCollection or OpenAPI file, ⌘↵ sends the requests selected and shows their
@@ -315,7 +315,7 @@ More commands, and the rules for changing the code, are in
 | [`ferry-text`](crates/ferry-text/src/lib.rs)                                                                                                                                                                                               | Text files' encodings, for Ferry and fsd                                                                        |
 | [`ferry-request`](crates/ferry-request/README.md)                                                                                                                                                                                          | Request files (`.http`, Postman, Bruno, curl and the like), read and written                                    |
 | [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md)                                                                                                                                                                              | RAR, 7z, tar and ISO reading                                                                                    |
-| [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md) | Database driver protocol and drivers                                                                            |
+| [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md), [`ferry-db-parquet`](crates/db/ferry-db-parquet/README.md) | Database driver protocol and drivers                                                                            |
 | [`fs-daemon`](crates/fs-daemon/README.md)                                                                                                                                                                                                  | fsd, the search daemon                                                                                          |
 | [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/ext/fs-ext-sftpd/README.md)                                                         | fsd's client, wire format, shared code and SFTP extension                                                       |
 

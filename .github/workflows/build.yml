@@ -77,7 +77,7 @@ jobs:
 
       # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
       - name: Database driver tests
-        run: cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis
+        run: cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis -p ferry-db-parquet
 
       - name: App tests
         run: cargo test -p ferry-ui
