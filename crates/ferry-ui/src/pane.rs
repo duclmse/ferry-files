@@ -222,11 +222,11 @@ pub enum PaneEvent {
     /// Open the folder this file or folder (on the same device) is in, in a new tab, with it
     /// picked: a search result's location.
     OpenLocation(String),
-    /// Open this database file (on the same device) in a new tab, at its folder.
-    OpenDbTab(Entry),
+    /// Open this database file (on the same device) in a pane beside this one.
+    OpenDb(Entry),
     /// Keep this search of the computer in the sidebar.
     SaveSearch(String),
-    /// Its database was closed (its ×): the tab goes, or shows its files when it's the last.
+    /// Its database was closed (its ×): the pane goes, or shows its files when it's the last.
     DbClosed,
     /// Close this pane of its tab (its ×).
     ClosePane,
@@ -1162,8 +1162,8 @@ impl Pane {
                 moving: false,
             }),
             Ev::OpenOutside(e) => self.open_outside(e.clone(), cx),
-            // In a tab of its own, as Open does, also for text that Open edits.
-            Ev::OpenDb(e) => cx.emit(PaneEvent::OpenDbTab(e.clone())),
+            // In a pane of its own, as Open does, also for text that Open edits.
+            Ev::OpenDb(e) => cx.emit(PaneEvent::OpenDb(e.clone())),
             Ev::OpenFile(e) => self.open_file(e.clone(), cx),
         }
     }
@@ -1436,9 +1436,9 @@ impl Pane {
             || (self.preview_shown() && self.view != View::Code && self.preview.read(cx).max)
     }
 
-    /// Whether it has an address bar: a book, a database and Find duplicates have none.
+    /// Whether it has a bar for its grip and Close: a book and Find duplicates have none.
     pub(crate) fn has_bar(&self) -> bool {
-        self.book.is_none() && self.dbv.is_none() && self.dupes.is_none()
+        self.book.is_none() && self.dupes.is_none()
     }
 
     /// The tab's name: the database's, the search's, else the folder's.
@@ -1667,6 +1667,10 @@ impl Render for Pane {
                 Some(ed) => ed.update(cx, |x, cx| x.focus(window, cx)),
                 None => self.focus(window, cx),
             }
+        }
+        if let Some((v, _)) = &self.dbv {
+            let grip = self.place.map(|at| (at, cx.entity_id()));
+            v.update(cx, |v, _| v.place = grip);
         }
         let shown: Option<gpui::AnyView> = self
             .book

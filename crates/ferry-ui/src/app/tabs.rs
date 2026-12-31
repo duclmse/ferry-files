@@ -1001,23 +1001,35 @@ impl Ferry {
         self.panes[self.active.min(self.panes.len() - 1)].clone()
     }
 
-    /// The active pane when its tab shows files, else a new tab beside it: a folder gone to from a
-    /// Search or database tab, a book, the player or a preview filling the pane leaves that as it
-    /// is.
-    pub(super) fn files_pane(&mut self, cx: &mut Context<Self>) -> Entity<Pane> {
-        let pane = self.active_pane();
+    /// The pane a folder is shown in from outside it: the active one, or with a database active,
+    /// the file browser beside it; None when that's a Search tab, a book, the player or a preview
+    /// filling the pane, which stay as they are.
+    fn files_here(&self, cx: &gpui::App) -> Option<Entity<Pane>> {
+        let pane = self.tab().listing(cx)?;
         let p = pane.read(cx);
-        if p.kind() == crate::pane::TabKind::Files && !p.covered(cx) {
-            return pane;
+        (p.kind() == crate::pane::TabKind::Files && !p.covered(cx)).then_some(pane)
+    }
+
+    /// The tab's pane that shows files, with the keyboard, else a new tab.
+    pub(super) fn files_pane(&mut self, cx: &mut Context<Self>) -> Entity<Pane> {
+        let Some(pane) = self.files_here(cx) else {
+            return self.add_tab(cx);
+        };
+        if pane != self.active_pane()
+            && let Some(at) = self.tab().leaf_of(&pane)
+        {
+            self.tab_mut().focus_on(at);
+            self.show_new(&pane, cx);
         }
-        self.add_tab(cx)
+        pane
     }
 
     /// The active tab at the top of `src` when it lists files, else a new one there: also from
     /// the Editor, which stays as it is, as it has no filter box or results.
     pub(super) fn list_pane(&mut self, src: &str, cx: &mut Context<Self>) -> Entity<Pane> {
         use crate::pane::View;
-        if self.active_pane().read(cx).view == View::Code {
+        let here = self.files_here(cx).unwrap_or_else(|| self.active_pane());
+        if here.read(cx).view == View::Code {
             let to = (src.into(), "/".into(), View::List);
             return self.add_tab_as(self.tab_on + 1, to, cx);
         }
@@ -1050,7 +1062,7 @@ impl Ferry {
         self.add_tab_as(at, (src, path, view), cx)
     }
 
-    fn add_tab_as(
+    pub(super) fn add_tab_as(
         &mut self,
         at: usize,
         (src, path, view): (String, String, crate::pane::View),
@@ -1060,11 +1072,18 @@ impl Ferry {
         self.watch(&tab, cx);
         self.tabs.insert(at, Tab::one(tab.clone()));
         self.tab_on = at;
+        self.show_new(&tab, cx);
+        tab
+    }
+
+    /// After file browser `pane` was made the shown tab's active one with no window at hand: it's
+    /// drawn as that now, and gets the keyboard right after.
+    pub(super) fn show_new(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
         self.refresh_panes();
         self.mark_active(false, cx);
         self.remember(cx);
         cx.notify();
-        let (handle, me, new) = (self.window, cx.entity(), tab.clone());
+        let (handle, me, new) = (self.window, cx.entity(), pane.clone());
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 me.update(cx, |this, cx| {
@@ -1074,7 +1093,6 @@ impl Ferry {
                 })
             });
         });
-        tab
     }
 
     /// A second file browser on the right, or with several panes, only the one used last.

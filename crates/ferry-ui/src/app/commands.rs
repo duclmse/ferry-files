@@ -270,7 +270,11 @@ impl Ferry {
         ];
         // What works on the other pane only when there is one.
         if self.panes.len() < 2 {
-            out.retain(|c| !c.label.contains("the other pane") && c.label != "The other pane");
+            out.retain(|c| c.label != "The other pane");
+        }
+        let from = self.tab().listing(cx);
+        if from.and_then(|p| self.tab().other(&p, cx)).is_none() {
+            out.retain(|c| !c.label.contains("the other pane"));
         }
         let here = {
             let p = self.active_pane();

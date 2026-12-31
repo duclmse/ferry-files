@@ -211,6 +211,9 @@ pub struct DbView {
     pick: Option<cells::Pick>,
     picking: bool,
     grid_focus: gpui::FocusHandle,
+    /// Its pane's place in the tab, and the pane, when others are there too: its bar then starts
+    /// with what the pane is dragged by. Set as the pane is drawn.
+    pub(crate) place: Option<(usize, gpui::EntityId)>,
     _sub: Subscription,
 }
 
@@ -443,6 +446,7 @@ impl DbView {
             pick: None,
             picking: false,
             grid_focus: cx.focus_handle(),
+            place: None,
             _sub: sub,
         };
         this.relist_scripts(cx);
@@ -1102,7 +1106,8 @@ impl DbView {
             })
     }
 
-    /// Rows, Structure and Diagram; a new row and NULL while changing a cell.
+    /// Rows, Structure and Diagram; a new row and NULL while changing a cell; between what the pane
+    /// is dragged by, when it isn't alone in its tab, and Close.
     fn tabs_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let tab = |id: &'static str, which: Tab, words: &'static str, cx: &mut Context<Self>| {
@@ -1123,16 +1128,31 @@ impl DbView {
                 .child(words)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(which, cx)))
         };
-        div()
+        let grip = self.place.map(|(at, pane)| {
+            crate::app::pane_grip(pane, self.name().into(), t)
+                .debug_selector(move || format!("grip-pane-{at}"))
+        });
+        let (id, close) = match self.place {
+            Some((at, _)) => (format!("close-pane-{at}"), "Close the database's pane"),
+            None => ("db-close".into(), "Close the database"),
+        };
+        let close = div().debug_selector(move || id).child(icon_button(
+            "db-close",
+            Icon::Close,
+            close,
+            true,
+            t,
+            cx.listener(|this, _, _, cx| this.close(cx)),
+        ));
+        // In a narrow pane what's between the two takes a second line.
+        let parts = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
             .gap_1()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(t.line)
             .child(tab("db-tab-rows", Tab::Rows, "Rows", cx))
             .child(tab("db-tab-structure", Tab::Structure, "Structure", cx))
             .child(tab("db-tab-diagram", Tab::Diagram, "Diagram", cx))
@@ -1293,15 +1313,23 @@ impl DbView {
                         cx.listener(move |this, _, _, cx| this.connect(!allow, cx)),
                     ))
                 },
-            )
-            .child(icon_button(
-                "db-close",
-                Icon::Close,
-                "Close the database",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.close(cx)),
-            ))
+            );
+        // As high as the address bar beside it.
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .min_h(px(36.))
+            .pl_3()
+            .pr_2()
+            .py_1()
+            .border_b_1()
+            .border_color(t.line)
+            .when(grip.is_some(), |d| d.pl_1())
+            .children(grip)
+            .child(parts)
+            .child(close)
     }
 
     /// Keeps the index's unpacked copy in Ferry's cache, so it opens at once next time, or

@@ -15,10 +15,11 @@ from it:
 
 - **Tabs** are a folder's files, a database, a Search tab or Find duplicates
   (`TabKind`). The first three come back at launch (`Reopen`) when they're first
-  shown; the last isn't kept. A search or database opens in a
-  new tab, and what goes to a folder from outside a pane uses
-  `Ferry::files_pane`, which leaves those, a book and a preview filling the pane
-  as they are. A folder opened from a search's results takes the Search tab's
+  shown; the last isn't kept. A search opens in a new tab, a
+  database in a pane beside the files (`Ferry::db_pane_new`), and what goes to a
+  folder from outside a pane uses `Ferry::files_pane`: the files beside a
+  database, else a new tab, which leaves a search, a book and a preview filling
+  the pane as they are. A folder opened from a search's results takes the Search tab's
   place, and Back runs the search again (`Past`). Words searched for from the
   path bar make the tab a Search tab of that folder (`Pane::in_folder`); the
   filter box's searches don't. A script's list (`ferry.show`) is a Search tab
@@ -28,9 +29,10 @@ from it:
   window with unsaved edits stops at the pane that has them. A tab holds up to
   12 panes, of files or a terminal (`app/tab.rs`); a tab dragged onto a pane's
   edge puts its panes there. With more than one, each file browser's address bar
-  starts with a grip (`pane_grip`) and ends with Close (`Pane::place`, set as the
-  tab is drawn); a database, a book and Find duplicates have no address bar, so
-  get a line over them for the two (`Ferry::pane_head`). The grip drags the pane
+  and each database's bar starts with a grip (`pane_grip`) and ends with Close
+  (`Pane::place`, set as the tab is drawn); a book and Find duplicates have no
+  such bar, so get a line over them for the two (`Ferry::pane_head`). "The other
+  pane" is never a database (`Tab::other`), whose folder isn't seen. The grip drags the pane
   (`DraggedPane`): to a side of another pane (`move_pane`, `Node::moved`), or to
   the tabs, to be one (`pane_to_strip`). A terminal is dragged by its grip or title. A tab
   keeps at least one file browser, so its only one neither leaves nor closes
@@ -86,7 +88,8 @@ Things to know:
   controls to the edge the video's bottom went to (they aren't rotated). Pop-out
   is a `WindowKind::PopUp` (always on top on macOS), sized to the video, with
   the subtitles carried.
-- **Databases open in a pane**: a SQLite file from the list, or a connection
+- **Databases open in a pane** beside the files, a second one under the first
+  (in a new tab when this one is full): a SQLite file from the list, or a connection
   from the Databases button (SQLite, file indexes, the extension drivers that
   are on, as PostgreSQL, optionally through an SSH server), with tables, rows a
   page at a time, SQL, a table's structure, the diagram of tables and foreign

@@ -477,7 +477,7 @@ impl Ferry {
                 this.open_tab(Some((s.clone(), p.clone())), window, cx);
             }),
         ));
-        if self.panes.len() > 1 {
+        if self.tab().other(&self.active_pane(), cx).is_some() {
             let (s, p) = (src.clone(), path.clone());
             m = m.child(crate::widgets::menu_item(
                 "place-other",
@@ -488,7 +488,7 @@ impl Ferry {
                 t,
                 cx.listener(move |this, _, window, cx| {
                     close(this, cx);
-                    if let Some(other) = this.tab().other(&this.active_pane()) {
+                    if let Some(other) = this.tab().other(&this.active_pane(), cx) {
                         this.show_pane(&other, window, cx);
                     }
                     this.go(s.clone(), p.clone(), window, cx);

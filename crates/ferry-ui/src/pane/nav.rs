@@ -197,8 +197,8 @@ impl Pane {
     /// Opens file `e`, which the editor doesn't take.
     pub(super) fn open_not_text(&mut self, e: Entry, cx: &mut Context<Self>) {
         if crate::db::opens(&e.name) {
-            // In a tab of its own, so the folder stays here.
-            cx.emit(PaneEvent::OpenDbTab(e));
+            // In a pane of its own, so the folder stays here.
+            cx.emit(PaneEvent::OpenDb(e));
             return;
         }
         if e.name.to_lowercase().ends_with(".epub") {
@@ -216,7 +216,7 @@ impl Pane {
                 .new(|cx| crate::db::DbView::new(dev, self.st.pc.clone(), e.path.clone(), mac, cx));
             let sub = cx.subscribe(&v, |_, _, ev: &crate::db::DbEvent, cx| {
                 if matches!(ev, crate::db::DbEvent::Close) {
-                    // The window closes the tab, or, the last one, has it show its files.
+                    // The window closes the pane, or, the last one, has it show its files.
                     cx.emit(PaneEvent::DbClosed);
                 }
             });

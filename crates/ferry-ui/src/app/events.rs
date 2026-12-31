@@ -131,7 +131,7 @@ impl Ferry {
                 self.open_batch(src, at, items.clone(), names.clone(), find, cx);
             }
             PaneEvent::ReplaceOlder(paths) => {
-                if let Some(other) = self.tabs[i].other(&pane) {
+                if let Some(other) = self.tabs[i].other(&pane, cx) {
                     let src = pane.read(cx).src.clone();
                     self.transfer_with(src, paths.clone(), other, None, false, true, cx);
                 }
@@ -141,8 +141,11 @@ impl Ferry {
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, cx| {
                         me.update(cx, |this, cx| {
-                            // Closing the pane lets its database go too.
-                            if this.alone(&pane) {
+                            // Closing the pane lets its database go too. A tab's only file
+                            // browser stays for the terminals beside it.
+                            let tab = this.tab_of(&pane).map(|t| &this.tabs[t]);
+                            let only = tab.is_some_and(|t| t.count() > 1 && t.panes().len() < 2);
+                            if only || this.alone(&pane) {
                                 this.let_db_go(&pane, cx)
                             } else {
                                 this.close_pane(&pane, window, cx)
@@ -152,18 +155,10 @@ impl Ferry {
                 });
             }
             PaneEvent::SaveSearch(q) => self.save_search(q.clone(), cx),
-            PaneEvent::OpenDbTab(e) => {
+            PaneEvent::OpenDb(e) => {
                 let src = pane.read(cx).src.clone();
-                let to = Some((src, ferry_core::device::dirname(&e.path)));
-                let (handle, me, e) = (self.window, cx.entity(), e.clone());
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        me.update(cx, |this, cx| {
-                            let tab = this.open_tab(to, window, cx);
-                            tab.update(cx, |p, cx| p.open_db(e, cx));
-                        })
-                    });
-                });
+                let new = self.db_pane_new((src, ferry_core::device::dirname(&e.path)), cx);
+                new.update(cx, |p, cx| p.open_db(e.clone(), cx));
             }
             PaneEvent::OpenLocation(path) => {
                 let src = pane.read(cx).src.clone();
@@ -301,7 +296,7 @@ impl Ferry {
                 }
             }
             PaneEvent::ToOther { paths, moving } => {
-                let Some(other) = self.tabs[i].other(&pane) else {
+                let Some(other) = self.tabs[i].other(&pane, cx) else {
                     pane.update(cx, |p, cx| {
                         p.tell(
                             "Open a second pane first (the split button, at the end of the tabs), to copy into it.".into(),

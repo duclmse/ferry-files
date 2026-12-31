@@ -345,6 +345,125 @@ fn a_pane_without_an_address_bar_has_a_line_for_its_grip(cx: &mut TestAppContext
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Opens the SQLite file `name` of the scratch folder `dir` from the pane with the keyboard, as a
+/// double click does.
+fn open_db(app: &Entity<Ferry>, dir: &std::path::Path, name: &str, cx: &mut VisualTestContext) {
+    let file = dir.join(name);
+    let made = rusqlite::Connection::open(&file).unwrap();
+    made.execute_batch("CREATE TABLE IF NOT EXISTS t (a); INSERT INTO t VALUES (1);")
+        .unwrap();
+    drop(made);
+    let e = ferry_core::device::Entry {
+        name: name.into(),
+        path: ferry_core::platform::app_path(&file),
+        dir: false,
+        size: 0,
+        mtime: 0,
+        hidden: false,
+    };
+    app.update(cx, |a, cx| {
+        a.active_pane()
+            .update(cx, |_, cx| cx.emit(crate::pane::PaneEvent::OpenDb(e)))
+    });
+    draw(cx);
+}
+
+/// The shown tab's panes: a database's name, a folder's or "term", as `shown`.
+fn named(app: &Entity<Ferry>, cx: &mut VisualTestContext) -> Vec<String> {
+    app.read_with(cx, |a, cx| {
+        let tab = a.tab();
+        let leaves = tab.tree.leaves().into_iter().enumerate();
+        leaves
+            .map(|(i, l)| {
+                let name = l
+                    .pane()
+                    .map_or("term".into(), |p| p.read(cx).tab_name(cx).to_string());
+                format!("{name}{}", if i == tab.focus { "*" } else { "" })
+            })
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn a_database_opens_in_a_pane_beside_the_files(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("dbpane", cx);
+    open_db(&app, &dir.join("top"), "one.sqlite", cx);
+    assert_eq!(named(&app, cx), ["top", "one.sqlite*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 1);
+    all_named(&tree(cx));
+    // The grip and Close are at the ends of its own bar, which is as high as the one beside it.
+    let (files, db) = (at("paper-0", cx), at("paper-1", cx));
+    let (grip, close) = (at("grip-pane-1", cx), at("close-pane-1", cx));
+    assert!(files.right() < db.left() && files.top() == db.top());
+    assert!(grip.left() - db.left() < px(8.) && db.right() - close.right() < px(12.));
+    assert_eq!(grip.center().y, close.center().y);
+    assert_eq!(grip.center().y, at("grip-pane-0", cx).center().y);
+
+    // It isn't "the other pane", which would copy into a folder that isn't seen; and a folder
+    // gone to from outside the panes shows in the files beside it.
+    app.update(cx, |a, cx| {
+        let (files, db) = (a.panes[0].clone(), a.panes[1].clone());
+        assert!(a.tab().other(&files, cx).is_none());
+        assert_eq!(a.tab().other(&db, cx), Some(files.clone()));
+        assert!(a.pair_of_panes(cx).is_none());
+        assert_eq!(a.files_pane(cx), files);
+    });
+    draw(cx);
+    assert_eq!(named(&app, cx), ["top*", "one.sqlite"]);
+
+    // Another is under the first, and is dragged by its grip.
+    open_db(&app, &dir.join("top"), "two.sqlite", cx);
+    assert_eq!(named(&app, cx), ["top", "one.sqlite", "two.sqlite*"]);
+    let (one, two) = (at("paper-1", cx), at("paper-2", cx));
+    assert!(one.bottom() < two.top() && one.left() == two.left());
+    let to = gpui::point(files.left() + px(10.), files.center().y);
+    drag_pane("grip-pane-2", to, cx).expect("nothing says where");
+    assert_eq!(named(&app, cx), ["two.sqlite*", "top", "one.sqlite"]);
+    click("close-pane-0", cx);
+    assert_eq!(named(&app, cx), ["top*", "one.sqlite"]);
+    assert_eq!(app.read_with(cx, |a, _| a.dbs.len()), 1);
+
+    // Dragged to the tabs it's a tab of its own, without a grip.
+    let end = at("tabs-end", cx).center();
+    drag_pane("grip-pane-1", end, cx);
+    assert_eq!(named(&app, cx), ["one.sqlite*"]);
+    assert!(cx.debug_bounds("grip-pane-0").is_none() && cx.debug_bounds("db-close").is_some());
+    // With only a terminal beside it, closing it shows its folder, and the shell stays.
+    split(&app, New::Term, Side::Right, cx);
+    assert_eq!(named(&app, cx), ["one.sqlite", "term*"]);
+    click("close-pane-0", cx);
+    assert_eq!(named(&app, cx).len(), 2);
+    assert_eq!(
+        app.read_with(cx, |a, _| (a.tabs.len(), a.dbs.len())),
+        (2, 0)
+    );
+    assert!(named(&app, cx)[0].starts_with("top"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_full_tab_opens_a_database_in_a_new_one(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("dbfull", cx);
+    for i in 0..11 {
+        let side = if i % 2 == 0 { Side::Right } else { Side::Down };
+        split(&app, New::Files, side, cx);
+    }
+    assert_eq!(shown(&app, cx).len(), 12);
+    open_db(&app, &dir.join("top"), "one.sqlite", cx);
+    assert_eq!(named(&app, cx), ["one.sqlite*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
+    // Closed and opened again, it's in the pane it was in, with no other one made for it.
+    split(&app, New::Files, Side::Right, cx);
+    assert_eq!(named(&app, cx), ["one.sqlite", "top*"]);
+    app.update_in(cx, |a, window, cx| a.close_tab_of(1, window, cx));
+    draw(cx);
+    app.update_in(cx, |a, window, cx| a.reopen_tab(&ReopenTab, window, cx));
+    draw(cx);
+    assert_eq!(named(&app, cx), ["one.sqlite", "top*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[gpui::test]
 fn the_other_pane_is_the_one_used_last(cx: &mut TestAppContext) {
     let (app, dir, cx) = on_top("other", cx);
@@ -354,7 +473,7 @@ fn the_other_pane_is_the_one_used_last(cx: &mut TestAppContext) {
     }
     let other = |cx: &mut VisualTestContext| {
         app.read_with(cx, |a, cx| {
-            let p = a.tab().other(&a.active_pane()).unwrap();
+            let p = a.tab().other(&a.active_pane(), cx).unwrap();
             basename(&p.read(cx).path).to_string()
         })
     };

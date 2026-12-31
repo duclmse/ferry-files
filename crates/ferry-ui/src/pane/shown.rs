@@ -41,7 +41,7 @@ impl Pane {
         });
         let sub = cx.subscribe(&v, |_, _, ev: &crate::db::DbEvent, cx| {
             if matches!(ev, crate::db::DbEvent::Close) {
-                // The window closes the tab, or, the last one, has it show its files.
+                // The window closes the pane, or, the last one, has it show its files.
                 cx.emit(PaneEvent::DbClosed);
             }
         });

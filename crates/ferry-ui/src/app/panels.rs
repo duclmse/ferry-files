@@ -75,7 +75,7 @@ impl Ferry {
         self.show_panel(v.into(), sub, cx);
     }
 
-    /// Connect to a database server; what's opened shows in a tab of its own. `at`: a kept
+    /// Connect to a database server; what's opened shows in a pane of its own. `at`: a kept
     /// connection to show, and whether to connect with it at once.
     pub(super) fn open_databases(&mut self, at: Option<(usize, bool)>, cx: &mut Context<Self>) {
         let saved = prefs(cx).db_conns;
@@ -115,7 +115,12 @@ impl Ferry {
                         .filter(|d| d.from.as_ref() == Some(saved))
                         .find_map(|d| d.view.upgrade())
                         .and_then(|v| this.db_pane(&v, cx))
-                        .unwrap_or_else(|| this.add_tab(cx));
+                        .unwrap_or_else(|| {
+                            let p = this.active_pane();
+                            let p = p.read(cx);
+                            let here = (p.src.clone(), p.path.clone());
+                            this.db_pane_new(here, cx)
+                        });
                     let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
                     let dir = saved.scripts_dir();
                     pane.update(cx, |p, cx| p.open_db_session(s, a, t, d, dir, cx));

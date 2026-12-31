@@ -123,18 +123,27 @@ impl Tab {
     }
 
     /// The file browser that "the other pane" is to `pane`: with more than two, the one used last
-    /// besides it, else the next.
-    pub(super) fn other(&self, pane: &Entity<Pane>) -> Option<Entity<Pane>> {
+    /// besides it, else the next. Never a database, whose folder isn't seen.
+    pub(super) fn other(&self, pane: &Entity<Pane>, cx: &gpui::App) -> Option<Entity<Pane>> {
         let all = self.panes();
+        let fits = |p: &&Entity<Pane>| *p != pane && p.read(cx).db_view().is_none();
         let last = [Some(&self.files), self.before.as_ref()];
         last.into_iter()
             .flatten()
-            .find(|p| *p != pane && all.contains(p))
+            .find(|p| fits(p) && all.contains(p))
             .or_else(|| {
                 let at = all.iter().position(|p| p == pane)?;
-                all.get((at + 1) % all.len()).filter(|p| *p != pane)
+                all[at + 1..].iter().chain(&all[..at]).find(fits)
             })
             .cloned()
+    }
+
+    /// The file browser used last, or with a database used since, the one before it.
+    pub(super) fn listing(&self, cx: &gpui::App) -> Option<Entity<Pane>> {
+        if self.files.read(cx).db_view().is_none() {
+            return Some(self.files.clone());
+        }
+        self.other(&self.files, cx)
     }
 
     /// Gives leaf `at` the keyboard (the last one, past the end).
@@ -407,6 +416,33 @@ impl Ferry {
         self.remember(cx);
     }
 
+    /// A new pane for a database, in the shown tab: beside the file browser used last, which
+    /// keeps its files, or under the databases already there. It gets the keyboard. With no room left
+    /// in the tab, it's a new one.
+    pub(super) fn db_pane_new(
+        &mut self,
+        (src, path): (String, String),
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        let view = self.active_pane().read(cx).view;
+        if self.tab().count() >= MOST {
+            return self.add_tab_as(self.tab_on + 1, (src, path, view), cx);
+        }
+        let new = self.pane_at(src, path, view, cx);
+        self.watch(&new, cx);
+        let tab = self.tab();
+        let leaves = tab.tree.leaves();
+        let is_db = |l: &&Leaf| l.pane().is_some_and(|p| p.read(cx).db_view().is_some());
+        let (at, side) = match leaves.iter().rposition(is_db) {
+            Some(at) => (at, Side::Down),
+            None => (tab.leaf_of(&self.active_pane()).unwrap_or(0), Side::Right),
+        };
+        let leaf = Node::Leaf(Leaf::Files(new.clone()));
+        self.tab_mut().insert(at, side, leaf, 0);
+        self.show_new(&new, cx);
+        new
+    }
+
     /// Closes leaf `leaf` of tab `tab`: the whole tab with its last file browser.
     pub(super) fn close_leaf(
         &mut self,
@@ -450,6 +486,10 @@ impl Ferry {
         let tab = self.tab();
         let files = tab.leaf(at).is_some_and(|l| l.pane().is_some());
         if files && self.panes.len() < 2 && tab.count() > 1 {
+            // A database there is what's closed, and its folder shows.
+            if let Some(v) = self.active_pane().read(cx).db_view().cloned() {
+                return v.update(cx, |v, cx| v.close(cx));
+            }
             let words = "This is the tab's only file browser, and a tab needs one. Close the tab \
                          to close its terminals too.";
             self.active_pane()
@@ -841,8 +881,8 @@ impl Ferry {
             .into_any_element()
     }
 
-    /// The line over a pane that shares its tab and has no address bar for its grip and Close: a
-    /// database, a book or Find duplicates.
+    /// The line over a pane that shares its tab and has no bar for its grip and Close: a book or
+    /// Find duplicates.
     fn pane_head(
         &self,
         pane: &Entity<Pane>,

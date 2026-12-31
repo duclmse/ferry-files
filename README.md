@@ -201,7 +201,7 @@
   formatter when it's installed (rustfmt, gofmt, prettier, clang-format, ruff…)
   or a command of yours (Settings > Formatters); Minify (⌥⌘M) makes JSON, XML,
   CSS, JavaScript and SQL small.
-- **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
+- **Databases** in a pane beside the files: SQLite and file indexes (`.fsid`, `.efu`), and
   PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and,
   when allowed, change data ([docs/databases.md](docs/databases.md)).
 - **Requests**: in a `.http`, `.bru`, `.har` or `.curl` file, or a Postman,

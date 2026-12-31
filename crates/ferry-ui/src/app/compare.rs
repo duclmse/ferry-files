@@ -14,8 +14,8 @@ impl Ferry {
         if let [a, b] = synced[..] {
             return Some((a.clone(), b.clone()));
         }
-        let active = self.active_pane();
-        let other = self.tab().other(&active)?;
+        let active = self.tab().listing(cx)?;
+        let other = self.tab().other(&active, cx)?;
         let at = |p| self.tab().leaf_of(p);
         Some(match at(&active) < at(&other) {
             true => (active, other),
@@ -162,7 +162,10 @@ impl Ferry {
 
     /// Sync the active pane's folder into the other pane's.
     pub(super) fn sync_to_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(other) = self.tab().other(&self.active_pane()) else {
+        let from = self.tab().listing(cx);
+        let Some((from, other)) =
+            from.and_then(|p| self.tab().other(&p, cx).map(|other| (p, other)))
+        else {
             let pane = self.active_pane();
             pane.update(cx, |p, cx| {
                 p.tell(
@@ -174,7 +177,7 @@ impl Ferry {
             });
             return;
         };
-        let from = Self::place_of(&self.active_pane(), cx);
+        let from = Self::place_of(&from, cx);
         let to = Self::place_of(&other, cx);
         self.open_sync(from, to, "copy", window, cx);
     }

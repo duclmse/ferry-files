@@ -136,7 +136,8 @@ impl Pane {
             Reopen::SearchHere(q) => self.search_here_for(q, cx),
             Reopen::DbFile(path) if self.src == "pc" => {
                 let name = basename(&path).to_string();
-                self.open_file(
+                // Here, not beside, as opening it from the list does.
+                self.open_db(
                     Entry {
                         name,
                         path,

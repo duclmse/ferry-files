@@ -1,6 +1,6 @@
 # Databases
 
-Databases open in a pane: a SQLite file from the list, or a connection (SQLite,
+Databases open in a pane beside the files: a SQLite file from the list, or a connection (SQLite,
 PostgreSQL, the driver extensions that are on, optionally through an SSH
 server). Browse tables a page at a time, run SQL, see a table's structure and a
 diagram of its foreign keys, export, and, when a connection allows it, change
@@ -155,8 +155,10 @@ through `Device`, version checked and backed up.
 ## Elsewhere
 
 - **A database file in the file browser** (`.sqlite`, `.sqlite3`, `.db`, or a
-  file starting with `SQLite format 3\0`) opens in a pane, as a connection kept
-  for the session unless kept in the list.
+  file starting with `SQLite format 3\0`) opens in a pane beside the
+  list, or under the databases already there, as a connection kept for the
+  session unless kept in the list. Drag its grip to the tabs for a tab of its
+  own, or make it fill the tab (⇧⌘↩, Ctrl+Shift+Enter).
 - **Diagram:** a schema's tables as boxes, with a line for each foreign key
   (`db::diagram`, at most 150 tables).
 - **Command palette,** after `#`: "Connect to …" for each saved connection.
