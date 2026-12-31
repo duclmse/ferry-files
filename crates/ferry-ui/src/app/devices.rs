@@ -84,7 +84,7 @@ impl Ferry {
     /// and fsd check those just opened.
     pub(super) fn follow_shown(&mut self, cx: &gpui::App) {
         let mut now: Vec<String> = vec![];
-        for p in self.panes.iter().chain(self.tabs.iter().flatten()) {
+        for p in self.panes.iter().chain(&self.every()) {
             for d in p.read(cx).on_computer() {
                 if now.len() < FOLLOWED_MAX && !now.contains(d) {
                     now.push(d.clone());

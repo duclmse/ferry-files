@@ -488,8 +488,9 @@ impl Ferry {
                 t,
                 cx.listener(move |this, _, window, cx| {
                     close(this, cx);
-                    let other = (this.active + 1) % this.panes.len();
-                    this.activate(other, window, cx);
+                    if let Some(other) = this.tab().other(&this.active_pane()) {
+                        this.show_pane(&other, window, cx);
+                    }
                     this.go(s.clone(), p.clone(), window, cx);
                 }),
             ));

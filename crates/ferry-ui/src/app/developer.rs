@@ -299,15 +299,11 @@ impl Ferry {
     /// there), in a tab on its folder: the one there is, else a new one. It isn't run.
     fn show_script(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let dir = dirname(&path);
-        let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
-            tabs.iter()
-                .position(|p| Self::shows(p, "pc", &dir, cx))
-                .map(|i| (side, i))
-        });
-        let pane = match at {
-            Some((side, i)) => {
-                self.show_tab(side, i, window, cx);
-                self.tabs[side][i].clone()
+        let mut all = self.every().into_iter();
+        let pane = match all.find(|p| Self::shows(p, "pc", &dir, cx)) {
+            Some(p) => {
+                self.show_pane(&p, window, cx);
+                p
             }
             None => self.open_tab(Some(("pc".into(), dir)), window, cx),
         };
@@ -655,17 +651,13 @@ impl Ferry {
         cx.notify();
     }
 
-    /// The side and tab of the pane showing database `view`.
+    /// The pane showing database `view`.
     pub(super) fn db_pane(
         &self,
         view: &Entity<crate::db::DbView>,
         cx: &gpui::App,
-    ) -> Option<(usize, usize)> {
-        self.tabs.iter().enumerate().find_map(|(side, tabs)| {
-            tabs.iter()
-                .position(|p| p.read(cx).db_view() == Some(view))
-                .map(|tab| (side, tab))
-        })
+    ) -> Option<Entity<Pane>> {
+        self.find_pane(cx, |p| p.db_view() == Some(view))
     }
 
     /// Brings the pane showing database `view` forward, and its tree.
@@ -680,11 +672,8 @@ impl Ferry {
             d.unfolded = true;
         }
         self.panel = None;
-        if let Some((side, tab)) = self.db_pane(view, cx) {
-            if self.tab_on.get(side) != Some(&tab) {
-                self.show_tab(side, tab, window, cx);
-            }
-            self.activate(side, window, cx);
+        if let Some(pane) = self.db_pane(view, cx) {
+            self.show_pane(&pane, window, cx);
         }
         cx.notify();
     }

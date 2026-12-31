@@ -1427,9 +1427,9 @@ impl Pane {
                 "m-split",
                 Icon::Columns,
                 if split {
-                    "Hide the second pane"
+                    "Close the other panes"
                 } else {
-                    "Show a second pane"
+                    "Split into two panes"
                 },
                 keys("⌘\\", "Ctrl+\\"),
                 true,

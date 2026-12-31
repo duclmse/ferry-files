@@ -232,6 +232,27 @@ impl Ferry {
                 k("⌘\\", "Ctrl+\\"),
                 Box::new(Split),
             ),
+            act(
+                "App",
+                "Split right",
+                k("⌘D", "Ctrl+D"),
+                Box::new(SplitRight),
+            ),
+            act(
+                "App",
+                "Split down",
+                k("⇧⌘D", "Ctrl+Shift+D"),
+                Box::new(SplitDown),
+            ),
+            act("App", "Terminal on the right", "", Box::new(TerminalRight)),
+            act("App", "Terminal below", "", Box::new(TerminalBelow)),
+            act(
+                "App",
+                "Maximise pane, or show all",
+                k("⇧⌘Return", "Ctrl+Shift+Enter"),
+                Box::new(MaximisePane),
+            ),
+            act("App", "Move pane to a new tab", "", Box::new(PaneToTab)),
             act("App", "The other pane", "Tab", Box::new(OtherPane)),
             act(
                 "App",
@@ -453,8 +474,7 @@ impl Ferry {
     ) {
         let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.palette = None;
-            let pane = this.active_pane();
-            pane.update(cx, |x, cx| x.focus(window, cx));
+            this.refocus(window, cx);
             match ev {
                 PaletteEvent::Close => {}
                 PaletteEvent::Run(Cmd::Act(a)) => {

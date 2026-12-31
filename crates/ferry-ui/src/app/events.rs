@@ -24,19 +24,19 @@ impl Ferry {
         ev: &PaneEvent,
         cx: &mut Context<Self>,
     ) {
-        let Some(i) = self.side_of(&pane) else {
+        let Some(i) = self.tab_of(&pane) else {
             return;
         };
         match ev {
             PaneEvent::Activated => {
-                if self.active != i {
-                    self.active = i;
-                    for (j, p) in self.panes.iter().enumerate() {
-                        p.update(cx, |p, cx| {
-                            p.active = i == j;
-                            cx.notify();
-                        });
-                    }
+                let leaf = self.tabs[i].leaf_of(&pane);
+                if i == self.tab_on
+                    && let Some(leaf) = leaf.filter(|l| *l != self.tab().focus)
+                {
+                    self.tab_mut().focus_on(leaf);
+                    self.refresh_panes();
+                    self.mark_active(false, cx);
+                    cx.notify();
                 }
             }
             PaneEvent::AddFav(src, path) => {
@@ -71,7 +71,7 @@ impl Ferry {
                     self.recent.retain(|r| *r != path);
                     self.recent.insert(0, path);
                     self.recent.truncate(RECENT_MAX);
-                } else if let Some(key) = self.last_key(&pane, &src) {
+                } else if let Some(key) = self.last_key(&src) {
                     self.last.insert(key, path);
                 }
                 self.side_follow(cx);
@@ -115,7 +115,7 @@ impl Ferry {
             }
             PaneEvent::DbOpened(v, from) => self.track_db(from.clone(), v.clone(), cx),
             PaneEvent::ShowList { src, dir, list } => {
-                let tab = self.add_tab_at(i, src.clone(), dir.clone(), cx);
+                let tab = self.add_tab_at(&pane, src.clone(), dir.clone(), cx);
                 tab.update(cx, |p, cx| {
                     // The files are on the script's device, which may have gone meanwhile.
                     if p.src == *src {
@@ -131,13 +131,7 @@ impl Ferry {
                 self.open_batch(src, at, items.clone(), names.clone(), find, cx);
             }
             PaneEvent::ReplaceOlder(paths) => {
-                if let Some(other) = self
-                    .panes
-                    .iter()
-                    .enumerate()
-                    .find(|(j, _)| *j != i)
-                    .map(|(_, p)| p.clone())
-                {
+                if let Some(other) = self.tabs[i].other(&pane) {
                     let src = pane.read(cx).src.clone();
                     self.transfer_with(src, paths.clone(), other, None, false, true, cx);
                 }
@@ -147,19 +141,11 @@ impl Ferry {
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, cx| {
                         me.update(cx, |this, cx| {
-                            let at = this.tabs.iter().enumerate().find_map(|(side, tabs)| {
-                                let tab = tabs.iter().position(|p| *p == pane)?;
-                                Some((side, tab))
-                            });
-                            let closes = at.is_some_and(|(side, _)| {
-                                this.tabs[side].len() > 1 || this.panes.len() > 1
-                            });
-                            match at {
-                                // Closing the tab lets its database go too.
-                                Some((side, tab)) if closes => {
-                                    this.close_tab_at(side, tab, window, cx)
-                                }
-                                _ => this.let_db_go(&pane, cx),
+                            // Closing the pane lets its database go too.
+                            if this.alone(&pane) {
+                                this.let_db_go(&pane, cx)
+                            } else {
+                                this.close_pane(&pane, window, cx)
                             }
                         })
                     });
@@ -302,16 +288,10 @@ impl Ferry {
                 }
             }
             PaneEvent::ToOther { paths, moving } => {
-                let Some(other) = self
-                    .panes
-                    .iter()
-                    .enumerate()
-                    .find(|(j, _)| *j != i)
-                    .map(|(_, p)| p.clone())
-                else {
+                let Some(other) = self.tabs[i].other(&pane) else {
                     pane.update(cx, |p, cx| {
                         p.tell(
-                            "Open a second pane first (the split button, top left), to copy into it.".into(),
+                            "Open a second pane first (the split button, at the end of the tabs), to copy into it.".into(),
                             true,
                             cx,
                         )

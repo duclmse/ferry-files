@@ -606,8 +606,7 @@ impl Ferry {
         rows.extend(self.web_rows(cx));
         #[cfg(feature = "fsd")]
         rows.extend(self.code_rows(cx));
-        let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
-        for (k, tab) in tabs.into_iter().enumerate() {
+        for (k, tab) in self.every().into_iter().enumerate() {
             if let Some(doing) = tab.read(cx).doing_line(theme(cx)) {
                 // Each in its own id, as the panes' buttons are named alike.
                 rows.push(div().id(("doing", k)).child(doing).into_any_element());

@@ -1,0 +1,379 @@
+//! Tests of the tabs in the whole window: more than fit, and several panes in one.
+
+use super::tab::{Leaf, New};
+use super::window_tests::{all_named, drag, draw, tree, window};
+use super::*;
+use crate::store::SavedTab;
+use ferry_core::panes::{Axis, Node};
+use gpui::{TestAppContext, VisualTestContext, px};
+
+/// What the shown tab holds, in reading order: a file browser's folder, or "term"; the one with
+/// the keyboard with a star.
+fn shown(app: &Entity<Ferry>, cx: &mut VisualTestContext) -> Vec<String> {
+    app.read_with(cx, |a, cx| {
+        let tab = a.tab();
+        let leaves = tab.tree.leaves().into_iter().enumerate();
+        leaves
+            .map(|(i, l)| {
+                let name = match l {
+                    Leaf::Files(p) => basename(&p.read(cx).path).to_string(),
+                    Leaf::Term(_) => "term".into(),
+                };
+                format!("{name}{}", if i == tab.focus { "*" } else { "" })
+            })
+            .collect()
+    })
+}
+
+/// The window on a folder whose name is only "top", with folders `b` and `c`.
+fn on_top<'a>(
+    name: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Ferry>, std::path::PathBuf, &'a mut VisualTestContext) {
+    let (app, dir, cx) = window(name, cx);
+    for d in ["top/b", "top/c"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    go(&app, &dir.join("top"), cx);
+    (app, dir, cx)
+}
+
+/// The pane with the keyboard, on `dir`.
+fn go(app: &Entity<Ferry>, dir: &std::path::Path, cx: &mut VisualTestContext) {
+    let to = ferry_core::platform::app_path(dir);
+    app.update(cx, |a, cx| {
+        a.active_pane()
+            .update(cx, |p, cx| p.open_place("pc", to, cx))
+    });
+    draw(cx);
+}
+
+fn split(app: &Entity<Ferry>, new: New, side: Side, cx: &mut VisualTestContext) {
+    app.update_in(cx, |a, window, cx| a.split_pane(new, side, window, cx));
+    draw(cx);
+}
+
+fn at(name: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    let found = cx.debug_bounds(name);
+    found.unwrap_or_else(|| panic!("no {name}"))
+}
+
+fn click(name: &'static str, cx: &mut VisualTestContext) {
+    let to = at(name, cx).center();
+    cx.simulate_click(to, Default::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn new_tab_follows_the_tabs_and_stays_in_view(cx: &mut TestAppContext) {
+    let (app, dir, cx) = window("newtab", cx);
+    // Right after the last tab while they fit.
+    let (tab, new) = (at("tab-0", cx), at("new-tab", cx));
+    assert!(new.left() >= tab.right() && new.left() - tab.right() < px(12.));
+    for _ in 0..20 {
+        click("new-tab", cx);
+    }
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 21);
+    // More than fit: at the right end, past the strip they scroll in, with the split button.
+    let (strip, new, body) = (at("tabs", cx), at("new-tab", cx), at("paper-0", cx));
+    assert!(new.left() >= strip.right(), "{strip:?} {new:?}");
+    assert!(new.right() < body.right(), "{new:?} {body:?}");
+    assert!(body.right() - new.right() < px(80.), "{new:?} {body:?}");
+    assert!(new.size.width > px(16.));
+    // The tab shown is in sight: the new one, then the first.
+    let last = at("tab-20", cx);
+    assert!(last.right() <= strip.right(), "{strip:?} {last:?}");
+    app.update_in(cx, |a, window, cx| a.show_tab(0, window, cx));
+    draw(cx);
+    let first = at("tab-0", cx);
+    assert!(first.left() >= strip.left(), "{strip:?} {first:?}");
+    assert!(at("tab-20", cx).left() > strip.right());
+    // The rail's is over its list.
+    cx.update(|window, cx| {
+        cx.global_mut::<Prefs>().layout = Layout::Rail;
+        window.refresh();
+    });
+    draw(cx);
+    assert!(at("new-tab", cx).bottom() <= at("tabs", cx).top());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_tab_holds_file_browsers_and_terminals(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("panes", cx);
+    assert_eq!(shown(&app, cx), ["top*"]);
+    // From the keyboard: a file browser on the right, on the same folder, then one below it.
+    cx.simulate_keystrokes("secondary-d");
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top", "top*"]);
+    go(&app, &dir.join("top/b"), cx);
+    cx.simulate_keystrokes("secondary-shift-d");
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top", "b", "b*"]);
+    go(&app, &dir.join("top/c"), cx);
+    let (one, two, three) = (at("paper-0", cx), at("paper-1", cx), at("paper-2", cx));
+    assert!(one.right() < two.left() && two.bottom() < three.top());
+    assert_eq!(one.bottom(), three.bottom());
+
+    // A terminal below the first, in its folder.
+    app.update_in(cx, |a, window, cx| a.focus_leaf(0, window, cx));
+    split(&app, New::Term, Side::Down, cx);
+    assert_eq!(shown(&app, cx), ["top", "term*", "b", "c"]);
+    all_named(&tree(cx));
+    app.read_with(cx, |a, cx| {
+        let Some(Leaf::Term(t)) = a.tab().leaf(1) else {
+            panic!("no terminal")
+        };
+        let top = ferry_core::platform::app_path(&dir.join("top"));
+        assert_eq!(t.view.read(cx).dir(), top);
+        // The file browsers are three, the one used last still the first.
+        assert_eq!((a.panes.len(), a.active), (3, 0));
+    });
+
+    // A click moves the keyboard, and so do the keys, by where the panes are.
+    click("paper-3", cx);
+    assert_eq!(shown(&app, cx), ["top", "term", "b", "c*"]);
+    cx.simulate_keystrokes("alt-secondary-up");
+    assert_eq!(shown(&app, cx), ["top", "term", "b*", "c"]);
+    cx.simulate_keystrokes("alt-secondary-left");
+    assert_eq!(shown(&app, cx), ["top*", "term", "b", "c"]);
+    click("paper-1", cx);
+    assert_eq!(shown(&app, cx), ["top", "term*", "b", "c"]);
+
+    // Maximised, only it shows; again, all of them.
+    cx.simulate_keystrokes("secondary-shift-enter");
+    draw(cx);
+    assert!(cx.debug_bounds("paper-0").is_none());
+    assert!(at("paper-1", cx).size.width > px(700.));
+    cx.simulate_keystrokes("secondary-shift-enter");
+    draw(cx);
+    assert!(cx.debug_bounds("paper-0").is_some());
+
+    // The line between the columns, dragged; a double click evens them.
+    let edge = at("pane-edge-0", cx).center();
+    let was = at("paper-0", cx).size.width;
+    drag(edge, edge + gpui::point(px(100.), px(0.)), cx);
+    let now = at("paper-0", cx).size.width;
+    assert!((now - was - px(100.)).abs() < px(6.), "{was:?} {now:?}");
+
+    // Closing one gives its room back; the last file browser stays while there's one tab.
+    app.update_in(cx, |a, window, cx| a.close_tab(&CloseTab, window, cx));
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top*", "b", "c"]);
+    app.update_in(cx, |a, window, cx| a.close_others(window, cx));
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top*"]);
+    app.update_in(cx, |a, window, cx| a.close_tab(&CloseTab, window, cx));
+    assert_eq!(shown(&app, cx), ["top*"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn panes_and_tabs_are_joined_parted_and_opened_again(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("join", cx);
+    let b = ferry_core::platform::app_path(&dir.join("top/b"));
+    app.update_in(cx, |a, window, cx| {
+        a.open_tab(Some(("pc".into(), b)), window, cx);
+        a.show_tab(0, window, cx);
+    });
+    draw(cx);
+    // A tab dragged over a pane says where it goes, and shares the pane's room there.
+    let (from, body) = (at("tab-1", cx).center(), at("paper-0", cx));
+    let to = gpui::point(body.center().x, body.bottom() - px(30.));
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
+    for p in [from + gpui::point(px(6.), px(6.)), body.center(), to] {
+        cx.simulate_mouse_move(p, gpui::MouseButton::Left, Default::default());
+        draw(cx);
+    }
+    let here = at("drop-here", cx);
+    assert!(here.top() > body.top() + px(100.), "{here:?} {body:?}");
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top", "b*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 1);
+    assert!(app.read_with(cx, |a, _| a.drop_at.is_none()));
+    let down = app.read_with(cx, |a, _| match &a.tab().tree {
+        Node::Split { axis, .. } => *axis == Axis::Column,
+        Node::Leaf(_) => false,
+    });
+    assert!(down);
+
+    // Back to a tab of its own.
+    app.update_in(cx, |a, window, cx| a.pane_to_tab(window, cx));
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["b*"]);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
+
+    // A tab closed with its panes comes back with them, a new shell for its terminal.
+    split(&app, New::Term, Side::Right, cx);
+    split(&app, New::Files, Side::Down, cx);
+    assert_eq!(shown(&app, cx), ["b", "term", "b*"]);
+    app.update_in(cx, |a, window, cx| a.close_tab_of(1, window, cx));
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["top*"]);
+    app.update_in(cx, |a, window, cx| a.reopen_tab(&ReopenTab, window, cx));
+    draw(cx);
+    assert_eq!(shown(&app, cx), ["b", "term", "b*"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn the_other_pane_is_the_one_used_last(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("other", cx);
+    for d in ["top/b", "top/c"] {
+        split(&app, New::Files, Side::Right, cx);
+        go(&app, &dir.join(d), cx);
+    }
+    let other = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |a, cx| {
+            let p = a.tab().other(&a.active_pane()).unwrap();
+            basename(&p.read(cx).path).to_string()
+        })
+    };
+    assert_eq!(shown(&app, cx), ["top", "b", "c*"]);
+    assert_eq!(other(cx), "b");
+    app.update_in(cx, |a, window, cx| {
+        a.focus_leaf(0, window, cx);
+        a.focus_leaf(2, window, cx);
+    });
+    assert_eq!(other(cx), "top");
+    // The pair compared is those two, and only they are marked.
+    app.update(cx, |a, cx| a.compare(cx));
+    draw(cx);
+    let marked = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |a, cx| {
+            let on = a.panes.iter().map(|p| p.read(cx).comparing());
+            on.collect::<Vec<_>>()
+        })
+    };
+    // One is inside the other here: refused, nothing marked.
+    assert_eq!(marked(cx), [false; 3]);
+    app.update_in(cx, |a, window, cx| {
+        a.focus_leaf(1, window, cx);
+        a.focus_leaf(2, window, cx);
+        a.compare(cx);
+    });
+    draw(cx);
+    assert_eq!(marked(cx), [false, true, true]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_sync_pair_opens_without_taking_a_pane_from_its_folder(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("pair", cx);
+    let path = |d: &str| ferry_core::platform::app_path(&dir.join(d));
+    let pair = |from: &str, to: &str| Pair {
+        from: "pc".into(),
+        from_dir: path(from),
+        to: "pc".into(),
+        to_dir: path(to),
+        mode: "copy".into(),
+    };
+    let open = |p: Pair, cx: &mut VisualTestContext| {
+        app.update_in(cx, |a, window, cx| a.open_pair(p, window, cx));
+        draw(cx);
+        app.read_with(cx, |a, _| a.tabs.len())
+    };
+    assert_eq!(open(pair("top/b", "top/c"), cx), 2);
+    assert_eq!(shown(&app, cx), ["b*", "c"]);
+    // The other way round, in the same tab, which is found again from another.
+    assert_eq!(open(pair("top/c", "top/b"), cx), 2);
+    assert_eq!(shown(&app, cx), ["c*", "b"]);
+    app.update_in(cx, |a, window, cx| a.show_tab(0, window, cx));
+    assert_eq!(open(pair("top/b", "top/c"), cx), 2);
+    assert_eq!(shown(&app, cx), ["b*", "c"]);
+    assert!(app.read_with(cx, |a, _| a.sync.is_some()));
+    // One of them closed, the sync ends.
+    app.update_in(cx, |a, window, cx| a.close_tab(&CloseTab, window, cx));
+    assert!(app.read_with(cx, |a, _| a.sync.is_none()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn tabs_with_panes_are_kept_and_come_back(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("kept", cx);
+    split(&app, New::Files, Side::Right, cx);
+    go(&app, &dir.join("top/b"), cx);
+    split(&app, New::Term, Side::Down, cx);
+    let c = ferry_core::platform::app_path(&dir.join("top/c"));
+    let kept = app.update_in(cx, |a, window, cx| {
+        a.open_tab(Some(("pc".into(), c)), window, cx);
+        a.show_tab(0, window, cx);
+        a.snapshot("w".into(), cx)
+    });
+    let of = |t: &SavedTab| {
+        let all = t.layout.leaves().into_iter();
+        all.map(|p| (basename(&p.path).to_string(), p.term))
+            .collect::<Vec<_>>()
+    };
+    let (tabs, on) = kept.tabs();
+    assert_eq!(on, 0);
+    let row = |s: &str, term| (s.to_string(), term);
+    assert_eq!(
+        of(&tabs[0]),
+        [row("top", false), row("b", false), row("b", true)]
+    );
+    assert_eq!(of(&tabs[1]), [row("c", false)]);
+    // An older Ferry finds a file browser for each tab.
+    assert_eq!((kept.sides.len(), kept.sides[0].len()), (1, 2));
+
+    // Read back, with a folder gone since left out, its terminal with it.
+    let json = serde_json::to_string(&kept).unwrap();
+    let back: Workspace = serde_json::from_str(&json).unwrap();
+    let put = |w: Workspace, gone: &[&str], cx: &mut VisualTestContext| {
+        let gone = gone
+            .iter()
+            .map(|d| ferry_core::platform::app_path(&dir.join(d)));
+        let gone: HashSet<String> = gone.collect();
+        let done = app.update_in(cx, |a, window, cx| a.apply_now(w, &gone, window, cx));
+        draw(cx);
+        done
+    };
+    assert!(put(back.clone(), &[], cx));
+    assert_eq!(shown(&app, cx), ["top", "b", "term*"]);
+    assert!(put(back.clone(), &["top/b"], cx));
+    assert_eq!(shown(&app, cx), ["top*"]);
+    assert!(put(back.clone(), &["top/b", "top"], cx));
+    assert_eq!(shown(&app, cx), ["c*"]);
+    assert!(!put(back, &["top/b", "top", "top/c"], cx));
+    assert_eq!(shown(&app, cx), ["c*"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_pane_with_changes_not_saved_isnt_closed(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("unsaved", cx);
+    std::fs::write(dir.join("top/a.txt"), "one\n").unwrap();
+    split(&app, New::Files, Side::Right, cx);
+    let root = ferry_core::platform::app_path(&dir.join("top"));
+    app.update(cx, |a, cx| {
+        let path = format!("{root}/a.txt");
+        a.active_pane()
+            .update(cx, |p, cx| p.open_line(&root, path, 1, 0..1, cx));
+    });
+    super::window_tests::rest(cx);
+    cx.simulate_input("typed");
+    draw(cx);
+    let unsaved = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |a, cx| {
+            let on = a.every().into_iter();
+            on.filter(|p| p.read(cx).unsaved(cx).is_some()).count()
+        })
+    };
+    assert_eq!(unsaved(cx), 1);
+    // Not the pane, nor "only this one" from its neighbour, nor its tab from another.
+    app.update_in(cx, |a, window, cx| {
+        a.close_tab(&CloseTab, window, cx);
+        assert_eq!(a.tab().count(), 2);
+        a.focus_leaf(0, window, cx);
+        a.close_others(window, cx);
+        assert_eq!((a.tab().count(), a.tab().focus), (2, 1));
+        a.focus_leaf(0, window, cx);
+        a.open_tab(None, window, cx);
+        a.close_tab_of(0, window, cx);
+        // It's shown, to be saved or thrown away.
+        assert_eq!((a.tabs.len(), a.tab_on, a.tab().focus), (2, 0, 1));
+    });
+    assert_eq!(unsaved(cx), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

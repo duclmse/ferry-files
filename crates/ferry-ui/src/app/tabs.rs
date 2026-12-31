@@ -1,14 +1,23 @@
-//! The panes and their tabs: making, showing, stepping through and closing them, one pane or two.
+//! The tabs: making, showing, stepping through, moving and closing them. What's in one is
+//! `tab.rs`'s.
 
+use super::tab::{Leaf, New, Tab};
 use super::*;
-use crate::scrollbar::Scrollbars;
 use crate::widgets::Named as _;
+use ferry_core::panes::{Node, Side};
 
-/// A tab closed this run: where it was, and what it showed, as a workspace keeps a tab (its
-/// view, search or database), with its device and folder.
+/// A tab or a pane closed this run: where it was, and its panes, with the one that had the
+/// keyboard.
 pub(super) struct Closed {
-    side: usize,
     at: usize,
+    tree: Node<ClosedLeaf>,
+    focus: usize,
+}
+
+/// What a closed pane showed, as a workspace keeps it (its view, search or database), with its
+/// device and folder.
+#[derive(Clone)]
+pub(super) struct ClosedLeaf {
     saved: SavedPane,
     src: String,
     path: String,
@@ -102,48 +111,72 @@ impl Ferry {
         self.watches.push(sub);
     }
 
-    /// A new side, showing `pane`.
+    /// A tab at the end, showing `pane`.
     pub(super) fn add_pane(&mut self, pane: Entity<Pane>, cx: &mut Context<Self>) {
         self.watch(&pane, cx);
-        self.tabs.push(vec![pane.clone()]);
-        self.tab_on.push(0);
-        self.panes.push(pane);
+        self.tabs.push(Tab::one(pane));
+        self.refresh_panes();
     }
 
-    /// The two sides' shown tabs change places. `activate` follows, as the sides show others.
-    pub(super) fn exchange_tabs(&mut self) {
-        if let ([a, b], [i, j]) = (self.tabs.as_mut_slice(), self.tab_on.as_slice()) {
-            std::mem::swap(&mut a[*i], &mut b[*j]);
-            self.panes.swap(0, 1);
-        }
-    }
-
-    /// Every pane, shown or in a tab behind.
+    /// Every file browser, shown or in a tab behind.
     pub(super) fn every(&self) -> Vec<Entity<Pane>> {
-        self.tabs.iter().flatten().cloned().collect()
+        self.tabs.iter().flat_map(Tab::panes).collect()
     }
 
-    /// Which side `pane` is on.
-    pub(super) fn side_of(&self, pane: &Entity<Pane>) -> Option<usize> {
-        self.tabs.iter().position(|t| t.contains(pane))
+    /// The first file browser, of any tab, that `f` says yes to.
+    pub(super) fn find_pane(
+        &self,
+        cx: &gpui::App,
+        f: impl Fn(&Pane) -> bool,
+    ) -> Option<Entity<Pane>> {
+        self.every().into_iter().find(|p| f(p.read(cx)))
     }
 
-    /// Shows tab `tab` of side `side`.
-    pub(super) fn show_tab(
+    /// Which tab `pane` is in.
+    pub(super) fn tab_of(&self, pane: &Entity<Pane>) -> Option<usize> {
+        self.tabs.iter().position(|t| t.leaf_of(pane).is_some())
+    }
+
+    /// Whether `pane` is the only file browser there is, which can't close.
+    pub(super) fn alone(&self, pane: &Entity<Pane>) -> bool {
+        self.tabs.len() < 2 && self.tab().panes() == [pane.clone()]
+    }
+
+    /// Shows `pane`'s tab, with the keyboard in it.
+    pub(super) fn show_pane(
         &mut self,
-        side: usize,
-        tab: usize,
+        pane: &Entity<Pane>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(p) = self.tabs.get(side).and_then(|t| t.get(tab)).cloned() else {
+        let Some(tab) = self.tab_of(pane) else { return };
+        if let Some(leaf) = self.tabs[tab].leaf_of(pane) {
+            self.tabs[tab].focus_on(leaf);
+        }
+        self.show_tab(tab, window, cx);
+    }
+
+    /// Closes `pane`, and its tab when it's the only file browser in it.
+    pub(super) fn close_pane(
+        &mut self,
+        pane: &Entity<Pane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.tab_of(pane)
+            && let Some(leaf) = self.tabs[tab].leaf_of(pane)
+        {
+            self.close_leaf(tab, leaf, window, cx);
+        }
+    }
+
+    pub(super) fn show_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab >= self.tabs.len() {
             return;
-        };
-        self.tab_on[side] = tab;
-        self.panes[side] = p.clone();
-        // A tab opened behind lists its folder only now.
-        p.update(cx, |p, cx| p.wake(cx));
-        self.activate(side, window, cx);
+        }
+        self.tab_on = tab;
+        // Tabs opened behind list their folders only now.
+        self.focus_leaf(self.tabs[tab].focus, window, cx);
         self.remember(cx);
     }
 
@@ -154,8 +187,8 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
-        let side = self.active.min(self.panes.len() - 1);
-        let shown = self.panes[side].read(cx);
+        let shown = self.active_pane();
+        let shown = shown.read(cx);
         let view = shown.view;
         // The same folder again has the same columns; another starts them.
         let ((src, path), root) = match at {
@@ -167,14 +200,13 @@ impl Ferry {
             tab.update(cx, |p, cx| p.restore_columns(root, cx));
         }
         self.watch(&tab, cx);
-        let at = self.tab_on[side] + 1;
-        self.tabs[side].insert(at, tab.clone());
-        self.show_tab(side, at, window, cx);
+        self.tabs.insert(self.tab_on + 1, Tab::one(tab.clone()));
+        self.show_tab(self.tab_on + 1, window, cx);
         tab
     }
 
     /// A new pane on `path` of `src`, not in a tab yet.
-    fn pane_at(
+    pub(super) fn pane_at(
         &self,
         src: String,
         path: String,
@@ -200,33 +232,21 @@ impl Ferry {
         })
     }
 
-    /// Shows the folder `path` of `src` on side `side` (a second side is made when there's only
-    /// one): in the tab that has it, else in a new one.
-    pub(super) fn show_folder(
+    /// Shows the folder `path` of `src`: in the pane that has it, the one with the keyboard first,
+    /// else in a new tab.
+    fn show_folder(
         &mut self,
-        side: usize,
         (src, path): (&str, &str),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if side >= self.panes.len() {
-            let view = self.active_pane().read(cx).view;
-            let pane = self.pane_at(src.into(), path.into(), view, cx);
-            self.add_pane(pane, cx);
-            self.activate(self.panes.len() - 1, window, cx);
-            self.remember(cx);
+        if Self::shows(&self.active_pane(), src, path, cx) {
             return;
         }
-        let on = self.tab_on[side];
-        // The shown tab first: another may have the folder too.
-        let found = std::iter::once(on)
-            .chain(0..self.tabs[side].len())
-            .find(|&i| Self::shows(&self.tabs[side][i], src, path, cx));
-        match found {
-            Some(i) if i == on => {}
-            Some(i) => self.show_tab(side, i, window, cx),
+        let there = self.every().into_iter();
+        match there.into_iter().find(|p| Self::shows(p, src, path, cx)) {
+            Some(p) => self.show_pane(&p, window, cx),
             None => {
-                self.active = side;
                 self.open_tab(Some((src.into(), path.into())), window, cx);
             }
         }
@@ -277,8 +297,7 @@ impl Ferry {
         }
         self.close_settings(window, cx);
         for HandedPlace { folder, pick } in places {
-            let side = self.active.min(self.panes.len() - 1);
-            self.show_folder(side, ("pc", &folder), window, cx);
+            self.show_folder(("pc", &folder), window, cx);
             if let Some(file) = pick {
                 self.active_pane()
                     .update(cx, |p, cx| p.show_file("pc", file, cx));
@@ -308,54 +327,65 @@ impl Ferry {
         let Some(c) = self.closed.pop() else {
             return;
         };
-        let (st, sp, src, path) = (self.st.clone(), c.saved, c.src, c.path);
-        let tab = cx.new(move |cx| {
-            let mut p = Pane::new(st, sp.path.clone(), cx);
-            p.view = sp.view();
-            p.preview_on = sp.preview;
-            (p.tree, p.group) = (sp.tree, sp.group);
-            p.list_w = sp.list_w.clone();
-            if src == "pc" {
-                p.restore_columns(sp.col_root.clone(), cx);
-            } else {
-                p.open_place(&src, path, cx);
-            }
-            // Last, as going to a folder drops it.
-            p.reopen = sp.reopen();
-            p
-        });
-        let lens: Vec<usize> = self.tabs.iter().map(Vec::len).collect();
-        let (side, at) = reopen_place(c.side, c.at, &lens);
-        if side == self.tabs.len() {
-            self.add_pane(tab, cx);
-        } else {
-            self.watch(&tab, cx);
-            self.tabs[side].insert(at, tab);
-            if self.tab_on[side] >= at {
-                self.tab_on[side] += 1;
-            }
+        let terms = c.tree.leaves().into_iter();
+        let dirs: Vec<ClosedLeaf> = terms.filter(|l| l.saved.term).cloned().collect();
+        let mut terms = vec![];
+        for l in dirs {
+            let at = (l.src, l.path, self.st.pc.label());
+            terms.push(self.new_term(self.st.pc.clone(), at, window, cx));
         }
-        self.show_tab(side, at, window, cx);
+        let (mut terms, mut opened) = (terms.into_iter(), vec![]);
+        let st = self.st.clone();
+        let tree = c.tree.filter_map(&mut |ClosedLeaf {
+                                               saved: sp,
+                                               src,
+                                               path,
+                                           }| {
+            if sp.term {
+                return terms.next().map(Leaf::Term);
+            }
+            let st = st.clone();
+            let pane = cx.new(move |cx| {
+                let mut p = Pane::new(st, sp.path.clone(), cx);
+                p.view = sp.view();
+                p.preview_on = sp.preview;
+                (p.tree, p.group) = (sp.tree, sp.group);
+                p.list_w = sp.list_w.clone();
+                if src == "pc" {
+                    p.restore_columns(sp.col_root.clone(), cx);
+                } else {
+                    p.open_place(&src, path, cx);
+                }
+                // Last, as going to a folder drops it.
+                p.reopen = sp.reopen();
+                p
+            });
+            opened.push(pane.clone());
+            Some(Leaf::Files(pane))
+        });
+        let Some(tab) = tree.and_then(|t| Tab::of(t, c.focus)) else {
+            return;
+        };
+        for p in &opened {
+            self.watch(p, cx);
+        }
+        let at = c.at.min(self.tabs.len());
+        self.tabs.insert(at, tab);
+        self.show_tab(at, window, cx);
     }
 
-    /// Whether any of `tabs` has changes not saved. The first that has is shown and says so,
+    /// Whether any of `panes` has changes not saved. The first that has is shown and says so,
     /// so nothing is closed with them.
     pub(super) fn keeps_unsaved(
         &mut self,
-        tabs: Vec<(usize, usize)>,
+        panes: Vec<Entity<Pane>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        for (side, i) in tabs {
-            let Some(tab) = self.tabs.get(side).and_then(|t| t.get(i)).cloned() else {
-                continue;
-            };
-            if let Some(words) = tab.read(cx).unsaved(cx) {
-                if self.tab_on[side] != i {
-                    self.show_tab(side, i, window, cx);
-                }
-                self.activate(side, window, cx);
-                tab.update(cx, |p, cx| {
+        for pane in panes {
+            if let Some(words) = pane.read(cx).unsaved(cx) {
+                self.show_pane(&pane, window, cx);
+                pane.update(cx, |p, cx| {
                     p.show_unsaved(cx);
                     p.tell(words, true, cx)
                 });
@@ -363,15 +393,6 @@ impl Ferry {
             }
         }
         false
-    }
-
-    /// Every tab, as (side, index).
-    pub(super) fn all_tabs(&self) -> Vec<(usize, usize)> {
-        self.tabs
-            .iter()
-            .enumerate()
-            .flat_map(|(s, t)| (0..t.len()).map(move |i| (s, i)))
-            .collect()
     }
 
     /// Whether the window may close: not while a tab has changes not saved, or text is being
@@ -384,7 +405,7 @@ impl Ferry {
                 .update(cx, |p, cx| p.tell(words.into(), true, cx));
             return false;
         }
-        let all = self.all_tabs();
+        let all = self.every();
         !self.keeps_unsaved(all, window, cx)
     }
 
@@ -395,105 +416,104 @@ impl Ferry {
         }
     }
 
-    /// Closes the shown tab; the last tab of the second side closes that side.
+    /// Closes the pane with the keyboard, or the tab when it's the only one in it.
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
-        let side = self.active.min(self.panes.len() - 1);
-        self.close_tab_of(side, self.tab_on[side], window, cx);
+        self.close_leaf(self.tab_on, self.tab().focus, window, cx);
     }
 
-    /// Closes tab `tab` of `side`. A tab behind the shown one closes without changing which is
-    /// shown; the last tab of the second side closes that side.
-    fn close_tab_of(
-        &mut self,
-        side: usize,
-        tab: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tabs.get(side).is_none_or(|t| tab >= t.len()) {
+    /// What a pane being closed showed, to open it again.
+    pub(super) fn closed_leaf(&self, leaf: &Leaf, cx: &gpui::App) -> ClosedLeaf {
+        match leaf {
+            Leaf::Files(p) => {
+                let saved = self.saved_pane(p, cx);
+                let p = p.read(cx);
+                ClosedLeaf {
+                    saved,
+                    src: p.src.clone(),
+                    path: p.path.clone(),
+                }
+            }
+            Leaf::Term(t) => {
+                let path = t.view.read(cx).dir().to_string();
+                ClosedLeaf {
+                    saved: SavedPane {
+                        path: path.clone(),
+                        term: true,
+                        ..Default::default()
+                    },
+                    src: t.src.clone(),
+                    path,
+                }
+            }
+        }
+    }
+
+    /// Keeps what was closed from place `at` of the tabs, for Reopen closed tab.
+    pub(super) fn keep_closed(&mut self, at: usize, tree: Node<ClosedLeaf>, focus: usize) {
+        if self.closed.len() >= CLOSED_KEPT {
+            self.closed.remove(0);
+        }
+        self.closed.push(Closed { at, tree, focus });
+    }
+
+    /// Closes tab `tab` with all its panes; not the only one. A tab behind the shown one closes
+    /// without changing which is shown.
+    pub(super) fn close_tab_of(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab >= self.tabs.len() || self.tabs.len() < 2 {
             return;
         }
-        if self.keeps_unsaved(vec![(side, tab)], window, cx) {
+        let panes = self.tabs[tab].panes();
+        if self.keeps_unsaved(panes.clone(), window, cx) {
             return;
         }
-        let closing = self.tabs[side][tab].clone();
-        let closed = {
-            let p = closing.read(cx);
-            Closed {
-                side,
-                at: tab,
-                saved: self.saved_pane(&closing, cx),
-                src: p.src.clone(),
-                path: p.path.clone(),
-            }
-        };
-        let gone = self.tabs[side].len() > 1 || self.panes.len() > 1;
-        if gone {
-            if self.closed.len() >= CLOSED_KEPT {
-                self.closed.remove(0);
-            }
-            self.closed.push(closed);
+        let t = self.tabs.remove(tab);
+        // A shell on a phone or server isn't started again: it may be another one by then.
+        let focus = t.focus;
+        let kept = t.tree.filter_map(&mut |l| match &l {
+            Leaf::Term(x) if x.src != "pc" => None,
+            l => Some(self.closed_leaf(l, cx)),
+        });
+        if let Some(tree) = kept {
+            self.keep_closed(tab, tree, focus);
         }
-        if self.tabs[side].len() > 1 {
-            let on = self.tab_on[side];
-            self.tabs[side].remove(tab);
-            let next = shown_after_close(on, tab, self.tabs[side].len());
-            if tab == on {
-                self.show_tab(side, next, window, cx);
-            } else {
-                self.tab_on[side] = next;
-                self.remember(cx);
-                cx.notify();
-            }
-        } else if self.panes.len() > 1 {
-            self.tabs.remove(side);
-            self.tab_on.remove(side);
-            self.panes.remove(side);
-            self.activate(0, window, cx);
+        let next = shown_after_close(self.tab_on, tab, self.tabs.len());
+        if tab == self.tab_on {
+            self.show_tab(next, window, cx);
+        } else {
+            self.tab_on = next;
             self.remember(cx);
+            cx.notify();
         }
-        // A closed tab's database goes with it, so its connection ends: the tab itself may be
-        // held a while longer.
-        if gone {
-            self.check_sync(cx);
-            self.let_db_go(&closing, cx);
+        // A closed tab's databases go with it, so their connections end: the panes themselves may
+        // be held a while longer.
+        self.check_sync(cx);
+        for p in &panes {
+            self.let_db_go(p, cx);
         }
     }
 
-    /// Moves tab `i` of side `side` to place `to` of side `into`: along the strip, or across to
-    /// another side, where it's then shown; `into` past the last side makes a new one. A side
-    /// left without tabs closes, with no question: the tab moved, it wasn't closed.
-    pub(super) fn move_tab(
-        &mut self,
-        from: (usize, usize),
-        into: (usize, usize),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match move_between(&mut self.tabs, &mut self.tab_on, from, into) {
-            None => {}
-            Some(Moved::Along) => {
-                self.remember(cx);
-                cx.notify();
-            }
-            Some(Moved::Across { side, tab }) => {
-                self.panes = self
-                    .tabs
-                    .iter()
-                    .zip(&self.tab_on)
-                    .map(|(t, &on)| t[on].clone())
-                    .collect();
-                self.show_tab(side, tab, window, cx);
-            }
+    /// Moves tab `i` along the strip, to before place `to` (counted before it left). The tab shown
+    /// stays shown.
+    pub(super) fn move_tab(&mut self, i: usize, to: usize, cx: &mut Context<Self>) {
+        let n = self.tabs.len();
+        if i >= n {
+            return;
+        }
+        let (to, now) = reorder(i, to, self.tab_on, n);
+        if to != i {
+            let tab = self.tabs.remove(i);
+            self.tabs.insert(to, tab);
+            self.tab_on = now;
+            self.remember(cx);
+            cx.notify();
         }
     }
 
     pub(super) fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let side = self.active.min(self.panes.len() - 1);
-        let n = self.tabs[side].len() as isize;
+        let n = self.tabs.len() as isize;
         if n > 1 {
-            let next = (self.tab_on[side] as isize + by).rem_euclid(n) as usize;
-            self.show_tab(side, next, window, cx);
+            let next = (self.tab_on as isize + by).rem_euclid(n) as usize;
+            self.show_tab(next, window, cx);
         }
     }
 
@@ -549,9 +569,10 @@ impl Ferry {
         if self.covered(cx).is_some() {
             return cx.propagate();
         }
-        if self.panes.len() > 1 {
-            let next = (self.active + 1) % self.panes.len();
-            self.activate(next, window, cx);
+        let tab = self.tab();
+        if tab.count() > 1 {
+            let next = (tab.focus + 1) % tab.count();
+            self.focus_leaf(next, window, cx);
         }
     }
 
@@ -571,45 +592,20 @@ impl Ferry {
         cx.notify();
     }
 
-    /// Closes tab `tab` of side `side`, as its × does.
-    pub(super) fn close_tab_at(
-        &mut self,
-        side: usize,
-        tab: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_tab_of(side, tab, window, cx);
-    }
-
     pub(super) fn split(&mut self, _: &Split, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_split(window, cx);
     }
 
-    /// Whether a tab is being dragged now (not some other drag), for the split zone.
-    pub(super) fn tab_dragging(&self, cx: &mut Context<Self>) -> bool {
-        let on = cx.has_active_drag();
-        let flag = cx.try_global::<TabDrag>().is_some_and(|g| g.0);
-        if flag && !on {
-            cx.set_global(TabDrag(false));
-        }
-        flag && on
-    }
-
-    /// A side's tabs above it (or where the layout has them: under it, or in a list on its left,
-    /// where "along" is down), always, even with one: each the folder's name and a Close, then
-    /// New tab. Tabs are dragged along the strip (dropped on a tab, they go there; on the empty
-    /// end, last) or to another side's strip, with an accent line where they land.
+    /// The tabs, over the panes (or where the layout has them: under them, or in a list on the
+    /// left, where "along" is down), always, even with one: each its folder's name and a Close,
+    /// then New tab, which stays in view when there are more tabs than fit and they scroll. Tabs
+    /// are dragged along the strip (dropped on a tab, they go there; on the empty end, last), with
+    /// an accent line where they land, or to a pane to share its room (`tab.rs`).
     ///
     /// `title` when they're in the window's title bar: the room left before them for the window's
     /// buttons. Their empty end then moves the window.
-    pub(super) fn tab_bar(
-        &self,
-        side: usize,
-        title: Option<f32>,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let tabs = self.tabs.get(side)?;
+    pub(super) fn tab_bar(&self, title: Option<f32>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let tabs = &self.tabs;
         let t = theme(cx);
         let layout = crate::settings::prefs_ref(cx).layout;
         let rail = layout == Layout::Rail;
@@ -619,64 +615,66 @@ impl Ferry {
         } else {
             t.side
         };
-        let on = self.tab_on[side];
-        let lit = side == self.active;
+        let on = self.tab_on;
+        let at = Some((on, tabs.len(), layout));
+        if self.strip_at.replace(at) != at {
+            self.strip.scroll_to_item(on);
+        }
         // The very last tab can't be closed: the app always shows a folder.
-        let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
-        let new_tab = icon_button(
-            SharedString::from(format!("new-tab-{side}")),
-            Icon::Plus,
-            "New tab",
-            true,
-            t,
-            cx.listener(move |this, _, window, cx| {
-                this.active = side;
-                this.open_tab(None, window, cx);
-            }),
-        );
-        // The first side's tabs end with the button that splits the window in two, or joins it
-        // again; outside the strip, so it stays put when the tabs scroll.
-        let split = (side == 0).then(|| {
-            icon_button(
-                "split",
-                Icon::Split,
-                if self.panes.len() > 1 {
-                    "One pane"
-                } else {
-                    "Two panes side by side"
-                },
+        let only = tabs.len() < 2;
+        let new_tab = div()
+            .flex_none()
+            .debug_selector(|| "new-tab".into())
+            .child(icon_button(
+                "new-tab",
+                Icon::Plus,
+                "New tab",
                 true,
                 t,
-                cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
-            )
-        });
-        // Among the tabs where they're in a row, over them where they're in a list.
-        let (over, among) = match rail {
-            true => (Some(new_tab), None),
-            false => (None, Some(new_tab)),
-        };
+                cx.listener(|this, _, window, cx| {
+                    this.open_tab(None, window, cx);
+                }),
+            ));
+        let split = self.split_button(cx);
         let strip = div()
-            .id(("tabs", side))
+            .id("tabs")
             .role(gpui::Role::TabList)
             .aria_label("Tabs")
-            .debug_selector(move || format!("tabs-{side}"))
-            .flex_1()
+            .debug_selector(|| "tabs".into())
             .flex()
             .gap_0p5()
             .map(|d| match rail {
-                true => d.min_h_0().w_full().flex_col().overflow_y_scroll(),
+                true => d.flex_1().min_h_0().w_full().flex_col().overflow_y_scroll(),
+                // As wide as its tabs, and no wider than what New tab and the end leave.
                 false => d
+                    .flex_initial()
                     .min_w_0()
                     .h_full()
                     .flex_row()
                     .items_center()
                     .overflow_x_scroll(),
             })
-            .children(tabs.iter().enumerate().map(|(i, p)| {
-                let p = p.read(cx);
+            .children(tabs.iter().enumerate().map(|(i, tab)| {
+                let p = tab.files.read(cx);
                 let name = p.tab_name(cx);
-                let tip = p.tab_tip(cx);
+                let panes = tab.panes();
+                let several = tab.count() > 1;
+                let tip = if several {
+                    let mut all: Vec<String> = panes
+                        .iter()
+                        .map(|p| p.read(cx).tab_tip(cx).to_string())
+                        .collect();
+                    match tab.count() - panes.len() {
+                        0 => {}
+                        1 => all.push("a terminal".into()),
+                        n => all.push(format!("{n} terminals")),
+                    }
+                    all.join("  |  ").into()
+                } else {
+                    p.tab_tip(cx)
+                };
                 let kind = match p.kind() {
+                    _ if several => Icon::Split,
                     crate::pane::TabKind::Files => Icon::Folder,
                     crate::pane::TabKind::Database => Icon::Database,
                     crate::pane::TabKind::Search => Icon::Search,
@@ -684,10 +682,8 @@ impl Ferry {
                     crate::pane::TabKind::FindIn => Icon::Search,
                 };
                 let shown = i == on;
-                // The shown tab of the side that has the keyboard is on a light wash of the
-                // accent; the other side's shown tab is only lighter.
-                let accent = shown && lit;
-                let ground = if accent {
+                // The shown tab is on a light wash of the accent.
+                let ground = if shown {
                     gpui::Rgba {
                         a: 0.18,
                         ..t.accent
@@ -695,16 +691,16 @@ impl Ferry {
                 } else {
                     t.hover_strong
                 };
-                let playing = p.playing(cx);
+                let playing = panes.iter().any(|p| p.read(cx).playing(cx));
                 div()
-                    .id(("tab", side * 1000 + i))
+                    .id(("tab", i))
                     .named(gpui::Role::Tab, name.clone())
                     .reached()
                     .aria_description(tip.clone())
                     .aria_selected(shown)
                     .aria_position_in_set(i + 1)
                     .aria_size_of_set(tabs.len())
-                    .debug_selector(move || format!("tab-{side}-{i}"))
+                    .debug_selector(move || format!("tab-{i}"))
                     .relative()
                     .flex()
                     .flex_row()
@@ -722,15 +718,11 @@ impl Ferry {
                     .rounded(crate::theme::size::r8())
                     .when(shown, |d| d.bg(ground).text_color(t.text))
                     .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
-                    .group(SharedString::from(format!("tab-{side}-{i}")))
+                    .group(SharedString::from(format!("tab-{i}")))
                     .child(crate::widgets::sized_icon(
                         kind,
                         12.,
-                        match (accent, shown) {
-                            (true, _) => t.accent,
-                            (false, true) => t.muted,
-                            (false, false) => t.subtle,
-                        },
+                        if shown { t.accent } else { t.subtle },
                     ))
                     // Cut with an ellipsis when long; the whole path shows on hovering. One clamped
                     // line, not `truncate`: GPUI keeps a nowrap text's first size, taken before
@@ -752,11 +744,11 @@ impl Ferry {
                     // name's end, so the name has the whole tab the rest of the time.
                     .when(!only, |d| {
                         d.child(crate::widgets::hover_over(
-                            SharedString::from(format!("tab-{side}-{i}")),
+                            SharedString::from(format!("tab-{i}")),
                             frame,
                             Some(if shown { ground } else { t.hover }),
                             icon_button(
-                                SharedString::from(format!("close-tab-{side}-{i}")),
+                                SharedString::from(format!("close-tab-{i}")),
                                 Icon::Close,
                                 "Close tab",
                                 true,
@@ -764,18 +756,16 @@ impl Ferry {
                                 cx.listener(move |this, _, window, cx| {
                                     // Not the tab's own click, which would show it.
                                     cx.stop_propagation();
-                                    this.close_tab_at(side, i, window, cx)
+                                    this.close_tab_of(i, window, cx)
                                 }),
                             ),
                         ))
                     })
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.show_tab(side, i, window, cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_tab(i, window, cx)))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            this.tab_menu = Some((ev.position, side, i));
+                            this.tab_menu = Some((ev.position, i));
                             cx.notify();
                         }),
                     )
@@ -784,110 +774,99 @@ impl Ferry {
                         d.on_mouse_up(
                             gpui::MouseButton::Middle,
                             cx.listener(move |this, _, window, cx| {
-                                this.close_tab_at(side, i, window, cx)
+                                this.close_tab_of(i, window, cx)
                             }),
                         )
                     })
-                    // Dragged along the strip, or to another side.
-                    .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, at, _, cx| {
-                        start_drag(d, at, cx)
+                    // Dragged along the strip, or to a pane.
+                    .on_drag(DraggedTab { i, name }, |d: &DraggedTab, at, _, cx| {
+                        crate::widgets::near_pointer(d.clone(), at, cx)
                     })
                     // The line is on the edge the tab will land at: a border on that side
                     // only, with the padding there cut by as much, so the name stays put.
                     .drag_over::<DraggedTab>(move |s, d, _, cx| {
                         let s = s.border_color(theme(cx).accent);
-                        match (rail, drop_after(d.side, d.i, side, i)) {
+                        match (rail, drop_after(d.i, i)) {
                             (false, true) => s.border_r_2().pr(px(10.)),
                             (false, false) => s.border_l_2().pl(px(10.)),
                             (true, true) => s.border_b_2().pt(px(2.)),
                             (true, false) => s.border_t_2().pb(px(2.)),
                         }
                     })
-                    .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
-                        let to = if drop_after(d.side, d.i, side, i) {
-                            i + 1
-                        } else {
-                            i
-                        };
-                        this.move_tab((d.side, d.i), (side, to), window, cx)
+                    .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| {
+                        let to = if drop_after(d.i, i) { i + 1 } else { i };
+                        this.move_tab(d.i, to, cx)
                     }))
-            }))
-            .children(among)
-            // The strip's empty end: a tab dropped here goes last.
-            .child(
-                div()
-                    .id(("tabs-end", side))
-                    .debug_selector(move || format!("tabs-end-{side}"))
-                    .map(|d| match title {
-                        Some(_) => self.grip(d, cx),
-                        None => d,
-                    })
-                    .flex_1()
-                    .map(|d| match rail {
-                        true => d.min_h(px(24.)).w_full().border_t_2(),
-                        false => d.min_w(px(24.)).h_full().border_l_2(),
-                    })
-                    .border_color(gpui::transparent_black())
-                    .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
-                    .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
-                        let end = this.tabs[side].len();
-                        this.move_tab((d.side, d.i), (side, end), window, cx)
-                    })),
-            )
-            .scrollbars();
-        let menu = self.tab_menu_view(side, cx);
+            }));
+        // The strip's empty end: a tab dropped here goes last.
+        let end = div()
+            .id("tabs-end")
+            .debug_selector(|| "tabs-end".into())
+            .map(|d| match title {
+                Some(_) => self.grip(d, cx),
+                None => d,
+            })
+            .flex_1()
+            .map(|d| match rail {
+                true => d.min_h(px(24.)).w_full().border_t_2(),
+                false => d.min_w(px(24.)).h_full().border_l_2(),
+            })
+            .border_color(gpui::transparent_black())
+            .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
+            .on_drop(
+                cx.listener(|this, d: &DraggedTab, _, cx| this.move_tab(d.i, this.tabs.len(), cx)),
+            );
+        let menu = self.tab_menu_view(cx).map(|m| m.into_any_element());
+        let menus = menu.into_iter().chain(self.split_menu_view(cx));
         let (high, under) = super::title::tab_row();
         let row = div().flex().flex_row().items_center().gap_0p5().flex_none();
         if rail {
-            let edge = &RAILS[side.min(1)];
-            return Some(
-                crate::split::column(
-                    edge,
-                    RAIL,
-                    div()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .pr(px(4.))
-                        .child(row.children(over).child(div().flex_1()).children(split))
-                        .child(strip)
-                        .children(menu),
-                    cx,
-                )
-                // As wide as it was dragged, but never most of a pane made narrower since.
-                .max_w(gpui::relative(0.5))
-                .into_any_element(),
-            );
+            return crate::split::column(
+                &RAIL_LIST,
+                RAIL,
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .pr(px(4.))
+                    .child(row.child(new_tab).child(div().flex_1()).child(split))
+                    .child(crate::scrollbar::div_with(strip.child(end), &self.strip))
+                    .children(menus),
+                cx,
+            )
+            // As wide as it was dragged, but never most of a pane made narrower since.
+            .max_w(gpui::relative(0.5))
+            .into_any_element();
         }
-        Some(
-            row.h(px(high + under))
-                .map(|d| match layout {
-                    Layout::Dock => d.pt(px(under)),
-                    // Nothing around the window's one surface keeps the tabs off its edges.
-                    Layout::Studio => d
-                        .h(px(high + under + 4.))
-                        .pt(px(4.))
-                        .px(px(4.))
-                        .pb(px(under)),
-                    Layout::Tiles | Layout::Rail => d.pb(px(under)),
-                })
-                .when_some(title.filter(|w| *w > 0.), |d, w| d.pl(px(w)))
-                .child(strip)
-                .children(menu)
-                .children(split)
-                .into_any_element(),
-        )
+        row.h(px(high + under))
+            .map(|d| match layout {
+                Layout::Dock => d.pt(px(under)),
+                // Nothing around the window's one surface keeps the tabs off its edges.
+                Layout::Studio => d
+                    .h(px(high + under + 4.))
+                    .pt(px(4.))
+                    .px(px(4.))
+                    .pb(px(under)),
+                Layout::Tiles | Layout::Rail => d.pb(px(under)),
+            })
+            .when_some(title.filter(|w| *w > 0.), |d, w| d.pl(px(w)))
+            .child(crate::scrollbar::div_with(strip, &self.strip))
+            .child(new_tab)
+            .child(end)
+            .child(split)
+            .children(menus)
+            .into_any_element()
     }
 
-    /// A tab's menu, when it's one of `side`'s: closing it or the others, opening a closed tab
-    /// again, and copying its folder's path.
-    fn tab_menu_view(&self, side: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let (at, s, i) = self.tab_menu?;
-        let tab = self.tabs.get(side)?.get(i).filter(|_| s == side)?;
+    /// A tab's menu, when it's open: closing it or the others, opening a closed tab again, and
+    /// copying its folder's path.
+    fn tab_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (at, i) = self.tab_menu?;
+        let tab = self.tabs.get(i)?.files.clone();
         let t = theme(cx);
-        let n = self.tabs[side].len();
-        let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
+        let n = self.tabs.len();
+        let only = n < 2;
         let path = {
             let p = tab.read(cx);
             (p.kind() == crate::pane::TabKind::Files).then(|| p.tab_tip(cx).to_string())
@@ -897,7 +876,7 @@ impl Ferry {
                     label: &'static str,
                     keys: &'static str,
                     enabled: bool,
-                    f: fn(&mut Self, usize, usize, &mut Window, &mut Context<Self>),
+                    f: fn(&mut Self, usize, &mut Window, &mut Context<Self>),
                     cx: &mut Context<Self>| {
             crate::widgets::menu_item(
                 id,
@@ -908,7 +887,7 @@ impl Ferry {
                 t,
                 cx.listener(move |this, _, window, cx| {
                     this.tab_menu = None;
-                    f(this, side, i, window, cx);
+                    f(this, i, window, cx);
                     cx.notify();
                 }),
             )
@@ -918,9 +897,13 @@ impl Ferry {
                 "tm-close",
                 Icon::Close,
                 "Close tab",
-                crate::pane::keys("⌘W", "Ctrl+W"),
+                // With several panes, those keys close one of them.
+                match self.tabs[i].count() {
+                    1 => crate::pane::keys("⌘W", "Ctrl+W"),
+                    _ => "",
+                },
                 !only,
-                |this, s, i, w, cx| this.close_tab_of(s, i, w, cx),
+                |this, i, w, cx| this.close_tab_of(i, w, cx),
                 cx,
             ))
             .child(item(
@@ -929,9 +912,9 @@ impl Ferry {
                 "Close other tabs",
                 "",
                 n > 1,
-                |this, s, i, w, cx| {
-                    for j in (0..this.tabs[s].len()).rev().filter(|&j| j != i) {
-                        this.close_tab_of(s, j, w, cx);
+                |this, i, w, cx| {
+                    for j in (0..this.tabs.len()).rev().filter(|&j| j != i) {
+                        this.close_tab_of(j, w, cx);
                     }
                 },
                 cx,
@@ -942,9 +925,9 @@ impl Ferry {
                 "Close tabs to the right",
                 "",
                 i + 1 < n,
-                |this, s, i, w, cx| {
-                    for j in (i + 1..this.tabs[s].len()).rev() {
-                        this.close_tab_of(s, j, w, cx);
+                |this, i, w, cx| {
+                    for j in (i + 1..this.tabs.len()).rev() {
+                        this.close_tab_of(j, w, cx);
                     }
                 },
                 cx,
@@ -956,7 +939,7 @@ impl Ferry {
                 "Reopen closed tab",
                 crate::pane::keys("⇧⌘T", "Ctrl+Shift+T"),
                 !self.closed.is_empty(),
-                |this, _, _, w, cx| this.reopen_tab(&ReopenTab, w, cx),
+                |this, _, w, cx| this.reopen_tab(&ReopenTab, w, cx),
                 cx,
             ))
             .child(crate::widgets::separator(t))
@@ -991,23 +974,10 @@ impl Ferry {
         )
     }
 
+    /// Gives file browser `i` of the shown tab the keyboard.
     pub(super) fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.active = i;
-        // A sync is between two panes.
-        if self.panes.len() < 2 {
-            self.stop_sync(cx);
-        }
-        for (j, p) in self.panes.iter().enumerate() {
-            p.update(cx, |p, cx| {
-                p.active = i == j;
-                p.wake(cx);
-                cx.notify();
-            });
-        }
-        if let Some(p) = self.panes.get(i) {
-            p.update(cx, |x, cx| x.focus(window, cx));
-        }
-        cx.notify();
+        let at = self.panes.get(i).and_then(|p| self.tab().leaf_of(p));
+        self.focus_leaf(at.unwrap_or(0), window, cx);
     }
 
     pub(super) fn active_pane(&self) -> Entity<Pane> {
@@ -1031,8 +1001,8 @@ impl Ferry {
     pub(super) fn list_pane(&mut self, src: &str, cx: &mut Context<Self>) -> Entity<Pane> {
         use crate::pane::View;
         if self.active_pane().read(cx).view == View::Code {
-            let side = self.active.min(self.panes.len() - 1);
-            return self.add_tab_as(side, (src.into(), "/".into(), View::List), cx);
+            let to = (src.into(), "/".into(), View::List);
+            return self.add_tab_as(self.tab_on + 1, to, cx);
         }
         let pane = self.files_pane(cx);
         pane.update(cx, |p, cx| p.open_place(src, "/".into(), cx));
@@ -1042,38 +1012,39 @@ impl Ferry {
     /// As `open_tab` on the shown folder, for where there's no window at hand: the tab is made
     /// and shown now, and gets the keyboard right after.
     pub(super) fn add_tab(&mut self, cx: &mut Context<Self>) -> Entity<Pane> {
-        let side = self.active.min(self.panes.len() - 1);
         let (src, path, view) = {
-            let p = self.panes[side].read(cx);
+            let p = self.active_pane();
+            let p = p.read(cx);
             (p.src.clone(), p.path.clone(), p.view)
         };
-        self.add_tab_as(side, (src, path, view), cx)
+        self.add_tab_as(self.tab_on + 1, (src, path, view), cx)
     }
 
-    /// As `add_tab`, on `side`, at `path` of `src`.
+    /// As `add_tab`, after `pane`'s, at `path` of `src`.
     pub(super) fn add_tab_at(
         &mut self,
-        side: usize,
+        pane: &Entity<Pane>,
         src: String,
         path: String,
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
-        let view = self.panes[side].read(cx).view;
-        self.add_tab_as(side, (src, path, view), cx)
+        let view = pane.read(cx).view;
+        let at = self.tab_of(pane).unwrap_or(self.tab_on) + 1;
+        self.add_tab_as(at, (src, path, view), cx)
     }
 
     fn add_tab_as(
         &mut self,
-        side: usize,
+        at: usize,
         (src, path, view): (String, String, crate::pane::View),
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
         let tab = self.pane_at(src, path, view, cx);
         self.watch(&tab, cx);
-        let at = self.tab_on[side] + 1;
-        self.tabs[side].insert(at, tab.clone());
-        self.tab_on[side] = at;
-        self.panes[side] = tab.clone();
+        self.tabs.insert(at, Tab::one(tab.clone()));
+        self.tab_on = at;
+        self.refresh_panes();
+        self.mark_active(false, cx);
         self.remember(cx);
         cx.notify();
         let (handle, me, new) = (self.window, cx.entity(), tab.clone());
@@ -1081,7 +1052,7 @@ impl Ferry {
             let _ = handle.update(cx, |_, window, cx| {
                 me.update(cx, |this, cx| {
                     if this.active_pane() == new {
-                        this.activate(side, window, cx);
+                        this.activate(this.active, window, cx);
                     }
                 })
             });
@@ -1089,47 +1060,12 @@ impl Ferry {
         tab
     }
 
-    /// One pane or two side by side.
+    /// A second file browser on the right, or with several panes, only the one used last.
     pub(super) fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panes.len() > 1 {
-            let second: Vec<_> = self.all_tabs().into_iter().filter(|t| t.0 > 0).collect();
-            if self.keeps_unsaved(second, window, cx) {
-                return;
-            }
-            self.panes.truncate(1);
-            self.tabs.truncate(1);
-            self.tab_on.truncate(1);
-            self.activate(0, window, cx);
+        if self.tab().count() > 1 {
+            self.close_others(window, cx);
         } else {
-            let (src, path) = {
-                let p = self.active_pane();
-                let p = p.read(cx);
-                (p.src.clone(), p.path.clone())
-            };
-            let st = self.st.clone();
-            let second = cx.new(|cx| {
-                let mut p = Pane::new(st, path.clone(), cx);
-                p.open_place(&src, path, cx);
-                p
-            });
-            self.add_pane(second, cx);
-            self.activate(1, window, cx);
+            self.split_pane(New::Files, Side::Right, window, cx);
         }
     }
-}
-
-/// Whether a drag is on, and from where: set when a tab starts to be dragged, so the split zone
-/// shows for tabs and not for other drags.
-pub(super) struct TabDrag(pub bool);
-
-impl gpui::Global for TabDrag {}
-
-fn start_drag(
-    d: &DraggedTab,
-    at: gpui::Point<gpui::Pixels>,
-    cx: &mut gpui::App,
-) -> Entity<crate::widgets::NearPointer> {
-    cx.set_global(TabDrag(true));
-    cx.refresh_windows();
-    crate::widgets::near_pointer(d.clone(), at, cx)
 }

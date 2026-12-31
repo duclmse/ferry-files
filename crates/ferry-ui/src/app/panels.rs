@@ -112,7 +112,6 @@ impl Ferry {
                         .filter(|d| d.from.as_ref() == Some(saved))
                         .find_map(|d| d.view.upgrade())
                         .and_then(|v| this.db_pane(&v, cx))
-                        .and_then(|(side, tab)| this.tabs.get(side)?.get(tab).cloned())
                         .unwrap_or_else(|| this.add_tab(cx));
                     let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
                     let dir = saved.scripts_dir();
@@ -237,16 +236,11 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let open = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
-            let at = tabs.iter().position(|p| {
-                p.read(cx)
-                    .dupes_view()
-                    .is_some_and(|v| v.read(cx).look() == look)
-            })?;
-            Some((side, at))
+        let open = self.find_pane(cx, |p| {
+            p.dupes_view().is_some_and(|v| v.read(cx).look() == look)
         });
-        if let Some((side, at)) = open {
-            self.show_tab(side, at, window, cx);
+        if let Some(pane) = open {
+            self.show_pane(&pane, window, cx);
             return;
         }
         let act = self.active_pane();
@@ -275,7 +269,7 @@ impl Ferry {
                     });
                 }
                 DupesEvent::Show { src, path } => {
-                    // Beside the results: the other side's folder, else a new tab.
+                    // Beside the results: another pane's folder, else a new tab.
                     let other = this.panes.iter().position(|p| {
                         let p = p.read(cx);
                         p.kind() == crate::pane::TabKind::Files && !p.covered(cx)
@@ -316,17 +310,12 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
-            let tab = tabs
-                .iter()
-                .position(|p| p.read(cx).dupes_view() == Some(v))?;
-            Some((side, tab))
-        });
-        let Some((side, tab)) = at else { return };
-        if self.tabs[side].len() > 1 || self.panes.len() > 1 {
-            self.close_tab_at(side, tab, window, cx);
+        let Some(pane) = self.find_pane(cx, |p| p.dupes_view() == Some(v)) else {
+            return;
+        };
+        if !self.alone(&pane) {
+            self.close_pane(&pane, window, cx);
         } else {
-            let pane = self.tabs[side][tab].clone();
             pane.update(cx, |p, cx| p.drop_dupes(cx));
         }
     }
@@ -364,18 +353,11 @@ impl Ferry {
             return;
         }
         let root = ferry_core::find_in::project(&dir);
-        let open = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
-            let at = tabs.iter().position(|p| {
-                p.read(cx)
-                    .find_in_view()
-                    .is_some_and(|v| v.read(cx).root() == root)
-            })?;
-            Some((side, at))
+        let open = self.find_pane(cx, |p| {
+            p.find_in_view().is_some_and(|v| v.read(cx).root() == root)
         });
-        if let Some((side, at)) = open {
-            self.show_tab(side, at, window, cx);
-            let pane = self.tabs[side][at].clone();
-            pane.update(cx, |p, cx| p.focus(window, cx));
+        if let Some(pane) = open {
+            self.show_pane(&pane, window, cx);
             return;
         }
         let v = cx.new(|cx| FindInView::new(root.clone(), hidden, window, cx));
@@ -405,8 +387,8 @@ impl Ferry {
             FindInEvent::Search => {
                 let top = format!("{}/", v.read(cx).root().trim_end_matches('/'));
                 let mut unsaved = HashMap::new();
-                for (side, tab) in self.all_tabs() {
-                    for (path, text) in self.tabs[side][tab].read(cx).unsaved_texts(cx) {
+                for pane in self.every() {
+                    for (path, text) in pane.read(cx).unsaved_texts(cx) {
                         if let Some(rel) = path.strip_prefix(&top) {
                             unsaved.insert(rel.to_string(), text);
                         }
@@ -443,23 +425,15 @@ impl Ferry {
     ) {
         let files =
             |p: &Pane| p.kind() == crate::pane::TabKind::Files && !p.covered(cx) && p.src == "pc";
-        let all = self.all_tabs();
-        let mine = all
-            .iter()
-            .find(|&&(side, tab)| self.tabs[side][tab].read(cx).find_in_view() == Some(v))
-            .map(|at| at.0);
-        let beside = (0..self.panes.len())
-            .find(|&side| Some(side) != mine && files(self.panes[side].read(cx)))
-            .map(|side| (side, self.tab_on[side]));
-        let at = beside.or_else(|| {
-            all.iter()
-                .copied()
-                .find(|&(side, tab)| files(self.tabs[side][tab].read(cx)))
-        });
-        let pane = match at {
-            Some((side, tab)) => {
-                self.show_tab(side, tab, window, cx);
-                self.tabs[side][tab].clone()
+        let beside = |p: &&Entity<Pane>| {
+            let p = p.read(cx);
+            p.find_in_view() != Some(v) && files(p)
+        };
+        let beside = self.panes.iter().find(beside).cloned();
+        let pane = match beside.or_else(|| self.find_pane(cx, files)) {
+            Some(p) => {
+                self.show_pane(&p, window, cx);
+                p
             }
             None => self.add_tab(cx),
         };
@@ -478,25 +452,20 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let all = self.all_tabs();
-        let of = |f: &dyn Fn(usize, &Pane) -> bool| {
-            all.iter()
-                .copied()
-                .find(|&(side, tab)| f(side, self.tabs[side][tab].read(cx)))
-        };
-        let mine = of(&|_, p| p.find_in_view() == Some(v)).map(|(side, _)| side);
         let files = |p: &Pane| p.kind() == crate::pane::TabKind::Files && !p.covered(cx);
-        let beside = (0..self.panes.len()).find(|&side| {
-            let p = self.panes[side].read(cx);
-            Some(side) != mine && files(p) && p.src == "pc"
-        });
-        let at = of(&|_, p| files(p) && p.has_open(&path, cx))
-            .or_else(|| beside.map(|side| (side, self.tab_on[side])))
-            .or_else(|| of(&|_, p| files(p) && p.src == "pc" && p.view == crate::pane::View::Code));
+        let beside = |p: &&Entity<Pane>| {
+            let p = p.read(cx);
+            p.find_in_view() != Some(v) && files(p) && p.src == "pc"
+        };
+        let code = |p: &Pane| files(p) && p.src == "pc" && p.view == crate::pane::View::Code;
+        let at = self
+            .find_pane(cx, |p| files(p) && p.has_open(&path, cx))
+            .or_else(|| self.panes.iter().find(beside).cloned())
+            .or_else(|| self.find_pane(cx, code));
         let pane = match at {
-            Some((side, tab)) => {
-                self.show_tab(side, tab, window, cx);
-                self.tabs[side][tab].clone()
+            Some(p) => {
+                self.show_pane(&p, window, cx);
+                p
             }
             None => self.add_tab(cx),
         };
@@ -511,17 +480,12 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
-            let tab = tabs
-                .iter()
-                .position(|p| p.read(cx).find_in_view() == Some(v))?;
-            Some((side, tab))
-        });
-        let Some((side, tab)) = at else { return };
-        if self.tabs[side].len() > 1 || self.panes.len() > 1 {
-            self.close_tab_at(side, tab, window, cx);
+        let Some(pane) = self.find_pane(cx, |p| p.find_in_view() == Some(v)) else {
+            return;
+        };
+        if !self.alone(&pane) {
+            self.close_pane(&pane, window, cx);
         } else {
-            let pane = self.tabs[side][tab].clone();
             pane.update(cx, |p, cx| p.drop_find_in(cx));
             pane.update(cx, |p, cx| p.focus(window, cx));
         }
@@ -647,7 +611,7 @@ impl Ferry {
     /// Closes Settings, and the active pane has the keyboard again.
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.take().is_some() {
-            self.active_pane().update(cx, |x, cx| x.focus(window, cx));
+            self.refocus(window, cx);
             cx.notify();
         }
     }

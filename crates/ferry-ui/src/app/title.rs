@@ -11,7 +11,7 @@ const BUTTONS: f32 = 80.;
 const BUTTONS_X: f32 = 12.;
 const BUTTON: f32 = 14.;
 
-/// How high a side's row of tabs is, and the gap between it and the pane: as high as the tabs,
+/// How high the row of tabs is, and the gap between it and the panes: as high as the tabs,
 /// or the buttons beside them when those are higher, with 4 px between the tabs, which are in
 /// its middle, and the pane.
 pub(super) fn tab_row() -> (f32, f32) {
@@ -42,7 +42,7 @@ impl Ferry {
         (self.title_tabs && !window.is_fullscreen()).then(|| high(layout))
     }
 
-    /// The room the first side's tabs leave for the window's buttons, past the activity bar:
+    /// The room the tabs leave for the window's buttons, past the activity bar:
     /// the sidebar, when shown, has them over it.
     pub(super) fn clear_of_buttons(&self, inset: f32) -> f32 {
         if self.sidebar_on {

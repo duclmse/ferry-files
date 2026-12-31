@@ -7,7 +7,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 /// The window on a scratch folder with `b`, a folder, and `a.txt`.
-fn window<'a>(
+pub(super) fn window<'a>(
     name: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Ferry>, std::path::PathBuf, &'a mut VisualTestContext) {
@@ -39,7 +39,7 @@ fn window<'a>(
     (app, dir, cx)
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(super) fn draw(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -50,7 +50,7 @@ fn draw(cx: &mut VisualTestContext) {
     }
 }
 
-fn tree(cx: &mut VisualTestContext) -> Value {
+pub(super) fn tree(cx: &mut VisualTestContext) -> Value {
     let json = cx.update(|window, _| window.debug_a11y_tree_json());
     serde_json::from_str(&json.expect("a tree")).unwrap()
 }
@@ -67,7 +67,7 @@ fn nodes(tree: &Value) -> Vec<String> {
 }
 
 /// Every node that can be pressed says what it is.
-fn all_named(tree: &Value) {
+pub(super) fn all_named(tree: &Value) {
     for n in tree["nodes"].as_object().unwrap().values() {
         let a = &n["aria"];
         let presses = a["on_action"]
@@ -613,7 +613,7 @@ fn selected_in_editor(app: &Entity<Ferry>, cx: &mut VisualTestContext) -> (Strin
 }
 
 /// Lets typing rest, and the search and what it opens finish.
-fn rest(cx: &mut VisualTestContext) {
+pub(super) fn rest(cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     draw(cx);
@@ -648,7 +648,7 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("alt-secondary-f");
     draw(cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 2);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 2);
     cx.simulate_input("needle");
     rest(cx);
     all_named(&tree(cx));
@@ -699,7 +699,7 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
         selected_in_editor(&app, cx),
         ("inner.txt".into(), "Needle".into())
     );
-    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
 
     // Typed in the Editor and not saved, it's searched as typed. The key again shows the same
     // results' tab.
@@ -709,7 +709,7 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
         window.dispatch_action(Box::new(super::FindInFolder), cx);
     });
     draw(cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
     cx.simulate_input("thimble");
     rest(cx);
     // The names to leave out are still there.
@@ -721,7 +721,7 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
         selected_in_editor(&app, cx),
         ("inner.txt".into(), "thimble".into())
     );
-    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
 
     // A folder's menu opens the same results for its project; Escape closes them.
     let inner = ferry_core::platform::app_path(&dir.join("b"));
@@ -730,11 +730,11 @@ fn find_in_folder_lists_lines_and_opens_them(cx: &mut TestAppContext) {
     });
     draw(cx);
     // Not a git project: the folder itself, in a tab of its own.
-    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 4);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 4);
     has(cx, "Tab Find in b");
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert_eq!(app.read_with(cx, |a, _| a.tabs[0].len()), 3);
+    assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1390,14 +1390,14 @@ fn each_layout_puts_the_tabs_in_their_place_and_works(cx: &mut TestAppContext) {
     use crate::settings::{Layout, Prefs};
     let (app, dir, cx) = window("layouts", cx);
     app.update_in(cx, |a, window, cx| {
-        a.toggle_split(window, cx);
-        a.active = 0;
         a.open_tab(None, window, cx);
+        a.show_tab(0, window, cx);
+        a.toggle_split(window, cx);
     });
     let count = |cx: &mut VisualTestContext| {
-        app.read_with(cx, |a, _| a.tabs.iter().map(Vec::len).collect::<Vec<_>>())
+        app.read_with(cx, |a, _| a.tabs.iter().map(|t| t.count()).sum::<usize>())
     };
-    assert_eq!(count(cx), [2, 1]);
+    assert_eq!(count(cx), 3);
     for l in Layout::ALL {
         cx.update(|window, cx| {
             cx.global_mut::<Prefs>().layout = l;
@@ -1406,8 +1406,8 @@ fn each_layout_puts_the_tabs_in_their_place_and_works(cx: &mut TestAppContext) {
         draw(cx);
         all_named(&tree(cx));
         let at = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).unwrap();
-        for (tabs, paper) in [("tabs-0", "paper-0"), ("tabs-1", "paper-1")] {
-            let (tabs, paper) = (at(tabs, cx), at(paper, cx));
+        for paper in ["paper-0", "paper-1"] {
+            let (tabs, paper) = (at("tabs", cx), at(paper, cx));
             assert!(
                 paper.size.width > gpui::px(180.) && paper.size.height > gpui::px(500.),
                 "{l:?}: {paper:?}"
@@ -1427,44 +1427,54 @@ fn each_layout_puts_the_tabs_in_their_place_and_works(cx: &mut TestAppContext) {
         }
 
         // A click shows a tab, and one dragged goes after the one it's dropped on.
-        let (one, two) = (at("tab-0-0", cx), at("tab-0-1", cx));
+        let (one, two) = (at("tab-0", cx), at("tab-1", cx));
         assert_eq!(one.left() == two.left(), l == Layout::Rail, "{l:?}");
         let ids = |cx: &mut VisualTestContext| {
             app.read_with(cx, |a, _| {
-                a.tabs[0].iter().map(|p| p.entity_id()).collect::<Vec<_>>()
+                a.tabs
+                    .iter()
+                    .map(|t| t.files.entity_id())
+                    .collect::<Vec<_>>()
             })
         };
         cx.simulate_click(two.center(), Default::default());
         draw(cx);
-        assert_eq!(app.read_with(cx, |a, _| a.tab_on[0]), 1, "{l:?}");
+        assert_eq!(app.read_with(cx, |a, _| a.tab_on), 1, "{l:?}");
         cx.simulate_click(one.center(), Default::default());
         draw(cx);
-        assert_eq!(app.read_with(cx, |a, _| a.tab_on[0]), 0, "{l:?}");
+        assert_eq!(app.read_with(cx, |a, _| a.tab_on), 0, "{l:?}");
         let was = ids(cx);
         drag(one.center(), two.center(), cx);
         assert_eq!(ids(cx), [was[1], was[0]], "{l:?}");
-        assert_eq!(count(cx), [2, 1]);
+        assert_eq!(count(cx), 3);
+        let split = app.read_with(cx, |a, _| a.tabs.iter().position(|t| t.count() > 1));
+        app.update_in(cx, |a, window, cx| {
+            a.show_tab(split.unwrap(), window, cx);
+            a.move_tab(a.tab_on, 0, cx);
+        });
     }
 
-    // The second side's list is made wider by its own edge, and the first's stays.
+    // The list is made wider by its edge, taking the room from the panes.
     cx.update(|window, cx| {
         cx.global_mut::<Prefs>().layout = Layout::Rail;
         window.refresh();
     });
     draw(cx);
     let (first, second) = (
-        cx.debug_bounds("tabs-0").unwrap(),
-        cx.debug_bounds("paper-1").unwrap(),
+        cx.debug_bounds("tabs").unwrap(),
+        cx.debug_bounds("paper-0").unwrap(),
     );
     let edge = gpui::point(second.left() - gpui::px(2.), gpui::px(500.));
     drag(edge, edge + gpui::point(gpui::px(30.), gpui::px(0.)), cx);
-    assert_eq!(cx.debug_bounds("tabs-0").unwrap(), first);
-    let moved = cx.debug_bounds("paper-1").unwrap().left() - second.left();
+    let now = cx.debug_bounds("tabs").unwrap();
+    assert_eq!(now.left(), first.left());
+    assert!(now.right() > first.right());
+    let moved = cx.debug_bounds("paper-0").unwrap().left() - second.left();
     assert!((f32::from(moved) - 30.).abs() < 4., "{moved:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn drag(
+pub(super) fn drag(
     from: gpui::Point<gpui::Pixels>,
     to: gpui::Point<gpui::Pixels>,
     cx: &mut VisualTestContext,
@@ -1506,7 +1516,7 @@ fn tabs_in_the_title_bar_keep_clear_of_its_buttons(cx: &mut TestAppContext) {
         // The system's own title bar: nothing is kept free, and nothing moves the window.
         show(l, false, true, cx);
         assert!(cx.debug_bounds("top-activity").is_none());
-        let end = cx.debug_bounds("tabs-end-0").unwrap().center();
+        let end = cx.debug_bounds("tabs-end").unwrap().center();
         assert!(!press(end, cx), "{l:?}");
         let plain = cx.debug_bounds("paper-0").unwrap();
 
@@ -1518,7 +1528,7 @@ fn tabs_in_the_title_bar_keep_clear_of_its_buttons(cx: &mut TestAppContext) {
             assert!(press(top.center(), cx), "{l:?}");
             let (paper, tab) = (
                 cx.debug_bounds("paper-0").unwrap(),
-                cx.debug_bounds("tab-0-0").unwrap(),
+                cx.debug_bounds("tab-0").unwrap(),
             );
             assert_eq!(paper.top(), top.bottom(), "{l:?}");
             let over = matches!(l, Layout::Tiles | Layout::Studio);
@@ -1527,7 +1537,7 @@ fn tabs_in_the_title_bar_keep_clear_of_its_buttons(cx: &mut TestAppContext) {
                 assert_eq!(paper.top(), plain.top(), "{l:?}");
                 assert!(tab.left() >= px(80.), "{l:?}: {tab:?}");
                 assert!(!press(tab.center(), cx), "a tab is pressed, not the window");
-                let end = cx.debug_bounds("tabs-end-0").unwrap().center();
+                let end = cx.debug_bounds("tabs-end").unwrap().center();
                 assert!(press(end, cx), "{l:?}");
             } else {
                 assert!(tab.top() >= top.bottom(), "{l:?}: {tab:?}");

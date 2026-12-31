@@ -1,24 +1,35 @@
 //! Comparing the panes, and syncing one folder into another (and the sync pairs).
 
+use super::tab::Leaf;
 use super::*;
 use crate::sync::Place as Folder;
+use ferry_core::panes::Side;
 
 impl Ferry {
-    /// The first two panes, when there are two.
-    pub(super) fn pair_of_panes(&self) -> Option<(Entity<Pane>, Entity<Pane>)> {
-        match self.panes.as_slice() {
-            [a, b, ..] => Some((a.clone(), b.clone())),
-            _ => None,
+    /// The two panes compared or synced, in reading order: those of a sync, else the one with the
+    /// keyboard and its other one.
+    pub(super) fn pair_of_panes(&self, cx: &gpui::App) -> Option<(Entity<Pane>, Entity<Pane>)> {
+        let panes = self.panes.iter();
+        let synced: Vec<_> = panes.filter(|p| p.read(cx).has_sync_bar()).collect();
+        if let [a, b] = synced[..] {
+            return Some((a.clone(), b.clone()));
         }
+        let active = self.active_pane();
+        let other = self.tab().other(&active)?;
+        let at = |p| self.tab().leaf_of(p);
+        Some(match at(&active) < at(&other) {
+            true => (active, other),
+            false => (other, active),
+        })
     }
 
     /// Marks both panes' items against each other (again, if they were already).
     pub(super) fn compare(&mut self, cx: &mut Context<Self>) {
-        let Some((pa, pb)) = self.pair_of_panes() else {
+        let Some((pa, pb)) = self.pair_of_panes(cx) else {
             let pane = self.active_pane();
             pane.update(cx, |p, cx| {
                 p.tell(
-                    "Open a second pane first (the split button, top left), to compare with it."
+                    "Open a second pane first (the split button, at the end of the tabs), to compare with it."
                         .into(),
                     true,
                     cx,
@@ -38,6 +49,12 @@ impl Ferry {
         if let Err(e) = transfer::refuse_nested(a.0 == b.0, &a.1, &b.1) {
             self.active_pane().update(cx, |p, cx| p.tell(e, true, cx));
             return;
+        }
+        // Another pane marked before, with a different one, has marks that say nothing now.
+        for p in self.every() {
+            if p != pa && p != pb && p.read(cx).comparing() {
+                p.update(cx, |p, cx| p.set_marks(None, false, cx));
+            }
         }
         let hidden = pa.read(cx).hidden();
         // A sync goes by the files' sizes, so its marks do too.
@@ -145,17 +162,11 @@ impl Ferry {
 
     /// Sync the active pane's folder into the other pane's.
     pub(super) fn sync_to_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(other) = self
-            .panes
-            .iter()
-            .enumerate()
-            .find(|(j, _)| *j != self.active)
-            .map(|(_, p)| p.clone())
-        else {
+        let Some(other) = self.tab().other(&self.active_pane()) else {
             let pane = self.active_pane();
             pane.update(cx, |p, cx| {
                 p.tell(
-                    "Open a second pane first (the split button, top left), to sync into it."
+                    "Open a second pane first (the split button, at the end of the tabs), to sync into it."
                         .into(),
                     true,
                     cx,
@@ -230,8 +241,9 @@ impl Ferry {
         transfer::refuse_nested(from.0 == to.0, &from.1, &to.1)
     }
 
-    /// Shows the two folders of a sync side by side, `from` on the left, with the keyboard in it.
-    /// Shown the other way round, their tabs change places.
+    /// Shows the two folders of a sync side by side, `from` first, with the keyboard in it: in the
+    /// tab that shows both, else beside a lone pane that shows one of them, else in a new tab, so
+    /// no pane is taken away from its folder. Shown the other way round, they change places.
     fn show_sides(
         &mut self,
         from: &Folder,
@@ -239,17 +251,43 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on = |side: usize, at: &Folder| {
-            self.panes
-                .get(side)
-                .is_some_and(|p| Self::shows(p, &at.0, &at.1, cx))
+        let find = |tab: usize, at: &Folder, cx: &gpui::App| {
+            let mut panes = self.tabs[tab].panes().into_iter();
+            panes.find(|p| Self::shows(p, &at.0, &at.1, cx))
         };
-        if (on(1, from) || on(0, to)) && !on(0, from) && !on(1, to) {
-            self.exchange_tabs();
-        }
-        self.show_folder(0, (&from.0, &from.1), window, cx);
-        self.show_folder(1, (&to.0, &to.1), window, cx);
-        self.activate(0, window, cx);
+        let both = std::iter::once(self.tab_on)
+            .chain(0..self.tabs.len())
+            .find_map(|i| Some((i, find(i, from, cx)?, find(i, to, cx)?)));
+        let new = |this: &mut Self, at: &Folder, side, window: &mut Window, cx: &mut Context<_>| {
+            let view = this.active_pane().read(cx).view;
+            let pane = this.pane_at(at.0.clone(), at.1.clone(), view, cx);
+            this.watch(&pane, cx);
+            this.put(Leaf::Files(pane.clone()), side, window, cx);
+            pane
+        };
+        let lone = self.active_pane();
+        let one = self.tab().count() == 1;
+        let (a, b) = if let Some((tab, a, b)) = both {
+            if tab != self.tab_on {
+                self.show_tab(tab, window, cx);
+            }
+            if self.tab().leaf_of(&a) > self.tab().leaf_of(&b) {
+                self.tab_mut().swap(&a, &b);
+            }
+            (a, b)
+        } else if one && Self::shows(&lone, &to.0, &to.1, cx) {
+            (new(self, from, Side::Left, window, cx), lone)
+        } else {
+            let a = match one && Self::shows(&lone, &from.0, &from.1, cx) {
+                true => lone,
+                false => self.open_tab(Some((from.0.clone(), from.1.clone())), window, cx),
+            };
+            let b = new(self, to, Side::Right, window, cx);
+            (a, b)
+        };
+        // One after the other, so each is the other's other pane.
+        self.show_pane(&b, window, cx);
+        self.show_pane(&a, window, cx);
     }
 
     /// Gives the two panes their parts of the sync, once `show_sides` has the folder synced in
@@ -259,8 +297,12 @@ impl Ferry {
         let Some(bar) = self.sync.as_ref().map(|(v, _)| v.clone()) else {
             return;
         };
-        for (i, p) in self.panes.iter().enumerate() {
-            let source = i == self.active;
+        let active = self.active_pane();
+        let Some((a, b)) = self.pair_of_panes(cx) else {
+            return;
+        };
+        for p in [a, b] {
+            let source = p == active;
             let side = cx.new(|cx| SyncSide::new(bar.clone(), source, cx));
             p.update(cx, |p, cx| p.set_sync_bar(Some(side), cx));
         }
@@ -276,7 +318,7 @@ impl Ferry {
         }
     }
 
-    /// Ends the sync when one of its two tabs was closed.
+    /// Ends the sync when one of its two panes was closed.
     pub(super) fn check_sync(&mut self, cx: &mut Context<Self>) {
         let left = self
             .every()
@@ -289,12 +331,13 @@ impl Ferry {
 
     /// Whether both panes show the folders of the sync there is.
     fn sync_shown(&self, cx: &gpui::App) -> bool {
-        let (Some((v, _)), [a, b, ..]) = (&self.sync, self.panes.as_slice()) else {
+        let (Some((v, _)), Some((a, b))) = (&self.sync, self.pair_of_panes(cx)) else {
             return false;
         };
         let (from, to) = v.read(cx).places();
-        let both = |a, b| Self::shows(a, &from.0, &from.1, cx) && Self::shows(b, &to.0, &to.1, cx);
-        both(a, b) || both(b, a)
+        let both =
+            |a: &_, b: &_| Self::shows(a, &from.0, &from.1, cx) && Self::shows(b, &to.0, &to.1, cx);
+        both(&a, &b) || both(&b, &a)
     }
 
     /// Marks the two folders of a sync again when they're both shown without marks.
@@ -307,7 +350,9 @@ impl Ferry {
         if known
             && !self.sync_marking
             && self.sync_shown(cx)
-            && !self.panes.iter().all(|p| p.read(cx).comparing())
+            && self
+                .pair_of_panes(cx)
+                .is_some_and(|(a, b)| !a.read(cx).comparing() || !b.read(cx).comparing())
         {
             self.compare(cx);
         }
@@ -398,8 +443,10 @@ impl Ferry {
                 }
             }
             SyncEvent::DiffOnly(on) => {
-                if self.sync_shown(cx) {
-                    for p in &self.panes {
+                if self.sync_shown(cx)
+                    && let Some((a, b)) = self.pair_of_panes(cx)
+                {
+                    for p in [a, b] {
                         p.update(cx, |p, cx| p.set_diff_only(*on, cx));
                     }
                 }

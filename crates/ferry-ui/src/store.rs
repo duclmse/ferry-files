@@ -6,6 +6,7 @@
 //! device's lasting key (`Device::key`), as favourites and sync pairs are, or not at all.
 
 use crate::pane::View;
+use ferry_core::panes::{Node, Side};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -78,16 +79,63 @@ pub struct SavedSearch {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub name: String,
-    /// Each side's tabs, left to right.
+    /// As before a tab held several panes, for those Ferrys: each side's tabs, left to right.
+    /// Now one side, with each tab's file browser used last.
     pub sides: Vec<Vec<SavedPane>>,
     /// The tab each side shows.
     pub on: Vec<usize>,
+    /// The tabs, with all their panes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<SavedTab>,
+}
+
+/// A tab's panes, and the one with the keyboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedTab {
+    pub layout: Node<SavedPane>,
+    pub on: usize,
+}
+
+impl Workspace {
+    /// Its tabs, and the one shown. Of a workspace kept when there were two sides, the first
+    /// side's tabs, its shown one sharing its room with the second's, then the second's others.
+    pub fn tabs(&self) -> (Vec<SavedTab>, usize) {
+        if !self.tabs.is_empty() {
+            let on = self.on.first().copied().unwrap_or(0);
+            return (self.tabs.clone(), on.min(self.tabs.len() - 1));
+        }
+        let shown = |side: usize| {
+            let last = self.sides.get(side).map_or(0, Vec::len).saturating_sub(1);
+            self.on.get(side).copied().unwrap_or(0).min(last)
+        };
+        let one = |p: &SavedPane| SavedTab {
+            layout: Node::Leaf(p.clone()),
+            on: 0,
+        };
+        let mut sides = self.sides.iter().enumerate();
+        let mut sides = sides.by_ref().filter(|(_, s)| !s.is_empty()).take(2);
+        let Some((a, first)) = sides.next() else {
+            return (vec![], 0);
+        };
+        let mut tabs: Vec<SavedTab> = first.iter().map(one).collect();
+        if let Some((b, second)) = sides.next() {
+            let other = second[shown(b)].clone();
+            let tab = &mut tabs[shown(a)];
+            tab.layout = tab.layout.clone().insert(0, Side::Right, Node::Leaf(other));
+            let rest = second.iter().enumerate().filter(|(i, _)| *i != shown(b));
+            tabs.extend(rest.map(|(_, p)| one(p)));
+        }
+        (tabs, shown(a))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SavedPane {
     /// The folder on the computer, as an app path.
     pub path: String,
+    /// A terminal, whose shell starts in `path`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub term: bool,
     #[serde(default)]
     pub thumbs: bool,
     #[serde(default)]
@@ -259,6 +307,45 @@ pub fn save_now(saved: Saved) {
 mod tests {
     use super::*;
     use ferry_core::transfer::Choice;
+
+    #[test]
+    fn two_sides_kept_before_come_back_as_a_tab_with_two_panes() {
+        let p = |s: &str| SavedPane {
+            path: s.into(),
+            ..Default::default()
+        };
+        let old = r#"{"name":"w","sides":[[{"path":"/a"},{"path":"/b"}],[{"path":"/x"},{"path":"/y"}]],"on":[1,0]}"#;
+        let w: Workspace = serde_json::from_str(old).unwrap();
+        let (tabs, on) = w.tabs();
+        let paths: Vec<Vec<&str>> = tabs
+            .iter()
+            .map(|t| t.layout.leaves().iter().map(|p| p.path.as_str()).collect())
+            .collect();
+        assert_eq!(paths, [vec!["/a"], vec!["/b", "/x"], vec!["/y"]]);
+        assert_eq!(on, 1);
+        // A number past the end, no tabs, and an empty side.
+        let w = |sides: Vec<Vec<SavedPane>>| Workspace {
+            sides,
+            on: vec![9, 9],
+            ..Default::default()
+        };
+        assert_eq!(w(vec![vec![p("/a"), p("/b")]]).tabs().1, 1);
+        assert_eq!(w(vec![]).tabs(), (vec![], 0));
+        assert_eq!(w(vec![vec![], vec![p("/a")]]).tabs().0.len(), 1);
+        // Tabs with panes win over them, and are read back as they were.
+        let term = SavedPane {
+            term: true,
+            ..p("/t")
+        };
+        let mut new = w(vec![vec![p("/a")]]);
+        new.tabs = vec![SavedTab {
+            layout: Node::Leaf(p("/a")).insert(0, Side::Down, Node::Leaf(term)),
+            on: 1,
+        }];
+        let json = serde_json::to_string(&new).unwrap();
+        assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), new);
+        assert_eq!(new.tabs(), (new.tabs.clone(), 0));
+    }
 
     #[test]
     fn what_was_left_comes_back() {

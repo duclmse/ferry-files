@@ -271,6 +271,8 @@ pub struct TermView {
     /// A shell was started once: the terminal doesn't start another by itself.
     started_once: bool,
     line_h: f32,
+    /// It has a pane of a tab to itself: hiding it closes it.
+    alone: bool,
     /// Part of a line the wheel moved, in pixels.
     wheel_rem: f32,
     /// The PTY's new size, when the screen's has stopped changing.
@@ -346,10 +348,21 @@ impl TermView {
             tail: vec![],
             started_once: false,
             line_h: (FONT * 1.35).round(),
+            alone: false,
             wheel_rem: 0.,
             resize: None,
             wtx,
         }
+    }
+
+    /// It has a pane of a tab to itself, not a strip under a file browser.
+    pub fn own_pane(&mut self) {
+        self.alone = true;
+    }
+
+    /// The folder its shell was started in.
+    pub fn dir(&self) -> &str {
+        &self.dir
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
@@ -872,7 +885,8 @@ impl Render for TermView {
         }
         if self.id.is_none() && !self.starting && self.bounds.get().is_some() && self.tx.is_some() {
             // A shell starts when the terminal is first shown.
-            if !self.started_once {
+            // A test's window starts none: the user's shell would run what's in its startup files.
+            if !self.started_once && !cfg!(test) {
                 self.start(cx);
             }
         }
@@ -900,12 +914,17 @@ impl Render for TermView {
         let bounds = self.bounds.clone();
         let title: SharedString = format!("Terminal · {}", self.place).into();
         let scrolled = screen.scrollback() > 0;
+        // As a file browser's sheet: in Studio they meet, with only a line between them.
+        let flush =
+            self.alone && crate::settings::prefs_ref(cx).layout == crate::settings::Layout::Studio;
         div()
             .size_full()
             .flex()
             .flex_col()
-            .rounded(crate::theme::size::r12())
-            .border_1()
+            .map(|d| match flush {
+                true => d.border_t_1(),
+                false => d.rounded(crate::theme::size::r12()).border_1(),
+            })
             .border_color(if focused { t.accent } else { t.line })
             .overflow_hidden()
             .bg(t.bg)
@@ -979,7 +998,11 @@ impl Render for TermView {
                     .child(icon_button(
                         "term-hide",
                         Icon::Close,
-                        "Hide the terminal (the shell keeps running)",
+                        if self.alone {
+                            "Close the terminal (its shell ends)"
+                        } else {
+                            "Hide the terminal (the shell keeps running)"
+                        },
                         true,
                         t,
                         cx.listener(|_, _, _, cx| cx.emit(TermEvent::Hide)),

@@ -62,26 +62,25 @@ impl Ferry {
         pane.update(cx, |x, cx| x.focus(window, cx));
     }
 
-    /// Where `last` keeps a side's folder on a phone or server: the side, and the device's kind
-    /// and serial number, which stay the same across connections.
-    pub(super) fn last_key(&self, pane: &Entity<Pane>, src: &str) -> Option<String> {
-        let side = self.side_of(pane)?;
+    /// Where `last` keeps the folder last shown on a phone or server: by the device's kind and
+    /// serial number, which stay the same across connections. The 0 was the side, when there
+    /// were two.
+    pub(super) fn last_key(&self, src: &str) -> Option<String> {
         let place = self.place_key(src);
-        (!place.is_empty()).then(|| format!("{side}|{place}"))
+        (!place.is_empty()).then(|| format!("0|{place}"))
     }
 
-    /// Shows a phone or server in the active pane: the folder this side was last in there, or
+    /// Shows a phone or server in the active pane: the folder last shown there, or
     /// `home` (also when that folder has gone).
     pub(super) fn go_device(&mut self, src: &str, home: String, cx: &mut Context<Self>) {
         let pane = self.files_pane(cx);
         let last = self
-            .last_key(&pane, src)
+            .last_key(src)
             .and_then(|k| self.last.get(&k))
             // Kept by its name, before devices were kept by serial number.
             .or_else(|| {
-                let side = self.side_of(&pane)?;
                 let place = self.st.source(Some(src)).ok()?.place();
-                self.last.get(&format!("{side}|{place}"))
+                self.last.get(&format!("0|{place}"))
             })
             .cloned();
         pane.update(cx, |p, cx| match last {

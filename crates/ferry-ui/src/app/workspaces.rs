@@ -1,44 +1,73 @@
 //! Workspaces (the panes' tabs, named) and what's remembered between runs.
 
+use super::tab::{Leaf, Tab};
 use super::*;
+use crate::store::SavedTab;
 
 impl Ferry {
     /// The panes' tabs now, as a workspace called `name`. Only the computer's folders are kept
     /// (a phone or server gets a new id each time): others become the home folder.
     pub(super) fn snapshot(&self, name: String, cx: &gpui::App) -> Workspace {
-        let saved = |p: &Entity<Pane>| self.saved_pane(p, cx);
-        // Find duplicates' tabs aren't kept: their results are, and come back when it's opened.
-        // Nor Find in folder's.
-        let kept = |t: &Vec<Entity<Pane>>| -> Vec<bool> {
-            let keep: Vec<bool> = t
-                .iter()
-                .map(|p| {
-                    let p = p.read(cx);
-                    p.dupes_view().is_none() && p.find_in_view().is_none()
-                })
-                .collect();
-            if keep.contains(&true) {
-                keep
-            } else {
-                vec![true; t.len()]
+        // Find duplicates' panes aren't kept: their results are, and come back when it's opened.
+        // Nor Find in folder's, nor a shell on a phone or server.
+        let keep = |l: &Leaf| match l {
+            Leaf::Files(p) => {
+                let p = p.read(cx);
+                p.dupes_view().is_none() && p.find_in_view().is_none()
             }
+            Leaf::Term(t) => t.src == "pc",
         };
-        let (mut sides, mut on) = (vec![], vec![]);
-        for (side, t) in self.tabs.iter().enumerate() {
-            let keep = kept(t);
-            let shown = self.tab_on.get(side).copied().unwrap_or(0);
+        let one = |t: &Tab, all: bool| -> Option<SavedTab> {
+            let kept: Vec<bool> = t
+                .tree
+                .leaves()
+                .into_iter()
+                .map(|l| all || keep(l))
+                .collect();
+            let has = |l: &Leaf| l.pane().is_some() && (all || keep(l));
+            if !t.tree.leaves().into_iter().any(has) {
+                return None;
+            }
+            let mut left = kept.iter();
+            let layout = t.tree.clone().filter_map(&mut |l| {
+                left.next()?.then(|| match &l {
+                    Leaf::Files(p) => self.saved_pane(p, cx),
+                    Leaf::Term(t) => SavedPane {
+                        path: t.view.read(cx).dir().to_string(),
+                        term: true,
+                        ..Default::default()
+                    },
+                })
+            })?;
+            let on = kept.iter().take(t.focus).filter(|k| **k).count();
+            let on = on.min(layout.count() - 1);
+            Some(SavedTab { layout, on })
+        };
+        let gather = |all: bool| {
+            let mut kept = vec![];
             // The tab shown, or the one kept before it.
-            let before = keep.iter().take(shown + 1).filter(|k| **k).count();
-            on.push(before.saturating_sub(1));
-            sides.push(
-                t.iter()
-                    .zip(&keep)
-                    .filter(|(_, k)| **k)
-                    .map(|(p, _)| saved(p))
-                    .collect(),
-            );
+            let mut on = 0;
+            for (i, t) in self.tabs.iter().enumerate() {
+                if let Some(s) = one(t, all) {
+                    if i <= self.tab_on {
+                        on = kept.len();
+                    }
+                    kept.push((s, self.saved_pane(&t.files, cx)));
+                }
+            }
+            (kept, on)
+        };
+        let (mut kept, mut on) = gather(false);
+        if kept.is_empty() {
+            (kept, on) = gather(true);
         }
-        Workspace { name, sides, on }
+        let (tabs, files) = kept.into_iter().unzip();
+        Workspace {
+            name,
+            sides: vec![files],
+            on: vec![on],
+            tabs,
+        }
     }
 
     /// Tab `pane` as it's kept. Only the computer's folders are (a phone or server gets a new id
@@ -74,6 +103,7 @@ impl Ferry {
             search_here: p.in_folder.clone().filter(|_| p.src == "pc"),
             db_file,
             db,
+            term: false,
         }
     }
 
@@ -81,11 +111,11 @@ impl Ferry {
     /// looked for off the UI thread (a network folder that's gone can take a while to answer),
     /// so the tabs open a moment after.
     pub(super) fn apply(&mut self, w: Workspace, window: &mut Window, cx: &mut Context<Self>) {
-        let all = self.all_tabs();
+        let all = self.every();
         if self.keeps_unsaved(all, window, cx) {
             return;
         }
-        let paths: Vec<String> = w.sides.iter().flatten().map(|p| p.path.clone()).collect();
+        let paths = folders(&w);
         // Only the latest click lands: an older one that finishes later is dropped.
         let apply_gen = self.apply_gen.next();
         cx.spawn_in(window, async move |this, cx| {
@@ -98,7 +128,7 @@ impl Ferry {
                     return;
                 }
                 // Edits made while the folders were looked at must not be lost.
-                let all = this.all_tabs();
+                let all = this.every();
                 if this.keeps_unsaved(all, window, cx) {
                     return;
                 }
@@ -116,46 +146,53 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let there = |p: &SavedPane| !gone.contains(&p.path);
-        let mut sides = vec![];
-        let mut on = vec![];
-        for (i, side) in w.sides.iter().take(2).enumerate() {
-            // The shown tab's number is counted before the missing folders are left out: it's
-            // the first kept tab from there on.
-            let shown = w.on.get(i).copied().unwrap_or(0);
-            let kept: Vec<&SavedPane> = side.iter().filter(|p| there(p)).collect();
-            let at = side.iter().take(shown).filter(|p| there(p)).count();
-            let tabs: Vec<Entity<Pane>> = kept
-                .iter()
-                .enumerate()
-                .map(|(k, sp)| {
-                    let (sp, st) = ((*sp).clone(), self.st.clone());
-                    // Only the shown tab lists its folder now; the others when they're shown.
-                    let now = k == at.min(kept.len() - 1);
-                    cx.new(move |cx| {
-                        let mut p = if now {
-                            Pane::new(st, sp.path.clone(), cx)
-                        } else {
-                            Pane::idle(st, sp.path.clone(), cx)
-                        };
-                        p.view = sp.view();
-                        p.preview_on = sp.preview;
-                        (p.tree, p.group) = (sp.tree, sp.group);
-                        p.reopen = sp.reopen();
-                        p.list_w = sp.list_w.clone();
-                        p.restore_columns(sp.col_root.clone(), cx);
-                        p
-                    })
-                })
-                .collect();
-            if !tabs.is_empty() {
-                let before = at;
-                let at = before.min(tabs.len() - 1);
-                on.push(at);
-                sides.push(tabs);
+        let (saved, shown) = w.tabs();
+        let mut tabs: Vec<Tab> = vec![];
+        let mut on = 0;
+        for (i, t) in saved.into_iter().enumerate() {
+            // Numbers are counted before the missing folders are left out: it's the first one
+            // kept from there on.
+            let there = |p: &SavedPane| !gone.contains(&p.path);
+            if !t.layout.leaves().into_iter().any(|p| there(p) && !p.term) {
+                continue;
+            }
+            let focus = t.layout.leaves().into_iter().take(t.on);
+            let focus = focus.filter(|p| there(p)).count();
+            // Only the shown tab lists its folders now; the others when they're shown.
+            let now = i == shown;
+            let tree = t.layout.filter_map(&mut |sp: SavedPane| {
+                if !there(&sp) {
+                    return None;
+                }
+                let st = self.st.clone();
+                if sp.term {
+                    let at = ("pc".into(), sp.path, st.pc.label());
+                    return Some(Leaf::Term(self.new_term(st.pc.clone(), at, window, cx)));
+                }
+                Some(Leaf::Files(cx.new(move |cx| {
+                    let mut p = if now {
+                        Pane::new(st, sp.path.clone(), cx)
+                    } else {
+                        Pane::idle(st, sp.path.clone(), cx)
+                    };
+                    p.view = sp.view();
+                    p.preview_on = sp.preview;
+                    (p.tree, p.group) = (sp.tree, sp.group);
+                    p.reopen = sp.reopen();
+                    p.list_w = sp.list_w.clone();
+                    p.restore_columns(sp.col_root.clone(), cx);
+                    p
+                })))
+            });
+            if let Some(tab) = tree.and_then(|t| Tab::of(t, focus)) {
+                if i < shown {
+                    on += 1;
+                }
+                tabs.push(tab);
             }
         }
-        if sides.is_empty() {
+        let on = on.min(tabs.len().saturating_sub(1));
+        if tabs.is_empty() {
             self.active_pane().update(cx, |p, cx| {
                 p.tell(
                     "None of that workspace's folders are there any more.".into(),
@@ -168,14 +205,12 @@ impl Ferry {
         self.stop_sync(cx);
         // The old panes are let go of, with their subscriptions.
         self.watches.clear();
-        for t in sides.iter().flatten() {
-            self.watch(t, cx);
+        (self.tabs, self.tab_on) = (tabs, on);
+        for p in self.every() {
+            self.watch(&p, cx);
         }
-        self.panes = sides.iter().zip(&on).map(|(t, &i)| t[i].clone()).collect();
-        self.tabs = sides;
-        self.tab_on = on;
         self.panel = None;
-        self.activate(0, window, cx);
+        self.focus_leaf(self.tab().focus, window, cx);
         self.remember(cx);
         cx.notify();
         true
@@ -186,7 +221,7 @@ impl Ferry {
     pub(super) fn cancel_workspace_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let renaming = self.ws_rename.take().is_some();
         if self.ws_name.take().is_some() || renaming {
-            self.active_pane().update(cx, |x, cx| x.focus(window, cx));
+            self.refocus(window, cx);
         }
     }
 
@@ -217,7 +252,7 @@ impl Ferry {
                 FieldEvent::Changed(_) => return,
             }
             this.ws_rename = None;
-            this.active_pane().update(cx, |x, cx| x.focus(window, cx));
+            this.refocus(window, cx);
             cx.notify();
         });
         window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx), cx);
@@ -267,12 +302,12 @@ impl Ferry {
                         this.workspaces.push(w);
                         this.remember(cx);
                     }
-                    this.active_pane().update(cx, |x, cx| x.focus(window, cx));
+                    this.refocus(window, cx);
                     cx.notify();
                 }
                 crate::text_field::FieldEvent::Cancel => {
                     this.ws_name = None;
-                    this.active_pane().update(cx, |x, cx| x.focus(window, cx));
+                    this.refocus(window, cx);
                     cx.notify();
                 }
                 crate::text_field::FieldEvent::Changed(_) => {}
@@ -320,6 +355,13 @@ impl Ferry {
             warning: None,
         }
     }
+}
+
+/// The folders workspace `w` opens.
+pub(super) fn folders(w: &Workspace) -> Vec<String> {
+    let tabs = w.tabs().0;
+    let all = tabs.iter().flat_map(|t| t.layout.leaves());
+    all.map(|p| p.path.clone()).collect()
 }
 
 /// Gives workspace `old` the name `new`, unless another has it. An empty name leaves it as it is.

@@ -21,6 +21,7 @@ use crate::wifi::{WifiEvent, WifiView};
 use ferry_core::device::{basename, dirname};
 use ferry_core::devices::connect::{self, Devices, Info};
 use ferry_core::files::pasted::{Held, Pasted, Taken, taken};
+use ferry_core::panes::Side;
 use ferry_core::servers::conns::{self, Conn, Connected};
 use ferry_core::servers::secrets;
 use ferry_core::servers::smb::{self, SmbMount};
@@ -53,6 +54,9 @@ mod panels;
 mod replace;
 mod servers;
 mod sidebar;
+mod tab;
+#[cfg(test)]
+mod tab_tests;
 mod tabs;
 pub(crate) mod title;
 mod web_downloads;
@@ -102,6 +106,16 @@ actions!(
         PrevTab,
         OtherPane,
         Split,
+        SplitRight,
+        SplitDown,
+        TerminalRight,
+        TerminalBelow,
+        MaximisePane,
+        PaneToTab,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
         ToggleSidebar,
         UndoLast,
         RedoLast,
@@ -161,6 +175,13 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::keys::key("ctrl-shift-tab", PrevTab, c, cx),
         crate::keys::key("tab", OtherPane, c, cx),
         crate::keys::key("secondary-\\", Split, c, cx),
+        crate::keys::key("secondary-d", SplitRight, c, cx),
+        crate::keys::key("secondary-shift-d", SplitDown, c, cx),
+        crate::keys::key("secondary-shift-enter", MaximisePane, c, cx),
+        crate::keys::key("alt-secondary-left", FocusLeft, c, cx),
+        crate::keys::key("alt-secondary-right", FocusRight, c, cx),
+        crate::keys::key("alt-secondary-up", FocusUp, c, cx),
+        crate::keys::key("alt-secondary-down", FocusDown, c, cx),
         crate::keys::key("secondary-1", ToggleSidebar, c, cx),
         crate::keys::key("secondary-2", OpenDeveloper, c, cx),
         crate::keys::key("secondary-z", UndoLast, c, cx),
@@ -368,10 +389,9 @@ fn system_set(paths: &[String], names: String) -> Result<(), String> {
     r.map_err(|e| format!("Couldn't copy: {e}"))
 }
 
-/// A tab being dragged: its side and place, and its name, shown under the pointer.
+/// A tab being dragged: its place, and its name, shown under the pointer.
 #[derive(Clone)]
 struct DraggedTab {
-    side: usize,
     i: usize,
     name: SharedString,
 }
@@ -394,17 +414,6 @@ impl Render for DraggedTab {
 
 /// The tab shown once tab `closed` is gone, of `left` tabs: the same one unless it was the one
 /// closed, then its neighbour.
-/// Where a tab closed from place `at` of side `side` opens again, with `sides` sides now:
-/// that place of that side (or its end, when it has fewer tabs now), or a second side again
-/// when closing it closed that side. With two sides already, the last one.
-fn reopen_place(side: usize, at: usize, sides: &[usize]) -> (usize, usize) {
-    match sides.get(side) {
-        Some(&n) => (side, at.min(n)),
-        None if sides.len() < 2 => (sides.len(), 0),
-        None => (sides.len() - 1, sides[sides.len() - 1]),
-    }
-}
-
 fn shown_after_close(shown: usize, closed: usize, left: usize) -> usize {
     match closed.cmp(&shown) {
         std::cmp::Ordering::Less => shown - 1,
@@ -429,75 +438,10 @@ fn reorder(i: usize, to: usize, shown: usize, n: usize) -> (usize, usize) {
     (to, now)
 }
 
-/// Whether a tab dragged from place `i` of side `from` and dropped on tab `at` of side `side`
-/// lands after it: moving along to the right takes the dropped-on tab's place.
-fn drop_after(from: usize, i: usize, side: usize, at: usize) -> bool {
-    from == side && i < at
-}
-
-/// What `move_between` did.
-#[derive(Debug, PartialEq)]
-enum Moved {
-    /// Along its strip: the same tab stays shown.
-    Along,
-    /// To another side (made when `into` is past the last), now at `tab` of `side`; a side left
-    /// empty is gone, so `side` counts without it.
-    Across { side: usize, tab: usize },
-}
-
-/// Moves tab `i` of side `side` to before place `to` of side `into`, keeping each side's shown
-/// tab (`on`) shown. `into` equal to the number of sides makes a new one, and a side whose last
-/// tab leaves is removed; a lone tab can't make a new side (it would only swap places).
-/// None when nothing changes.
-fn move_between<T>(
-    tabs: &mut Vec<Vec<T>>,
-    on: &mut Vec<usize>,
-    (side, i): (usize, usize),
-    (into, to): (usize, usize),
-) -> Option<Moved> {
-    let n = tabs.get(side)?.len();
-    if i >= n || into > tabs.len() {
-        return None;
-    }
-    if side == into {
-        let (to, now) = reorder(i, to, on[side], n);
-        if to == i {
-            return None;
-        }
-        let tab = tabs[side].remove(i);
-        tabs[side].insert(to, tab);
-        on[side] = now;
-        return Some(Moved::Along);
-    }
-    if into == tabs.len() {
-        if n < 2 {
-            return None;
-        }
-        tabs.push(vec![]);
-        on.push(0);
-    }
-    let tab = tabs[side].remove(i);
-    let shown = on[side];
-    on[side] = if i < shown {
-        shown - 1
-    } else {
-        shown.min(n.saturating_sub(2))
-    };
-    let to = to.min(tabs[into].len());
-    tabs[into].insert(to, tab);
-    on[into] = to;
-    let mut into = into;
-    if tabs[side].is_empty() {
-        tabs.remove(side);
-        on.remove(side);
-        if into > side {
-            into -= 1;
-        }
-    }
-    Some(Moved::Across {
-        side: into,
-        tab: to,
-    })
+/// Whether a tab dragged from place `i` and dropped on tab `at` lands after it: moving along to
+/// the right takes the dropped-on tab's place.
+fn drop_after(i: usize, at: usize) -> bool {
+    i < at
 }
 
 /// What Copy or Cut put on the app's clipboard: paths on a device, to paste into a folder.
@@ -509,14 +453,17 @@ struct Clip {
 
 pub struct Ferry {
     st: Arc<AppState>,
-    /// The pane shown on each side: the chosen one of its tabs.
+    /// The shown tab's file browsers, in reading order (`refresh_panes`).
     panes: Vec<Entity<Pane>>,
-    /// Each side's tabs, and which is shown.
-    tabs: Vec<Vec<Entity<Pane>>>,
-    tab_on: Vec<usize>,
+    /// The tabs, and which is shown.
+    tabs: Vec<tab::Tab>,
+    tab_on: usize,
+    /// Where a tab being dragged would go: the pane, and the side of it.
+    drop_at: Option<(usize, Side)>,
     /// Tabs closed this run, the last closed at the end, for Reopen closed tab.
     closed: Vec<tabs::Closed>,
     window: gpui::AnyWindowHandle,
+    /// The one of `panes` with the keyboard, or used last.
     active: usize,
     places: Vec<Place>,
     devices: Devices,
@@ -572,6 +519,11 @@ pub struct Ferry {
     title_tabs: bool,
     gripped: bool,
     buttons_y: Option<f32>,
+    /// How far the tabs are scrolled, and the tab, how many there were and the layout when they
+    /// were last scrolled to the one shown: again only when one of these changes, so the wheel
+    /// can leave it.
+    strip: gpui::ScrollHandle,
+    strip_at: std::cell::Cell<Option<(usize, usize, crate::settings::Layout)>>,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
     /// Settings, a dialog over the window while it's open.
@@ -640,8 +592,10 @@ pub struct Ferry {
         gpui::Point<gpui::Pixels>,
         Option<ferry_core::files::tags::Tag>,
     )>,
-    /// A tab's menu: where it was opened, and the tab (side, index).
-    tab_menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
+    /// A tab's menu: where it was opened, and the tab.
+    tab_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
+    /// The split button's menu: where it was opened.
+    split_menu: Option<gpui::Point<gpui::Pixels>>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
     /// they're being listed.
     side_open: SideOpen,
@@ -988,7 +942,8 @@ impl Ferry {
             st,
             panes: vec![],
             tabs: vec![],
-            tab_on: vec![],
+            tab_on: 0,
+            drop_at: None,
             closed: vec![],
             window: window.window_handle(),
             active: 0,
@@ -1022,6 +977,8 @@ impl Ferry {
             title_tabs: saved.prefs.tabs_in_title(),
             gripped: false,
             buttons_y: None,
+            strip: Default::default(),
+            strip_at: Default::default(),
             panel: None,
             settings: None,
             undos: vec![],
@@ -1055,6 +1012,7 @@ impl Ferry {
             search_menu: None,
             tag_menu: None,
             tab_menu: None,
+            split_menu: None,
             side_open: HashMap::new(),
             side_held: Default::default(),
             dev_held: Default::default(),
@@ -1083,8 +1041,14 @@ impl Ferry {
             started: false,
             apply_gen: Default::default(),
         };
-        for p in opened {
+        // Side by side, as they were left.
+        let mut opened = opened.into_iter();
+        if let Some(p) = opened.next() {
             this.add_pane(p, cx);
+        }
+        for p in opened {
+            this.watch(&p, cx);
+            this.put(tab::Leaf::Files(p), Side::Right, window, cx);
         }
         this.activate(0, window, cx);
         // Every tab, when they were kept and no folder was asked for. Folders left last time that
@@ -1094,10 +1058,11 @@ impl Ferry {
         let session = saved
             .session
             .clone()
-            .filter(|w| saved.prefs.restore && start_none && w.sides.iter().any(|s| s.len() > 1));
+            .filter(|_| saved.prefs.restore && start_none)
+            .filter(|w| workspaces::folders(w).len() > 1);
         let mut paths: Vec<String> = check.iter().flatten().cloned().collect();
         if let Some(w) = &session {
-            paths.extend(w.sides.iter().flatten().map(|p| p.path.clone()));
+            paths.extend(workspaces::folders(w));
         }
         cx.spawn_in(window, async move |this, cx| {
             let gone = cx
@@ -1229,26 +1194,13 @@ fn files(n: u32) -> &'static str {
     if n == 1 { "item" } else { "items" }
 }
 
-/// The two sides' split: the first side's share, each side at least 280 px.
-const PANES: crate::split::Part = crate::split::Part {
-    key: "panes",
-    from: crate::split::From::Share,
-    min: 280.,
-    rest: 0.,
+/// The list of tabs in the Rail layout.
+const RAIL_LIST: crate::split::Part = crate::split::Part {
+    key: "rail",
+    from: crate::split::From::Left,
+    min: 100.,
+    rest: 180.,
 };
-
-/// Each side's list of tabs in the Rail layout. A key each: every listener hears every edge, and
-/// both would measure from their own left.
-const RAILS: [crate::split::Part; 2] = [rail("rail"), rail("rail-2")];
-
-const fn rail(key: &'static str) -> crate::split::Part {
-    crate::split::Part {
-        key,
-        from: crate::split::From::Left,
-        min: 100.,
-        rest: 180.,
-    }
-}
 
 impl Render for Ferry {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1262,17 +1214,16 @@ impl Render for Ferry {
         let merging = crate::ask::merge::layer(window, cx);
         let choosing = crate::ask::options::layer(window, cx);
         if crate::reach::on() {
-            let files = self.active_pane().read(cx).focus_handle(cx);
+            let files = self.focus_home(cx);
             window.on_next_frame(move |window, _| {
                 window.on_next_frame(move |window, cx| crate::reach::mend(&files, window, cx))
             });
         }
         let t = theme(cx);
         let n = self.panes.len();
-        // With two panes, the active one's sheet is edged with the accent.
-        let lits: Vec<bool> = (0..n)
-            .map(|i| n > 1 && i == self.active && !self.panes[i].read(cx).term_focused(window, cx))
-            .collect();
+        if self.drop_at.is_some() && !cx.has_active_drag() {
+            self.drop_at = None;
+        }
         if cx
             .try_global::<MenuFacts>()
             .is_none_or(|f| f.split != (n > 1))
@@ -1308,25 +1259,13 @@ impl Render for Ferry {
                 })
                 .overflow_hidden()
         };
-        // A pane is drawn again only when it (or something in it) changed, or the whole window
-        // is refreshed: the choices, colours, focus and a drag in progress all do that.
-        let cached = |p: &Entity<Pane>| {
-            gpui::AnyView::from(p.clone()).cached(gpui::StyleRefinement::default().size_full())
-        };
-        let split_zone = n == 1 && self.tabs[0].len() > 1 && self.tab_dragging(cx);
         // The tabs are the window's top where they're over the panes; elsewhere it's a strip.
         let tabs_on_top = matches!(layout, Layout::Tiles | Layout::Studio) && self.panel.is_none();
         let strip = top.filter(|_| !tabs_on_top).map(|h| h - inset);
-        let bars: Vec<Option<gpui::AnyElement>> = (0..n)
-            .map(|i| {
-                let clear = if i == 0 {
-                    self.clear_of_buttons(inset)
-                } else {
-                    0.
-                };
-                self.tab_bar(i, top.filter(|_| tabs_on_top).map(|_| clear), cx)
-            })
-            .collect();
+        let bar = self.panel.is_none().then(|| {
+            let title = top.filter(|_| tabs_on_top);
+            self.tab_bar(title.map(|_| self.clear_of_buttons(inset)), cx)
+        });
         // The font picked in Settings > General, for everything that doesn't name its own.
         let ui_font = crate::settings::prefs_ref(cx).ui_font.clone();
         // And its size: GPUI's text sizes are in rems.
@@ -1343,26 +1282,56 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
             .on_action(cx.listener(Self::other_pane))
-            .on_action(cx.listener(|this, _: &crate::reach::NextControl, window, cx| {
-                this.go_to_control(false, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &crate::reach::PrevControl, window, cx| {
-                this.go_to_control(true, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::reach::NextControl, window, cx| {
+                    this.go_to_control(false, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::reach::PrevControl, window, cx| {
+                    this.go_to_control(true, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::reach::Leave, window, cx| {
                 // Over a layer, Esc is the layer's: it closes it.
                 if this.covered(cx).is_some() {
                     return cx.propagate();
                 }
-                let files = this.active_pane().read(cx).focus_handle(cx);
+                let files = this.focus_home(cx);
                 crate::reach::end(&files, window, cx)
             }))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 this.gripped = false;
-                let files = this.active_pane().read(cx).focus_handle(cx);
+                let files = this.focus_home(cx);
                 crate::reach::end_by_mouse(files, window)
             }))
             .on_action(cx.listener(Self::split))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                this.split_pane(tab::New::Files, Side::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
+                this.split_pane(tab::New::Files, Side::Down, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TerminalRight, window, cx| {
+                this.split_pane(tab::New::Term, Side::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TerminalBelow, window, cx| {
+                this.split_pane(tab::New::Term, Side::Down, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MaximisePane, _, cx| this.toggle_zoom(cx)))
+            .on_action(cx.listener(|this, _: &PaneToTab, window, cx| this.pane_to_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
+                this.focus_side(Side::Left, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
+                this.focus_side(Side::Right, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &FocusUp, window, cx| this.focus_side(Side::Up, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FocusDown, window, cx| {
+                this.focus_side(Side::Down, window, cx)
+            }))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
             .on_action(cx.listener(Self::redo_last))
@@ -1370,18 +1339,20 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &FindDupes, window, cx| {
                 this.open_dupes(crate::dupes::Look::Same, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &FindInFolder, window, cx| {
-                this.open_find_in(None, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &FindInFolder, window, cx| {
+                    this.open_find_in(None, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, a: &FindInDir, window, cx| {
                 this.open_find_in(Some(a.0.clone()), window, cx)
             }))
             .map(|d| {
                 #[cfg(feature = "fsd")]
                 let d = d
-                    .on_action(cx.listener(|this, a: &IndexCode, _, cx| {
-                        this.index_code(a.0.clone(), cx)
-                    }))
+                    .on_action(
+                        cx.listener(|this, a: &IndexCode, _, cx| this.index_code(a.0.clone(), cx)),
+                    )
                     .on_action(cx.listener(|this, a: &StopIndexingCode, _, cx| {
                         this.stop_indexing_code(a.0.clone(), cx)
                     }));
@@ -1397,9 +1368,9 @@ impl Render for Ferry {
                 this.stop_sync(cx);
                 this.compare(cx)
             }))
-            .on_action(cx.listener(|this, _: &SyncOther, window, cx| {
-                this.sync_to_other(window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &SyncOther, window, cx| this.sync_to_other(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &RunScript, _, cx| this.open_scripts(cx)))
             .on_action(
                 cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
@@ -1561,130 +1532,28 @@ impl Render for Ferry {
                         d.border_l_1().border_color(t.line)
                     })
                     .when_some(strip, |d, h| d.child(self.top_strip("top-panes", h, cx)))
-                    .when_some(self.panel.as_ref(), |d, p| d.child(paper(false).child(p.view())))
+                    .when_some(self.panel.as_ref(), |d, p| {
+                        d.child(paper(false).child(p.view()))
+                    })
                     .when(self.panel.is_none(), |d| {
-                        // The first side's share of the width, as its edge was dragged.
-                        let share = crate::split::size(PANES.key, 0.5, cx);
-                        let sides = self
-                            .panes
-                            .iter()
-                            .zip(bars)
-                            .enumerate()
-                            .map(|(i, (p, bar))| {
-                                // The active one's sheet is edged with the accent,
-                                // unless the keyboard is in its terminal, which is edged
-                                // instead.
-                                let lit = lits[i];
-                                let grow = match (n, i) {
-                                    (1, _) => 1.,
-                                    (_, 0) => share,
-                                    _ => 1. - share,
-                                };
-                                div()
-                                    .id(("side", i))
-                                    .flex_1()
-                                    .map(|mut d| {
-                                        d.style().flex_grow = Some(grow);
-                                        d
-                                    })
-                                    .min_w_0()
-                                    .h_full()
-                                    .flex()
-                                    .map(|d| match layout {
-                                        Layout::Rail => {
-                                            d.flex_row().on_drag_move(crate::split::follow(
-                                                RAILS[i.min(1)],
-                                            ))
-                                        }
-                                        Layout::Dock => d.flex_col_reverse(),
-                                        Layout::Tiles | Layout::Studio => d.flex_col(),
-                                    })
-                                    // A tab dropped on another side's body goes last there,
-                                    // shown; the side's own tabs stay as they are.
-                                    .drag_over::<DraggedTab>(move |s, d, _, cx| {
-                                        if d.side == i {
-                                            s
-                                        } else {
-                                            s.bg(gpui::Hsla::from(theme(cx).accent).opacity(0.08))
-                                        }
-                                    })
-                                    .on_drop(cx.listener(
-                                        move |this, d: &DraggedTab, window, cx| {
-                                            if d.side != i {
-                                                let end = this.tabs[i].len();
-                                                this.move_tab((d.side, d.i), (i, end), window, cx)
-                                            }
-                                        },
-                                    ))
-                                    .children(bar)
-                                    .child(
-                                        paper(lit)
-                                            .debug_selector(move || format!("paper-{i}"))
-                                            .child(cached(p)),
-                                    )
-                                    .into_any_element()
-                            });
-                        // The gap between the sides is their edge, dragged to share the
-                        // width another way.
-                        let mut row: Vec<gpui::AnyElement> = vec![];
-                        for (i, side) in sides.enumerate() {
-                            if i > 0 {
-                                let edge = crate::split::edge(&PANES);
-                                row.push(match flush {
-                                    // A line alone is too thin to hit: it's also over the end
-                                    // of the side before it.
-                                    true => edge
-                                        .w(px(4.))
-                                        .ml(px(-3.))
-                                        .border_r_1()
-                                        .border_color(t.line)
-                                        .into_any_element(),
-                                    false => edge.into_any_element(),
-                                });
-                            }
-                            row.push(side);
-                        }
                         d.child(
                             div()
+                                .id("tabs-and-panes")
                                 .flex_1()
                                 .min_h_0()
+                                .min_w_0()
                                 .flex()
-                                .flex_row()
-                                .relative()
-                                .on_drag_move(crate::split::follow(PANES))
-                                .on_drop(crate::split::done)
-                                .children(row)
-                                // With one pane, a tab dragged to the right edge splits.
-                                .when(split_zone, |d| {
-                                    d.child(
-                                        div()
-                                            .id("split-zone")
-                                            .absolute()
-                                            .top_0()
-                                            .bottom_0()
-                                            .right_0()
-                                            .w(px(96.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(crate::theme::size::r12())
-                                            .border_2()
-                                            .border_color(t.accent)
-                                            .bg(gpui::Hsla::from(t.accent).opacity(0.12))
-                                            .text_color(t.text)
-                                            .child("Split here")
-                                            .drag_over::<DraggedTab>(|s, _, _, cx| {
-                                                s.bg(gpui::Hsla::from(theme(cx).accent).opacity(0.3))
-                                            })
-                                            .on_drop(cx.listener(
-                                                |this, d: &DraggedTab, window, cx| {
-                                                    this.move_tab((d.side, d.i), (1, 0), window, cx)
-                                                },
-                                            )),
-                                    )
-                                }),
+                                .map(|d| match layout {
+                                    Layout::Rail => {
+                                        d.flex_row().on_drag_move(crate::split::follow(RAIL_LIST))
+                                    }
+                                    Layout::Dock => d.flex_col_reverse(),
+                                    Layout::Tiles | Layout::Studio => d.flex_col(),
+                                })
+                                .children(bar)
+                                .child(self.tab_body(&paper, window, cx)),
                         )
-                    })
+                    }),
             )
             // Notifications float at the bottom right, under the settings when they're open.
             .child(self.notifications(cx))
@@ -1694,7 +1563,8 @@ impl Render for Ferry {
                     // Settings over a dimmed window; a click on the dimmed part closes it.
                     d.child(
                         div()
-                            .id("settings-layer").key_context("OverSettings")
+                            .id("settings-layer")
+                            .key_context("OverSettings")
                             .absolute()
                             .inset_0()
                             .occlude()
@@ -1722,7 +1592,8 @@ impl Render for Ferry {
             .when_some(self.palette.as_ref().map(|p| p.0.clone()), |d, pal| {
                 d.child(
                     div()
-                        .id("palette-layer").key_context("OverPalette")
+                        .id("palette-layer")
+                        .key_context("OverPalette")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1736,7 +1607,7 @@ impl Render for Ferry {
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
                                 this.palette = None;
-                                this.active_pane().update(cx, |x, cx| x.focus(window, cx));
+                                this.refocus(window, cx);
                                 cx.notify();
                             }),
                         )
@@ -1753,7 +1624,8 @@ impl Render for Ferry {
                 // The browse dialog over everything, as the form is.
                 d.child(
                     div()
-                        .id("browse-layer").key_context("OverBrowse")
+                        .id("browse-layer")
+                        .key_context("OverBrowse")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1768,7 +1640,8 @@ impl Render for Ferry {
                 // The form over a dimmed window; nothing behind it takes clicks meanwhile.
                 d.child(
                     div()
-                        .id("form-layer").key_context("OverForm")
+                        .id("form-layer")
+                        .key_context("OverForm")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1782,7 +1655,8 @@ impl Render for Ferry {
             .when_some(self.db_form.as_ref().map(|f| f.0.clone()), |d, form| {
                 d.child(
                     div()
-                        .id("db-form-layer").key_context("OverDbForm")
+                        .id("db-form-layer")
+                        .key_context("OverDbForm")
                         .absolute()
                         .inset_0()
                         .occlude()
@@ -1907,17 +1781,6 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_tab_opens_again_where_it_was() {
-        use super::reopen_place;
-        // Its place, or the end of a side that has fewer tabs now.
-        assert_eq!(reopen_place(0, 2, &[4]), (0, 2));
-        assert_eq!(reopen_place(1, 5, &[3, 2]), (1, 2));
-        // The second side's last tab: the side comes back.
-        assert_eq!(reopen_place(1, 0, &[3]), (1, 0));
-        assert_eq!(reopen_place(1, 0, &[]), (0, 0));
-    }
-
-    #[test]
     fn inside_is_below_not_at() {
         assert!(super::inside("/Users/a", "/Users/a/b"));
         assert!(super::inside("/", "/Users"));
@@ -1986,72 +1849,12 @@ mod tests {
         assert_eq!(super::moved_section(&o, "gone", "favs"), o);
     }
 
-    use super::{Moved, drop_after, move_between, reorder};
-
-    /// Sides of tab names, and the one shown on each.
-    fn sides(t: &[&[&'static str]], on: &[usize]) -> (Vec<Vec<&'static str>>, Vec<usize>) {
-        (t.iter().map(|s| s.to_vec()).collect(), on.to_vec())
-    }
+    use super::{drop_after, reorder};
 
     #[test]
     fn a_tab_dropped_on_one_to_its_right_takes_its_place() {
-        assert!(drop_after(0, 0, 0, 2));
-        assert!(!drop_after(0, 2, 0, 0));
-        assert!(!drop_after(1, 0, 0, 2));
-    }
-
-    #[test]
-    fn a_tab_moved_across_is_shown_and_the_side_keeps_its_own() {
-        let (mut t, mut on) = sides(&[&["a", "b", "c"], &["x"]], &[1, 0]);
-        let m = move_between(&mut t, &mut on, (0, 0), (1, 0));
-        assert_eq!(m, Some(Moved::Across { side: 1, tab: 0 }));
-        assert_eq!(t, [vec!["b", "c"], vec!["a", "x"]]);
-        assert_eq!(on, [0, 0]);
-        // Dropped past the end, it goes last.
-        let m = move_between(&mut t, &mut on, (0, 1), (1, 9));
-        assert_eq!(m, Some(Moved::Across { side: 1, tab: 2 }));
-        assert_eq!(t, [vec!["b"], vec!["a", "x", "c"]]);
-        assert_eq!((on[0], on[1]), (0, 2));
-    }
-
-    #[test]
-    fn the_last_tab_moved_out_closes_its_side() {
-        let (mut t, mut on) = sides(&[&["a", "b"], &["x"]], &[0, 0]);
-        let m = move_between(&mut t, &mut on, (1, 0), (0, 2));
-        assert_eq!(m, Some(Moved::Across { side: 0, tab: 2 }));
-        assert_eq!(t, [vec!["a", "b", "x"]]);
-        assert_eq!(on, [2]);
-        // The first side emptied: the other one is the only, and moves up.
-        let (mut t, mut on) = sides(&[&["a"], &["x", "y"]], &[0, 1]);
-        let m = move_between(&mut t, &mut on, (0, 0), (1, 0));
-        assert_eq!(m, Some(Moved::Across { side: 0, tab: 0 }));
-        assert_eq!(t, [vec!["a", "x", "y"]]);
-        assert_eq!(on, [0]);
-    }
-
-    #[test]
-    fn a_tab_dragged_to_the_edge_splits_unless_it_is_alone() {
-        let (mut t, mut on) = sides(&[&["a", "b", "c"]], &[2]);
-        let m = move_between(&mut t, &mut on, (0, 1), (1, 0));
-        assert_eq!(m, Some(Moved::Across { side: 1, tab: 0 }));
-        assert_eq!(t, [vec!["a", "c"], vec!["b"]]);
-        assert_eq!(on, [1, 0]);
-        let (mut t, mut on) = sides(&[&["a"]], &[0]);
-        assert_eq!(move_between(&mut t, &mut on, (0, 0), (1, 0)), None);
-        assert_eq!(t, [vec!["a"]]);
-    }
-
-    #[test]
-    fn a_tab_moved_along_is_a_reorder_or_nothing() {
-        let (mut t, mut on) = sides(&[&["a", "b", "c"]], &[0]);
-        assert_eq!(
-            move_between(&mut t, &mut on, (0, 0), (0, 3)),
-            Some(Moved::Along)
-        );
-        assert_eq!(t, [vec!["b", "c", "a"]]);
-        assert_eq!(on, [2]);
-        assert_eq!(move_between(&mut t, &mut on, (0, 2), (0, 3)), None);
-        assert_eq!(move_between(&mut t, &mut on, (0, 7), (0, 0)), None);
+        assert!(drop_after(0, 2));
+        assert!(!drop_after(2, 0));
     }
 
     #[test]

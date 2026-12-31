@@ -31,8 +31,8 @@
   <tr>
     <td width="33%" valign="top">
       <b>Everything in one place</b><br>
-      Disks, Android phones, iPhones, SFTP, SMB, S3 and more, in tabs and two
-      panes. Archives open as folders. Files move between any two of them.
+      Disks, Android phones, iPhones, SFTP, SMB, S3 and more, in tabs of
+      several panes. Archives open as folders. Files move between any two of them.
     </td>
     <td width="33%" valign="top">
       <b>Finds files as you type</b><br>
@@ -49,10 +49,15 @@
 
 ## Browse
 
-- **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W, ⇧⌘T reopens a closed one;
-  drag them between panes), as a list, thumbnails or columns. The list can show
-  a folder tree (an open folder with only a folder in it is on its row) and group by
-  name, kind, date or size. Pane sizes are remembered.
+- **Tabs of panes** (⌘T, ⌘W, ⇧⌘T reopens a closed one): each tab holds files
+  and terminals side by side or one over the other. ⌘D splits to the right, ⇧⌘D
+  down, ⌘\\ goes between one pane and two, ⌥⌘ and an arrow moves between them,
+  and ⇧⌘Return fills the tab with one. Drag a tab onto a pane to put it there.
+  The panes and their sizes are remembered; a terminal comes back as a new shell
+  in its folder.
+- **Files** as a list, thumbnails or columns. The list can show a folder tree
+  (an open folder with only a folder in it is on its row) and group by name,
+  kind, date or size.
 - **Four layouts** (Settings > General): each pane a card (Tiles), no gaps
   (Studio), tabs in a list on the left (Rail) or under the pane (Dock). On a
   Mac the tabs can go in the window's title bar.

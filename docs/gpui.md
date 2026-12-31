@@ -24,16 +24,17 @@ from it:
   filter box's searches don't. A script's list (`ferry.show`) is a Search tab
   too (`Pane::listed`). Results from any folder (`Pane::is_from_anywhere`) stay
   when the filter box narrows them, and a script gets them, never the folder
-  under them (`Pane::script_items`). Closing a tab, side, workspace or the
-  window with unsaved edits stops at the tab that has them. Dragging a tab out
-  of a pane's last tab closes that pane (`move_between` in `app.rs`).
+  under them (`Pane::script_items`). Closing a pane, tab, workspace or the
+  window with unsaved edits stops at the pane that has them. A tab holds up to
+  12 panes, of files or a terminal (`app/tab.rs`); a tab dragged onto a pane's
+  edge puts its panes there.
 - **Columns** start at a folder opened from elsewhere (`Pane::open_place`,
   `show_file`, a new tab); `Pane::go` is for going on from the files listed, and
   keeps the columns before. The folder shown is the column with the focus, and
   has a wash: a click in a column shows its folder (`Pane::column_click`, and
   its rows' clicks), and a folder opened with the keys gets its first item
   picked (`Pane::go_picking`).
-- **Sizes** dragged (the sides, sidebar, preview, terminal, a script's rows, a
+- **Sizes** dragged (the sidebar, preview, terminal, a script's rows, a
   book's left column, the columns of a database's Structure, the Browse dialog
   and Rename several) are kept in settings (`Prefs::sizes`, `split.rs`).
 - **Hover buttons**: a sidebar heading's and row's buttons show only under the
@@ -220,7 +221,7 @@ like). Add one there when the app gets another.
 | File                                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                                                                  | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                                                                                                                                                                                                                                                                                                       |
-| `app.rs`, `app/`                                                           | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows).                                                    |
+| `app.rs`, `app/`                                                           | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`: the strip, `tab`: one tab's panes, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows).                                                    |
 | `app_icon.rs`                                                              | The app's icon on each system, in the accent colour (the Dock on macOS; the windows on Windows and X11; the app id on Linux).                                                                                                                                                                                                                                                                                                                            |
 | `split.rs`                                                                 | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), a table's heading cell with its edge (`split::heading`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go.                                                                                                |
 | `pane.rs`, `pane/`                                                         | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`).                                                                                                                      |
@@ -228,7 +229,7 @@ like). Add one there when the app gets another.
 | `editor.rs`, `editor/`                                                     | The text editor, which knows nothing of where its text is kept: `Editor::new` (a view with a status bar: a book's chapter), `text_box` (a box in a form, in a language) and `log_box` (read only). Its owner keeps the text on `EditorEvent::Save`. `editor/` has `moves`, `edits`, `find`, `whole`, `mouse`, `text`, `draw`, `input` (the IME input handler) `layout` (Format and Minify, `ferry_core::code`), `runs` (the gutter's ▶ beside each request or SQL statement) and `changes` (the lines changed since the last commit, going from one to the next, and the status bar's blame). Columns are the characters seen (`text::cells`: a combining mark takes none, 中 and emoji two), and text is drawn in pieces at their columns, so a substitute font's widths move nothing after them. |
 | `file_editor.rs`                                                           | A text file on a device, in a pane or as an SQL script: the editor with the file's version, Save, the choice after a conflict, its local history, and what git's last commit has of it (`file_editor/changes.rs`, looked at every few seconds).                                                                                                                                                                                                                                                                                                    |
 | `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs`     | The player, in the preview and in a window of its own (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic), `follow` (through a rename or move)); shown in a pane in place of the files: a book (`books/`: `panels`, `save`, `info`, `find`, `text`, `reading`, `select`, `typing`, `prose`, and the Library panel, `library`), a database (and the connection panel). |
-| `terminal.rs`                                                              | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                                                                               |
+| `terminal.rs`                                                              | The terminal under a pane, or as a pane of its own (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                                                                               |
 | `backups.rs`, `dupes.rs`, `import.rs`, `scripts.rs`, `batch.rs`, `wifi.rs`, `nearby.rs` | Panels shown in place of the panes (Backups is a tab of Settings): Find duplicates, Import photos, Run script, Rename several, Connect over Wi-Fi, Nearby computers.                                                                                                                                                                                                                                                                                                       |
 | `settings.rs`, `settings/`                                                 | Settings, the dialog (`Prefs`, a global kept in `ferry.settings.json`): General (look, accent colour), Files, Search (fsd), Keyboard, Formatters (`settings/formatters.rs`: the user's commands for Format), Backups (`BackupsView`) and History (what can be undone; `settings/records.rs`).                                                                                                                                                                                                                                   |
 | `keys.rs`                                                                  | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                                                                                |
@@ -245,8 +246,13 @@ like). Add one there when the app gets another.
 
 ### The window, panes and what goes where
 
-- **`Ferry`** (app.rs) owns the panes: `tabs[side]` holds each side's tabs and
-  `panes[side]` the one shown. It subscribes to each pane's `PaneEvent`s and
+- **`Ferry`** (app.rs) owns the tabs: `tabs`, with `tab_on` the one shown. A tab
+  (`app/tab.rs`) is a tree of splits (`ferry_core::panes`, no GPUI) whose leaves
+  are its panes, files or a terminal, and `focus` is the one with the keyboard.
+  `active_pane` is always files: with a terminal focused, the files last used.
+  The sizes of a tab's splits are in its tree, kept with the session
+  (`store::SavedTab`), not in `Prefs::sizes`. Go through all panes with `every`,
+  the shown tab's with `tab()`. `Ferry` subscribes to each pane's `PaneEvent`s and
   does what needs both panes or the window: transfers, compare, the clipboard,
   undo, remembering.
 - **The activity bar** down the left edge (`Ferry::activity_bar`) switches
@@ -258,12 +264,12 @@ like). Add one there when the app gets another.
   event enum (`DupesEvent`, `ImportEvent`…), always with a `Close`. History and
   Backups are one panel with a tab for each (`Ferry::records`): the tab row and
   its Close are the app's, so `BackupsView` has no title or `Close` of its own.
-- **A sync** (`SyncBar`, `sync.rs`) is between the two panes: the folders are
+- **A sync** (`SyncBar`, `sync.rs`) is between two panes of a tab: the folders are
   opened in them (`Ferry::open_sync`), marked as Compare marks them, and each
   pane has its part under its address bar (`SyncSide`): the folder synced has
   the ways to do it and the button, the one it's synced into what changes in it.
-  The folder synced is always on the left: Swap exchanges the two tabs. It ends
-  when one of the two tabs closes (`stop_sync`).
+  The folder synced is always on the left: Swap exchanges the two panes. It ends
+  when one of them closes (`stop_sync`).
 - **In a pane** (the editor, a book, a database, Find in folder) a view replaces the pane's
   files while it's open: the pane holds `Option<(Entity<…>, Subscription)>` and
   its `render` returns that view instead.
@@ -455,10 +461,11 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   `dialog_box`, `empty_state` and `panel_label`, `fields`): use them before
   drawing a new one.
 - **Layouts** (`settings::Layout`, Settings > General): Tiles is the look above,
-  Studio has the panes flush with a line between them, Rail has each side's tabs
-  in a list on its left (`RAILS`, a width each) and Dock has them under the pane.
+  Studio has the panes flush with a line between them, Rail has the tabs in
+  a list on the left (`RAIL_LIST`, its width) and Dock has them under the panes.
   Only `app.rs`'s frame and `tab_bar` know of them, and read the choice from
-  `Prefs` while drawing. What draws on the frame beside the tabs takes its colour
+  `Prefs` while drawing. The New tab button is outside the strip that scrolls,
+  so it stays at the right when the tabs don't fit. What draws on the frame beside the tabs takes its colour
   from the layout: in Studio the frame is `bg`, not `side`.
 - **Tabs in the title bar** (`app/title.rs`, `Prefs::title_tabs`, macOS only): the
   window is opened with a transparent title bar, and the system draws only its
