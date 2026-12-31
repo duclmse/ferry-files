@@ -228,6 +228,8 @@ pub enum PaneEvent {
     SaveSearch(String),
     /// Its database was closed (its ×): the tab goes, or shows its files when it's the last.
     DbClosed,
+    /// Close this pane of its tab (its ×).
+    ClosePane,
     /// Show or hide the list of notifications (the status bar's device was clicked).
     ToggleNotifications,
     /// An action that can be undone was done: what it was, and how.
@@ -520,6 +522,9 @@ pub struct Pane {
     path_ui: pathbar::PathUi,
     /// The subfolders listed from a path bar arrow, to go to one.
     sub_list: Option<pathbar::SubList>,
+    /// Which pane of its tab it is, when the tab has several: its address bar then has what it's
+    /// dragged by and its Close. Set as the tab is drawn.
+    pub(crate) place: Option<usize>,
     /// About how wide the folder's path may be, set as the pane is drawn.
     bar_room: f32,
     /// The path buttons' width when last drawn (0 before they are).
@@ -891,6 +896,7 @@ impl Pane {
             typing: None,
             path_ui: Default::default(),
             sub_list: None,
+            place: None,
             bar_room: 400.,
             crumb_room: Default::default(),
             thumbs: thumbcache::Cache::new(THUMBS_KEPT),
@@ -1428,6 +1434,11 @@ impl Pane {
     pub fn covered(&self, cx: &App) -> bool {
         self.book.is_some()
             || (self.preview_shown() && self.view != View::Code && self.preview.read(cx).max)
+    }
+
+    /// Whether it has an address bar: a book, a database and Find duplicates have none.
+    pub(crate) fn has_bar(&self) -> bool {
+        self.book.is_none() && self.dbv.is_none() && self.dupes.is_none()
     }
 
     /// The tab's name: the database's, the search's, else the folder's.

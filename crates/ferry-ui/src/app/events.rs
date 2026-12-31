@@ -178,6 +178,19 @@ impl Ferry {
                     });
                 });
             }
+            PaneEvent::ClosePane => {
+                if i == self.tab_on
+                    && let Some(at) = self.tab().leaf_of(&pane)
+                {
+                    // Later, as closing it drops the subscription this came by.
+                    let (handle, me) = (self.window, cx.entity());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            me.update(cx, |this, cx| this.close_one(at, window, cx))
+                        });
+                    });
+                }
+            }
             PaneEvent::ToggleNotifications => {
                 self.notes.update(cx, |n, cx| n.toggle(cx));
             }

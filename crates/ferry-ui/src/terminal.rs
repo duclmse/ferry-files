@@ -936,9 +936,10 @@ impl Render for TermView {
                     .gap_1()
                     .px_2()
                     .h(px(28.))
-                    // With a pane to itself, it's dragged by its name to another place in the tab.
+                    // With a pane to itself, it's dragged by its grip or name to another place.
                     .when(self.alone, |d| {
-                        d.child(crate::widgets::sized_icon(Icon::Grip, 12., t.subtle))
+                        let grip = crate::app::pane_grip(cx.entity_id(), title.clone(), t);
+                        d.pl_1().child(grip.debug_selector(|| "grip-term".into()))
                     })
                     .child(
                         div()

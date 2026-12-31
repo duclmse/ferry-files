@@ -405,7 +405,7 @@ impl Render for DraggedTab {
     }
 }
 
-pub(crate) use tab::DRAG_PANE;
+pub(crate) use tab::{DRAG_PANE, pane_grip};
 
 /// A pane being dragged, by its grip: the file browser or terminal it is, and its name.
 #[derive(Clone)]

@@ -27,10 +27,12 @@ from it:
   under them (`Pane::script_items`). Closing a pane, tab, workspace or the
   window with unsaved edits stops at the pane that has them. A tab holds up to
   12 panes, of files or a terminal (`app/tab.rs`); a tab dragged onto a pane's
-  edge puts its panes there. With more than one, each file browser has a line over
-  it (`Ferry::pane_head`) with its name and Close, and is dragged by it
+  edge puts its panes there. With more than one, each file browser's address bar
+  starts with a grip (`pane_grip`) and ends with Close (`Pane::place`, set as the
+  tab is drawn); a database, a book and Find duplicates have no address bar, so
+  get a line over them for the two (`Ferry::pane_head`). The grip drags the pane
   (`DraggedPane`): to a side of another pane (`move_pane`, `Node::moved`), or to
-  the tabs, to be one (`pane_to_strip`). A terminal is dragged by its title. A tab
+  the tabs, to be one (`pane_to_strip`). A terminal is dragged by its grip or title. A tab
   keeps at least one file browser, so its only one neither leaves nor closes
   while there are terminals (`close_one`).
 - **Columns** start at a folder opened from elsewhere (`Pane::open_place`,

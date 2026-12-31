@@ -18,6 +18,30 @@ const PANE_HEAD: f32 = 26.;
 /// The tooltip of what a pane is dragged by.
 pub(crate) const DRAG_PANE: &str = "Drag to another pane's edge, or to the tabs";
 
+/// What pane `id`, called `name`, is dragged by to another place, at the start of its bar.
+pub(crate) fn pane_grip(
+    id: gpui::EntityId,
+    name: gpui::SharedString,
+    t: crate::theme::Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("pane-grip")
+        .flex_none()
+        .w(px(16.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(crate::theme::size::r6())
+        .cursor_grab()
+        .hover(|s| s.bg(t.hover))
+        .child(crate::widgets::sized_icon(Icon::Grip, 12., t.subtle))
+        .tooltip(|_, cx| crate::widgets::Tip::view(DRAG_PANE.into(), cx))
+        .on_drag(DraggedPane { id, name }, |d, at, _, cx| {
+            crate::widgets::near_pointer(d.clone(), at, cx)
+        })
+}
+
 /// A pane in a tab.
 #[derive(Clone)]
 pub(super) enum Leaf {
@@ -727,15 +751,26 @@ impl Ferry {
         let on = at == draw.tab.focus;
         let sheet = match leaf {
             Leaf::Files(p) => {
-                // Drawn again only when it (or something in it) changed, or the whole window is
-                // refreshed: the choices, colours, focus and a drag in progress all do that.
-                let view = gpui::AnyView::from(p.clone())
-                    .cached(gpui::StyleRefinement::default().size_full());
                 let several = draw.tab.count() > 1;
+                let place = several.then_some(at);
+                let (moved, bar) = p.update(cx, |p, _| {
+                    let moved = std::mem::replace(&mut p.place, place) != place;
+                    (moved, p.has_bar())
+                });
+                // Drawn again only when it (or something in it) changed, or the whole window is
+                // refreshed: the choices, colours, focus and a drag in progress all do that. Its
+                // place in the tab is told it here, so with another it's drawn whatever it kept.
+                let view = gpui::AnyView::from(p.clone());
+                let view = if moved {
+                    view.into_any_element()
+                } else {
+                    view.cached(gpui::StyleRefinement::default().size_full())
+                        .into_any_element()
+                };
                 (draw.paper)(on && several && !draw.term)
                     .flex()
                     .flex_col()
-                    .when(several, |d| d.child(self.pane_head(p, at, on, cx)))
+                    .when(several && !bar, |d| d.child(self.pane_head(p, at, on, cx)))
                     .child(div().flex_1().min_h_0().child(view))
                     .into_any_element()
             }
@@ -806,8 +841,8 @@ impl Ferry {
             .into_any_element()
     }
 
-    /// The line over a file browser that shares its tab: its name, by which it's dragged to
-    /// another place, and its Close. A terminal has both in its own bar.
+    /// The line over a pane that shares its tab and has no address bar for its grip and Close: a
+    /// database, a book or Find duplicates.
     fn pane_head(
         &self,
         pane: &Entity<Pane>,
@@ -818,10 +853,6 @@ impl Ferry {
         let t = theme(cx);
         let p = pane.read(cx);
         let (name, kind) = (p.tab_name(cx), p.kind());
-        let drag = DraggedPane {
-            id: pane.entity_id(),
-            name: name.clone(),
-        };
         let focus = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if this.tab().focus != at {
                 this.focus_leaf(at, window, cx);
@@ -829,21 +860,21 @@ impl Ferry {
         };
         div()
             .id(("pane-head", at))
-            .debug_selector(move || format!("pane-head-{at}"))
             .flex_none()
             .h(px(PANE_HEAD))
             .flex()
             .flex_row()
             .items_center()
             .gap_1()
-            .pl_2()
-            .pr_1()
+            .px_1()
             .border_b_1()
             .border_color(t.line)
             .text_xs()
             .text_color(if on { t.text } else { t.muted })
-            .cursor_grab()
-            .child(crate::widgets::sized_icon(Icon::Grip, 12., t.subtle))
+            .child(
+                pane_grip(pane.entity_id(), name.clone(), t)
+                    .debug_selector(move || format!("grip-pane-{at}")),
+            )
             .child(crate::widgets::sized_icon(
                 super::tabs::kind_icon(kind),
                 12.,
@@ -869,7 +900,6 @@ impl Ferry {
                         cx.listener(move |this, _, window, cx| this.close_one(at, window, cx)),
                     )),
             )
-            .tooltip(|_, cx| crate::widgets::Tip::view(DRAG_PANE.into(), cx))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, window, cx| focus(this, window, cx)),
@@ -882,9 +912,6 @@ impl Ferry {
                     cx.notify();
                 }),
             )
-            .on_drag(drag, |d: &DraggedPane, at, _, cx| {
-                crate::widgets::near_pointer(d.clone(), at, cx)
-            })
             .into_any_element()
     }
 

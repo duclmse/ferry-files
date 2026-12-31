@@ -26,6 +26,11 @@ impl Pane {
             .flex_none()
             .border_b_1()
             .border_color(t.line)
+            .when_some(self.place, |d, at| {
+                let grip = crate::app::pane_grip(cx.entity_id(), self.tab_name(cx), t);
+                d.pl_1()
+                    .child(grip.debug_selector(move || format!("grip-pane-{at}")))
+            })
             .child(crate::widgets::prev_next(
                 "history",
                 (Icon::Left, Icon::Right),
@@ -124,6 +129,20 @@ impl Pane {
                     t,
                     cx.listener(|this, _, w, cx| this.toggle_preview(&TogglePreview, w, cx)),
                 ))
+            })
+            .when_some(self.place, |d, at| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("close-pane-{at}"))
+                        .child(icon_button(
+                            "close-pane",
+                            Icon::Close,
+                            keys("Close pane (⌘W)", "Close pane (Ctrl+W)"),
+                            true,
+                            t,
+                            cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ClosePane)),
+                        )),
+                )
             })
     }
 

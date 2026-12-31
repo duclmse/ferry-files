@@ -52,9 +52,9 @@
 - **Tabs of panes** (⌘T, ⌘W, ⇧⌘T reopens a closed one): each tab holds files
   and terminals side by side or one over the other. ⌘D splits to the right, ⇧⌘D
   down, ⌘\\ goes between one pane and two, ⌥⌘ and an arrow moves between them,
-  and ⇧⌘Return fills the tab with one. Drag a pane by the line with its name to
-  another pane's side, or to the tabs to make it one; drag a tab onto a pane to put
-  it there. The × on that line closes the pane.
+  and ⇧⌘Return fills the tab with one. Drag a pane by the dots at the
+  start of its address bar to another pane's side, or to the tabs to make it one;
+  drag a tab onto a pane to put it there. The × at the bar's end closes the pane.
   The panes and their sizes are remembered; a terminal comes back as a new shell
   in its folder.
 - **Files** as a list, thumbnails or columns. The list can show a folder tree

@@ -224,7 +224,7 @@ fn drag_pane(
     cx: &mut VisualTestContext,
 ) -> Option<gpui::Bounds<gpui::Pixels>> {
     let from = at(from, cx);
-    let from = gpui::point(from.left() + px(40.), from.center().y);
+    let from = gpui::point(from.left() + px(8.), from.center().y);
     cx.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
     for p in [
         from + gpui::point(px(6.), px(6.)),
@@ -241,24 +241,34 @@ fn drag_pane(
 }
 
 #[gpui::test]
-fn panes_are_dragged_by_their_names_and_closed(cx: &mut TestAppContext) {
+fn panes_are_dragged_by_their_grips_and_closed(cx: &mut TestAppContext) {
     let (app, dir, cx) = on_top("dragpane", cx);
-    // Alone, a pane has no line over it: its tab is what's dragged and closed.
-    assert!(cx.debug_bounds("pane-head-0").is_none());
+    // Alone, a pane has no grip or Close: its tab is what's dragged and closed.
+    assert!(cx.debug_bounds("grip-pane-0").is_none());
     split(&app, New::Files, Side::Right, cx);
     go(&app, &dir.join("top/b"), cx);
     split(&app, New::Files, Side::Down, cx);
     go(&app, &dir.join("top/c"), cx);
     assert_eq!(shown(&app, cx), ["top", "b", "c*"]);
     all_named(&tree(cx));
+    // Both are in its address bar, at the two ends.
+    for (pane, grip, close) in [
+        ("paper-0", "grip-pane-0", "close-pane-0"),
+        ("paper-1", "grip-pane-1", "close-pane-1"),
+    ] {
+        let (pane, grip, close) = (at(pane, cx), at(grip, cx), at(close, cx));
+        assert!(grip.left() - pane.left() < px(8.) && pane.right() - close.right() < px(12.));
+        assert_eq!(grip.center().y, close.center().y);
+        assert!(close.bottom() < pane.top() + px(38.));
+    }
 
     // Over a pane it says which half it would have; its own place takes nothing.
     let own = at("paper-0", cx).center();
-    assert!(drag_pane("pane-head-0", own, cx).is_none());
+    assert!(drag_pane("grip-pane-0", own, cx).is_none());
     assert_eq!(shown(&app, cx), ["top*", "b", "c"]);
     let last = at("paper-2", cx);
     let to = gpui::point(last.right() - px(20.), last.center().y);
-    let here = drag_pane("pane-head-0", to, cx).expect("nothing says where");
+    let here = drag_pane("grip-pane-0", to, cx).expect("nothing says where");
     assert!(here.left() >= last.center().x - px(1.), "{here:?} {last:?}");
     assert_eq!(shown(&app, cx), ["b", "c", "top*"]);
     let (one, two, three) = (at("paper-0", cx), at("paper-1", cx), at("paper-2", cx));
@@ -274,33 +284,35 @@ fn panes_are_dragged_by_their_names_and_closed(cx: &mut TestAppContext) {
     assert_eq!(shown(&app, cx), ["term*", "b", "c", "top"]);
     // It can't be a tab, which needs a file browser.
     let end = at("tabs-end", cx).center();
-    drag_pane("term-title", end, cx);
+    drag_pane("grip-term", end, cx);
     assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 1);
     assert_eq!(shown(&app, cx), ["term*", "b", "c", "top"]);
 
     // A file browser can: last on the strip's empty end, or before the tab it's dropped on.
-    drag_pane("pane-head-3", end, cx);
+    drag_pane("grip-pane-3", end, cx);
     assert_eq!(shown(&app, cx), ["top*"]);
     app.update_in(cx, |a, window, cx| a.show_tab(0, window, cx));
     draw(cx);
     // The one beside it has the keyboard there.
     assert_eq!(shown(&app, cx), ["term", "b", "c*"]);
     let first = at("tab-0", cx).center();
-    drag_pane("pane-head-2", first, cx);
+    drag_pane("grip-pane-2", first, cx);
     assert_eq!(shown(&app, cx), ["c*"]);
     assert_eq!(app.read_with(cx, |a, _| (a.tabs.len(), a.tab_on)), (3, 0));
+    // Alone again, it has neither.
+    assert!(cx.debug_bounds("grip-pane-0").is_none() && cx.debug_bounds("close-pane-0").is_none());
 
     // The only file browser stays with its terminal: neither dragged off nor closed, but moved.
     app.update_in(cx, |a, window, cx| a.show_tab(1, window, cx));
     draw(cx);
     assert_eq!(shown(&app, cx), ["term", "b*"]);
-    drag_pane("pane-head-1", first, cx);
+    drag_pane("grip-pane-1", first, cx);
     click("close-pane-1", cx);
     assert_eq!(shown(&app, cx), ["term", "b*"]);
     assert_eq!(app.read_with(cx, |a, _| a.tabs.len()), 3);
     let term = at("paper-0", cx);
     let to = gpui::point(term.center().x, term.top() + px(5.));
-    drag_pane("pane-head-1", to, cx).expect("nothing says where");
+    drag_pane("grip-pane-1", to, cx).expect("nothing says where");
     assert_eq!(shown(&app, cx), ["b*", "term"]);
 
     // Each pane's Close closes that one, the keyboard staying where it is.
@@ -311,6 +323,25 @@ fn panes_are_dragged_by_their_names_and_closed(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.dispatch_action(Box::new(ClosePane), cx));
     draw(cx);
     assert_eq!(shown(&app, cx), ["b*", "term"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_pane_without_an_address_bar_has_a_line_for_its_grip(cx: &mut TestAppContext) {
+    let (app, dir, cx) = on_top("nobar", cx);
+    app.update_in(cx, |a, window, cx| {
+        a.open_dupes(crate::dupes::Look::Same, window, cx)
+    });
+    split(&app, New::Files, Side::Right, cx);
+    assert!(app.read_with(cx, |a, cx| a.panes[0].read(cx).dupes_view().is_some()));
+    all_named(&tree(cx));
+    let end = at("paper-1", cx);
+    let to = gpui::point(end.right() - px(20.), end.center().y);
+    drag_pane("grip-pane-0", to, cx).expect("nothing says where");
+    assert!(app.read_with(cx, |a, cx| a.panes[1].read(cx).dupes_view().is_some()));
+    click("close-pane-1", cx);
+    assert_eq!(app.read_with(cx, |a, _| a.panes.len()), 1);
+    assert!(cx.debug_bounds("grip-pane-0").is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
